@@ -13,6 +13,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.ActivitySegmentDto
 import com.sanka.app.data.model.BubbleDto
 import com.sanka.app.data.model.GroupMemberLiveDto
@@ -56,6 +57,7 @@ private const val SRC_MEMBERS = "sanka-members-src"
 
 @Composable
 fun MapLibreMapView(
+    serverUrl: String = "",
     members: List<GroupMemberLiveDto>,
     bubbles: List<BubbleDto>,
     showBubbles: Boolean,
@@ -72,6 +74,7 @@ fun MapLibreMapView(
     val mapView = remember { MapView(context) }
     val mapRef = remember { mutableStateOf<MapLibreMap?>(null) }
     val styleReady = remember { mutableStateOf(false) }
+    val registeredPins = remember { mutableSetOf<String>() }
 
     DisposableEffect(lifecycleOwner, mapView) {
         val observer = LifecycleEventObserver { _, event ->
@@ -94,18 +97,40 @@ fun MapLibreMapView(
     LaunchedEffect(darkTheme, mapRef.value) {
         val map = mapRef.value ?: return@LaunchedEffect
         styleReady.value = false
+        registeredPins.clear()
         val styleUrl = if (darkTheme) STYLE_DARK else STYLE_LIGHT
         map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
             setupLayers(style)
             styleReady.value = true
-            updateGeoJson(style, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
         }
     }
 
-    LaunchedEffect(styleReady.value, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft) {
+    LaunchedEffect(styleReady.value, serverUrl, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft) {
         val style = mapRef.value?.style ?: return@LaunchedEffect
         if (!styleReady.value || !style.isFullyLoaded) return@LaunchedEffect
-        updateGeoJson(style, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
+
+        // Register circular PhotoPin bitmaps (with initials fallback first, then photo once loaded)
+        val pinKeys = mutableMapOf<String, String>()
+        members.forEach { m ->
+            val loc = m.location ?: return@forEach
+            val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
+            val actHex = SankaColors.activityHex(loc.activityType)
+            val avatarBmp = AvatarImageCache.load(fullUrl)
+            val hasPhotoTag = if (avatarBmp != null) (fullUrl ?: "img") else "init"
+            val pinId = "sanka-pin-${m.userId}-${actHex}-${hasPhotoTag.hashCode()}"
+            if (registeredPins.add(pinId)) {
+                val pinBmp = PhotoPinRenderer.drawPhotoPinBitmap(
+                    avatar = avatarBmp,
+                    displayName = m.displayName,
+                    avatarColorHex = m.avatarColor,
+                    activityColorHex = actHex
+                )
+                style.addImage(pinId, pinBmp)
+            }
+            pinKeys[m.userId] = pinId
+        }
+
+        updateGeoJson(style, members, pinKeys, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
     }
 
     LaunchedEffect(cameraTarget?.seq, mapRef.value) {
@@ -233,31 +258,23 @@ private fun setupLayers(style: Style) {
         )
     }
 
-    // Live friend markers + name labels
-    if (style.getLayer("sanka-members-halo") == null) {
+    // Live friend PhotoPin markers + name labels
+    if (style.getLayer("sanka-members-photopin") == null) {
         style.addLayer(
-            CircleLayer("sanka-members-halo", SRC_MEMBERS).withProperties(
-                PropertyFactory.circleColor(Expression.get("activity_color")),
-                PropertyFactory.circleRadius(19.0f),
-                PropertyFactory.circleOpacity(0.26f)
-            )
-        )
-        style.addLayer(
-            CircleLayer("sanka-members-circle", SRC_MEMBERS).withProperties(
-                PropertyFactory.circleColor(Expression.get("avatar_color")),
-                PropertyFactory.circleRadius(12.5f),
-                PropertyFactory.circleStrokeWidth(3.0f),
-                PropertyFactory.circleStrokeColor("#FFFFFF")
-            )
-        )
-        style.addLayer(
-            SymbolLayer("sanka-members-label", SRC_MEMBERS).withProperties(
+            SymbolLayer("sanka-members-photopin", SRC_MEMBERS).withProperties(
+                PropertyFactory.iconImage(Expression.get("pin_icon")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                PropertyFactory.iconSize(0.46f),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.textField(Expression.get("label")),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
                 PropertyFactory.textSize(12.0f),
-                PropertyFactory.textOffset(arrayOf(0f, 1.9f)),
+                PropertyFactory.textOffset(arrayOf(0f, 0.35f)),
                 PropertyFactory.textColor(Color.WHITE),
                 PropertyFactory.textHaloColor("#0F172A"),
-                PropertyFactory.textHaloWidth(1.6f)
+                PropertyFactory.textHaloWidth(1.6f),
+                PropertyFactory.textAllowOverlap(true)
             )
         )
     }
@@ -266,6 +283,7 @@ private fun setupLayers(style: Style) {
 private fun updateGeoJson(
     style: Style,
     members: List<GroupMemberLiveDto>,
+    pinKeys: Map<String, String>,
     bubbles: List<BubbleDto>,
     showBubbles: Boolean,
     historySegments: List<ActivitySegmentDto>,
@@ -323,12 +341,12 @@ private fun updateGeoJson(
     } else emptyList()
     style.getSourceAs<GeoJsonSource>(SRC_SCRUBBER)?.setGeoJson(FeatureCollection.fromFeatures(scrubFeatures))
 
-    // 5. Live members
+    // 5. Live members (PhotoPins)
     val memberFeatures = members.mapNotNull { m ->
         val loc = m.location ?: return@mapNotNull null
+        val pinIcon = pinKeys[m.userId] ?: return@mapNotNull null
         Feature.fromGeometry(Point.fromLngLat(loc.longitude, loc.latitude)).apply {
-            addStringProperty("avatar_color", m.avatarColor)
-            addStringProperty("activity_color", SankaColors.activityHex(loc.activityType))
+            addStringProperty("pin_icon", pinIcon)
             addStringProperty("label", m.displayName)
         }
     }

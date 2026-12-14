@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.ActivitySegmentDto
 import com.sanka.app.data.model.GroupMemberLiveDto
 import com.sanka.app.data.model.MemberHistoryResponse
@@ -31,6 +32,7 @@ private val timeFmt = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.syst
 
 @Composable
 fun PathHistoryPanel(
+    serverUrl: String,
     member: GroupMemberLiveDto,
     selectedDays: Int,
     history: MemberHistoryResponse?,
@@ -57,7 +59,12 @@ fun PathHistoryPanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                MemberAvatar(member.displayName, member.avatarColor, size = 40.dp)
+                MemberAvatar(
+                    displayName = member.displayName,
+                    colorHex = member.avatarColor,
+                    avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
+                    size = 40.dp
+                )
                 Column {
                     Text(member.displayName, style = MaterialTheme.typography.titleMedium)
                     Text(

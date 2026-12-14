@@ -48,6 +48,7 @@ type User struct {
 	Username             string     `json:"username"`
 	DisplayName          string     `json:"display_name"`
 	AvatarColor          string     `json:"avatar_color"`
+	AvatarURL            string     `json:"avatar_url,omitempty"`
 	Role                 string     `json:"role"`
 	IsActive             bool       `json:"is_active"`
 	GlobalSharingEnabled bool       `json:"global_sharing_enabled"`
@@ -62,9 +63,23 @@ type AdminUserView struct {
 	Username    string    `json:"username"`
 	DisplayName string    `json:"display_name"`
 	AvatarColor string    `json:"avatar_color"`
+	AvatarURL   string    `json:"avatar_url,omitempty"`
 	Role        string    `json:"role"`
 	IsActive    bool      `json:"is_active"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type AvatarData struct {
+	ContentType string
+	Data        []byte
+	UpdatedAt   time.Time
+}
+
+func FormatAvatarURL(userID uuid.UUID, updatedAt *time.Time) string {
+	if updatedAt == nil {
+		return ""
+	}
+	return fmt.Sprintf("/api/v1/users/%s/avatar?v=%d", userID.String(), updatedAt.Unix())
 }
 
 type Invite struct {
@@ -445,12 +460,13 @@ func (s *Service) Login(ctx context.Context, username, password, deviceID string
 	u := strings.TrimSpace(strings.ToLower(username))
 	var user User
 	var pwHash string
+	var avatarUpdatedAt *time.Time
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, username, display_name, avatar_color, password_hash, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		SELECT id, username, display_name, avatar_color, avatar_updated_at, password_hash, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
 		FROM users
 		WHERE LOWER(username) = $1
 	`, u).Scan(
-		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &pwHash,
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash,
 		&user.Role, &user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -459,6 +475,7 @@ func (s *Service) Login(ctx context.Context, username, password, deviceID string
 	if err != nil {
 		return nil, err
 	}
+	user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
 	if !VerifyPassword(password, pwHash) {
 		return nil, ErrInvalidCredentials
 	}
@@ -505,16 +522,18 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken, deviceID string)
 	}
 
 	var user User
+	var avatarUpdatedAt *time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT id, username, display_name, avatar_color, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		SELECT id, username, display_name, avatar_color, avatar_updated_at, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
 		FROM users WHERE id = $1
 	`, userID).Scan(
-		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &user.Role,
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &user.Role,
 		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
 	if !user.IsActive {
 		return nil, ErrAccountDisabled
 	}
@@ -538,16 +557,18 @@ func (s *Service) Logout(ctx context.Context, rawRefreshToken string) error {
 
 func (s *Service) GetUser(ctx context.Context, userID uuid.UUID) (*User, error) {
 	var user User
+	var avatarUpdatedAt *time.Time
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, username, display_name, avatar_color, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		SELECT id, username, display_name, avatar_color, avatar_updated_at, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
 		FROM users WHERE id = $1
 	`, userID).Scan(
-		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &user.Role,
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &user.Role,
 		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
 	return &user, err
 }
 
@@ -600,7 +621,7 @@ func (s *Service) UpdateGlobalSharing(ctx context.Context, userID uuid.UUID, ena
 // ListUsersAdmin returns identity-only account rows for the Admin console.
 func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, username, display_name, avatar_color, role, is_active, created_at
+		SELECT id, username, display_name, avatar_color, avatar_updated_at, role, is_active, created_at
 		FROM users
 		ORDER BY created_at ASC
 	`)
@@ -612,9 +633,11 @@ func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
 	users := make([]AdminUserView, 0)
 	for rows.Next() {
 		var u AdminUserView
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &u.Role, &u.IsActive, &u.CreatedAt); err != nil {
+		var avatarUpdatedAt *time.Time
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &avatarUpdatedAt, &u.Role, &u.IsActive, &u.CreatedAt); err != nil {
 			return nil, err
 		}
+		u.AvatarURL = FormatAvatarURL(u.ID, avatarUpdatedAt)
 		users = append(users, u)
 	}
 	return users, rows.Err()
@@ -625,22 +648,99 @@ func (s *Service) SetUserActiveAdmin(ctx context.Context, adminID, targetUserID 
 		return nil, fmt.Errorf("%w: admin cannot deactivate own account", ErrInvalidInput)
 	}
 	var u AdminUserView
+	var avatarUpdatedAt *time.Time
 	err := s.pool.QueryRow(ctx, `
 		UPDATE users
 		SET is_active = $2, updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, username, display_name, avatar_color, role, is_active, created_at
-	`, targetUserID, isActive).Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &u.Role, &u.IsActive, &u.CreatedAt)
+		RETURNING id, username, display_name, avatar_color, avatar_updated_at, role, is_active, created_at
+	`, targetUserID, isActive).Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &avatarUpdatedAt, &u.Role, &u.IsActive, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	u.AvatarURL = FormatAvatarURL(u.ID, avatarUpdatedAt)
 	if !isActive {
 		_, _ = s.pool.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`, targetUserID)
 	}
 	return &u, nil
+}
+
+func (s *Service) SetAvatar(ctx context.Context, userID uuid.UUID, data []byte) (*User, error) {
+	const maxAvatarBytes = 2 << 20 // 2 MB
+	if len(data) == 0 || len(data) > maxAvatarBytes {
+		return nil, fmt.Errorf("%w: avatar image must be between 1 byte and 2 MB", ErrInvalidInput)
+	}
+	detected := http.DetectContentType(data)
+	switch detected {
+	case "image/jpeg", "image/png", "image/webp":
+	default:
+		return nil, fmt.Errorf("%w: unsupported image format (use JPEG, PNG, or WebP)", ErrInvalidInput)
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var updatedAt time.Time
+	err = tx.QueryRow(ctx, `
+		INSERT INTO user_avatars (user_id, content_type, data, updated_at)
+		VALUES ($1, $2, $3, NOW())
+		ON CONFLICT (user_id) DO UPDATE SET
+			content_type = EXCLUDED.content_type,
+			data = EXCLUDED.data,
+			updated_at = NOW()
+		RETURNING updated_at
+	`, userID, detected, data).Scan(&updatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET avatar_updated_at = $2, updated_at = NOW() WHERE id = $1`, userID, updatedAt); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.GetUser(ctx, userID)
+}
+
+func (s *Service) DeleteAvatar(ctx context.Context, userID uuid.UUID) (*User, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `DELETE FROM user_avatars WHERE user_id = $1`, userID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET avatar_updated_at = NULL, updated_at = NOW() WHERE id = $1`, userID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.GetUser(ctx, userID)
+}
+
+func (s *Service) GetAvatar(ctx context.Context, userID uuid.UUID) (*AvatarData, error) {
+	var av AvatarData
+	err := s.pool.QueryRow(ctx, `
+		SELECT content_type, data, updated_at
+		FROM user_avatars
+		WHERE user_id = $1
+	`, userID).Scan(&av.ContentType, &av.Data, &av.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &av, nil
 }
 
 func (s *Service) issueTokensTx(ctx context.Context, tx pgx.Tx, user User, deviceID string) (*TokenPair, error) {

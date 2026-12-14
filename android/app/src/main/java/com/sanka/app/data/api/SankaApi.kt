@@ -1,6 +1,7 @@
 package com.sanka.app.data.api
 
 import com.sanka.app.data.model.*
+import okhttp3.RequestBody
 import retrofit2.http.*
 
 interface SankaApi {
@@ -27,6 +28,12 @@ interface SankaApi {
 
     @GET("api/v1/me")
     suspend fun getMe(): UserDto
+
+    @PUT("api/v1/me/avatar")
+    suspend fun uploadAvatar(@Body body: RequestBody): UserDto
+
+    @DELETE("api/v1/me/avatar")
+    suspend fun deleteAvatar(): UserDto
 
     @PATCH("api/v1/me/sharing")
     suspend fun updateGlobalSharing(@Body body: UpdateGlobalSharingRequest): UserDto

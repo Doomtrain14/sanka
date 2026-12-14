@@ -37,7 +37,96 @@ private extension UIColor {
     }
 }
 
+enum PhotoPinRenderer {
+    static func renderPin(avatar: UIImage?, displayName: String, avatarColorHex: String, activityColorHex: String) -> UIImage {
+        let size = CGSize(width: 60, height: 72)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3.0
+        format.opaque = false
+
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let cx: CGFloat = size.width / 2.0
+            let cy: CGFloat = 27.0
+            let outerR: CGFloat = 22.0
+            let innerWhiteR: CGFloat = 19.5
+            let photoR: CGFloat = 17.0
+            let tipY: CGFloat = 67.0
+
+            let activityColor = UIColor(hexString: activityColorHex)
+            let avatarColor = UIColor(hexString: avatarColorHex)
+
+            // Soft ground shadow under pin tip
+            cg.saveGState()
+            cg.setFillColor(UIColor.black.withAlphaComponent(0.22).cgColor)
+            cg.fillEllipse(in: CGRect(x: cx - 10, y: tipY - 3, width: 20, height: 6))
+            cg.restoreGState()
+
+            // Teardrop outer activity-colored body
+            let outerPath = UIBezierPath()
+            outerPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: outerR, startAngle: 0, endAngle: .pi * 2, clockwise: true)
+            let tail = UIBezierPath()
+            tail.move(to: CGPoint(x: cx - 11.5, y: cy + outerR - 6))
+            tail.addQuadCurve(to: CGPoint(x: cx, y: tipY), controlPoint: CGPoint(x: cx - 4, y: tipY - 9))
+            tail.addQuadCurve(to: CGPoint(x: cx + 11.5, y: cy + outerR - 6), controlPoint: CGPoint(x: cx + 4, y: tipY - 9))
+            tail.close()
+            activityColor.setFill()
+            outerPath.fill()
+            tail.fill()
+
+            // Crisp white inner shell + inner pointer highlight
+            let whiteCircle = UIBezierPath(ovalIn: CGRect(x: cx - innerWhiteR, y: cy - innerWhiteR, width: innerWhiteR * 2, height: innerWhiteR * 2))
+            let whiteTail = UIBezierPath()
+            whiteTail.move(to: CGPoint(x: cx - 7, y: cy + innerWhiteR - 4))
+            whiteTail.addLine(to: CGPoint(x: cx, y: tipY - 5))
+            whiteTail.addLine(to: CGPoint(x: cx + 7, y: cy + innerWhiteR - 4))
+            whiteTail.close()
+            UIColor.white.setFill()
+            whiteCircle.fill()
+            whiteTail.fill()
+
+            // Circular-clipped profile photo OR initials fallback
+            let photoRect = CGRect(x: cx - photoR, y: cy - photoR, width: photoR * 2, height: photoR * 2)
+            cg.saveGState()
+            UIBezierPath(ovalIn: photoRect).addClip()
+            if let avatar {
+                let side = min(avatar.size.width, avatar.size.height)
+                let scale = photoRect.width / max(1, side)
+                let drawW = avatar.size.width * scale
+                let drawH = avatar.size.height * scale
+                let drawRect = CGRect(
+                    x: photoRect.midX - drawW / 2.0,
+                    y: photoRect.midY - drawH / 2.0,
+                    width: drawW,
+                    height: drawH
+                )
+                avatar.draw(in: drawRect)
+            } else {
+                avatarColor.setFill()
+                cg.fill(photoRect)
+
+                let initials = displayName
+                    .split(separator: " ")
+                    .prefix(2)
+                    .compactMap { $0.first.map { String($0).uppercased() } }
+                    .joined()
+                let text = initials.isEmpty ? "?" : initials
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 13.5, weight: .bold),
+                    .foregroundColor: UIColor.white
+                ]
+                let textSize = text.size(withAttributes: attrs)
+                let textPoint = CGPoint(x: cx - textSize.width / 2.0, y: cy - textSize.height / 2.0)
+                text.draw(at: textPoint, withAttributes: attrs)
+            }
+            cg.restoreGState()
+        }
+    }
+}
+
 struct MapLibreView: UIViewRepresentable {
+    var serverURL: String = ""
     let members: [GroupMemberLiveDto]
     let bubbles: [BubbleDto]
     let showBubbles: Bool
@@ -71,14 +160,15 @@ struct MapLibreView: UIViewRepresentable {
         if context.coordinator.lastDark != isDark {
             context.coordinator.lastDark = isDark
             context.coordinator.styleLoaded = false
+            context.coordinator.registeredPins.removeAll()
             mapView.styleURL = isDark ? Self.darkStyleURL : Self.lightStyleURL
         }
 
         context.coordinator.pendingUpdate = { style in
-            self.applyData(to: style)
+            self.applyData(to: style, coordinator: context.coordinator)
         }
         if context.coordinator.styleLoaded, let style = mapView.style {
-            applyData(to: style)
+            applyData(to: style, coordinator: context.coordinator)
         }
 
         if let target = cameraTarget, context.coordinator.lastCameraSeq != target.seq {
@@ -91,7 +181,7 @@ struct MapLibreView: UIViewRepresentable {
         }
     }
 
-    private func applyData(to style: MLNStyle) {
+    private func applyData(to style: MLNStyle, coordinator: Coordinator) {
         ensureLayers(style)
 
         // 1. Bubbles
@@ -153,16 +243,79 @@ struct MapLibreView: UIViewRepresentable {
         }
         (style.source(withIdentifier: "sanka-scrubber-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: scrubPts)
 
-        // 5. Live members
+        // 5. Live members (PhotoPins)
         var memberPts: [MLNPointFeature] = []
+        var missingAvatars: [(GroupMemberLiveDto, URL)] = []
+
         for m in members {
             guard let loc = m.location else { continue }
+            let actHex = SankaColors.activityHex(loc.activityType)
+            let fullURL = AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: m.avatarURL)
+            let cachedImg = AvatarImageCache.shared.cachedImage(for: fullURL)
+            if let fullURL, cachedImg == nil {
+                missingAvatars.append((m, fullURL))
+            }
+
+            let tag = cachedImg != nil ? (fullURL?.absoluteString ?? "img") : "init"
+            let pinId = "sanka-pin-\(m.userId)-\(actHex)-\(tag.hashValue)"
+            if !coordinator.registeredPins.contains(pinId) {
+                let pinImg = PhotoPinRenderer.renderPin(
+                    avatar: cachedImg,
+                    displayName: m.displayName,
+                    avatarColorHex: m.avatarColor,
+                    activityColorHex: actHex
+                )
+                style.setImage(pinImg, forName: pinId)
+                coordinator.registeredPins.insert(pinId)
+            }
+
             let pt = MLNPointFeature()
             pt.coordinate = CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)
-            pt.attributes = ["label": m.displayName]
+            pt.attributes = ["label": m.displayName, "pin_icon": pinId]
             memberPts.append(pt)
         }
         (style.source(withIdentifier: "sanka-members-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: memberPts)
+
+        if !missingAvatars.isEmpty {
+            let capturedMembers = members
+            let capturedServerURL = serverURL
+            Task {
+                var loadedAny = false
+                for (_, url) in missingAvatars {
+                    if await AvatarImageCache.shared.loadImage(from: url) != nil {
+                        loadedAny = true
+                    }
+                }
+                if loadedAny {
+                    await MainActor.run {
+                        var refreshed: [MLNPointFeature] = []
+                        for m in capturedMembers {
+                            guard let loc = m.location else { continue }
+                            let actHex = SankaColors.activityHex(loc.activityType)
+                            let fullURL = AvatarImageCache.resolveFullURL(serverURL: capturedServerURL, avatarURL: m.avatarURL)
+                            let img = AvatarImageCache.shared.cachedImage(for: fullURL)
+                            let tag = img != nil ? (fullURL?.absoluteString ?? "img") : "init"
+                            let pinId = "sanka-pin-\(m.userId)-\(actHex)-\(tag.hashValue)"
+                            if !coordinator.registeredPins.contains(pinId) {
+                                let pinImg = PhotoPinRenderer.renderPin(
+                                    avatar: img,
+                                    displayName: m.displayName,
+                                    avatarColorHex: m.avatarColor,
+                                    activityColorHex: actHex
+                                )
+                                style.setImage(pinImg, forName: pinId)
+                                coordinator.registeredPins.insert(pinId)
+                            }
+                            let pt = MLNPointFeature()
+                            pt.coordinate = CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)
+                            pt.attributes = ["label": m.displayName, "pin_icon": pinId]
+                            refreshed.append(pt)
+                        }
+                        (style.source(withIdentifier: "sanka-members-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: refreshed)
+                    }
+                }
+            }
+        }
     }
 
     private func ensureLayers(_ style: MLNStyle) {
@@ -257,29 +410,22 @@ struct MapLibreView: UIViewRepresentable {
             style.addLayer(dot)
         }
 
-        if style.layer(withIdentifier: "sanka-members-dot") == nil,
+        if style.layer(withIdentifier: "sanka-members-photopin") == nil,
            let src = style.source(withIdentifier: "sanka-members-src") {
-            let halo = MLNCircleStyleLayer(identifier: "sanka-members-halo", source: src)
-            halo.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#2DD4BF"))
-            halo.circleRadius = NSExpression(forConstantValue: 19.0)
-            halo.circleOpacity = NSExpression(forConstantValue: 0.28)
-            style.addLayer(halo)
-
-            let dot = MLNCircleStyleLayer(identifier: "sanka-members-dot", source: src)
-            dot.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#0D9488"))
-            dot.circleRadius = NSExpression(forConstantValue: 12.0)
-            dot.circleStrokeWidth = NSExpression(forConstantValue: 3.0)
-            dot.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
-            style.addLayer(dot)
-
-            let label = MLNSymbolStyleLayer(identifier: "sanka-members-label", source: src)
-            label.text = NSExpression(forKeyPath: "label")
-            label.textFontSize = NSExpression(forConstantValue: 12.0)
-            label.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: 1.8)))
-            label.textColor = NSExpression(forConstantValue: UIColor.white)
-            label.textHaloColor = NSExpression(forConstantValue: UIColor(hexString: "#0F172A"))
-            label.textHaloWidth = NSExpression(forConstantValue: 1.6)
-            style.addLayer(label)
+            let symbol = MLNSymbolStyleLayer(identifier: "sanka-members-photopin", source: src)
+            symbol.iconImageName = NSExpression(forKeyPath: "pin_icon")
+            symbol.iconAnchor = NSExpression(forConstantValue: "bottom")
+            symbol.iconAllowsOverlap = NSExpression(forConstantValue: true)
+            symbol.iconIgnoresPlacement = NSExpression(forConstantValue: true)
+            symbol.text = NSExpression(forKeyPath: "label")
+            symbol.textAnchor = NSExpression(forConstantValue: "top")
+            symbol.textFontSize = NSExpression(forConstantValue: 12.0)
+            symbol.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: 0.35)))
+            symbol.textColor = NSExpression(forConstantValue: UIColor.white)
+            symbol.textHaloColor = NSExpression(forConstantValue: UIColor(hexString: "#0F172A"))
+            symbol.textHaloWidth = NSExpression(forConstantValue: 1.6)
+            symbol.textAllowsOverlap = NSExpression(forConstantValue: true)
+            style.addLayer(symbol)
         }
     }
 
@@ -287,6 +433,7 @@ struct MapLibreView: UIViewRepresentable {
         var lastDark: Bool = false
         var styleLoaded: Bool = false
         var lastCameraSeq: UUID?
+        var registeredPins: Set<String> = []
         var pendingUpdate: ((MLNStyle) -> Void)?
         var onCameraIdleCenter: ((Double, Double) -> Void)?
 

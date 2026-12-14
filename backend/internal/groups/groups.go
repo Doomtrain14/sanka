@@ -37,6 +37,7 @@ type Member struct {
 	Username       string    `json:"username"`
 	DisplayName    string    `json:"display_name"`
 	AvatarColor    string    `json:"avatar_color"`
+	AvatarURL      string    `json:"avatar_url,omitempty"`
 	Role           string    `json:"role"`
 	SharingEnabled bool      `json:"sharing_enabled"`
 	JoinedAt       time.Time `json:"joined_at"`
@@ -171,7 +172,7 @@ func (s *Service) GetForMember(ctx context.Context, userID, groupID uuid.UUID) (
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT u.id, u.username, u.display_name, u.avatar_color, gm.role, gm.sharing_enabled, gm.joined_at
+		SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_updated_at, gm.role, gm.sharing_enabled, gm.joined_at
 		FROM group_members gm
 		JOIN users u ON u.id = gm.user_id
 		WHERE gm.group_id = $1 AND u.is_active = TRUE
@@ -185,8 +186,12 @@ func (s *Service) GetForMember(ctx context.Context, userID, groupID uuid.UUID) (
 	detail.Members = make([]Member, 0)
 	for rows.Next() {
 		var m Member
-		if err := rows.Scan(&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &m.Role, &m.SharingEnabled, &m.JoinedAt); err != nil {
+		var avatarUpdatedAt *time.Time
+		if err := rows.Scan(&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &avatarUpdatedAt, &m.Role, &m.SharingEnabled, &m.JoinedAt); err != nil {
 			return nil, err
+		}
+		if avatarUpdatedAt != nil {
+			m.AvatarURL = fmt.Sprintf("/api/v1/users/%s/avatar?v=%d", m.UserID.String(), avatarUpdatedAt.Unix())
 		}
 		detail.Members = append(detail.Members, m)
 	}

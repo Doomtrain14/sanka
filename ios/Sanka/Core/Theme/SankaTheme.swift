@@ -189,10 +189,12 @@ struct FloatingMapButton: View {
 struct MemberAvatarView: View {
     let displayName: String
     let colorHex: String
+    var avatarURL: URL? = nil
     var isMoving: Bool = false
     var size: CGFloat = 44
 
     @State private var pulse = false
+    @State private var loadedImage: UIImage?
 
     private var initials: String {
         let parts = displayName.split(separator: " ").prefix(2)
@@ -210,16 +212,32 @@ struct MemberAvatarView: View {
                     .scaleEffect(pulse ? 1.28 : 1.0)
                     .animation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true), value: pulse)
             }
-            Circle()
-                .fill(color)
-                .frame(width: size, height: size)
-                .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
-            Text(initials)
-                .font(.system(size: size * 0.36, weight: .bold))
-                .foregroundStyle(.white)
+            if let uiImage = loadedImage ?? AvatarImageCache.shared.cachedImage(for: avatarURL) {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
+            } else {
+                Circle()
+                    .fill(color)
+                    .frame(width: size, height: size)
+                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
+                Text(initials)
+                    .font(.system(size: size * 0.36, weight: .bold))
+                    .foregroundStyle(.white)
+            }
         }
         .frame(width: size + 8, height: size + 8)
         .onAppear { pulse = true }
+        .task(id: avatarURL?.absoluteString) {
+            if let avatarURL {
+                loadedImage = await AvatarImageCache.shared.loadImage(from: avatarURL)
+            } else {
+                loadedImage = nil
+            }
+        }
     }
 }
 

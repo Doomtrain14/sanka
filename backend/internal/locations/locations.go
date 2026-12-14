@@ -89,6 +89,7 @@ type GroupMemberLive struct {
 	Username       string                `json:"username"`
 	DisplayName    string                `json:"display_name"`
 	AvatarColor    string                `json:"avatar_color"`
+	AvatarURL      string                `json:"avatar_url,omitempty"`
 	Role           string                `json:"role"`
 	SharingVisible bool                  `json:"sharing_visible"`
 	Location       *LiveLocation         `json:"location,omitempty"`
@@ -450,7 +451,7 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 
 	rows, err := s.pool.Query(ctx, `
 		SELECT
-			u.id, u.username, u.display_name, u.avatar_color, gm.role,
+			u.id, u.username, u.display_name, u.avatar_color, u.avatar_updated_at, gm.role,
 			(u.id = $1 OR (u.global_sharing_enabled = TRUE AND (u.sharing_paused_until IS NULL OR u.sharing_paused_until <= NOW()) AND gm.sharing_enabled = TRUE)) AS visible,
 			l.latitude, l.longitude, l.accuracy_m, l.altitude_m, l.speed_mps, l.heading_deg, l.activity_type, l.activity_confidence, l.recorded_at,
 			d.device_id, d.device_model, d.os_name, d.os_version, d.app_version, d.battery_level, d.is_charging, d.low_power_mode, d.network_type, d.location_permission, d.updated_at
@@ -469,6 +470,7 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 	members := make([]GroupMemberLive, 0)
 	for rows.Next() {
 		var m GroupMemberLive
+		var avatarUpdatedAt *time.Time
 		var lat, lng, acc, alt, spd, hdg *float64
 		var act, conf *string
 		var recAt *time.Time
@@ -479,11 +481,14 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 		var devUpdated *time.Time
 
 		if err := rows.Scan(
-			&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &m.Role, &m.SharingVisible,
+			&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &avatarUpdatedAt, &m.Role, &m.SharingVisible,
 			&lat, &lng, &acc, &alt, &spd, &hdg, &act, &conf, &recAt,
 			&devID, &devModel, &osName, &osVer, &appVer, &batt, &charging, &lowPow, &netType, &locPerm, &devUpdated,
 		); err != nil {
 			return nil, err
+		}
+		if avatarUpdatedAt != nil {
+			m.AvatarURL = fmt.Sprintf("/api/v1/users/%s/avatar?v=%d", m.UserID.String(), avatarUpdatedAt.Unix())
 		}
 
 		if m.SharingVisible {

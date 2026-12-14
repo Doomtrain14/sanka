@@ -10,6 +10,7 @@ struct UserDto: Codable, Identifiable {
     let username: String
     let displayName: String
     let avatarColor: String
+    let avatarURL: String?
     let role: String
     let isActive: Bool
     let globalSharingEnabled: Bool
@@ -20,6 +21,7 @@ struct UserDto: Codable, Identifiable {
         case id, username, role
         case displayName = "display_name"
         case avatarColor = "avatar_color"
+        case avatarURL = "avatar_url"
         case isActive = "is_active"
         case globalSharingEnabled = "global_sharing_enabled"
         case sharingPausedUntil = "sharing_paused_until"
@@ -76,6 +78,7 @@ struct AdminUserDto: Codable, Identifiable {
     let username: String
     let displayName: String
     let avatarColor: String
+    let avatarURL: String?
     let role: String
     let isActive: Bool
     let createdAt: String
@@ -84,6 +87,7 @@ struct AdminUserDto: Codable, Identifiable {
         case id, username, role
         case displayName = "display_name"
         case avatarColor = "avatar_color"
+        case avatarURL = "avatar_url"
         case isActive = "is_active"
         case createdAt = "created_at"
     }
@@ -203,6 +207,7 @@ struct GroupMemberLiveDto: Codable, Identifiable {
     let username: String
     let displayName: String
     let avatarColor: String
+    let avatarURL: String?
     let role: String
     let sharingVisible: Bool
     let location: LiveLocationDto?
@@ -213,6 +218,7 @@ struct GroupMemberLiveDto: Codable, Identifiable {
         case userId = "user_id"
         case displayName = "display_name"
         case avatarColor = "avatar_color"
+        case avatarURL = "avatar_url"
         case sharingVisible = "sharing_visible"
     }
 }

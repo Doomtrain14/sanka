@@ -33,6 +33,14 @@ paths:
   /me/profile:
     patch:
       summary: Update display name, avatar color, or password
+  /me/avatar:
+    put:
+      summary: Upload or replace the authenticated user's profile picture (JPEG, PNG, or WebP, max 2 MB)
+    delete:
+      summary: Remove the authenticated user's custom profile picture
+  /users/{userId}/avatar:
+    get:
+      summary: Fetch a user's profile picture for avatars and map PhotoPins
   /me/sharing:
     patch:
       summary: Update global location sharing toggle and Ghost Mode pause timer

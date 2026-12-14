@@ -15,6 +15,7 @@ data class UserDto(
     val username: String,
     @SerialName("display_name") val displayName: String,
     @SerialName("avatar_color") val avatarColor: String = "#0D9488",
+    @SerialName("avatar_url") val avatarUrl: String? = null,
     val role: String = "member",
     @SerialName("is_active") val isActive: Boolean = true,
     @SerialName("global_sharing_enabled") val globalSharingEnabled: Boolean = true,
@@ -99,6 +100,7 @@ data class AdminUserDto(
     val username: String,
     @SerialName("display_name") val displayName: String,
     @SerialName("avatar_color") val avatarColor: String = "#0D9488",
+    @SerialName("avatar_url") val avatarUrl: String? = null,
     val role: String,
     @SerialName("is_active") val isActive: Boolean,
     @SerialName("created_at") val createdAt: String = ""
@@ -211,6 +213,7 @@ data class GroupMemberLiveDto(
     val username: String,
     @SerialName("display_name") val displayName: String,
     @SerialName("avatar_color") val avatarColor: String = "#0D9488",
+    @SerialName("avatar_url") val avatarUrl: String? = null,
     val role: String = "member",
     @SerialName("sharing_visible") val sharingVisible: Boolean = false,
     val location: LiveLocationDto? = null,

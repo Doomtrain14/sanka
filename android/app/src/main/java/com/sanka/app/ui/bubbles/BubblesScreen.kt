@@ -312,6 +312,7 @@ private fun BubbleStudioView(
     val mapContent: @Composable () -> Unit = {
         Box(modifier = Modifier.fillMaxSize()) {
             MapLibreMapView(
+                serverUrl = state.serverUrl,
                 members = state.liveMembers,
                 bubbles = state.bubbles,
                 showBubbles = true,

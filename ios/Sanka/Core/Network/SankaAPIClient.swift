@@ -95,6 +95,48 @@ final class SankaAPIClient {
         _ = try await request(method, path: path, body: body, authenticated: authenticated) as EmptyOk
     }
 
+    func uploadRaw<T: Decodable>(
+        _ method: String,
+        path: String,
+        contentType: String,
+        data: Data,
+        allowRetry: Bool = true
+    ) async throws -> T {
+        let base = Self.normalizeServerURL(store.serverURL)
+        guard !base.isEmpty, let url = URL(string: base + path) else {
+            throw SankaAPIError.invalidURL
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        if let token = store.accessToken, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        let (respData, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else {
+            throw SankaAPIError.serverError(0, "Unexpected response")
+        }
+
+        if http.statusCode == 401 && allowRetry, let refreshed = await tryRefresh(base: base) {
+            store.accessToken = refreshed.accessToken
+            store.refreshToken = refreshed.refreshToken
+            store.saveUser(refreshed.user)
+            return try await uploadRaw(method, path: path, contentType: contentType, data: data, allowRetry: false)
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            if let apiErr = try? decoder.decode(APIErrorPayload.self, from: respData) {
+                throw SankaAPIError.serverError(http.statusCode, apiErr.error)
+            }
+            throw SankaAPIError.serverError(http.statusCode, "Upload failed (HTTP \(http.statusCode))")
+        }
+        return try decoder.decode(T.self, from: respData)
+    }
+
     private func tryRefresh(base: String) async -> TokenPairResponse? {
         guard let refresh = store.refreshToken, !refresh.isEmpty,
               let url = URL(string: base + "/api/v1/auth/refresh") else { return nil }

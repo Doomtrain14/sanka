@@ -124,6 +124,7 @@ struct BubblesView: View {
     private var bubbleStudio: some View {
         let mapPane = ZStack {
             MapLibreView(
+                serverURL: vm.serverURL,
                 members: vm.liveMembers,
                 bubbles: vm.bubbles,
                 showBubbles: true,

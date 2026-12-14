@@ -1,11 +1,14 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Doomtrain14/sanka/backend/internal/auth"
@@ -87,6 +90,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/auth/refresh", s.handleRefresh)
 		r.Post("/auth/logout", s.handleLogout)
 		r.Get("/invites/{token}/preview", s.handlePreviewInvite)
+		r.Get("/users/{userId}/avatar", s.handleGetUserAvatar)
 
 		// Authenticated endpoints
 		r.Group(func(r chi.Router) {
@@ -94,6 +98,8 @@ func (s *Server) Router() http.Handler {
 
 			r.Get("/me", s.handleGetMe)
 			r.Patch("/me/profile", s.handleUpdateProfile)
+			r.Put("/me/avatar", s.handleUploadAvatar)
+			r.Delete("/me/avatar", s.handleDeleteAvatar)
 			r.Patch("/me/sharing", s.handleUpdateGlobalSharing)
 			r.Put("/me/device", s.handleUpdateDevice)
 			r.Put("/me/push-token", s.handleUpsertPushToken)
@@ -305,6 +311,107 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, user)
+}
+
+func (s *Server) handleUploadAvatar(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+
+	var rawBytes []byte
+	if strings.HasPrefix(ct, "application/json") {
+		var body struct {
+			DataBase64 string `json:"data_base64"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid avatar JSON payload")
+			return
+		}
+		cleaned := body.DataBase64
+		if idx := strings.Index(cleaned, ","); idx >= 0 && strings.HasPrefix(cleaned, "data:") {
+			cleaned = cleaned[idx+1:]
+		}
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cleaned))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid base64 image data")
+			return
+		}
+		rawBytes = decoded
+	} else {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, (2<<20)+1024))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "avatar image exceeds 2 MB limit")
+			return
+		}
+		rawBytes = data
+	}
+
+	user, err := s.auth.SetAvatar(r.Context(), claims.UserID, rawBytes)
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalidInput) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to save profile picture")
+		return
+	}
+
+	s.notifyProfileUpdated(r, user)
+	writeJSON(w, http.StatusOK, user)
+}
+
+func (s *Server) handleDeleteAvatar(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	user, err := s.auth.DeleteAvatar(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to remove profile picture")
+		return
+	}
+	s.notifyProfileUpdated(r, user)
+	writeJSON(w, http.StatusOK, user)
+}
+
+func (s *Server) handleGetUserAvatar(w http.ResponseWriter, r *http.Request) {
+	uid, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	av, err := s.auth.GetAvatar(r.Context(), uid)
+	if err != nil {
+		if errors.Is(err, auth.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to load avatar")
+		return
+	}
+	etag := fmt.Sprintf(`"%d"`, av.UpdatedAt.UnixNano())
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", av.ContentType)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("ETag", etag)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(av.Data)
+}
+
+func (s *Server) notifyProfileUpdated(r *http.Request, user *auth.User) {
+	viewers, err := s.privacy.EligibleViewersForSubject(r.Context(), user.ID)
+	if err != nil || len(viewers) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(viewers))
+	for vid := range viewers {
+		ids = append(ids, vid)
+	}
+	s.hub.Publish(r.Context(), ids, "member.profile", map[string]any{
+		"user_id":      user.ID,
+		"display_name": user.DisplayName,
+		"avatar_color": user.AvatarColor,
+		"avatar_url":   user.AvatarURL,
+	})
 }
 
 func (s *Server) handleUpdateGlobalSharing(w http.ResponseWriter, r *http.Request) {

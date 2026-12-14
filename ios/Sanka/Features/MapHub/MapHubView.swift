@@ -56,6 +56,7 @@ struct MapHubView: View {
     private var mapCanvas: some View {
         ZStack {
             MapLibreView(
+                serverURL: vm.serverURL,
                 members: vm.liveMembers,
                 bubbles: vm.bubbles,
                 showBubbles: vm.showBubblesOnMap,
@@ -184,7 +185,12 @@ struct MapHubView: View {
                                     member.location?.activityType != "unknown"
                                 SankaCard(padding: 14) {
                                     HStack(spacing: 12) {
-                                        MemberAvatarView(displayName: member.displayName, colorHex: member.avatarColor, isMoving: moving)
+                                        MemberAvatarView(
+                                            displayName: member.displayName,
+                                            colorHex: member.avatarColor,
+                                            avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL),
+                                            isMoving: moving
+                                        )
                                         VStack(alignment: .leading, spacing: 5) {
                                             HStack {
                                                 Text(member.displayName).font(.headline)

@@ -161,7 +161,36 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/live", adminPair.AccessToken, nil, http.StatusForbidden, nil)
 	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/members/"+alicePair.User.ID.String()+"/history", adminPair.AccessToken, nil, http.StatusForbidden, nil)
 
-	// 9. Authorized group member Bob CAN see Alice's live location, basic device info, and segmented walking/driving path
+	// 8b. Profile picture upload & retrieval for PhotoPins
+	// Minimal valid 1x1 PNG bytes
+	png1x1 := []byte{
+		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+		0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+		0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+	}
+	avReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/me/avatar", bytes.NewReader(png1x1))
+	avReq.Header.Set("Authorization", "Bearer "+alicePair.AccessToken)
+	avReq.Header.Set("Content-Type", "image/png")
+	avResp, err := ts.Client().Do(avReq)
+	if err != nil || avResp.StatusCode != http.StatusOK {
+		t.Fatalf("upload avatar failed: err=%v status=%v", err, avResp)
+	}
+	var updatedAlice auth.User
+	_ = json.NewDecoder(avResp.Body).Decode(&updatedAlice)
+	avResp.Body.Close()
+	if updatedAlice.AvatarURL == "" {
+		t.Fatalf("expected non-empty avatar_url after upload")
+	}
+	getAvResp, err := ts.Client().Get(ts.URL + updatedAlice.AvatarURL)
+	if err != nil || getAvResp.StatusCode != http.StatusOK || getAvResp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("fetch avatar failed: err=%v status=%v ct=%v", err, getAvResp.StatusCode, getAvResp.Header.Get("Content-Type"))
+	}
+	getAvResp.Body.Close()
+
+	// 9. Authorized group member Bob CAN see Alice's live location, avatar_url (for PhotoPin), basic device info, and segmented walking/driving path
 	var liveResp struct {
 		Members []locations.GroupMemberLive `json:"members"`
 	}
@@ -173,6 +202,9 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 			if !m.SharingVisible || m.Location == nil || m.Device == nil {
 				t.Fatalf("expected Bob to see Alice's location and device info, got %+v", m)
 			}
+			if m.AvatarURL != updatedAlice.AvatarURL {
+				t.Fatalf("expected Bob to see Alice's avatar_url %q, got %q", updatedAlice.AvatarURL, m.AvatarURL)
+			}
 			if m.Device.BatteryLevel != 82 || m.Device.DeviceModel != "iPhone 16 Pro" {
 				t.Fatalf("unexpected device telemetry: %+v", m.Device)
 			}
@@ -180,6 +212,13 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	}
 	if !foundAlice {
 		t.Fatalf("Alice missing from group live response")
+	}
+
+	// Alice can also remove her profile picture cleanly
+	var clearedAlice auth.User
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/me/avatar", alicePair.AccessToken, nil, http.StatusOK, &clearedAlice)
+	if clearedAlice.AvatarURL != "" {
+		t.Fatalf("expected empty avatar_url after delete, got %q", clearedAlice.AvatarURL)
 	}
 
 	var histResp locations.MemberHistoryResponse

@@ -1,11 +1,13 @@
 package com.sanka.app
 
+import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.ui.components.formatDistance
 import com.sanka.app.ui.components.formatDuration
 import com.sanka.app.ui.maphub.geodesicCirclePolygon
 import com.sanka.app.ui.theme.SankaColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,5 +44,19 @@ class SankaLogicTest {
         assertEquals("#10B981", SankaColors.activityHex("walking"))
         assertEquals("#6366F1", SankaColors.activityHex("driving"))
         assertEquals("#64748B", SankaColors.activityHex("stationary"))
+    }
+
+    @Test
+    fun avatarUrlResolutionHandlesRelativeAndAbsoluteUrls() {
+        assertEquals(
+            "https://sanka.example.com/api/v1/users/123/avatar?v=99",
+            AvatarImageCache.resolveFullUrl("https://sanka.example.com/", "/api/v1/users/123/avatar?v=99")
+        )
+        assertEquals(
+            "https://cdn.example.com/p.jpg",
+            AvatarImageCache.resolveFullUrl("https://sanka.example.com", "https://cdn.example.com/p.jpg")
+        )
+        assertNull(AvatarImageCache.resolveFullUrl("https://sanka.example.com", null))
+        assertNull(AvatarImageCache.resolveFullUrl("https://sanka.example.com", ""))
     }
 }

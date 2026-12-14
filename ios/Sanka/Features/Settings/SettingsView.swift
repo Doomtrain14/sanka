@@ -1,8 +1,10 @@
+import PhotosUI
 import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var vm: SankaViewModel
     @State private var confirmWipe = false
+    @State private var pickedPhotoItem: PhotosPickerItem?
 
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
@@ -14,15 +16,62 @@ struct SettingsView: View {
                 Text("Settings & Privacy").font(.title2.bold())
 
                 if let user = vm.currentUser {
+                    let avatarURL = AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: user.avatarURL)
                     SankaCard {
                         HStack(spacing: 12) {
-                            MemberAvatarView(displayName: user.displayName, colorHex: user.avatarColor, size: 48)
+                            PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
+                                ZStack(alignment: .bottomTrailing) {
+                                    MemberAvatarView(
+                                        displayName: user.displayName,
+                                        colorHex: user.avatarColor,
+                                        avatarURL: avatarURL,
+                                        size: 56
+                                    )
+                                    Image(systemName: "camera.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 24, height: 24)
+                                        .background(SankaColors.brandPrimary, in: Circle())
+                                }
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(user.displayName).font(.title3.bold())
                                 Text("@\(user.username) • \(user.role.capitalized)")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
+                                Text("Shown on your live map PhotoPin")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(SankaColors.brandPrimary)
                             }
+                        }
+
+                        HStack(spacing: 8) {
+                            PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
+                                Label(avatarURL != nil ? "Change Photo" : "Add Profile Photo", systemImage: "camera.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 48)
+                                    .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                            if avatarURL != nil {
+                                Button {
+                                    Task { await vm.removeAvatar() }
+                                } label: {
+                                    Label("Remove", systemImage: "trash")
+                                }
+                                .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+                                .frame(maxWidth: 130)
+                            }
+                        }
+                    }
+                    .onChange(of: pickedPhotoItem) { _, newItem in
+                        guard let newItem else { return }
+                        Task {
+                            if let data = try? await newItem.loadTransferable(type: Data.self) {
+                                await vm.uploadAvatar(rawData: data)
+                            }
+                            pickedPhotoItem = nil
                         }
                     }
 

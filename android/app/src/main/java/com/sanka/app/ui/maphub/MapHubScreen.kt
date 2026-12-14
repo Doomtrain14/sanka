@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.GroupMemberLiveDto
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
@@ -42,6 +43,7 @@ fun MapHubScreen(
             ) {
                 if (state.historyMember != null) {
                     PathHistoryPanel(
+                        serverUrl = state.serverUrl,
                         member = state.historyMember,
                         selectedDays = state.historyDays,
                         history = state.historyResponse,
@@ -97,6 +99,7 @@ fun MapHubScreen(
             ) {
                 if (state.historyMember != null) {
                     PathHistoryPanel(
+                        serverUrl = state.serverUrl,
                         member = state.historyMember,
                         selectedDays = state.historyDays,
                         history = state.historyResponse,
@@ -147,6 +150,7 @@ private fun BoxScope.MapCanvasWithControls(
     var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
 
     MapLibreMapView(
+        serverUrl = state.serverUrl,
         members = state.liveMembers,
         bubbles = state.bubbles,
         showBubbles = state.showBubblesOnMap,
@@ -319,7 +323,12 @@ private fun FriendsPanelContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        MemberAvatar(member.displayName, member.avatarColor, isMoving = isMoving)
+                        MemberAvatar(
+                            displayName = member.displayName,
+                            colorHex = member.avatarColor,
+                            avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, member.avatarUrl),
+                            isMoving = isMoving
+                        )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

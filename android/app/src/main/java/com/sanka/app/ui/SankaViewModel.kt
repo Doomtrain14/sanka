@@ -1,9 +1,11 @@
 package com.sanka.app.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sanka.app.SankaApplication
+import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.*
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
@@ -17,6 +19,8 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
@@ -121,7 +125,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.realtimeEvents.collect { ev ->
                 when (ev.type) {
-                    "member.location", "member.device" -> {
+                    "member.location", "member.device", "member.profile" -> {
                         val gid = _state.value.selectedGroupId
                         if (gid != null) loadGroupLive(gid)
                     }
@@ -295,6 +299,54 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 repo.store.saveUser(user)
                 _state.update { it.copy(currentUser = user) }
             }
+        }
+    }
+
+    fun uploadAvatar(uri: Uri) {
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            val jpegBytes = AvatarImageCache.encodeSquareAvatarJpeg(app, uri)
+            if (jpegBytes == null) {
+                _state.update { it.copy(isLoading = false, errorMessage = "Could not read selected image") }
+                return@launch
+            }
+            runCatching {
+                val body = jpegBytes.toRequestBody("image/jpeg".toMediaType())
+                repo.apiFor().uploadAvatar(body)
+            }.onSuccess { updated ->
+                repo.store.saveUser(updated)
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        currentUser = updated,
+                        bannerMessage = "Profile picture updated — your PhotoPin is live!"
+                    )
+                }
+                _state.value.selectedGroupId?.let { loadGroupLive(it) }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Failed to upload photo") }
+            }
+        }
+    }
+
+    fun removeAvatar() {
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching { repo.apiFor().deleteAvatar() }
+                .onSuccess { updated ->
+                    repo.store.saveUser(updated)
+                    _state.update {
+                        it.copy(
+                            isLoading = false,
+                            currentUser = updated,
+                            bannerMessage = "Profile picture removed"
+                        )
+                    }
+                    _state.value.selectedGroupId?.let { loadGroupLive(it) }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Failed to remove photo") }
+                }
         }
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
@@ -178,7 +179,12 @@ fun AdminScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    MemberAvatar(u.displayName, u.avatarColor, size = 38.dp)
+                    MemberAvatar(
+                        displayName = u.displayName,
+                        colorHex = u.avatarColor,
+                        avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, u.avatarUrl),
+                        size = 38.dp
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(u.displayName, style = MaterialTheme.typography.titleMedium)
                         Text(

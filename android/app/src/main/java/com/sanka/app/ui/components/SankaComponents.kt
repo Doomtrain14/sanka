@@ -55,20 +55,25 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.DeviceStatus
 import com.sanka.app.ui.theme.SankaColors
 import java.time.Duration
@@ -193,6 +198,7 @@ fun FloatingMapActionButton(
 fun MemberAvatar(
     displayName: String,
     colorHex: String,
+    avatarFullUrl: String? = null,
     isMoving: Boolean = false,
     size: Dp = 44.dp
 ) {
@@ -203,6 +209,15 @@ fun MemberAvatar(
         .take(2)
         .joinToString("") { it.first().uppercase() }
         .ifBlank { "?" }
+
+    var loadedBitmap by remember(avatarFullUrl) { mutableStateOf(AvatarImageCache.getCached(avatarFullUrl)) }
+    LaunchedEffect(avatarFullUrl) {
+        if (!avatarFullUrl.isNullOrBlank()) {
+            loadedBitmap = AvatarImageCache.load(avatarFullUrl)
+        } else {
+            loadedBitmap = null
+        }
+    }
 
     val transition = rememberInfiniteTransition(label = "avatarPulse")
     val pulseScale by transition.animateFloat(
@@ -229,12 +244,22 @@ fun MemberAvatar(
                 .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = initials,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium
-            )
+            val bmp = loadedBitmap
+            if (bmp != null && !bmp.isRecycled) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(size).clip(CircleShape)
+                )
+            } else {
+                Text(
+                    text = initials,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
         }
     }
 }

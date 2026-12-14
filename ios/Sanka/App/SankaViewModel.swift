@@ -150,7 +150,7 @@ final class SankaViewModel: ObservableObject {
 
     private func handleRealtimeEvent(_ ev: SankaRealtimeEvent) {
         switch ev.type {
-        case "member.location", "member.device":
+        case "member.location", "member.device", "member.profile":
             if let gid = selectedGroupId {
                 Task { await loadGroupLive(gid) }
             }
@@ -300,6 +300,45 @@ final class SankaViewModel: ObservableObject {
             store.saveUser(user)
             currentUser = user
         }
+    }
+
+    func uploadAvatar(rawData: Data) async {
+        isLoading = true
+        errorMessage = nil
+        guard let jpeg = AvatarImageCache.encodeSquareAvatarJPEG(from: rawData) else {
+            isLoading = false
+            errorMessage = "Could not process selected photo"
+            return
+        }
+        do {
+            let updated: UserDto = try await api.uploadRaw("PUT", path: "/api/v1/me/avatar", contentType: "image/jpeg", data: jpeg)
+            store.saveUser(updated)
+            currentUser = updated
+            bannerMessage = "Profile picture updated — your PhotoPin is live!"
+            if let gid = selectedGroupId {
+                await loadGroupLive(gid)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    func removeAvatar() async {
+        isLoading = true
+        errorMessage = nil
+        do {
+            let updated: UserDto = try await api.request("DELETE", path: "/api/v1/me/avatar")
+            store.saveUser(updated)
+            currentUser = updated
+            bannerMessage = "Profile picture removed"
+            if let gid = selectedGroupId {
+                await loadGroupLive(gid)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
     }
 
     func pushDeviceStatus() async {

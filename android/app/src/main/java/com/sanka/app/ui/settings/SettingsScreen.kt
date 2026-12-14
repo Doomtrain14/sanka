@@ -1,15 +1,22 @@
 package com.sanka.app.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.sanka.app.BuildConfig
+import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
@@ -24,6 +31,14 @@ fun SettingsScreen(
     var confirmWipeAll by remember { mutableStateOf(false) }
     val user = state.currentUser
 
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            vm.uploadAvatar(uri)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -34,18 +49,70 @@ fun SettingsScreen(
 
         if (user != null) {
             item {
+                val avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, user.avatarUrl)
                 SankaCard {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        MemberAvatar(user.displayName, user.avatarColor, size = 48.dp)
+                        Box(
+                            modifier = Modifier.clickable {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                        ) {
+                            MemberAvatar(
+                                displayName = user.displayName,
+                                colorHex = user.avatarColor,
+                                avatarFullUrl = avatarFullUrl,
+                                size = 56.dp
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.align(Alignment.BottomEnd).size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.PhotoCamera,
+                                        contentDescription = "Change profile picture",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(user.displayName, style = MaterialTheme.typography.titleLarge)
                             Text(
                                 "@${user.username} • ${user.role.replaceFirstChar { it.uppercase() }}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Shown on your live map PhotoPin",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SankaPrimaryButton(
+                            text = if (avatarFullUrl != null) "Change Photo" else "Add Profile Photo",
+                            icon = Icons.Rounded.PhotoCamera,
+                            loading = state.isLoading,
+                            onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (avatarFullUrl != null) {
+                            SankaSecondaryButton(
+                                text = "Remove",
+                                icon = Icons.Rounded.DeleteOutline,
+                                tint = MaterialTheme.colorScheme.error,
+                                onClick = { vm.removeAvatar() },
+                                modifier = Modifier.weight(0.7f)
                             )
                         }
                     }

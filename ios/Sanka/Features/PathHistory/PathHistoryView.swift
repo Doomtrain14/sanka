@@ -7,7 +7,12 @@ struct PathHistoryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                MemberAvatarView(displayName: member.displayName, colorHex: member.avatarColor, size: 40)
+                MemberAvatarView(
+                    displayName: member.displayName,
+                    colorHex: member.avatarColor,
+                    avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL),
+                    size: 40
+                )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(member.displayName).font(.headline)
                     Text("Walking & Driving Path History")

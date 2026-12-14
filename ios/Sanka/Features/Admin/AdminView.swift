@@ -100,7 +100,12 @@ struct AdminView: View {
                 ForEach(vm.adminUsers) { u in
                     SankaCard(padding: 14) {
                         HStack(spacing: 12) {
-                            MemberAvatarView(displayName: u.displayName, colorHex: u.avatarColor, size: 38)
+                            MemberAvatarView(
+                                displayName: u.displayName,
+                                colorHex: u.avatarColor,
+                                avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: u.avatarURL),
+                                size: 38
+                            )
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(u.displayName).font(.subheadline.weight(.semibold))
                                 Text("@\(u.username) • \(u.role)")
