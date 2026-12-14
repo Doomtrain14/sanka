@@ -36,19 +36,7 @@ jobs:
             echo "$GOOGLE_SERVICES_B64" | base64 --decode > android/app/google-services.json
           fi
 
-      - name: Run unit tests & assemble debug APK
-        working-directory: android
-        run: |
-          chmod +x ./gradlew
-          ./gradlew testDebugUnitTest assembleDebug --no-daemon
-
-      - name: Package debug APK artifact
-        run: |
-          APP_VER="$(tr -d '[:space:]' < VERSION)"
-          mkdir -p dist-android
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-android/Sanka-${APP_VER}-debug.apk"
-
-      - name: Assemble signed release APK (when signing secrets are configured)
+      - name: Run unit tests & build APK (signed release when secrets configured)
         working-directory: android
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -57,14 +45,26 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          chmod +x ./gradlew
+          APP_VER="$(tr -d '[:space:]' < ../VERSION)"
+          mkdir -p ../dist-android
+          ./gradlew testDebugUnitTest --no-daemon
+
           if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_B64" | base64 --decode > /tmp/sanka-release.jks
             ./gradlew assembleRelease --no-daemon
-            APP_VER="$(tr -d '[:space:]' < ../VERSION)"
-            cp app/build/outputs/apk/release/app-release.apk "../dist-android/Sanka-${APP_VER}-release.apk"
+            APK_OUT="../dist-android/Sanka-${APP_VER}-release.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
             rm -f /tmp/sanka-release.jks
+
+            APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --print-certs "$APK_OUT"
+            fi
           else
-            echo "No Android release signing secrets configured; skipping signed release APK."
+            echo "No Android release signing secrets configured; building fallback debug APK."
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk "../dist-android/Sanka-${APP_VER}-debug.apk"
           fi
 
       - name: Upload Android APK artifact(s)
