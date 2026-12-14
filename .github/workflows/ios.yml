@@ -55,8 +55,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
+          rm -rf ios/ipa-stage
           mkdir -p ios/ipa-stage/Payload
           cp -R ios/DerivedData/Build/Products/Release-iphoneos/Sanka.app ios/ipa-stage/Payload/
+          python3 ios/sanitize-ipa.py ios/ipa-stage/Payload/Sanka.app
           (cd ios/ipa-stage && zip -r -y "../../dist-ios/Sanka-${APP_VER}-unsigned.ipa" Payload)
 
       - name: Build signed IPA (when Apple signing secrets are configured)
