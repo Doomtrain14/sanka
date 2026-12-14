@@ -532,10 +532,14 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken, deviceID string)
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var userID uuid.UUID
+	// Allow a 15-second concurrency grace window so parallel 401 refreshes from the same device
+	// never revoke each other and knock a user out of their session/group view.
 	err = tx.QueryRow(ctx, `
 		UPDATE refresh_tokens
-		SET revoked_at = NOW()
-		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
+		SET revoked_at = COALESCE(revoked_at, NOW())
+		WHERE token_hash = $1
+		  AND expires_at > NOW()
+		  AND (revoked_at IS NULL OR revoked_at > NOW() - INTERVAL '15 seconds')
 		RETURNING user_id
 	`, tokenHash).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {

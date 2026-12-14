@@ -29,13 +29,19 @@ func RegisterRoutes(r chi.Router) {
 
 	r.Get("/invite/{token}", func(w http.ResponseWriter, req *http.Request) {
 		token := strings.TrimSpace(chi.URLParam(req, "token"))
-		scheme := "https"
-		if proto := req.Header.Get("X-Forwarded-Proto"); proto != "" {
-			scheme = strings.Split(proto, ",")[0]
-		} else if req.TLS == nil {
-			scheme = "http"
+		host := strings.TrimSpace(req.Header.Get("X-Forwarded-Host"))
+		if host == "" {
+			host = strings.TrimSpace(req.Host)
 		}
-		serverURL := scheme + "://" + req.Host
+		scheme := strings.ToLower(strings.TrimSpace(strings.Split(req.Header.Get("X-Forwarded-Proto"), ",")[0]))
+		if scheme != "http" && scheme != "https" {
+			if req.TLS != nil || !strings.Contains(host, ":") {
+				scheme = "https"
+			} else {
+				scheme = "http"
+			}
+		}
+		serverURL := scheme + "://" + host
 		deepLink := "sanka://invite/" + url.PathEscape(token) + "?server=" + url.QueryEscape(serverURL)
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

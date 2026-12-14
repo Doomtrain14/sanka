@@ -223,16 +223,16 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 Text("Accent Color", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                LazyRow(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(SANKA_ACCENT_PRESETS, key = { it.hex }) { preset ->
+                    SANKA_ACCENT_PRESETS.forEach { preset ->
                         val selected = state.accentColorHex.equals(preset.hex, ignoreCase = true)
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(SankaColors.parseHex(preset.hex))
                                 .border(if (selected) 2.5.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
@@ -240,7 +240,7 @@ fun SettingsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             if (selected) {
-                                Icon(Icons.Rounded.Check, contentDescription = preset.name, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Check, contentDescription = preset.name, tint = Color.White, modifier = Modifier.size(15.dp))
                             }
                         }
                     }

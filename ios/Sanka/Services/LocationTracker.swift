@@ -6,6 +6,8 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private let motion = MotionActivityService()
     private let iso = ISO8601DateFormatter()
+    private var isTrackingActive = false
+    private var lastHighPrecision = false
 
     var onPointRecorded: ((PointInputDto) -> Void)?
     var authorizationStatus: CLAuthorizationStatus { manager.authorizationStatus }
@@ -14,18 +16,34 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         super.init()
         manager.delegate = self
         manager.activityType = .other
-        // Allow iOS to cleanly suspend/replace the app when stationary (prevents Sideloadly/installd hang)
         manager.pausesLocationUpdatesAutomatically = true
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleWillTerminate),
-            name: UIApplication.willTerminateNotification,
-            object: nil
-        )
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleWillTerminate), name: UIApplication.willTerminateNotification, object: nil)
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    /// Releases continuous GPS/Motion assertions in the background and hands off to
+    /// low-power significant-location monitoring so iOS can cleanly suspend/replace
+    /// the app (fixes Sideloadly/installd hang during updates and saves battery).
+    @objc private func handleDidEnterBackground() {
+        guard isTrackingActive else { return }
+        motion.stop()
+        manager.stopUpdatingLocation()
+        manager.allowsBackgroundLocationUpdates = false
+        if manager.authorizationStatus == .authorizedAlways {
+            manager.startMonitoringSignificantLocationChanges()
+        }
+    }
+
+    @objc private func handleWillEnterForeground() {
+        guard isTrackingActive else { return }
+        manager.stopMonitoringSignificantLocationChanges()
+        applyForegroundTracking(highPrecision: lastHighPrecision)
     }
 
     @objc private func handleWillTerminate() {
@@ -33,24 +51,28 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     }
 
     func start(highPrecision: Bool) {
-        manager.desiredAccuracy = highPrecision ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
-        manager.distanceFilter = highPrecision ? 8 : 15
-
+        isTrackingActive = true
+        lastHighPrecision = highPrecision
         if manager.authorizationStatus == .notDetermined {
             manager.requestAlwaysAuthorization()
         }
-        if Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") != nil,
-           manager.authorizationStatus == .authorizedAlways {
-            manager.allowsBackgroundLocationUpdates = true
-        }
+        applyForegroundTracking(highPrecision: highPrecision)
+    }
+
+    private func applyForegroundTracking(highPrecision: Bool) {
+        manager.desiredAccuracy = highPrecision ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
+        manager.distanceFilter = highPrecision ? 8 : 15
+        manager.allowsBackgroundLocationUpdates = false
         motion.start()
         manager.startUpdatingLocation()
     }
 
     func stop() {
+        isTrackingActive = false
         motion.stop()
         manager.allowsBackgroundLocationUpdates = false
         manager.stopUpdatingLocation()
+        manager.stopMonitoringSignificantLocationChanges()
     }
 
     func requestOneShotFix() {

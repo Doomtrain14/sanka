@@ -24,21 +24,17 @@ struct SankaAccentPreset: Identifiable, Equatable {
     var id: String { hex }
 }
 
-/// Expanded single-line scrollable accent palette.
+/// 9 curated accent presets sized to fit a single non-scrolling row across all phone widths.
 let SANKA_ACCENT_PRESETS: [SankaAccentPreset] = [
     SankaAccentPreset(name: "Blue", hex: "#448AFF"),
-    SankaAccentPreset(name: "Sky", hex: "#0EA5E9"),
     SankaAccentPreset(name: "Cyan", hex: "#0891B2"),
     SankaAccentPreset(name: "Teal", hex: "#0D9488"),
     SankaAccentPreset(name: "Emerald", hex: "#10B981"),
-    SankaAccentPreset(name: "Lime", hex: "#65A30D"),
     SankaAccentPreset(name: "Amber", hex: "#F59E0B"),
     SankaAccentPreset(name: "Orange", hex: "#F97316"),
     SankaAccentPreset(name: "Coral", hex: "#F43F5E"),
     SankaAccentPreset(name: "Red", hex: "#EA4335"),
-    SankaAccentPreset(name: "Pink", hex: "#EC4899"),
     SankaAccentPreset(name: "Violet", hex: "#7C3AED"),
-    SankaAccentPreset(name: "Indigo", hex: "#5C6BC0"),
 ]
 
 enum SankaHaptics {

@@ -8,7 +8,7 @@ options:
 packages:
   MapLibre:
     url: https://github.com/maplibre/maplibre-gl-native-distribution
-    from: 6.8.0
+    from: 7.1.0
 
 targets:
   Sanka:
@@ -43,7 +43,10 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
         UIRequiresFullScreen: false
+        NSLocalNetworkUsageDescription: Sanka connects to your self-hosted Sanka server on your local network or VPN.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

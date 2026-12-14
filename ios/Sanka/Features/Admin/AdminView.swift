@@ -38,30 +38,47 @@ struct AdminView: View {
                     }
                     .buttonStyle(SankaPrimaryButtonStyle())
 
-                    if let inv = vm.latestCreatedInvite, let url = inv.inviteURL {
-                        Divider().padding(.vertical, 6)
-                        VStack(spacing: 10) {
-                            QrCodeView(content: url, size: 170)
-                            Text(inv.shortCode).font(.headline.monospaced())
-                            Text(url)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                            HStack(spacing: 10) {
-                                Button {
-                                    UIPasteboard.general.string = url
-                                } label: {
-                                    Label("Copy Link", systemImage: "doc.on.doc")
-                                }
-                                .buttonStyle(SankaSecondaryButtonStyle())
-
-                                ShareLink(item: "Create your Sanka account:\n\(url)\n\nOr enter code: \(inv.shortCode)") {
-                                    Label("Share", systemImage: "square.and.arrow.up")
-                                }
-                                .buttonStyle(SankaPrimaryButtonStyle())
+                    if let inv = vm.latestCreatedInvite {
+                        let resolvedURL: String = {
+                            let base = SankaAPIClient.normalizeServerURL(vm.serverURL)
+                            if let tok = inv.token, !tok.isEmpty, !base.isEmpty {
+                                return "\(base)/invite/\(tok)"
                             }
+                            if let raw = inv.inviteURL, !raw.isEmpty {
+                                let extracted = SankaFormatting.extractInviteToken(raw)
+                                if !extracted.isEmpty, !base.isEmpty {
+                                    return "\(base)/invite/\(extracted)"
+                                }
+                                return raw
+                            }
+                            return ""
+                        }()
+                        if !resolvedURL.isEmpty {
+                            Divider().padding(.vertical, 6)
+                            VStack(spacing: 10) {
+                                QrCodeView(content: resolvedURL, size: 170)
+                                Text(inv.shortCode).font(.headline.monospaced())
+                                Text(resolvedURL)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                HStack(spacing: 10) {
+                                    Button {
+                                        UIPasteboard.general.string = resolvedURL
+                                        vm.bannerMessage = "Invite link copied"
+                                    } label: {
+                                        Label("Copy Link", systemImage: "doc.on.doc")
+                                    }
+                                    .buttonStyle(SankaSecondaryButtonStyle())
+
+                                    ShareLink(item: "Create your Sanka account:\n\(resolvedURL)\n\nOr enter code: \(inv.shortCode)") {
+                                        Label("Share", systemImage: "square.and.arrow.up")
+                                    }
+                                    .buttonStyle(SankaPrimaryButtonStyle())
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
                     }
                 }
 

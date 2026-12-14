@@ -17,12 +17,21 @@ on:
 
 jobs:
   build-ipa:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Print Xcode & Swift version
+        run: |
+          xcodebuild -version
+          swift --version
+
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
 
       - name: Sync VERSION & generate Xcode project
         run: |
@@ -49,17 +58,17 @@ jobs:
             -project ios/Sanka.xcodeproj \
             -scheme Sanka \
             -configuration Release \
-            -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -derivedDataPath ios/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO
           rm -rf ios/ipa-stage
           mkdir -p ios/ipa-stage/Payload
           cp -R ios/DerivedData/Build/Products/Release-iphoneos/Sanka.app ios/ipa-stage/Payload/
           python3 ios/sanitize-ipa.py ios/ipa-stage/Payload/Sanka.app
-          (cd ios/ipa-stage && zip -r -y "../../dist-ios/Sanka-${APP_VER}-unsigned.ipa" Payload)
+          (cd ios/ipa-stage && zip -qry "../../dist-ios/Sanka-${APP_VER}-unsigned.ipa" Payload)
 
       - name: Build signed IPA (when Apple signing secrets are configured)
         env:

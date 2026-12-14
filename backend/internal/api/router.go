@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -529,6 +530,25 @@ func (s *Server) handleDeleteOwnHistory(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"deleted_points": deleted})
 }
 
+func requestExternalOrigin(r *http.Request) string {
+	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if host == "" {
+		host = strings.TrimSpace(r.Host)
+	}
+	if host == "" || strings.HasPrefix(host, "127.0.0.1") || strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "[::1]") {
+		return ""
+	}
+	scheme := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]))
+	if scheme != "http" && scheme != "https" {
+		if r.TLS != nil || !strings.Contains(host, ":") {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	return scheme + "://" + strings.TrimRight(host, "/")
+}
+
 func (s *Server) handleAdminCreateInvite(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var body struct {
@@ -541,6 +561,10 @@ func (s *Server) handleAdminCreateInvite(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed to create invite link")
 		return
+	}
+	if origin := requestExternalOrigin(r); origin != "" && inv.Token != "" {
+		inv.InviteURL = fmt.Sprintf("%s/invite/%s", origin, inv.Token)
+		inv.DeepLink = fmt.Sprintf("sanka://invite/%s?server=%s", url.PathEscape(inv.Token), url.QueryEscape(origin))
 	}
 	writeJSON(w, http.StatusCreated, inv)
 }

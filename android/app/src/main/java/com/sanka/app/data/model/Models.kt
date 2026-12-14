@@ -134,6 +134,38 @@ data class GroupDto(
 data class GroupsListResponse(val groups: List<GroupDto> = emptyList())
 
 @Serializable
+data class GroupMemberDto(
+    @SerialName("user_id") val userId: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    @SerialName("avatar_color") val avatarColor: String = "#0D9488",
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val role: String = "member",
+    @SerialName("sharing_enabled") val sharingEnabled: Boolean = true,
+    @SerialName("joined_at") val joinedAt: String = ""
+)
+
+@Serializable
+data class GroupDetailDto(
+    val id: String,
+    val name: String,
+    val icon: String = "people",
+    @SerialName("accent_color") val accentColor: String = "#0D9488",
+    @SerialName("my_role") val myRole: String = "member",
+    @SerialName("my_sharing_enabled") val mySharingEnabled: Boolean = true,
+    @SerialName("member_count") val memberCount: Int = 1,
+    @SerialName("created_at") val createdAt: String = "",
+    val members: List<GroupMemberDto> = emptyList()
+)
+
+@Serializable
+data class UpdateGroupRequest(
+    val name: String,
+    val icon: String,
+    @SerialName("accent_color") val accentColor: String
+)
+
+@Serializable
 data class CreateGroupRequest(
     val name: String,
     val icon: String = "people",

@@ -71,14 +71,17 @@ struct SankaRootShell: View {
                 }
                 .tint(accent)
             } else {
-                // Native SwiftUI TabView (matches Piks' authentic iOS Liquid Glass / frosted translucent tab bar!)
+                // Native SwiftUI TabView with per-tab NavigationStack (matches Piks' native iOS 26 Liquid Glass floating tab bar)
                 TabView(selection: Binding(
                     get: { vm.activeTab },
                     set: { selectTab($0) }
                 )) {
                     ForEach(visibleTabs) { tab in
-                        TabTransitionContainer(isActive: vm.activeTab == tab) {
-                            tabView(for: tab, isTablet: false)
+                        NavigationStack {
+                            TabTransitionContainer(isActive: vm.activeTab == tab) {
+                                tabView(for: tab, isTablet: false)
+                            }
+                            .toolbar(.hidden, for: .navigationBar)
                         }
                         .tabItem {
                             Label(tab.rawValue, systemImage: vm.activeTab == tab ? tab.symbol : tab.outlinedSymbol)
@@ -119,12 +122,15 @@ struct SankaRootShell: View {
         .animation(.spring(response: 0.32, dampingFraction: 0.85), value: vm.errorMessage)
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && vm.isAuthenticated {
+                vm.resumeRealtime()
                 Task {
                     await vm.pushDeviceStatus()
                     if let gid = vm.selectedGroupId {
                         await vm.loadGroupLive(gid)
                     }
                 }
+            } else if phase == .background {
+                vm.pauseRealtime()
             }
         }
     }

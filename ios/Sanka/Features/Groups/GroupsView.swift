@@ -12,6 +12,13 @@ struct GroupsView: View {
     @State private var joinCodeInput = ""
     @State private var inviteGroup: GroupDto?
     @State private var inviteUsername = ""
+    @State private var manageGroup: GroupDto?
+    @State private var editGroupName = ""
+    @State private var editGroupIcon = "people"
+    @State private var editGroupColor = "#0D9488"
+    @State private var confirmLeaveGroup: GroupDto?
+    @State private var confirmDeleteGroup: GroupDto?
+    @State private var confirmRemoveMember: GroupMemberDto?
 
     private let groupIcons = ["people", "family", "car", "work", "heart", "flight"]
     private let groupColors = ["#0D9488", "#4F46E5", "#10B981", "#F59E0B", "#E11D48", "#06B6D4"]
@@ -110,17 +117,32 @@ struct GroupsView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
 
-                                HStack(spacing: 10) {
+                                HStack(spacing: 8) {
                                     Button {
+                                        SankaHaptics.tap()
                                         vm.selectGroup(grp.id)
                                         vm.activeTab = .map
                                     } label: {
-                                        Label("View Map", systemImage: "map.fill")
+                                        Label("Map", systemImage: "map.fill")
+                                    }
+                                    .buttonStyle(SankaSecondaryButtonStyle())
+
+                                    Button {
+                                        SankaHaptics.tap()
+                                        editGroupName = grp.name
+                                        editGroupIcon = grp.icon
+                                        editGroupColor = grp.accentColor
+                                        vm.managingGroupDetail = nil
+                                        manageGroup = grp
+                                        Task { await vm.loadGroupDetail(grp.id) }
+                                    } label: {
+                                        Label("Manage", systemImage: "slider.horizontal.3")
                                     }
                                     .buttonStyle(SankaSecondaryButtonStyle())
 
                                     if grp.myRole == "owner" || grp.myRole == "admin" {
                                         Button {
+                                            SankaHaptics.tap()
                                             vm.latestGroupJoinCode = nil
                                             inviteUsername = ""
                                             inviteGroup = grp
@@ -254,6 +276,196 @@ struct GroupsView: View {
                 .padding(20)
                 .navigationTitle("Invite to \(grp.name)")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviteGroup = nil } } }
+            }
+            .presentationDetents([.large])
+        }
+        .sheet(item: $manageGroup) { grp in
+            let canEdit = grp.myRole == "owner" || grp.myRole == "admin"
+            let isOwner = grp.myRole == "owner"
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if canEdit {
+                            SankaCard {
+                                Text("Group Details").font(.sanka(14, weight: .semibold))
+                                TextField("Group Name", text: $editGroupName)
+                                    .padding(12)
+                                    .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 10))
+
+                                HStack(spacing: 8) {
+                                    ForEach(groupIcons, id: \.self) { ic in
+                                        let sel = editGroupIcon == ic
+                                        Button { editGroupIcon = ic } label: {
+                                            Image(systemName: SankaIconCatalog.groupSymbol(ic))
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(sel ? .white : .secondary)
+                                                .frame(maxWidth: .infinity)
+                                                .frame(height: 36)
+                                                .background(sel ? Color(hex: editGroupColor) : SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 10))
+                                        }
+                                    }
+                                }
+
+                                HStack(spacing: 12) {
+                                    ForEach(groupColors, id: \.self) { hex in
+                                        Circle()
+                                            .fill(Color(hex: hex))
+                                            .frame(width: 26, height: 26)
+                                            .overlay(Circle().stroke(SankaColors.ink, lineWidth: editGroupColor.caseInsensitiveCompare(hex) == .orderedSame ? 2.5 : 0))
+                                            .onTapGesture { editGroupColor = hex }
+                                    }
+                                    Spacer()
+                                }
+
+                                Button("Save Changes") {
+                                    let trimmed = editGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !trimmed.isEmpty else { return }
+                                    Task {
+                                        _ = await vm.updateGroup(groupId: grp.id, name: trimmed, icon: editGroupIcon, accentColor: editGroupColor)
+                                    }
+                                }
+                                .buttonStyle(SankaPrimaryButtonStyle())
+                            }
+                        }
+
+                        SankaCard {
+                            HStack {
+                                Text("Members").font(.sanka(14, weight: .semibold))
+                                Spacer()
+                                if let detail = vm.managingGroupDetail {
+                                    Text("\(detail.members.count)").font(.caption.weight(.semibold)).foregroundStyle(SankaColors.muted)
+                                }
+                            }
+                            if let detail = vm.managingGroupDetail {
+                                ForEach(detail.members) { member in
+                                    let isSelf = member.userId == vm.currentUser?.id
+                                    let avatarURL = AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL)
+                                    HStack(spacing: 10) {
+                                        MemberAvatarView(
+                                            displayName: member.displayName,
+                                            colorHex: member.avatarColor,
+                                            avatarURL: avatarURL,
+                                            size: 36
+                                        )
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 6) {
+                                                Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
+                                                    .font(.sanka(13.5, weight: .semibold))
+                                                    .lineLimit(1)
+                                                Text(member.role.capitalized)
+                                                    .font(.system(size: 10, weight: .semibold))
+                                                    .foregroundStyle(SankaColors.brandPrimary)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(SankaColors.brandPrimary.opacity(0.14), in: Capsule())
+                                            }
+                                            Text("@\(member.username) • \(member.sharingEnabled ? "Sharing on" : "Sharing paused")")
+                                                .font(.caption)
+                                                .foregroundStyle(SankaColors.muted)
+                                        }
+                                        Spacer()
+                                        if canEdit && !isSelf && member.role != "owner" {
+                                            Button {
+                                                SankaHaptics.tap()
+                                                confirmRemoveMember = member
+                                            } label: {
+                                                Image(systemName: "person.badge.minus")
+                                                    .font(.system(size: 14, weight: .semibold))
+                                                    .foregroundStyle(Color(hex: "#EA4335"))
+                                                    .frame(width: 34, height: 34)
+                                                    .background(Color(hex: "#EA4335").opacity(0.12), in: Circle())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    if member.id != detail.members.last?.id {
+                                        Divider()
+                                    }
+                                }
+                            } else {
+                                HStack {
+                                    ProgressView()
+                                    Text("Loading members…").font(.caption).foregroundStyle(SankaColors.muted)
+                                }
+                                .padding(.vertical, 8)
+                            }
+                        }
+
+                        SankaCard {
+                            Text("Membership").font(.sanka(14, weight: .semibold))
+                            Button {
+                                SankaHaptics.tap()
+                                confirmLeaveGroup = grp
+                            } label: {
+                                Label("Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
+                            }
+                            .buttonStyle(SankaSecondaryButtonStyle(tint: Color(hex: "#EA4335")))
+
+                            if isOwner {
+                                Button {
+                                    SankaHaptics.tap()
+                                    confirmDeleteGroup = grp
+                                } label: {
+                                    Label("Delete Group for Everyone", systemImage: "trash.fill")
+                                }
+                                .buttonStyle(SankaSecondaryButtonStyle(tint: Color(hex: "#EA4335")))
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+                .background(SankaColors.bgCanvas.ignoresSafeArea())
+                .navigationTitle("Manage \(grp.name)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { manageGroup = nil } } }
+                .alert("Remove Member?", isPresented: Binding(
+                    get: { confirmRemoveMember != nil },
+                    set: { if !$0 { confirmRemoveMember = nil } }
+                )) {
+                    Button("Cancel", role: .cancel) { confirmRemoveMember = nil }
+                    Button("Remove", role: .destructive) {
+                        if let m = confirmRemoveMember {
+                            confirmRemoveMember = nil
+                            Task { await vm.removeGroupMember(groupId: grp.id, userId: m.userId) }
+                        }
+                    }
+                } message: {
+                    Text("Remove \(confirmRemoveMember?.displayName ?? "this member") from \(grp.name)? They will no longer see group locations.")
+                }
+                .alert("Leave \(grp.name)?", isPresented: Binding(
+                    get: { confirmLeaveGroup != nil },
+                    set: { if !$0 { confirmLeaveGroup = nil } }
+                )) {
+                    Button("Cancel", role: .cancel) { confirmLeaveGroup = nil }
+                    Button("Leave", role: .destructive) {
+                        confirmLeaveGroup = nil
+                        Task {
+                            if await vm.leaveGroup(grp.id) {
+                                manageGroup = nil
+                            }
+                        }
+                    }
+                } message: {
+                    Text(isOwner
+                         ? "You are the owner. Leaving will transfer ownership to the earliest member (or delete the group if you are the only member)."
+                         : "You will stop sharing your location with this group and lose access to its map.")
+                }
+                .alert("Delete \(grp.name)?", isPresented: Binding(
+                    get: { confirmDeleteGroup != nil },
+                    set: { if !$0 { confirmDeleteGroup = nil } }
+                )) {
+                    Button("Cancel", role: .cancel) { confirmDeleteGroup = nil }
+                    Button("Delete Group", role: .destructive) {
+                        confirmDeleteGroup = nil
+                        Task {
+                            if await vm.deleteGroup(grp.id) {
+                                manageGroup = nil
+                            }
+                        }
+                    }
+                } message: {
+                    Text("This permanently deletes the group and removes all members.")
+                }
             }
             .presentationDetents([.large])
         }

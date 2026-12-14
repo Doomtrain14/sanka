@@ -82,6 +82,15 @@ fun AdminScreen(
 
                 val latest = state.latestCreatedInvite
                 if (latest != null) {
+                    val base = state.serverUrl.trim().trimEnd('/')
+                    val resolvedInviteUrl = when {
+                        latest.token.isNotBlank() && base.isNotBlank() -> "$base/invite/${latest.token}"
+                        latest.inviteUrl.isNotBlank() && base.isNotBlank() -> {
+                            val tok = extractInviteToken(latest.inviteUrl)
+                            if (tok.isNotBlank()) "$base/invite/$tok" else latest.inviteUrl
+                        }
+                        else -> latest.inviteUrl
+                    }
                     Spacer(Modifier.height(16.dp))
                     HorizontalDivider()
                     Spacer(Modifier.height(14.dp))
@@ -90,10 +99,10 @@ fun AdminScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        QrCodeImage(content = latest.inviteUrl, size = 172.dp)
+                        QrCodeImage(content = resolvedInviteUrl, size = 172.dp)
                         Text(latest.shortCode, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            latest.inviteUrl,
+                            resolvedInviteUrl,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -101,7 +110,7 @@ fun AdminScreen(
                             SankaSecondaryButton(
                                 text = "Copy Link",
                                 icon = Icons.Rounded.ContentCopy,
-                                onClick = { clipboard.setText(AnnotatedString(latest.inviteUrl)) },
+                                onClick = { clipboard.setText(AnnotatedString(resolvedInviteUrl)) },
                                 modifier = Modifier.weight(1f)
                             )
                             SankaPrimaryButton(
@@ -112,7 +121,7 @@ fun AdminScreen(
                                         type = "text/plain"
                                         putExtra(
                                             Intent.EXTRA_TEXT,
-                                            "Create your Sanka account here:\n${latest.inviteUrl}\n\nOr enter code: ${latest.shortCode}"
+                                            "Create your Sanka account here:\n$resolvedInviteUrl\n\nOr enter code: ${latest.shortCode}"
                                         )
                                     }
                                     context.startActivity(Intent.createChooser(share, "Send Sanka Invite Link"))

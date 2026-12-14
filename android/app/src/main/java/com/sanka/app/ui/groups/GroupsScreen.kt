@@ -7,8 +7,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -20,8 +22,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sanka.app.data.model.GroupDto
+import com.sanka.app.data.model.GroupMemberDto
+import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
@@ -41,6 +46,10 @@ fun GroupsScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var inviteTargetGroup by remember { mutableStateOf<GroupDto?>(null) }
+    var manageTargetGroup by remember { mutableStateOf<GroupDto?>(null) }
+    var confirmLeaveGroup by remember { mutableStateOf<GroupDto?>(null) }
+    var confirmDeleteGroup by remember { mutableStateOf<GroupDto?>(null) }
+    var confirmRemoveMember by remember { mutableStateOf<Pair<GroupDto, GroupMemberDto>?>(null) }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -161,13 +170,23 @@ fun GroupsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(12.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SankaSecondaryButton(
-                                text = "View Map",
+                                text = "Map",
                                 icon = Icons.Rounded.Map,
                                 onClick = {
                                     vm.selectGroup(grp.id)
                                     vm.selectTab(com.sanka.app.ui.SankaTab.MAP)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SankaSecondaryButton(
+                                text = "Manage",
+                                icon = Icons.Rounded.Tune,
+                                onClick = {
+                                    vm.clearManagingGroupDetail()
+                                    manageTargetGroup = grp
+                                    vm.loadGroupDetail(grp.id)
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -351,6 +370,250 @@ fun GroupsScreen(
                         vm.clearLatestJoinCode()
                     }
                 )
+            }
+        )
+    }
+
+    val mGrp = manageTargetGroup
+    if (mGrp != null) {
+        val canEdit = mGrp.myRole == "owner" || mGrp.myRole == "admin"
+        val isOwner = mGrp.myRole == "owner"
+        var editName by remember(mGrp.id) { mutableStateOf(mGrp.name) }
+        var editIcon by remember(mGrp.id) { mutableStateOf(mGrp.icon) }
+        var editColor by remember(mGrp.id) { mutableStateOf(mGrp.accentColor) }
+        val detail = state.managingGroupDetail
+
+        AlertDialog(
+            onDismissRequest = {
+                manageTargetGroup = null
+                vm.clearManagingGroupDetail()
+            },
+            title = { Text("Manage ${mGrp.name}") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (canEdit) {
+                        OutlinedTextField(
+                            value = editName,
+                            onValueChange = { editName = it },
+                            label = { Text("Group Name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            groupIcons.forEach { ic ->
+                                val sel = editIcon == ic
+                                val accent = SankaColors.parseHex(editColor)
+                                Surface(
+                                    onClick = { editIcon = ic },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (sel) accent else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.weight(1f).height(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            groupIconVector(ic),
+                                            contentDescription = ic,
+                                            tint = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            groupPalette.forEach { hex ->
+                                val sel = editColor.equals(hex, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(SankaColors.parseHex(hex))
+                                        .border(if (sel) 2.5.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                        .clickable { editColor = hex }
+                                )
+                            }
+                        }
+                        SankaPrimaryButton(
+                            text = "Save Group Details",
+                            icon = Icons.Rounded.Check,
+                            onClick = {
+                                if (editName.isNotBlank()) {
+                                    vm.updateGroup(mGrp.id, editName, editIcon, editColor)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        HorizontalDivider()
+                    }
+
+                    Text(
+                        "Members (${detail?.members?.size ?: mGrp.memberCount})",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+
+                    if (detail == null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Loading members…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else {
+                        detail.members.forEach { member ->
+                            val isSelf = member.userId == state.currentUser?.id
+                            val avatarUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, member.avatarUrl)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MemberAvatar(
+                                    displayName = member.displayName,
+                                    colorHex = member.avatarColor,
+                                    avatarFullUrl = avatarUrl,
+                                    size = 34.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        if (isSelf) "${member.displayName} (You)" else member.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "@${member.username} • ${member.role.replaceFirstChar { it.uppercase() }}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (canEdit && !isSelf && member.role != "owner") {
+                                    IconButton(
+                                        onClick = { confirmRemoveMember = mGrp to member },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PersonRemove,
+                                            contentDescription = "Remove member",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    SankaSecondaryButton(
+                        text = "Leave Group",
+                        icon = Icons.Rounded.Logout,
+                        onClick = { confirmLeaveGroup = mGrp },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (isOwner) {
+                        Button(
+                            onClick = { confirmDeleteGroup = mGrp },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                        ) {
+                            Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Delete Group")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                SankaSecondaryButton(
+                    text = "Done",
+                    onClick = {
+                        manageTargetGroup = null
+                        vm.clearManagingGroupDetail()
+                    }
+                )
+            }
+        )
+    }
+
+    val remPair = confirmRemoveMember
+    if (remPair != null) {
+        val (g, m) = remPair
+        AlertDialog(
+            onDismissRequest = { confirmRemoveMember = null },
+            title = { Text("Remove ${m.displayName}?") },
+            text = { Text("They will be removed from ${g.name} and will no longer see group locations.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmRemoveMember = null
+                        vm.removeGroupMember(g.id, m.userId)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Remove") }
+            },
+            dismissButton = {
+                SankaSecondaryButton(text = "Cancel", onClick = { confirmRemoveMember = null })
+            }
+        )
+    }
+
+    val leaveGrp = confirmLeaveGroup
+    if (leaveGrp != null) {
+        AlertDialog(
+            onDismissRequest = { confirmLeaveGroup = null },
+            title = { Text("Leave ${leaveGrp.name}?") },
+            text = {
+                Text(
+                    if (leaveGrp.myRole == "owner")
+                        "You are the owner. Leaving transfers ownership to the earliest remaining member (or deletes the group if empty)."
+                    else
+                        "You will stop sharing your location with this group and lose access to its map."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmLeaveGroup = null
+                        vm.leaveGroup(leaveGrp.id) { manageTargetGroup = null }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Leave") }
+            },
+            dismissButton = {
+                SankaSecondaryButton(text = "Cancel", onClick = { confirmLeaveGroup = null })
+            }
+        )
+    }
+
+    val delGrp = confirmDeleteGroup
+    if (delGrp != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteGroup = null },
+            title = { Text("Delete ${delGrp.name}?") },
+            text = { Text("This permanently deletes the group and removes all members.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeleteGroup = null
+                        vm.deleteGroup(delGrp.id) { manageTargetGroup = null }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete Group") }
+            },
+            dismissButton = {
+                SankaSecondaryButton(text = "Cancel", onClick = { confirmDeleteGroup = null })
             }
         )
     }

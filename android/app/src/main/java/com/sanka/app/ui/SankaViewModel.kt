@@ -78,6 +78,7 @@ data class SankaUiState(
 
     // Private Groups & Live Map
     val groups: List<GroupDto> = emptyList(),
+    val managingGroupDetail: GroupDetailDto? = null,
     val incomingGroupInvites: List<GroupInviteDto> = emptyList(),
     val selectedGroupId: String? = null,
     val liveMembers: List<GroupMemberLiveDto> = emptyList(),
@@ -664,6 +665,80 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLatestJoinCode() {
         _state.update { it.copy(latestGroupJoinCode = null) }
+    }
+
+    fun clearManagingGroupDetail() {
+        _state.update { it.copy(managingGroupDetail = null) }
+    }
+
+    fun loadGroupDetail(groupId: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().getGroupDetail(groupId) }
+                .onSuccess { detail -> _state.update { it.copy(managingGroupDetail = detail) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun updateGroup(groupId: String, name: String, icon: String, accentColor: String) {
+        viewModelScope.launch {
+            runCatching {
+                repo.apiFor().updateGroup(groupId, UpdateGroupRequest(name.trim(), icon, accentColor))
+            }.onSuccess { detail ->
+                _state.update { it.copy(managingGroupDetail = detail, bannerMessage = "Group updated") }
+                loadGroups()
+            }.onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun removeGroupMember(groupId: String, userId: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().removeGroupMember(groupId, userId) }
+                .onSuccess {
+                    _state.update { it.copy(bannerMessage = "Member removed") }
+                    loadGroupDetail(groupId)
+                    loadGroups()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun leaveGroup(groupId: String, onComplete: () -> Unit = {}) {
+        val myId = _state.value.currentUser?.id ?: return
+        viewModelScope.launch {
+            runCatching { repo.apiFor().removeGroupMember(groupId, myId) }
+                .onSuccess {
+                    _state.update { cur ->
+                        cur.copy(
+                            managingGroupDetail = null,
+                            selectedGroupId = if (cur.selectedGroupId == groupId) null else cur.selectedGroupId,
+                            liveMembers = if (cur.selectedGroupId == groupId) emptyList() else cur.liveMembers,
+                            bannerMessage = "Left group"
+                        )
+                    }
+                    loadGroups()
+                    onComplete()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun deleteGroup(groupId: String, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().deleteGroup(groupId) }
+                .onSuccess {
+                    _state.update { cur ->
+                        cur.copy(
+                            managingGroupDetail = null,
+                            selectedGroupId = if (cur.selectedGroupId == groupId) null else cur.selectedGroupId,
+                            liveMembers = if (cur.selectedGroupId == groupId) emptyList() else cur.liveMembers,
+                            bannerMessage = "Group deleted"
+                        )
+                    }
+                    loadGroups()
+                    onComplete()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
     }
 
     fun loadIncomingGroupInvites() {

@@ -142,33 +142,35 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
 
                     Text("Accent Color").font(.sanka(12.5, weight: .semibold)).foregroundStyle(SankaColors.muted)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(SANKA_ACCENT_PRESETS) { preset in
-                                let selected = vm.accentColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
-                                Button {
-                                    SankaHaptics.tick()
-                                    vm.setAccentColor(preset.hex)
-                                } label: {
-                                    Circle()
-                                        .fill(Color(hex: preset.hex))
-                                        .frame(width: 28, height: 28)
-                                        .overlay(
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 11, weight: .bold))
-                                                .foregroundStyle(.white)
-                                                .opacity(selected ? 1 : 0)
-                                        )
-                                        .overlay(
-                                            Circle().stroke(SankaColors.ink, lineWidth: selected ? 2 : 0)
-                                                .padding(-3)
-                                        )
-                                }
+                    HStack(spacing: 0) {
+                        ForEach(Array(SANKA_ACCENT_PRESETS.enumerated()), id: \.element.id) { idx, preset in
+                            let selected = vm.accentColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                            Button {
+                                SankaHaptics.tick()
+                                vm.setAccentColor(preset.hex)
+                            } label: {
+                                Circle()
+                                    .fill(Color(hex: preset.hex))
+                                    .frame(width: 26, height: 26)
+                                    .overlay(
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .opacity(selected ? 1 : 0)
+                                    )
+                                    .overlay(
+                                        Circle().stroke(SankaColors.ink, lineWidth: selected ? 2 : 0)
+                                            .padding(-3)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            if idx < SANKA_ACCENT_PRESETS.count - 1 {
+                                Spacer(minLength: 4)
                             }
                         }
-                        .padding(.vertical, 4)
-                        .padding(.horizontal, 4)
                     }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
                 }
 
                 SankaCard {

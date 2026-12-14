@@ -470,6 +470,37 @@ func (s *Service) RemoveMember(ctx context.Context, actorID, groupID, targetUser
 		return ErrForbidden
 	}
 
-	_, err = s.pool.Exec(ctx, `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, groupID, targetUserID)
-	return err
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, groupID, targetUserID); err != nil {
+		return err
+	}
+
+	if targetRole == "owner" {
+		// Promote the earliest remaining member to owner; delete the group if empty.
+		var nextOwner uuid.UUID
+		err := tx.QueryRow(ctx, `
+			SELECT user_id FROM group_members
+			WHERE group_id = $1
+			ORDER BY joined_at ASC
+			LIMIT 1
+		`, groupID).Scan(&nextOwner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if _, err := tx.Exec(ctx, `DELETE FROM groups WHERE id = $1`, groupID); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE group_members SET role = 'owner' WHERE group_id = $1 AND user_id = $2`, groupID, nextOwner); err != nil {
+				return err
+			}
+		}
+	}
+
+	return tx.Commit(ctx)
 }

@@ -67,8 +67,14 @@ interface SankaApi {
     @GET("api/v1/groups")
     suspend fun listGroups(): GroupsListResponse
 
+    @GET("api/v1/groups/{groupId}")
+    suspend fun getGroupDetail(@Path("groupId") groupId: String): GroupDetailDto
+
     @POST("api/v1/groups")
     suspend fun createGroup(@Body body: CreateGroupRequest): GroupDto
+
+    @PATCH("api/v1/groups/{groupId}")
+    suspend fun updateGroup(@Path("groupId") groupId: String, @Body body: UpdateGroupRequest): GroupDetailDto
 
     @DELETE("api/v1/groups/{groupId}")
     suspend fun deleteGroup(@Path("groupId") groupId: String): StatusResponse

@@ -101,8 +101,9 @@ fun MapLibreMapView(
         styleReady.value = false
         registeredPins.clear()
         val styleUrl = if (darkTheme) STYLE_DARK else STYLE_LIGHT
+        val density = context.resources.displayMetrics.density
         map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
-            setupLayers(style)
+            setupLayers(style, density)
             styleReady.value = true
         }
     }
@@ -215,7 +216,10 @@ fun MapLibreMapView(
     )
 }
 
-private fun setupLayers(style: Style) {
+private fun setupLayers(style: Style, density: Float) {
+    // Match iOS 82x86pt PhotoPin physical size 1:1 across all Android screen densities
+    val pinIconSize = (86f * density / 212f).coerceIn(0.90f, 1.85f)
+    val bubbleIconSize = (46f * density / 120f).coerceIn(0.75f, 1.50f)
     listOf(SRC_BUBBLES, SRC_BUBBLE_ICONS, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_MEMBERS).forEach { id ->
         if (style.getSource(id) == null) {
             style.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
@@ -240,7 +244,7 @@ private fun setupLayers(style: Style) {
             SymbolLayer("sanka-bubbles-icons", SRC_BUBBLE_ICONS).withProperties(
                 PropertyFactory.iconImage(Expression.get("bubble_icon")),
                 PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
-                PropertyFactory.iconSize(0.75f),
+                PropertyFactory.iconSize(bubbleIconSize),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true)
             )
@@ -337,7 +341,7 @@ private fun setupLayers(style: Style) {
             SymbolLayer("sanka-members-photopin", SRC_MEMBERS).withProperties(
                 PropertyFactory.iconImage(Expression.get("pin_icon")),
                 PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
-                PropertyFactory.iconSize(0.82f),
+                PropertyFactory.iconSize(pinIconSize),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true)
             )

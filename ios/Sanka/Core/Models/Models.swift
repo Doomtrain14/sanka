@@ -121,6 +121,50 @@ struct GroupsListResponse: Codable {
     let groups: [GroupDto]
 }
 
+struct GroupMemberDto: Codable, Identifiable, Hashable {
+    let userId: String
+    let username: String
+    let displayName: String
+    let avatarColor: String
+    let avatarURL: String?
+    let role: String
+    let sharingEnabled: Bool
+    let joinedAt: String
+
+    var id: String { userId }
+
+    enum CodingKeys: String, CodingKey {
+        case username, role
+        case userId = "user_id"
+        case displayName = "display_name"
+        case avatarColor = "avatar_color"
+        case avatarURL = "avatar_url"
+        case sharingEnabled = "sharing_enabled"
+        case joinedAt = "joined_at"
+    }
+}
+
+struct GroupDetailDto: Codable, Identifiable {
+    let id: String
+    let name: String
+    let icon: String
+    let accentColor: String
+    let myRole: String
+    let mySharingEnabled: Bool
+    let memberCount: Int
+    let createdAt: String
+    let members: [GroupMemberDto]
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, icon, members
+        case accentColor = "accent_color"
+        case myRole = "my_role"
+        case mySharingEnabled = "my_sharing_enabled"
+        case memberCount = "member_count"
+        case createdAt = "created_at"
+    }
+}
+
 struct GroupInviteDto: Codable, Identifiable {
     let id: String
     let groupId: String

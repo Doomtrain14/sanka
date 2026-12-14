@@ -14,11 +14,31 @@ enum SankaAPIError: LocalizedError {
     }
 }
 
-final class SankaAPIClient {
+/// Serializes concurrent 401 refresh attempts into a single network call so rotating
+/// refresh tokens never race and revoke each other when multiple requests fire together.
+private actor RefreshCoordinator {
+    private var inFlight: Task<TokenPairResponse?, Never>?
+
+    func refresh(operation: @escaping @Sendable () async -> TokenPairResponse?) async -> TokenPairResponse? {
+        if let existing = inFlight {
+            return await existing.value
+        }
+        let task = Task<TokenPairResponse?, Never> {
+            await operation()
+        }
+        inFlight = task
+        let result = await task.value
+        inFlight = nil
+        return result
+    }
+}
+
+final class SankaAPIClient: @unchecked Sendable {
     private let store: SessionStore
     private let session: URLSession
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
+    private let refreshCoordinator = RefreshCoordinator()
 
     init(store: SessionStore) {
         self.store = store
@@ -138,20 +158,26 @@ final class SankaAPIClient {
     }
 
     private func tryRefresh(base: String) async -> TokenPairResponse? {
-        guard let refresh = store.refreshToken, !refresh.isEmpty,
-              let url = URL(string: base + "/api/v1/auth/refresh") else { return nil }
-        struct RefreshPayload: Encodable {
-            let refresh_token: String
-            let device_id: String
+        await refreshCoordinator.refresh { [self] in
+            guard let refresh = store.refreshToken, !refresh.isEmpty,
+                  let url = URL(string: base + "/api/v1/auth/refresh") else { return nil }
+            struct RefreshPayload: Encodable {
+                let refresh_token: String
+                let device_id: String
+            }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? encoder.encode(RefreshPayload(refresh_token: refresh, device_id: store.deviceID))
+            guard let (data, resp) = try? await session.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let pair = try? decoder.decode(TokenPairResponse.self, from: data) else { return nil }
+            store.accessToken = pair.accessToken
+            store.refreshToken = pair.refreshToken
+            store.saveUser(pair.user)
+            return pair
         }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? encoder.encode(RefreshPayload(refresh_token: refresh, device_id: store.deviceID))
-        guard let (data, resp) = try? await session.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              (200...299).contains(http.statusCode) else { return nil }
-        return try? decoder.decode(TokenPairResponse.self, from: data)
     }
 }
 

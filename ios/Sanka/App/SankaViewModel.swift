@@ -85,6 +85,7 @@ final class SankaViewModel: ObservableObject {
     @Published var ownDevice: DeviceStatus?
 
     @Published var groups: [GroupDto] = []
+    @Published var managingGroupDetail: GroupDetailDto?
     @Published var incomingGroupInvites: [GroupInviteDto] = []
     @Published var selectedGroupId: String?
     @Published var liveMembers: [GroupMemberLiveDto] = []
@@ -374,6 +375,15 @@ final class SankaViewModel: ObservableObject {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
+    func pauseRealtime() {
+        ws.disconnect()
+    }
+
+    func resumeRealtime() {
+        guard isAuthenticated, let token = store.accessToken, !token.isEmpty else { return }
+        ws.connect(baseURL: store.serverURL, accessToken: token)
+    }
+
     func logout() async {
         locationTracker.stop()
         if let refresh = store.refreshToken {
@@ -607,6 +617,78 @@ final class SankaViewModel: ObservableObject {
             bannerMessage = "Joined private group"
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    func loadGroupDetail(_ groupId: String) async {
+        do {
+            let detail: GroupDetailDto = try await api.request("GET", path: "/api/v1/groups/\(groupId)")
+            managingGroupDetail = detail
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func updateGroup(groupId: String, name: String, icon: String, accentColor: String) async -> Bool {
+        struct Req: Encodable { let name, icon, accent_color: String }
+        do {
+            let detail: GroupDetailDto = try await api.request(
+                "PATCH", path: "/api/v1/groups/\(groupId)",
+                body: Req(name: name, icon: icon, accent_color: accentColor)
+            )
+            managingGroupDetail = detail
+            bannerMessage = "Group updated"
+            await loadGroups()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func removeGroupMember(groupId: String, userId: String) async {
+        do {
+            try await api.requestVoid("DELETE", path: "/api/v1/groups/\(groupId)/members/\(userId)")
+            bannerMessage = "Member removed"
+            await loadGroupDetail(groupId)
+            await loadGroups()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func leaveGroup(_ groupId: String) async -> Bool {
+        guard let myId = currentUser?.id else { return false }
+        do {
+            try await api.requestVoid("DELETE", path: "/api/v1/groups/\(groupId)/members/\(myId)")
+            managingGroupDetail = nil
+            if selectedGroupId == groupId {
+                selectedGroupId = nil
+                liveMembers = []
+            }
+            bannerMessage = "Left group"
+            await loadGroups()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func deleteGroup(_ groupId: String) async -> Bool {
+        do {
+            try await api.requestVoid("DELETE", path: "/api/v1/groups/\(groupId)")
+            managingGroupDetail = nil
+            if selectedGroupId == groupId {
+                selectedGroupId = nil
+                liveMembers = []
+            }
+            bannerMessage = "Group deleted"
+            await loadGroups()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 
