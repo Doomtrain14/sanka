@@ -1,0 +1,612 @@
+import CoreLocation
+import Foundation
+import SwiftUI
+import UserNotifications
+
+enum SankaTab: String, CaseIterable, Identifiable {
+    case map = "Map"
+    case groups = "Groups"
+    case bubbles = "Bubbles"
+    case admin = "Admin"
+    case settings = "Settings"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .map: return "map.fill"
+        case .groups: return "person.3.fill"
+        case .bubbles: return "dot.radiowaves.left.and.right"
+        case .admin: return "shield.checkered"
+        case .settings: return "gearshape.fill"
+        }
+    }
+}
+
+struct CameraTarget: Equatable {
+    let latitude: Double
+    let longitude: Double
+    let zoom: Double
+    let seq: UUID = UUID()
+}
+
+struct BubbleDraft: Equatable {
+    var active: Bool = false
+    var name: String = ""
+    var scope: String = "personal"
+    var groupId: String? = nil
+    var icon: String = "home"
+    var color: String = "#0D9488"
+    var centerLat: Double = 14.5995
+    var centerLng: Double = 120.9842
+    var radiusM: Double = 200.0
+    var triggerOnEnter: Bool = true
+    var triggerOnExit: Bool = true
+}
+
+@MainActor
+final class SankaViewModel: ObservableObject {
+    let store = SessionStore()
+    lazy var api = SankaAPIClient(store: store)
+    let ws = SankaWebSocketClient()
+    let offlineQueue = OfflineLocationQueue()
+    let deviceMonitor = DeviceMonitor()
+    let locationTracker = LocationTracker()
+
+    @Published var serverURL: String
+    @Published var serverChecked: Bool = false
+    @Published var serverInitialized: Bool = true
+    @Published var serverVersion: String = ""
+    @Published var pendingInviteToken: String = ""
+
+    @Published var isAuthenticated: Bool
+    @Published var currentUser: UserDto?
+    @Published var themeMode: SankaThemeMode
+    @Published var activeTab: SankaTab = .map
+    @Published var isLoading: Bool = false
+    @Published var errorMessage: String?
+    @Published var bannerMessage: String?
+
+    @Published var trackingEnabled: Bool
+    @Published var highPrecision: Bool
+
+    @Published var groups: [GroupDto] = []
+    @Published var incomingGroupInvites: [GroupInviteDto] = []
+    @Published var selectedGroupId: String?
+    @Published var liveMembers: [GroupMemberLiveDto] = []
+    @Published var showBubblesOnMap: Bool = true
+    @Published var cameraTarget: CameraTarget?
+
+    @Published var historyMember: GroupMemberLiveDto?
+    @Published var historyDays: Int = 1
+    @Published var historyResponse: MemberHistoryResponse?
+    @Published var scrubberIndex: Int = 0
+
+    @Published var bubbles: [BubbleDto] = []
+    @Published var bubbleEvents: [BubbleEventDto] = []
+    @Published var bubbleDraft: BubbleDraft = BubbleDraft()
+
+    @Published var adminInvites: [AdminInviteDto] = []
+    @Published var latestCreatedInvite: AdminInviteDto?
+    @Published var adminUsers: [AdminUserDto] = []
+    @Published var latestGroupJoinCode: String?
+
+    var allHistoryPoints: [(String, PathCoordinateDto)] {
+        (historyResponse?.segments ?? []).flatMap { seg in
+            seg.points.map { (seg.activityType, $0) }
+        }
+    }
+
+    init() {
+        let initialURL = store.serverURL
+        let savedUser = store.loadUser()
+        self.serverURL = initialURL
+        self.currentUser = savedUser
+        self.isAuthenticated = (store.accessToken != nil) && (savedUser != nil)
+        self.themeMode = store.themeMode
+        self.trackingEnabled = store.trackingEnabled
+        self.highPrecision = store.highPrecisionTracking
+
+        ws.onEvent = { [weak self] ev in
+            Task { @MainActor in
+                self?.handleRealtimeEvent(ev)
+            }
+        }
+
+        locationTracker.onPointRecorded = { [weak self] point in
+            Task { @MainActor in
+                await self?.enqueueAndFlushLocation(point)
+            }
+        }
+
+        if isAuthenticated {
+            if let tok = store.accessToken {
+                ws.connect(baseURL: store.serverURL, accessToken: tok)
+            }
+            if trackingEnabled {
+                locationTracker.start(highPrecision: highPrecision)
+            }
+            Task { await refreshAll() }
+        }
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "sanka" else { return }
+        if url.host == "invite" {
+            let token = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if !token.isEmpty {
+                pendingInviteToken = token
+            }
+        }
+    }
+
+    func registerAPNsToken(_ tokenHex: String) {
+        guard isAuthenticated else { return }
+        Task {
+            struct Req: Encodable { let device_id: String; let platform: String; let token: String }
+            try? await api.requestVoid("PUT", path: "/api/v1/me/push-token", body: Req(device_id: store.deviceID, platform: "ios", token: tokenHex))
+        }
+    }
+
+    private func handleRealtimeEvent(_ ev: SankaRealtimeEvent) {
+        switch ev.type {
+        case "member.location", "member.device":
+            if let gid = selectedGroupId {
+                Task { await loadGroupLive(gid) }
+            }
+        case "bubble.triggered":
+            let bubbleName = ev.payload["bubble_name"] as? String ?? "Bubble"
+            let subject = ev.payload["subject_name"] as? String ?? "Friend"
+            let eventType = ev.payload["event_type"] as? String ?? "enter"
+            let verb = eventType == "exit" ? "left" : "arrived at"
+            let text = "\(subject) \(verb) \(bubbleName)"
+            bannerMessage = text
+            postLocalBubbleNotification(title: "Sanka • \(bubbleName)", body: text)
+            Task { await loadBubbleEvents() }
+        default:
+            break
+        }
+    }
+
+    private func postLocalBubbleNotification(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
+    func setTheme(_ mode: SankaThemeMode) {
+        store.themeMode = mode
+        themeMode = mode
+    }
+
+    func checkServer(_ rawURL: String) async {
+        let norm = SankaAPIClient.normalizeServerURL(rawURL)
+        guard !norm.isEmpty else {
+            errorMessage = "Please enter your Sanka server URL"
+            return
+        }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let status: SystemStatusResponse = try await api.request("GET", path: "/api/v1/system/status", baseURLOverride: norm, authenticated: false)
+            store.serverURL = norm
+            serverURL = norm
+            serverChecked = true
+            serverInitialized = status.initialized
+            serverVersion = status.version
+        } catch {
+            errorMessage = "Cannot reach server: \(error.localizedDescription)"
+        }
+        isLoading = false
+    }
+
+    func bootstrapAdmin(username: String, displayName: String, password: String) async {
+        struct Req: Encodable { let username, display_name, password, device_id: String }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let pair: TokenPairResponse = try await api.request(
+                "POST", path: "/api/v1/auth/bootstrap-admin",
+                body: Req(username: username, display_name: displayName, password: password, device_id: store.deviceID),
+                authenticated: false
+            )
+            completeLogin(pair)
+            await refreshAll()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    func registerWithInvite(token: String, username: String, displayName: String, password: String) async {
+        struct Req: Encodable { let token, username, display_name, password, device_id: String }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let pair: TokenPairResponse = try await api.request(
+                "POST", path: "/api/v1/auth/register-invite",
+                body: Req(token: token, username: username, display_name: displayName, password: password, device_id: store.deviceID),
+                authenticated: false
+            )
+            pendingInviteToken = ""
+            completeLogin(pair)
+            await refreshAll()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    func login(username: String, password: String) async {
+        struct Req: Encodable { let username, password, device_id: String }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let pair: TokenPairResponse = try await api.request(
+                "POST", path: "/api/v1/auth/login",
+                body: Req(username: username, password: password, device_id: store.deviceID),
+                authenticated: false
+            )
+            completeLogin(pair)
+            await refreshAll()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    private func completeLogin(_ pair: TokenPairResponse) {
+        store.accessToken = pair.accessToken
+        store.refreshToken = pair.refreshToken
+        store.saveUser(pair.user)
+        currentUser = pair.user
+        isAuthenticated = true
+        serverInitialized = true
+        ws.connect(baseURL: store.serverURL, accessToken: pair.accessToken)
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    func logout() async {
+        locationTracker.stop()
+        if let refresh = store.refreshToken {
+            try? await api.requestVoid("POST", path: "/api/v1/auth/logout", body: ["refresh_token": refresh], authenticated: false)
+        }
+        ws.disconnect()
+        store.clearSession()
+        isAuthenticated = false
+        currentUser = nil
+        groups = []
+        liveMembers = []
+        bubbles = []
+    }
+
+    func refreshAll() async {
+        await refreshMe()
+        await loadGroups()
+        await loadIncomingGroupInvites()
+        await loadBubbles()
+        await loadBubbleEvents()
+        await pushDeviceStatus()
+        if currentUser?.role == "admin" {
+            await loadAdminData()
+        }
+    }
+
+    func refreshMe() async {
+        if let user: UserDto = try? await api.request("GET", path: "/api/v1/me") {
+            store.saveUser(user)
+            currentUser = user
+        }
+    }
+
+    func pushDeviceStatus() async {
+        let status = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
+        let _: DeviceStatus? = try? await api.request("PUT", path: "/api/v1/me/device", body: status)
+    }
+
+    func setTrackingEnabled(_ enabled: Bool) {
+        store.trackingEnabled = enabled
+        trackingEnabled = enabled
+        if enabled {
+            locationTracker.start(highPrecision: highPrecision)
+            Task { await pushDeviceStatus() }
+        } else {
+            locationTracker.stop()
+        }
+    }
+
+    func setHighPrecision(_ enabled: Bool) {
+        store.highPrecisionTracking = enabled
+        highPrecision = enabled
+        if trackingEnabled {
+            locationTracker.start(highPrecision: enabled)
+        }
+    }
+
+    private func enqueueAndFlushLocation(_ point: PointInputDto) async {
+        await offlineQueue.enqueue(point)
+        let batch = await offlineQueue.peekBatch(limit: 100)
+        guard !batch.isEmpty else { return }
+        struct BatchReq: Encodable { let points: [PointInputDto]; let device: DeviceStatus }
+        let dev = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
+        if let _: LocationBatchResponse = try? await api.request("POST", path: "/api/v1/locations/batch", body: BatchReq(points: batch, device: dev)) {
+            await offlineQueue.removeFirst(batch.count)
+        }
+    }
+
+    func updateGlobalSharing(enabled: Bool, pauseMinutes: Int? = nil) async {
+        struct Req: Encodable { let global_sharing_enabled: Bool; let pause_minutes: Int? }
+        do {
+            let updated: UserDto = try await api.request("PATCH", path: "/api/v1/me/sharing", body: Req(global_sharing_enabled: enabled, pause_minutes: pauseMinutes))
+            store.saveUser(updated)
+            currentUser = updated
+            bannerMessage = enabled ? (pauseMinutes ?? 0 > 0 ? "Sharing paused" : "Location sharing active") : "Ghost Mode enabled"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func clearHistory(hoursAgo: Int? = nil) async {
+        var path = "/api/v1/me/history"
+        if let hoursAgo {
+            let cutoff = ISO8601DateFormatter().string(from: Date().addingTimeInterval(TimeInterval(-hoursAgo * 3600)))
+            path += "?before=\(cutoff)"
+        }
+        do {
+            let res: DeleteHistoryResponse = try await api.request("DELETE", path: path)
+            bannerMessage = "Cleared \(res.deletedPoints) recorded location points"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Private Groups
+
+    func loadGroups() async {
+        if let res: GroupsListResponse = try? await api.request("GET", path: "/api/v1/groups") {
+            groups = res.groups
+            if selectedGroupId == nil || !groups.contains(where: { $0.id == selectedGroupId }) {
+                selectedGroupId = groups.first?.id
+            }
+            if let gid = selectedGroupId {
+                await loadGroupLive(gid)
+            }
+        }
+    }
+
+    func selectGroup(_ gid: String) {
+        selectedGroupId = gid
+        historyMember = nil
+        historyResponse = nil
+        Task { await loadGroupLive(gid) }
+    }
+
+    func loadGroupLive(_ gid: String) async {
+        if let res: GroupLiveResponse = try? await api.request("GET", path: "/api/v1/groups/\(gid)/live") {
+            liveMembers = res.members
+            if cameraTarget == nil, let loc = res.members.compactMap({ $0.location }).first {
+                cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 14.0)
+            }
+        }
+    }
+
+    func focusOnMember(_ m: GroupMemberLiveDto) {
+        guard let loc = m.location else { return }
+        cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.5)
+    }
+
+    func createGroup(name: String) async {
+        struct Req: Encodable { let name, icon, accent_color: String }
+        do {
+            let created: GroupDto = try await api.request("POST", path: "/api/v1/groups", body: Req(name: name, icon: "people", accent_color: "#0D9488"))
+            selectedGroupId = created.id
+            bannerMessage = "Private group '\(created.name)' created"
+            await loadGroups()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func toggleGroupSharing(groupId: String, enabled: Bool) async {
+        struct Req: Encodable { let sharing_enabled: Bool }
+        do {
+            try await api.requestVoid("PATCH", path: "/api/v1/groups/\(groupId)/my-settings", body: Req(sharing_enabled: enabled))
+            await loadGroups()
+            bannerMessage = enabled ? "Sharing enabled for group" : "Sharing paused for group"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func inviteToGroup(groupId: String, username: String) async {
+        struct Req: Encodable { let username: String; let ttl_hours: Int; let max_uses: Int }
+        do {
+            let inv: GroupInviteDto = try await api.request("POST", path: "/api/v1/groups/\(groupId)/invites", body: Req(username: username, ttl_hours: 72, max_uses: 1))
+            if let code = inv.joinCode, !code.isEmpty {
+                latestGroupJoinCode = code
+                bannerMessage = "Private join code generated"
+            } else {
+                bannerMessage = "Invitation sent to @\(username)"
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func loadIncomingGroupInvites() async {
+        if let res: GroupInvitesListResponse = try? await api.request("GET", path: "/api/v1/me/group-invites") {
+            incomingGroupInvites = res.invites
+        }
+    }
+
+    func respondGroupInvite(id: String, accept: Bool, sharingEnabled: Bool) async {
+        struct Req: Encodable { let accept: Bool; let sharing_enabled: Bool }
+        do {
+            try await api.requestVoid("POST", path: "/api/v1/group-invites/\(id)/respond", body: Req(accept: accept, sharing_enabled: sharingEnabled))
+            await loadIncomingGroupInvites()
+            await loadGroups()
+            bannerMessage = accept ? "Joined private group" : "Invitation declined"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func joinGroupByCode(_ code: String) async {
+        struct Req: Encodable { let join_code: String; let sharing_enabled: Bool }
+        do {
+            try await api.requestVoid("POST", path: "/api/v1/groups/join-code", body: Req(join_code: code, sharing_enabled: true))
+            await loadGroups()
+            bannerMessage = "Joined private group"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Path History
+
+    func openMemberHistory(_ member: GroupMemberLiveDto, days: Int = 1) async {
+        guard let gid = selectedGroupId else { return }
+        historyMember = member
+        historyDays = days
+        scrubberIndex = 0
+
+        let iso = ISO8601DateFormatter()
+        let to = Date()
+        let from = to.addingTimeInterval(TimeInterval(-days * 86400))
+        let path = "/api/v1/groups/\(gid)/members/\(member.userId)/history?from=\(iso.string(from: from))&to=\(iso.string(from: to))"
+        do {
+            let hist: MemberHistoryResponse = try await api.request("GET", path: path)
+            historyResponse = hist
+            if let first = hist.segments.first?.points.first {
+                cameraTarget = CameraTarget(latitude: first.latitude, longitude: first.longitude, zoom: 14.5)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func setScrubberIndex(_ idx: Int) {
+        let pts = allHistoryPoints
+        guard !pts.isEmpty else { return }
+        let clamped = max(0, min(idx, pts.count - 1))
+        scrubberIndex = clamped
+        let pt = pts[clamped].1
+        cameraTarget = CameraTarget(latitude: pt.latitude, longitude: pt.longitude, zoom: 15.2)
+    }
+
+    // MARK: - Bubble Map Spaces
+
+    func loadBubbles() async {
+        if let res: BubblesListResponse = try? await api.request("GET", path: "/api/v1/bubbles") {
+            bubbles = res.bubbles
+        }
+    }
+
+    func loadBubbleEvents() async {
+        if let res: BubbleEventsResponse = try? await api.request("GET", path: "/api/v1/bubbles/events?limit=50") {
+            bubbleEvents = res.events
+        }
+    }
+
+    func startBubbleStudio(lat: Double? = nil, lng: Double? = nil) {
+        let fallback = liveMembers.compactMap { $0.location }.first
+        let cLat = lat ?? fallback?.latitude ?? 14.5995
+        let cLng = lng ?? fallback?.longitude ?? 120.9842
+        activeTab = .bubbles
+        bubbleDraft = BubbleDraft(active: true, groupId: selectedGroupId, centerLat: cLat, centerLng: cLng)
+        cameraTarget = CameraTarget(latitude: cLat, longitude: cLng, zoom: 15.0)
+    }
+
+    func saveBubbleDraft() async {
+        let name = bubbleDraft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            errorMessage = "Please give your bubble a name"
+            return
+        }
+        struct Req: Encodable {
+            let scope: String; let group_id: String?; let name, icon, color: String
+            let center_lat, center_lng, radius_m: Double
+            let trigger_on_enter, trigger_on_exit: Bool
+        }
+        do {
+            let created: BubbleDto = try await api.request(
+                "POST", path: "/api/v1/bubbles",
+                body: Req(
+                    scope: bubbleDraft.scope,
+                    group_id: bubbleDraft.scope == "group" ? (bubbleDraft.groupId ?? selectedGroupId) : nil,
+                    name: name,
+                    icon: bubbleDraft.icon,
+                    color: bubbleDraft.color,
+                    center_lat: bubbleDraft.centerLat,
+                    center_lng: bubbleDraft.centerLng,
+                    radius_m: bubbleDraft.radiusM,
+                    trigger_on_enter: bubbleDraft.triggerOnEnter,
+                    trigger_on_exit: bubbleDraft.triggerOnExit
+                )
+            )
+            bubbleDraft = BubbleDraft(active: false)
+            bannerMessage = "Bubble '\(created.name)' created"
+            await loadBubbles()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func deleteBubble(_ id: String) async {
+        try? await api.requestVoid("DELETE", path: "/api/v1/bubbles/\(id)")
+        await loadBubbles()
+        bannerMessage = "Bubble deleted"
+    }
+
+    func toggleBubbleMute(_ bubble: BubbleDto) async {
+        struct Req: Encodable { let notify_on_enter, notify_on_exit, muted: Bool }
+        try? await api.requestVoid(
+            "PUT", path: "/api/v1/bubbles/\(bubble.id)/subscription",
+            body: Req(notify_on_enter: bubble.triggerOnEnter, notify_on_exit: bubble.triggerOnExit, muted: !bubble.muted)
+        )
+        await loadBubbles()
+    }
+
+    // MARK: - Admin Console (Zero Location Access)
+
+    func loadAdminData() async {
+        guard currentUser?.role == "admin" else { return }
+        if let res: AdminInvitesListResponse = try? await api.request("GET", path: "/api/v1/admin/invites") {
+            adminInvites = res.invites
+        }
+        if let res: AdminUsersListResponse = try? await api.request("GET", path: "/api/v1/admin/users") {
+            adminUsers = res.users
+        }
+    }
+
+    func createAdminInvite(label: String, ttlHours: Int) async {
+        struct Req: Encodable { let label: String; let ttl_hours, max_uses: Int }
+        do {
+            let inv: AdminInviteDto = try await api.request("POST", path: "/api/v1/admin/invites", body: Req(label: label, ttl_hours: ttlHours, max_uses: 1))
+            latestCreatedInvite = inv
+            bannerMessage = "User creation link generated"
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func revokeAdminInvite(_ id: String) async {
+        try? await api.requestVoid("DELETE", path: "/api/v1/admin/invites/\(id)")
+        await loadAdminData()
+        bannerMessage = "Invite link revoked"
+    }
+
+    func setUserActive(id: String, active: Bool) async {
+        struct Req: Encodable { let is_active: Bool }
+        do {
+            let _: AdminUserDto = try await api.request("PATCH", path: "/api/v1/admin/users/\(id)", body: Req(is_active: active))
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

@@ -1,0 +1,355 @@
+package com.sanka.app.ui.maphub
+
+import android.graphics.Color
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.sanka.app.data.model.ActivitySegmentDto
+import com.sanka.app.data.model.BubbleDto
+import com.sanka.app.data.model.GroupMemberLiveDto
+import com.sanka.app.data.model.PathCoordinateDto
+import com.sanka.app.ui.BubbleDraft
+import com.sanka.app.ui.CameraTarget
+import com.sanka.app.ui.theme.SankaColors
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
+import org.maplibre.geojson.Polygon
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+
+private const val STYLE_LIGHT = "https://tiles.openfreemap.org/styles/liberty"
+private const val STYLE_DARK = "https://tiles.openfreemap.org/styles/dark"
+
+private const val SRC_BUBBLES = "sanka-bubbles-src"
+private const val SRC_DRAFT_BUBBLE = "sanka-draft-bubble-src"
+private const val SRC_PATHS_WALK = "sanka-paths-walk-src"
+private const val SRC_PATHS_DRIVE = "sanka-paths-drive-src"
+private const val SRC_STOPS = "sanka-stops-src"
+private const val SRC_SCRUBBER = "sanka-scrubber-src"
+private const val SRC_MEMBERS = "sanka-members-src"
+
+@Composable
+fun MapLibreMapView(
+    members: List<GroupMemberLiveDto>,
+    bubbles: List<BubbleDto>,
+    showBubbles: Boolean,
+    historySegments: List<ActivitySegmentDto>,
+    scrubberPoint: PathCoordinateDto?,
+    bubbleDraft: BubbleDraft?,
+    cameraTarget: CameraTarget?,
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    onCameraIdleCenter: ((Double, Double) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val mapView = remember { MapView(context) }
+    val mapRef = remember { mutableStateOf<MapLibreMap?>(null) }
+    val styleReady = remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_CREATE -> mapView.onCreate(null)
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(darkTheme, mapRef.value) {
+        val map = mapRef.value ?: return@LaunchedEffect
+        styleReady.value = false
+        val styleUrl = if (darkTheme) STYLE_DARK else STYLE_LIGHT
+        map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
+            setupLayers(style)
+            styleReady.value = true
+            updateGeoJson(style, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
+        }
+    }
+
+    LaunchedEffect(styleReady.value, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft) {
+        val style = mapRef.value?.style ?: return@LaunchedEffect
+        if (!styleReady.value || !style.isFullyLoaded) return@LaunchedEffect
+        updateGeoJson(style, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
+    }
+
+    LaunchedEffect(cameraTarget?.seq, mapRef.value) {
+        val target = cameraTarget ?: return@LaunchedEffect
+        val map = mapRef.value ?: return@LaunchedEffect
+        map.easeCamera(
+            CameraUpdateFactory.newLatLngZoom(LatLng(target.latitude, target.longitude), target.zoom),
+            550
+        )
+    }
+
+    AndroidView(
+        factory = {
+            mapView.getMapAsync { map ->
+                map.uiSettings.isCompassEnabled = false
+                map.uiSettings.isAttributionEnabled = true
+                map.uiSettings.isLogoEnabled = false
+                map.addOnCameraIdleListener {
+                    val center = map.cameraPosition.target
+                    if (center != null) {
+                        onCameraIdleCenter?.invoke(center.latitude, center.longitude)
+                    }
+                }
+                mapRef.value = map
+            }
+            mapView
+        },
+        modifier = modifier
+    )
+}
+
+private fun setupLayers(style: Style) {
+    listOf(SRC_BUBBLES, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_MEMBERS).forEach { id ->
+        if (style.getSource(id) == null) {
+            style.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
+        }
+    }
+
+    if (style.getLayer("sanka-bubbles-fill") == null) {
+        style.addLayer(
+            FillLayer("sanka-bubbles-fill", SRC_BUBBLES).withProperties(
+                PropertyFactory.fillColor(Expression.get("color")),
+                PropertyFactory.fillOpacity(0.16f)
+            )
+        )
+        style.addLayer(
+            LineLayer("sanka-bubbles-stroke", SRC_BUBBLES).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineWidth(2.4f),
+                PropertyFactory.lineOpacity(0.85f)
+            )
+        )
+    }
+
+    if (style.getLayer("sanka-draft-bubble-fill") == null) {
+        style.addLayer(
+            FillLayer("sanka-draft-bubble-fill", SRC_DRAFT_BUBBLE).withProperties(
+                PropertyFactory.fillColor(Expression.get("color")),
+                PropertyFactory.fillOpacity(0.24f)
+            )
+        )
+        style.addLayer(
+            LineLayer("sanka-draft-bubble-stroke", SRC_DRAFT_BUBBLE).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineWidth(3.0f),
+                PropertyFactory.lineDasharray(arrayOf(2.5f, 1.8f))
+            )
+        )
+    }
+
+    // Driving / cycling / running / transit smooth bold polylines
+    if (style.getLayer("sanka-paths-drive-line") == null) {
+        style.addLayer(
+            LineLayer("sanka-paths-drive-line", SRC_PATHS_DRIVE).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineWidth(5.0f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                PropertyFactory.lineOpacity(0.92f)
+            )
+        )
+    }
+
+    // Walking crisp dashed emerald polyline
+    if (style.getLayer("sanka-paths-walk-line") == null) {
+        style.addLayer(
+            LineLayer("sanka-paths-walk-line", SRC_PATHS_WALK).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineWidth(4.2f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineDasharray(arrayOf(1.6f, 1.8f)),
+                PropertyFactory.lineOpacity(0.95f)
+            )
+        )
+    }
+
+    // Stationary stop markers along path
+    if (style.getLayer("sanka-stops-circle") == null) {
+        style.addLayer(
+            CircleLayer("sanka-stops-circle", SRC_STOPS).withProperties(
+                PropertyFactory.circleColor("#64748B"),
+                PropertyFactory.circleRadius(8.0f),
+                PropertyFactory.circleStrokeWidth(2.5f),
+                PropertyFactory.circleStrokeColor("#FFFFFF")
+            )
+        )
+    }
+
+    // Interactive timeline scrubber cursor
+    if (style.getLayer("sanka-scrubber-halo") == null) {
+        style.addLayer(
+            CircleLayer("sanka-scrubber-halo", SRC_SCRUBBER).withProperties(
+                PropertyFactory.circleColor("#0D9488"),
+                PropertyFactory.circleRadius(16.0f),
+                PropertyFactory.circleOpacity(0.28f)
+            )
+        )
+        style.addLayer(
+            CircleLayer("sanka-scrubber-dot", SRC_SCRUBBER).withProperties(
+                PropertyFactory.circleColor("#0D9488"),
+                PropertyFactory.circleRadius(8.5f),
+                PropertyFactory.circleStrokeWidth(3.0f),
+                PropertyFactory.circleStrokeColor("#FFFFFF")
+            )
+        )
+    }
+
+    // Live friend markers + name labels
+    if (style.getLayer("sanka-members-halo") == null) {
+        style.addLayer(
+            CircleLayer("sanka-members-halo", SRC_MEMBERS).withProperties(
+                PropertyFactory.circleColor(Expression.get("activity_color")),
+                PropertyFactory.circleRadius(19.0f),
+                PropertyFactory.circleOpacity(0.26f)
+            )
+        )
+        style.addLayer(
+            CircleLayer("sanka-members-circle", SRC_MEMBERS).withProperties(
+                PropertyFactory.circleColor(Expression.get("avatar_color")),
+                PropertyFactory.circleRadius(12.5f),
+                PropertyFactory.circleStrokeWidth(3.0f),
+                PropertyFactory.circleStrokeColor("#FFFFFF")
+            )
+        )
+        style.addLayer(
+            SymbolLayer("sanka-members-label", SRC_MEMBERS).withProperties(
+                PropertyFactory.textField(Expression.get("label")),
+                PropertyFactory.textSize(12.0f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.9f)),
+                PropertyFactory.textColor(Color.WHITE),
+                PropertyFactory.textHaloColor("#0F172A"),
+                PropertyFactory.textHaloWidth(1.6f)
+            )
+        )
+    }
+}
+
+private fun updateGeoJson(
+    style: Style,
+    members: List<GroupMemberLiveDto>,
+    bubbles: List<BubbleDto>,
+    showBubbles: Boolean,
+    historySegments: List<ActivitySegmentDto>,
+    scrubberPoint: PathCoordinateDto?,
+    bubbleDraft: BubbleDraft?
+) {
+    // 1. Bubbles
+    val bubbleFeatures = if (showBubbles) {
+        bubbles.filter { it.isActive }.map { b ->
+            Feature.fromGeometry(geodesicCirclePolygon(b.centerLat, b.centerLng, b.radiusM)).apply {
+                addStringProperty("color", b.color)
+                addStringProperty("name", b.name)
+            }
+        }
+    } else emptyList()
+    style.getSourceAs<GeoJsonSource>(SRC_BUBBLES)?.setGeoJson(FeatureCollection.fromFeatures(bubbleFeatures))
+
+    // 2. Interactive draft bubble preview
+    val draftFeatures = if (bubbleDraft != null && bubbleDraft.active) {
+        listOf(
+            Feature.fromGeometry(geodesicCirclePolygon(bubbleDraft.centerLat, bubbleDraft.centerLng, bubbleDraft.radiusM)).apply {
+                addStringProperty("color", bubbleDraft.color)
+            }
+        )
+    } else emptyList()
+    style.getSourceAs<GeoJsonSource>(SRC_DRAFT_BUBBLE)?.setGeoJson(FeatureCollection.fromFeatures(draftFeatures))
+
+    // 3. Activity-colored paths & stops
+    val walkFeatures = mutableListOf<Feature>()
+    val driveFeatures = mutableListOf<Feature>()
+    val stopFeatures = mutableListOf<Feature>()
+
+    historySegments.forEach { seg ->
+        if (seg.isStop) {
+            stopFeatures.add(Feature.fromGeometry(Point.fromLngLat(seg.centerLng, seg.centerLat)))
+        } else if (seg.points.size >= 2) {
+            val line = LineString.fromLngLats(seg.points.map { Point.fromLngLat(it.longitude, it.latitude) })
+            val feat = Feature.fromGeometry(line).apply {
+                addStringProperty("color", SankaColors.activityHex(seg.activityType))
+            }
+            if (seg.activityType.equals("walking", ignoreCase = true)) {
+                walkFeatures.add(feat)
+            } else {
+                driveFeatures.add(feat)
+            }
+        }
+    }
+    style.getSourceAs<GeoJsonSource>(SRC_PATHS_WALK)?.setGeoJson(FeatureCollection.fromFeatures(walkFeatures))
+    style.getSourceAs<GeoJsonSource>(SRC_PATHS_DRIVE)?.setGeoJson(FeatureCollection.fromFeatures(driveFeatures))
+    style.getSourceAs<GeoJsonSource>(SRC_STOPS)?.setGeoJson(FeatureCollection.fromFeatures(stopFeatures))
+
+    // 4. Scrubber cursor
+    val scrubFeatures = if (scrubberPoint != null) {
+        listOf(Feature.fromGeometry(Point.fromLngLat(scrubberPoint.longitude, scrubberPoint.latitude)))
+    } else emptyList()
+    style.getSourceAs<GeoJsonSource>(SRC_SCRUBBER)?.setGeoJson(FeatureCollection.fromFeatures(scrubFeatures))
+
+    // 5. Live members
+    val memberFeatures = members.mapNotNull { m ->
+        val loc = m.location ?: return@mapNotNull null
+        Feature.fromGeometry(Point.fromLngLat(loc.longitude, loc.latitude)).apply {
+            addStringProperty("avatar_color", m.avatarColor)
+            addStringProperty("activity_color", SankaColors.activityHex(loc.activityType))
+            addStringProperty("label", m.displayName)
+        }
+    }
+    style.getSourceAs<GeoJsonSource>(SRC_MEMBERS)?.setGeoJson(FeatureCollection.fromFeatures(memberFeatures))
+}
+
+fun geodesicCirclePolygon(latDeg: Double, lngDeg: Double, radiusMeters: Double, vertices: Int = 64): Polygon {
+    val earthR = 6371000.0
+    val lat1 = Math.toRadians(latDeg)
+    val lng1 = Math.toRadians(lngDeg)
+    val dByR = radiusMeters / earthR
+    val ring = ArrayList<Point>(vertices + 1)
+
+    for (i in 0..vertices) {
+        val bearing = (2.0 * Math.PI * i) / vertices
+        val lat2 = asin(sin(lat1) * cos(dByR) + cos(lat1) * sin(dByR) * cos(bearing))
+        val lng2 = lng1 + atan2(
+            sin(bearing) * sin(dByR) * cos(lat1),
+            cos(dByR) - sin(lat1) * sin(lat2)
+        )
+        ring.add(Point.fromLngLat(Math.toDegrees(lng2), Math.toDegrees(lat2)))
+    }
+    return Polygon.fromLngLats(listOf(ring))
+}

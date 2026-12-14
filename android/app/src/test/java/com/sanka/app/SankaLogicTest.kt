@@ -1,0 +1,46 @@
+package com.sanka.app
+
+import com.sanka.app.service.LocationForegroundService
+import com.sanka.app.ui.components.formatDistance
+import com.sanka.app.ui.components.formatDuration
+import com.sanka.app.ui.maphub.geodesicCirclePolygon
+import com.sanka.app.ui.theme.SankaColors
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SankaLogicTest {
+
+    @Test
+    fun activitySpeedClassificationMatchesModes() {
+        assertEquals("stationary", LocationForegroundService.classifyActivityFromSpeed(0.1))
+        assertEquals("walking", LocationForegroundService.classifyActivityFromSpeed(1.4))
+        assertEquals("running", LocationForegroundService.classifyActivityFromSpeed(3.2))
+        assertEquals("cycling", LocationForegroundService.classifyActivityFromSpeed(6.5))
+        assertEquals("driving", LocationForegroundService.classifyActivityFromSpeed(15.0))
+    }
+
+    @Test
+    fun geodesicBubblePolygonHasClosedRing() {
+        val poly = geodesicCirclePolygon(14.5995, 120.9842, 250.0, vertices = 32)
+        val ring = poly.coordinates().first()
+        assertEquals(33, ring.size)
+        assertEquals(ring.first().latitude(), ring.last().latitude(), 1e-6)
+        assertEquals(ring.first().longitude(), ring.last().longitude(), 1e-6)
+    }
+
+    @Test
+    fun formattingHelpersProduceCleanReadableStrings() {
+        assertEquals("350 m", formatDistance(350.0))
+        assertTrue(formatDistance(1450.0).contains("1.5 km") || formatDistance(1450.0).contains("1.4 km"))
+        assertEquals("15 min", formatDuration(900))
+        assertEquals("1h 30m", formatDuration(5400))
+    }
+
+    @Test
+    fun semanticActivityHexMatchesDesignSystem() {
+        assertEquals("#10B981", SankaColors.activityHex("walking"))
+        assertEquals("#6366F1", SankaColors.activityHex("driving"))
+        assertEquals("#64748B", SankaColors.activityHex("stationary"))
+    }
+}

@@ -1,0 +1,127 @@
+import SwiftUI
+import UIKit
+
+struct AdminView: View {
+    @ObservedObject var vm: SankaViewModel
+    @State private var label: String = ""
+    @State private var ttlHours: Int = 72
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Admin Console").font(.title2.bold())
+
+                SankaCard {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.title3)
+                            .foregroundStyle(SankaColors.brandPrimary)
+                        Text("Zero-Trust Privacy: Admin accounts manage user creation links and account status only. Locations and device info stay private unless explicitly shared in a mutual group.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                SankaCard {
+                    Text("Generate User Creation Link").font(.headline)
+                    TextField("Note / Recipient (optional)", text: $label)
+                        .padding(12)
+                        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+
+                    Picker("Expiry", selection: $ttlHours) {
+                        Text("24h").tag(24)
+                        Text("3 days").tag(72)
+                        Text("7 days").tag(168)
+                    }
+                    .pickerStyle(.segmented)
+
+                    Button {
+                        let note = label
+                        label = ""
+                        Task { await vm.createAdminInvite(label: note, ttlHours: ttlHours) }
+                    } label: {
+                        Label("Create User Creation Link", systemImage: "link.badge.plus")
+                    }
+                    .buttonStyle(SankaPrimaryButtonStyle())
+
+                    if let inv = vm.latestCreatedInvite, let url = inv.inviteURL {
+                        Divider().padding(.vertical, 6)
+                        VStack(spacing: 10) {
+                            QrCodeView(content: url, size: 170)
+                            Text(inv.shortCode).font(.headline.monospaced())
+                            Text(url)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            HStack(spacing: 10) {
+                                Button {
+                                    UIPasteboard.general.string = url
+                                } label: {
+                                    Label("Copy Link", systemImage: "doc.on.doc")
+                                }
+                                .buttonStyle(SankaSecondaryButtonStyle())
+
+                                ShareLink(item: "Create your Sanka account:\n\(url)\n\nOr enter code: \(inv.shortCode)") {
+                                    Label("Share", systemImage: "square.and.arrow.up")
+                                }
+                                .buttonStyle(SankaPrimaryButtonStyle())
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+
+                Text("Invite Links (\(vm.adminInvites.count))").font(.headline)
+                ForEach(vm.adminInvites) { inv in
+                    let revoked = inv.revokedAt != nil
+                    let usedUp = inv.useCount >= inv.maxUses
+                    SankaCard(padding: 14) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(inv.label.isEmpty ? inv.shortCode : "\(inv.shortCode) • \(inv.label)")
+                                    .font(.subheadline.weight(.semibold))
+                                Text("Used \(inv.useCount)/\(inv.maxUses) • \(revoked ? "Revoked" : (usedUp ? "Redeemed" : "Active"))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if !revoked && !usedUp {
+                                Button(role: .destructive) {
+                                    Task { await vm.revokeAdminInvite(inv.id) }
+                                } label: {
+                                    Image(systemName: "nosign")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text("Accounts (\(vm.adminUsers.count))").font(.headline)
+                ForEach(vm.adminUsers) { u in
+                    SankaCard(padding: 14) {
+                        HStack(spacing: 12) {
+                            MemberAvatarView(displayName: u.displayName, colorHex: u.avatarColor, size: 38)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(u.displayName).font(.subheadline.weight(.semibold))
+                                Text("@\(u.username) • \(u.role)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if u.id != vm.currentUser?.id {
+                                Toggle("", isOn: Binding(
+                                    get: { u.isActive },
+                                    set: { val in Task { await vm.setUserActive(id: u.id, active: val) } }
+                                ))
+                                .labelsHidden()
+                                .tint(SankaColors.brandPrimary)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(Color(.systemGroupedBackground))
+    }
+}

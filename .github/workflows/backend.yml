@@ -1,0 +1,68 @@
+name: Backend CI & Docker Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "deploy/**"
+      - "VERSION"
+      - ".github/workflows/backend.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "deploy/**"
+      - "VERSION"
+  workflow_dispatch:
+
+jobs:
+  test-and-docker:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4-alpine
+        env:
+          POSTGRES_USER: sanka
+          POSTGRES_PASSWORD: sanka_test_password
+          POSTGRES_DB: sanka_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U sanka -d sanka_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: backend/go.sum
+
+      - name: Resolve Go dependencies & vet
+        working-directory: backend
+        run: |
+          go mod tidy
+          go vet ./...
+
+      - name: Run Go unit & PostGIS integration tests (including Admin Privacy Isolation)
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://sanka:sanka_test_password@127.0.0.1:5432/sanka_test?sslmode=disable
+        run: go test -v -race ./...
+
+      - name: Build production Docker image
+        run: |
+          APP_VER="$(tr -d '[:space:]' < VERSION)"
+          docker build -f backend/Dockerfile --build-arg APP_VERSION="${APP_VER}" -t "sanka-api:${APP_VER}" .

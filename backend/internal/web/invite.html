@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Join Sanka — Create Your Account</title>
+  <link rel="icon" type="image/png" href="/static/favicon-64.png" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --elevated: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #0d9488;
+      --primary-hover: #0f766e;
+      --secondary: #4f46e5;
+      --danger: #e11d48;
+      --success: #059669;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --surface: #131c31;
+        --elevated: #1e293b;
+        --border: #27354d;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --primary: #2dd4bf;
+        --primary-hover: #14b8a6;
+        --secondary: #818cf8;
+        --danger: #fb7185;
+        --success: #34d399;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 32px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.10);
+      animation: fadeUp 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .brand img {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+    }
+    .brand h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+    .brand p { font-size: 14px; color: var(--muted); margin-top: 2px; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      background: var(--elevated);
+      color: var(--muted);
+      margin-bottom: 20px;
+    }
+    .badge.ok { color: var(--success); }
+    .badge.err { color: var(--danger); }
+    .field { margin-bottom: 16px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--muted); }
+    input {
+      width: 100%;
+      height: 48px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      padding: 0 14px;
+      font-size: 15px;
+      outline: none;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.2);
+    }
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 20px;
+    }
+    .btn {
+      width: 100%;
+      height: 48px;
+      border-radius: 14px;
+      border: none;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+      transition: transform 0.15s ease, background 0.2s ease;
+    }
+    .btn:active { transform: scale(0.985); }
+    .btn-primary { background: var(--primary); color: #ffffff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-secondary {
+      background: var(--elevated);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .privacy-note {
+      margin-top: 18px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--muted);
+      background: var(--elevated);
+      padding: 12px 14px;
+      border-radius: 14px;
+    }
+    .msg { margin-top: 14px; font-size: 14px; font-weight: 500; }
+    .msg.error { color: var(--danger); }
+    .msg.success { color: var(--success); }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <img src="/static/sanka-icon.svg" alt="Sanka" />
+      <div>
+        <h1>Sanka</h1>
+        <p>You've been invited to create an account</p>
+      </div>
+    </div>
+
+    <div id="statusBadge" class="badge">Validating invite link…</div>
+
+    <form id="signupForm" class="hidden">
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="username" placeholder="e.g. alex_m" />
+      </div>
+      <div class="field">
+        <label for="displayName">Display Name</label>
+        <input id="displayName" name="display_name" required minlength="1" maxlength="64" autocomplete="name" placeholder="Alex" />
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" />
+      </div>
+      <div class="actions">
+        <button id="submitBtn" class="btn btn-primary" type="submit">Create Sanka Account</button>
+        <a class="btn btn-secondary" href="{{.DeepLink}}">Open Invite in Sanka App</a>
+      </div>
+      <div id="formMsg" class="msg"></div>
+    </form>
+
+    <div id="successBox" class="hidden">
+      <p class="msg success" style="margin-top:0; font-size:15px;">Your Sanka account is ready! Open the Sanka iOS or Android app and sign in with this server URL:</p>
+      <p id="serverHint" style="margin-top:10px; font-family:monospace; background:var(--elevated); padding:10px 12px; border-radius:10px; word-break:break-all;"></p>
+      <div class="actions">
+        <a class="btn btn-primary" href="sanka://open">Open Sanka App</a>
+      </div>
+    </div>
+
+    <div class="privacy-note">
+      <strong>Privacy guarantee:</strong> Your location and device status are never visible to the server admin or anyone else unless you join a private group and enable sharing for that group.
+    </div>
+  </main>
+
+  <script>
+    const inviteToken = "{{.Token}}";
+    const statusBadge = document.getElementById("statusBadge");
+    const signupForm = document.getElementById("signupForm");
+    const submitBtn = document.getElementById("submitBtn");
+    const formMsg = document.getElementById("formMsg");
+    const successBox = document.getElementById("successBox");
+    const serverHint = document.getElementById("serverHint");
+
+    async function checkInvite() {
+      try {
+        const res = await fetch(`/api/v1/invites/${encodeURIComponent(inviteToken)}/preview`);
+        const data = await res.json();
+        if (data.valid) {
+          statusBadge.className = "badge ok";
+          statusBadge.textContent = data.label ? `Valid invite • ${data.label}` : "Valid invite link";
+          signupForm.classList.remove("hidden");
+        } else {
+          statusBadge.className = "badge err";
+          statusBadge.textContent = "This invite link is invalid, expired, or already used.";
+        }
+      } catch {
+        statusBadge.className = "badge err";
+        statusBadge.textContent = "Unable to reach server. Please try again.";
+      }
+    }
+
+    signupForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      formMsg.textContent = "";
+      submitBtn.disabled = true;
+      try {
+        const res = await fetch("/api/v1/auth/register-invite", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            token: inviteToken,
+            username: document.getElementById("username").value.trim(),
+            display_name: document.getElementById("displayName").value.trim(),
+            password: document.getElementById("password").value,
+            device_id: "web-signup"
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          formMsg.className = "msg error";
+          formMsg.textContent = data.error || "Could not create account.";
+          submitBtn.disabled = false;
+          return;
+        }
+        signupForm.classList.add("hidden");
+        statusBadge.className = "badge ok";
+        statusBadge.textContent = "Account created";
+        serverHint.textContent = window.location.origin;
+        successBox.classList.remove("hidden");
+      } catch {
+        formMsg.className = "msg error";
+        formMsg.textContent = "Network error while creating account.";
+        submitBtn.disabled = false;
+      }
+    });
+
+    checkInvite();
+  </script>
+</body>
+</html>

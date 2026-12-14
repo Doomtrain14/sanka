@@ -1,0 +1,117 @@
+package com.sanka.app.data.api
+
+import com.sanka.app.data.model.*
+import retrofit2.http.*
+
+interface SankaApi {
+    @GET("api/v1/system/status")
+    suspend fun getSystemStatus(): SystemStatusResponse
+
+    @POST("api/v1/auth/bootstrap-admin")
+    suspend fun bootstrapAdmin(@Body body: BootstrapAdminRequest): TokenPairResponse
+
+    @GET("api/v1/invites/{token}/preview")
+    suspend fun previewInvite(@Path("token") token: String): InvitePreviewResponse
+
+    @POST("api/v1/auth/register-invite")
+    suspend fun registerWithInvite(@Body body: RegisterInviteRequest): TokenPairResponse
+
+    @POST("api/v1/auth/login")
+    suspend fun login(@Body body: LoginRequest): TokenPairResponse
+
+    @POST("api/v1/auth/refresh")
+    suspend fun refresh(@Body body: RefreshRequest): TokenPairResponse
+
+    @POST("api/v1/auth/logout")
+    suspend fun logout(@Body body: Map<String, String>): StatusResponse
+
+    @GET("api/v1/me")
+    suspend fun getMe(): UserDto
+
+    @PATCH("api/v1/me/sharing")
+    suspend fun updateGlobalSharing(@Body body: UpdateGlobalSharingRequest): UserDto
+
+    @PUT("api/v1/me/device")
+    suspend fun updateDevice(@Body body: DeviceStatus): DeviceStatus
+
+    @PUT("api/v1/me/push-token")
+    suspend fun registerPushToken(@Body body: PushTokenRequest): StatusResponse
+
+    @DELETE("api/v1/me/history")
+    suspend fun deleteOwnHistory(@Query("before") before: String? = null): DeleteHistoryResponse
+
+    // Admin (zero location visibility)
+    @POST("api/v1/admin/invites")
+    suspend fun adminCreateInvite(@Body body: CreateAdminInviteRequest): AdminInviteDto
+
+    @GET("api/v1/admin/invites")
+    suspend fun adminListInvites(): AdminInvitesListResponse
+
+    @DELETE("api/v1/admin/invites/{id}")
+    suspend fun adminRevokeInvite(@Path("id") id: String): StatusResponse
+
+    @GET("api/v1/admin/users")
+    suspend fun adminListUsers(): AdminUsersListResponse
+
+    @PATCH("api/v1/admin/users/{id}")
+    suspend fun adminSetUserActive(@Path("id") id: String, @Body body: SetUserActiveRequest): AdminUserDto
+
+    // Private Groups
+    @GET("api/v1/groups")
+    suspend fun listGroups(): GroupsListResponse
+
+    @POST("api/v1/groups")
+    suspend fun createGroup(@Body body: CreateGroupRequest): GroupDto
+
+    @DELETE("api/v1/groups/{groupId}")
+    suspend fun deleteGroup(@Path("groupId") groupId: String): StatusResponse
+
+    @POST("api/v1/groups/{groupId}/invites")
+    suspend fun inviteGroupMember(@Path("groupId") groupId: String, @Body body: InviteGroupMemberRequest): GroupInviteDto
+
+    @GET("api/v1/me/group-invites")
+    suspend fun listIncomingGroupInvites(): GroupInvitesListResponse
+
+    @POST("api/v1/group-invites/{inviteId}/respond")
+    suspend fun respondGroupInvite(@Path("inviteId") inviteId: String, @Body body: RespondGroupInviteRequest): StatusResponse
+
+    @POST("api/v1/groups/join-code")
+    suspend fun joinGroupByCode(@Body body: JoinGroupCodeRequest): StatusResponse
+
+    @PATCH("api/v1/groups/{groupId}/my-settings")
+    suspend fun updateMyGroupSharing(@Path("groupId") groupId: String, @Body body: UpdateGroupSharingRequest): StatusResponse
+
+    @DELETE("api/v1/groups/{groupId}/members/{userId}")
+    suspend fun removeGroupMember(@Path("groupId") groupId: String, @Path("userId") userId: String): StatusResponse
+
+    // Locations & Activity Paths
+    @POST("api/v1/locations/batch")
+    suspend fun uploadLocationBatch(@Body body: LocationBatchRequest): LocationBatchResponse
+
+    @GET("api/v1/groups/{groupId}/live")
+    suspend fun getGroupLive(@Path("groupId") groupId: String): GroupLiveResponse
+
+    @GET("api/v1/groups/{groupId}/members/{userId}/history")
+    suspend fun getMemberHistory(
+        @Path("groupId") groupId: String,
+        @Path("userId") userId: String,
+        @Query("from") from: String,
+        @Query("to") to: String
+    ): MemberHistoryResponse
+
+    // Bubble Map Spaces
+    @GET("api/v1/bubbles")
+    suspend fun listBubbles(): BubblesListResponse
+
+    @POST("api/v1/bubbles")
+    suspend fun createBubble(@Body body: CreateBubbleRequest): BubbleDto
+
+    @DELETE("api/v1/bubbles/{bubbleId}")
+    suspend fun deleteBubble(@Path("bubbleId") bubbleId: String): StatusResponse
+
+    @PUT("api/v1/bubbles/{bubbleId}/subscription")
+    suspend fun updateBubbleSubscription(@Path("bubbleId") bubbleId: String, @Body body: BubbleSubscriptionRequest): StatusResponse
+
+    @GET("api/v1/bubbles/events")
+    suspend fun listBubbleEvents(@Query("limit") limit: Int = 50): BubbleEventsResponse
+}

@@ -1,0 +1,67 @@
+package com.sanka.app.data.local
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.sanka.app.data.model.UserDto
+import com.sanka.app.ui.theme.ThemeMode
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+
+class SessionStore(context: Context) {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("sanka_session_prefs", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    var serverUrl: String
+        get() = prefs.getString("server_url", "") ?: ""
+        set(value) = prefs.edit().putString("server_url", value.trim().trimEnd('/')).apply()
+
+    var accessToken: String?
+        get() = prefs.getString("access_token", null)
+        set(value) = prefs.edit().putString("access_token", value).apply()
+
+    var refreshToken: String?
+        get() = prefs.getString("refresh_token", null)
+        set(value) = prefs.edit().putString("refresh_token", value).apply()
+
+    var trackingEnabled: Boolean
+        get() = prefs.getBoolean("tracking_enabled", false)
+        set(value) = prefs.edit().putBoolean("tracking_enabled", value).apply()
+
+    var highPrecisionTracking: Boolean
+        get() = prefs.getBoolean("high_precision_tracking", false)
+        set(value) = prefs.edit().putBoolean("high_precision_tracking", value).apply()
+
+    var themeMode: ThemeMode
+        get() = runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", "SYSTEM") ?: "SYSTEM") }
+            .getOrDefault(ThemeMode.SYSTEM)
+        set(value) = prefs.edit().putString("theme_mode", value.name).apply()
+
+    val deviceId: String
+        get() {
+            val existing = prefs.getString("device_id", null)
+            if (!existing.isNullOrBlank()) return existing
+            val created = "android-" + UUID.randomUUID().toString()
+            prefs.edit().putString("device_id", created).apply()
+            return created
+        }
+
+    fun saveUser(user: UserDto) {
+        prefs.edit().putString("user_json", json.encodeToString(user)).apply()
+    }
+
+    fun loadUser(): UserDto? {
+        val raw = prefs.getString("user_json", null) ?: return null
+        return runCatching { json.decodeFromString<UserDto>(raw) }.getOrNull()
+    }
+
+    fun clearSession() {
+        prefs.edit()
+            .remove("access_token")
+            .remove("refresh_token")
+            .remove("user_json")
+            .putBoolean("tracking_enabled", false)
+            .apply()
+    }
+}

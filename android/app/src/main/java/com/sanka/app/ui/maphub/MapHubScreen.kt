@@ -1,0 +1,372 @@
+package com.sanka.app.ui.maphub
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.sanka.app.data.model.GroupMemberLiveDto
+import com.sanka.app.ui.SankaUiState
+import com.sanka.app.ui.SankaViewModel
+import com.sanka.app.ui.components.*
+import com.sanka.app.ui.history.PathHistoryPanel
+import com.sanka.app.ui.theme.SankaColors
+
+@Composable
+fun MapHubScreen(
+    state: SankaUiState,
+    vm: SankaViewModel,
+    isTablet: Boolean,
+    darkTheme: Boolean,
+    onRequestStartTracking: () -> Unit
+) {
+    val scrubberCoord = state.allHistoryPoints.getOrNull(state.scrubberIndex)?.second
+
+    if (isTablet) {
+        // Adaptive Tablet Dual-Pane Layout: Persistent 360dp side panel beside full-bleed MapLibre map
+        Row(modifier = Modifier.fillMaxSize()) {
+            Surface(
+                modifier = Modifier.width(370.dp).fillMaxHeight(),
+                color = MaterialTheme.colorScheme.background,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                if (state.historyMember != null) {
+                    PathHistoryPanel(
+                        member = state.historyMember,
+                        selectedDays = state.historyDays,
+                        history = state.historyResponse,
+                        scrubberIndex = state.scrubberIndex,
+                        allPoints = state.allHistoryPoints,
+                        onChangeDays = { vm.openMemberHistory(state.historyMember, it) },
+                        onScrub = { vm.setScrubberIndex(it) },
+                        onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
+                        onClose = { vm.closeMemberHistory() }
+                    )
+                } else {
+                    FriendsPanelContent(
+                        state = state,
+                        onSelectGroup = { vm.selectGroup(it) },
+                        onFocusMember = { vm.focusOnMember(it) },
+                        onOpenHistory = { vm.openMemberHistory(it, 1) },
+                        onOpenGroups = { vm.selectTab(com.sanka.app.ui.SankaTab.GROUPS) }
+                    )
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                MapCanvasWithControls(
+                    state = state,
+                    vm = vm,
+                    scrubberCoord = scrubberCoord,
+                    darkTheme = darkTheme,
+                    onRequestStartTracking = onRequestStartTracking
+                )
+            }
+        }
+    } else {
+        // Phone Adaptive Layout: Full-bleed Map + cleanly aligned Bottom Panel (toggles peek/expanded)
+        var panelExpanded by remember { mutableStateOf(false) }
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(if (panelExpanded || state.historyMember != null) 0.44f else 0.60f).fillMaxWidth()) {
+                MapCanvasWithControls(
+                    state = state,
+                    vm = vm,
+                    scrubberCoord = scrubberCoord,
+                    darkTheme = darkTheme,
+                    onRequestStartTracking = onRequestStartTracking
+                )
+            }
+
+            Surface(
+                modifier = Modifier.weight(if (panelExpanded || state.historyMember != null) 0.56f else 0.40f).fillMaxWidth(),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = MaterialTheme.colorScheme.background,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shadowElevation = 8.dp
+            ) {
+                if (state.historyMember != null) {
+                    PathHistoryPanel(
+                        member = state.historyMember,
+                        selectedDays = state.historyDays,
+                        history = state.historyResponse,
+                        scrubberIndex = state.scrubberIndex,
+                        allPoints = state.allHistoryPoints,
+                        onChangeDays = { vm.openMemberHistory(state.historyMember, it) },
+                        onScrub = { vm.setScrubberIndex(it) },
+                        onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
+                        onClose = { vm.closeMemberHistory() }
+                    )
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { panelExpanded = !panelExpanded }
+                                .padding(top = 8.dp, bottom = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                modifier = Modifier.width(42.dp).height(4.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.outline
+                            ) {}
+                        }
+                        FriendsPanelContent(
+                            state = state,
+                            onSelectGroup = { vm.selectGroup(it) },
+                            onFocusMember = { vm.focusOnMember(it) },
+                            onOpenHistory = { vm.openMemberHistory(it, 1) },
+                            onOpenGroups = { vm.selectTab(com.sanka.app.ui.SankaTab.GROUPS) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.MapCanvasWithControls(
+    state: SankaUiState,
+    vm: SankaViewModel,
+    scrubberCoord: com.sanka.app.data.model.PathCoordinateDto?,
+    darkTheme: Boolean,
+    onRequestStartTracking: () -> Unit
+) {
+    var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
+
+    MapLibreMapView(
+        members = state.liveMembers,
+        bubbles = state.bubbles,
+        showBubbles = state.showBubblesOnMap,
+        historySegments = state.historyResponse?.segments.orEmpty(),
+        scrubberPoint = scrubberCoord,
+        bubbleDraft = null,
+        cameraTarget = state.cameraTarget,
+        darkTheme = darkTheme,
+        onCameraIdleCenter = { lat, lng -> mapCenter = lat to lng },
+        modifier = Modifier.fillMaxSize()
+    )
+
+    // Top Status Pill (Ghost Mode / Live Sharing)
+    val sharingOff = state.currentUser?.globalSharingEnabled == false
+    Row(
+        modifier = Modifier.align(Alignment.TopStart).padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = if (sharingOff) SankaColors.GhostViolet else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+            shadowElevation = 4.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (sharingOff) Icons.Rounded.VisibilityOff else Icons.Rounded.MyLocation,
+                    contentDescription = null,
+                    tint = if (sharingOff) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (sharingOff) "Ghost Mode" else if (state.trackingEnabled) "Sharing Live" else "Tracking Off",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (sharingOff) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+
+    // Vertically Aligned Floating Map Controls (44dp uniform buttons, 10dp spacing)
+    Column(
+        modifier = Modifier.align(Alignment.TopEnd).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        FloatingMapActionButton(
+            icon = if (state.trackingEnabled) Icons.Rounded.GpsFixed else Icons.Rounded.GpsOff,
+            contentDescription = "Toggle Live Tracking",
+            active = state.trackingEnabled,
+            onClick = {
+                if (state.trackingEnabled) vm.setTrackingEnabled(false) else onRequestStartTracking()
+            }
+        )
+        FloatingMapActionButton(
+            icon = Icons.Rounded.Radar,
+            contentDescription = "Toggle Bubble Spaces",
+            active = state.showBubblesOnMap,
+            onClick = { vm.toggleBubblesOnMap() }
+        )
+        FloatingMapActionButton(
+            icon = Icons.Rounded.AddLocationAlt,
+            contentDescription = "Create Bubble Here",
+            onClick = { vm.startBubbleStudio(mapCenter.first, mapCenter.second) }
+        )
+        FloatingMapActionButton(
+            icon = Icons.Rounded.Refresh,
+            contentDescription = "Refresh Group",
+            onClick = { state.selectedGroupId?.let { vm.loadGroupLive(it) } }
+        )
+    }
+
+    AnimatedVisibility(
+        visible = state.historyMember != null,
+        modifier = Modifier.align(Alignment.BottomStart).padding(14.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LegendDot("Walk", SankaColors.ActivityWalking)
+                LegendDot("Drive", SankaColors.ActivityDriving)
+                LegendDot("Cycle", SankaColors.ActivityCycling)
+                LegendDot("Stop", SankaColors.ActivityStationary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(label: String, color: androidx.compose.ui.graphics.Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Surface(modifier = Modifier.size(9.dp), shape = RoundedCornerShape(999.dp), color = color) {}
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun FriendsPanelContent(
+    state: SankaUiState,
+    onSelectGroup: (String) -> Unit,
+    onFocusMember: (GroupMemberLiveDto) -> Unit,
+    onOpenHistory: (GroupMemberLiveDto) -> Unit,
+    onOpenGroups: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Group Selector Row
+        if (state.groups.isEmpty()) {
+            SankaCard {
+                Text("No Private Groups Yet", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Create a private group or accept an invitation to start sharing locations and device status with friends.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                SankaPrimaryButton(
+                    text = "Open Private Groups",
+                    icon = Icons.Rounded.Groups,
+                    onClick = onOpenGroups,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            return
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(state.groups, key = { it.id }) { grp ->
+                FilterChip(
+                    selected = grp.id == state.selectedGroupId,
+                    onClick = { onSelectGroup(grp.id) },
+                    label = { Text("${grp.name} (${grp.memberCount})") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
+                    }
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(state.liveMembers, key = { it.userId }) { member ->
+                val isMoving = member.location != null &&
+                    member.location.activityType != "stationary" &&
+                    member.location.activityType != "unknown"
+
+                SankaCard(
+                    padding = 14.dp,
+                    modifier = Modifier.clickable { onFocusMember(member) }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        MemberAvatar(member.displayName, member.avatarColor, isMoving = isMoving)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(member.displayName, style = MaterialTheme.typography.titleMedium)
+                                if (member.sharingVisible && member.location != null) {
+                                    ActivityBadge(member.location.activityType, member.location.speedMps)
+                                } else if (!member.sharingVisible) {
+                                    Text(
+                                        "Sharing paused",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SankaColors.GhostViolet
+                                    )
+                                }
+                            }
+
+                            if (member.sharingVisible) {
+                                DeviceInfoChipsRow(member.device, member.location?.recordedAt)
+                            }
+                        }
+                    }
+
+                    if (member.sharingVisible) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SankaSecondaryButton(
+                                text = "Locate",
+                                icon = Icons.Rounded.MyLocation,
+                                enabled = member.location != null,
+                                onClick = { onFocusMember(member) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SankaPrimaryButton(
+                                text = "Path History",
+                                icon = Icons.Rounded.Timeline,
+                                onClick = { onOpenHistory(member) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

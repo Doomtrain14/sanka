@@ -1,0 +1,121 @@
+openapi: 3.1.0
+info:
+  title: Sanka API
+  version: 0.1.0
+  description: Privacy-first self-hosted friend location tracking API.
+servers:
+  - url: https://sanka.example.com/api/v1
+paths:
+  /system/status:
+    get:
+      summary: Server initialization state and build version
+  /auth/bootstrap-admin:
+    post:
+      summary: Register the first user as server Admin (disabled permanently once any user exists)
+  /auth/register-invite:
+    post:
+      summary: Create a member account using an Admin-generated invite token or short code
+  /auth/login:
+    post:
+      summary: Authenticate with username and password (returns access + refresh tokens)
+  /auth/refresh:
+    post:
+      summary: Rotate refresh token and obtain fresh access token
+  /auth/logout:
+    post:
+      summary: Revoke active refresh token
+  /invites/{token}/preview:
+    get:
+      summary: Validate an Admin invite link token before showing the signup form
+  /me:
+    get:
+      summary: Fetch authenticated user profile and sharing settings
+  /me/profile:
+    patch:
+      summary: Update display name, avatar color, or password
+  /me/sharing:
+    patch:
+      summary: Update global location sharing toggle and Ghost Mode pause timer
+  /me/device:
+    put:
+      summary: Update current basic device telemetry (battery, charging, network, OS, model, permissions)
+  /me/push-token:
+    put:
+      summary: Register APNs (iOS) or FCM (Android) push notification token
+    delete:
+      summary: Remove push token on logout
+  /me/history:
+    delete:
+      summary: Delete authenticated user's own location history (optional before timestamp)
+  /admin/invites:
+    get:
+      summary: Admin-only list of user creation links (no location data)
+    post:
+      summary: Admin-only generation of a new expiring user creation link
+  /admin/invites/{id}:
+    delete:
+      summary: Admin-only revoke an unused invite link
+  /admin/users:
+    get:
+      summary: Admin-only list of user accounts (metadata only, zero location/device telemetry)
+  /admin/users/{id}:
+    patch:
+      summary: Admin-only activate/deactivate user account
+  /groups:
+    get:
+      summary: List private groups the authenticated user belongs to
+    post:
+      summary: Create a new private group
+  /groups/{id}:
+    get:
+      summary: Get private group details and member list (members only)
+    patch:
+      summary: Update private group name/icon/color (owner/admin only)
+    delete:
+      summary: Delete private group (owner only)
+  /groups/{id}/invites:
+    post:
+      summary: Invite an existing user by username or generate an expiring private join code
+  /groups/{id}/my-settings:
+    patch:
+      summary: Toggle per-group location sharing (sharing_enabled)
+  /groups/{id}/members/{userId}:
+    delete:
+      summary: Leave a group (self) or remove a member (owner)
+  /groups/join-code:
+    post:
+      summary: Join a private group using an expiring join code
+  /me/group-invites:
+    get:
+      summary: List pending private group invitations for the authenticated user
+  /group-invites/{id}/respond:
+    post:
+      summary: Accept or decline a private group invitation
+  /locations/batch:
+    post:
+      summary: Upload a batch of GPS + motion activity points (plus optional device status snapshot)
+  /groups/{id}/live:
+    get:
+      summary: Get live coordinates, current activity, and basic device info of sharing members in a private group
+  /groups/{id}/members/{userId}/history:
+    get:
+      summary: Get segmented walking/driving/cycling/stop path history for a sharing group member
+  /bubbles:
+    get:
+      summary: List personal bubbles and shared bubbles across joined groups
+    post:
+      summary: Create a personal or group-shared bubble geofence
+  /bubbles/{id}:
+    patch:
+      summary: Update bubble geometry, style, or trigger settings
+    delete:
+      summary: Delete a bubble
+  /bubbles/{id}/subscription:
+    put:
+      summary: Update personal watched members or group-bubble enter/exit/mute preferences
+  /bubbles/events:
+    get:
+      summary: List recent bubble arrival/departure events visible to the authenticated user
+  /ws:
+    get:
+      summary: Authenticated WebSocket stream (member.location, member.device, bubble.triggered, group.updated)

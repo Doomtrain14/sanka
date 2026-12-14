@@ -1,0 +1,97 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Doomtrain14/sanka/backend/internal/api"
+	"github.com/Doomtrain14/sanka/backend/internal/auth"
+	"github.com/Doomtrain14/sanka/backend/internal/bubbles"
+	"github.com/Doomtrain14/sanka/backend/internal/config"
+	"github.com/Doomtrain14/sanka/backend/internal/db"
+	"github.com/Doomtrain14/sanka/backend/internal/devices"
+	"github.com/Doomtrain14/sanka/backend/internal/groups"
+	"github.com/Doomtrain14/sanka/backend/internal/locations"
+	"github.com/Doomtrain14/sanka/backend/internal/notify"
+	"github.com/Doomtrain14/sanka/backend/internal/privacy"
+	"github.com/Doomtrain14/sanka/backend/internal/realtime"
+	"github.com/Doomtrain14/sanka/backend/internal/version"
+	"github.com/redis/go-redis/v9"
+)
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	cfg, err := config.Load()
+	if err != nil {
+		slog.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		slog.Error("database connection failed", "error", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	if err := db.RunMigrations(ctx, pool); err != nil {
+		slog.Error("database migrations failed", "error", err)
+		os.Exit(1)
+	}
+
+	var rdb *redis.Client
+	if opt, err := redis.ParseURL(cfg.RedisURL); err == nil {
+		c := redis.NewClient(opt)
+		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := c.Ping(pingCtx).Err(); err != nil {
+			slog.Warn("redis unavailable; running WebSocket hub in single-node local mode", "error", err)
+			_ = c.Close()
+		} else {
+			rdb = c
+			defer rdb.Close()
+		}
+		cancel()
+	}
+
+	privSvc := privacy.NewService(pool)
+	authSvc := auth.NewService(pool, cfg.JWTSecret, cfg.AccessTokenTTL, cfg.RefreshTokenTTL, cfg.PublicBaseURL)
+	grpSvc := groups.NewService(pool)
+	devSvc := devices.NewService(pool)
+	locSvc := locations.NewService(pool, privSvc)
+	bubSvc := bubbles.NewService(pool, privSvc)
+	hub := realtime.NewHub(rdb)
+	hub.StartRedisSubscriber(ctx)
+	notifier := notify.NewDispatcher(cfg, devSvc)
+
+	locSvc.StartRetentionWorker(ctx, cfg.LocationRetentionDays, cfg.RetentionSweepInterval)
+
+	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier)
+	httpSrv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           srv.Router(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		slog.Info("Sanka backend listening", "port", cfg.Port, "version", version.Version, "retention_days", cfg.LocationRetentionDays)
+		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("http server error", "error", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	slog.Info("shutting down Sanka backend")
+	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = httpSrv.Shutdown(shutCtx)
+}

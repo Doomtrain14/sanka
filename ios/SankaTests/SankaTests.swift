@@ -1,0 +1,32 @@
+import XCTest
+@testable import Sanka
+
+final class SankaTests: XCTestCase {
+
+    func testMotionSpeedFallbackClassification() {
+        XCTAssertEqual(MotionActivityService.classifyFromSpeed(0.1), "stationary")
+        XCTAssertEqual(MotionActivityService.classifyFromSpeed(1.3), "walking")
+        XCTAssertEqual(MotionActivityService.classifyFromSpeed(3.4), "running")
+        XCTAssertEqual(MotionActivityService.classifyFromSpeed(6.2), "cycling")
+        XCTAssertEqual(MotionActivityService.classifyFromSpeed(14.5), "driving")
+    }
+
+    func testGeodesicCircleRingClosesCleanly() {
+        let ring = SankaGeoMath.geodesicCircleCoordinates(latDeg: 14.5995, lngDeg: 120.9842, radiusMeters: 250, vertices: 32)
+        XCTAssertEqual(ring.count, 33)
+        XCTAssertEqual(ring.first!.latitude, ring.last!.latitude, accuracy: 1e-6)
+        XCTAssertEqual(ring.first!.longitude, ring.last!.longitude, accuracy: 1e-6)
+    }
+
+    func testFormattingHelpers() {
+        XCTAssertEqual(SankaFormatting.distance(220), "220 m")
+        XCTAssertEqual(SankaFormatting.distance(1500), "1.5 km")
+        XCTAssertEqual(SankaFormatting.duration(900), "15 min")
+        XCTAssertEqual(SankaFormatting.duration(5400), "1h 30m")
+    }
+
+    func testServerURLNormalization() {
+        XCTAssertEqual(SankaAPIClient.normalizeServerURL("sanka.example.com/"), "https://sanka.example.com")
+        XCTAssertEqual(SankaAPIClient.normalizeServerURL("http://192.168.1.5:8080/"), "http://192.168.1.5:8080")
+    }
+}

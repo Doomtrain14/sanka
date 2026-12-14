@@ -1,0 +1,75 @@
+# Sanka Design System & Adaptive Tablet Guidelines
+
+## Brand Identity & App Icon
+
+- **Icon Motif**: Minimalist Location Pin + Glowing Bubble Radar centered on a Deep Teal (`#0D9488`) to Ocean Indigo (`#312E81`) gradient (`assets/icon/sanka-icon.svg`).
+- **Tone**: Calm, trustworthy, crisp, modern, and effortless to scan at a glance.
+
+## Color Tokens (WCAG AA+ Verified)
+
+### Light Theme
+| Token | Hex | Usage |
+|---|---|---|
+| `brandPrimary` | `#0D9488` | Primary CTAs, active tabs, focused controls |
+| `brandPrimaryPressed` | `#0F766E` | Pressed CTA state |
+| `brandSecondary` | `#4F46E5` | Driving accents, secondary highlights |
+| `bgCanvas` | `#F8FAFC` | Screen backgrounds |
+| `bgSurface` | `#FFFFFF` | Cards, sheets, dialogs |
+| `bgElevated` | `#F1F5F9` | Chips, subtle pills, secondary containers |
+| `borderSubtle` | `#E2E8F0` | 1pt hairline borders & dividers |
+| `textPrimary` | `#0F172A` | Headings & primary copy |
+| `textSecondary` | `#475569` | Metadata, timestamps, device chips |
+| `textMuted` | `#94A3B8` | Placeholders & inactive icons |
+
+### Dark Theme
+| Token | Hex | Usage |
+|---|---|---|
+| `brandPrimary` | `#2DD4BF` | Primary CTAs, active tabs |
+| `brandPrimaryPressed` | `#14B8A6` | Pressed CTA state |
+| `brandSecondary` | `#818CF8` | Driving accents, secondary highlights |
+| `bgCanvas` | `#0B1120` | Screen backgrounds |
+| `bgSurface` | `#131C31` | Cards, sheets, sidebars |
+| `bgElevated` | `#1E293B` | Chips, subtle pills, glass overlays |
+| `borderSubtle` | `#27354D` | 1pt hairline borders |
+| `textPrimary` | `#F8FAFC` | Headings & primary copy |
+| `textSecondary` | `#94A3B8` | Metadata, timestamps, device chips |
+| `textMuted` | `#64748B` | Placeholders & inactive icons |
+
+### Semantic Activity Palette (Map Polylines, Timeline Pills & Avatar Badges)
+| Activity | Color | Map Style |
+|---|---|---|
+| **Walking** | `#10B981` (Emerald) | Crisp dashed line (`[2, 2]`, width 4) |
+| **Running** | `#F59E0B` (Amber) | Solid dynamic line (width 4.5) |
+| **Cycling** | `#06B6D4` (Cyan) | Solid line (width 4.5) |
+| **Driving** | `#6366F1` (Indigo) | Smooth bold route line (width 5.5) |
+| **Transit** | `#8B5CF6` (Violet) | Dashed bold route line (width 5) |
+| **Stationary / Stop** | `#64748B` (Slate) | Circular dwell badge showing stop duration |
+
+### Device & Battery Semantics
+- Battery > 50%: `#10B981` (Emerald)
+- Battery 20–50%: `#F59E0B` (Amber)
+- Battery < 20%: `#F43F5E` (Rose Red)
+- Charging: `#38BDF8` (Sky Blue) lightning indicator
+- Ghost Mode / Sharing Paused: `#8B5CF6` (Violet) badge
+
+## Spacing, Alignment & Button Standards
+
+- **Grid**: Strict 4pt/8pt scale (`xs=4`, `sm=8`, `md=12`, `lg=16`, `xl=24`, `xxl=32`).
+- **Primary & Secondary Buttons**: Uniform `48pt` (`48dp`) height, `14pt` (`14dp`) corner radius, `16pt` horizontal padding, strictly vertically centered icon + label (`gap = 8pt`), and equal-width paired actions (`weight(1f)` / `frame(maxWidth: .infinity)`) in dialogs and bottom sheets.
+- **Floating Map Buttons**: `44×44` circular/squircle translucent frosted controls aligned along a single vertical axis with consistent `10pt` spacing and `16pt` safe-area margin.
+- **Cards & Sheets**: `20pt` corner radius, `16pt` internal padding, `1pt` subtle border for visual sharpness in both light and dark modes.
+
+## Motion & Animations
+
+- **Sheet & Panel Springs**: Snappy, zero-jank spring (`response: 0.34, dampingFraction: 0.84` on iOS; `Spring.DampingRatioNoBouncy, StiffnessMediumLow` on Android).
+- **Friend Map Markers**: Smooth coordinate interpolation between updates + subtle breathing pulse ring when actively moving.
+- **Activity Badge Morph**: Animated crossfade + scale transition when a member transitions between stationary, walking, and driving.
+- **Bubble Map Studio**: Translucent radar circle smoothly interpolates radius in real time with slider changes + tactile haptic ticks.
+- **Path Timeline Scrubber**: Smooth animated cursor glides across color-coded segments updating timestamp, speed, and activity pill live.
+
+## Adaptive Tablet Layouts
+
+- **Phones (`Compact` / iPhone)**: Bottom navigation bar + full-bleed map + multi-detent draggable bottom sheet (collapsed peek / half list / expanded detail).
+- **Tablets (`Medium`/`Expanded` on Android; `horizontalSizeClass == .regular` on iPadOS)**:
+  - Persistent left navigation rail (`NavigationRail` / iPad split sidebar) + docked `360pt/dp` friends/groups/bubbles panel beside the full-bleed interactive MapLibre map.
+  - Right-side inspector sheet for Member Path History & Bubble Editor so the map remains fully visible and interactive in both portrait and landscape orientations.

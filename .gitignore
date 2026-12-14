@@ -1,0 +1,59 @@
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+deploy/.env
+deploy/.env.*
+!deploy/.env.example
+*.pem
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+*.jks
+*.keystore
+*service-account*.json
+google-services.json
+GoogleService-Info.plist
+secrets/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+*.iml
+
+# Go Backend
+backend/bin/
+backend/sanka-server
+backend/sanka-server.exe
+backend/coverage.out
+backend/tmp/
+
+# Android
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/captures/
+android/.cxx/
+android/*.apk
+android/*.aab
+
+# iOS / Xcode
+ios/*.xcodeproj/
+ios/*.xcworkspace/
+ios/build/
+ios/DerivedData/
+ios/.build/
+ios/*.ipa
+ios/*.xcarchive
+ios/xcuserdata/
+*.xcuserstate
+
+# Python
+__pycache__/
+*.pyc
+.venv/

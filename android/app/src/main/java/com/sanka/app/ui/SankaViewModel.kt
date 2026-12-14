@@ -1,0 +1,656 @@
+package com.sanka.app.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.sanka.app.SankaApplication
+import com.sanka.app.data.model.*
+import com.sanka.app.service.DeviceInfoCollector
+import com.sanka.app.service.LocationForegroundService
+import com.sanka.app.service.SankaNotifications
+import com.sanka.app.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+enum class SankaTab { MAP, GROUPS, BUBBLES, ADMIN, SETTINGS }
+
+data class CameraTarget(
+    val latitude: Double,
+    val longitude: Double,
+    val zoom: Double = 14.5,
+    val seq: Long = System.nanoTime()
+)
+
+data class BubbleDraft(
+    val active: Boolean = false,
+    val name: String = "",
+    val scope: String = "personal",
+    val groupId: String? = null,
+    val icon: String = "home",
+    val color: String = "#0D9488",
+    val centerLat: Double = 14.5995,
+    val centerLng: Double = 120.9842,
+    val radiusM: Double = 200.0,
+    val triggerOnEnter: Boolean = true,
+    val triggerOnExit: Boolean = true
+)
+
+data class SankaUiState(
+    val serverUrl: String = "",
+    val serverChecked: Boolean = false,
+    val serverInitialized: Boolean = true,
+    val serverVersion: String = "",
+    val pendingInviteToken: String = "",
+    val isAuthenticated: Boolean = false,
+    val currentUser: UserDto? = null,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val activeTab: SankaTab = SankaTab.MAP,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val bannerMessage: String? = null,
+
+    // Tracking
+    val trackingEnabled: Boolean = false,
+    val highPrecision: Boolean = false,
+
+    // Private Groups & Live Map
+    val groups: List<GroupDto> = emptyList(),
+    val incomingGroupInvites: List<GroupInviteDto> = emptyList(),
+    val selectedGroupId: String? = null,
+    val liveMembers: List<GroupMemberLiveDto> = emptyList(),
+    val showBubblesOnMap: Boolean = true,
+    val cameraTarget: CameraTarget? = null,
+
+    // Member Path History
+    val historyMember: GroupMemberLiveDto? = null,
+    val historyDays: Int = 1,
+    val historyResponse: MemberHistoryResponse? = null,
+    val scrubberIndex: Int = 0,
+
+    // Bubbles
+    val bubbles: List<BubbleDto> = emptyList(),
+    val bubbleEvents: List<BubbleEventDto> = emptyList(),
+    val bubbleDraft: BubbleDraft = BubbleDraft(),
+
+    // Admin
+    val adminInvites: List<AdminInviteDto> = emptyList(),
+    val latestCreatedInvite: AdminInviteDto? = null,
+    val adminUsers: List<AdminUserDto> = emptyList(),
+    val latestGroupJoinCode: String? = null
+) {
+    val allHistoryPoints: List<Pair<String, PathCoordinateDto>>
+        get() = historyResponse?.segments.orEmpty().flatMap { seg ->
+            seg.points.map { seg.activityType to it }
+        }
+}
+
+class SankaViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as SankaApplication
+    private val repo = app.repository
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val _state = MutableStateFlow(
+        SankaUiState(
+            serverUrl = repo.store.serverUrl,
+            isAuthenticated = !repo.store.accessToken.isNullOrBlank() && repo.store.loadUser() != null,
+            currentUser = repo.store.loadUser(),
+            themeMode = repo.store.themeMode,
+            trackingEnabled = repo.store.trackingEnabled,
+            highPrecision = repo.store.highPrecisionTracking
+        )
+    )
+    val state: StateFlow<SankaUiState> = _state.asStateFlow()
+
+    init {
+        if (_state.value.isAuthenticated) {
+            repo.connectRealtimeIfAuthenticated()
+            refreshAll()
+        }
+        observeRealtimeEvents()
+    }
+
+    private fun observeRealtimeEvents() {
+        viewModelScope.launch {
+            repo.realtimeEvents.collect { ev ->
+                when (ev.type) {
+                    "member.location", "member.device" -> {
+                        val gid = _state.value.selectedGroupId
+                        if (gid != null) loadGroupLive(gid)
+                    }
+                    "bubble.triggered" -> {
+                        runCatching {
+                            val obj = json.parseToJsonElement(ev.rawPayload).jsonObject
+                            val bubbleName = obj["bubble_name"]?.jsonPrimitive?.content ?: "Bubble"
+                            val subject = obj["subject_name"]?.jsonPrimitive?.content ?: "Friend"
+                            val eventType = obj["event_type"]?.jsonPrimitive?.content ?: "enter"
+                            val verb = if (eventType == "exit") "left" else "arrived at"
+                            val msg = "$subject $verb $bubbleName"
+                            SankaNotifications.showBubbleAlert(app, "Sanka • $bubbleName", msg, System.currentTimeMillis().toInt())
+                            _state.update { it.copy(bannerMessage = msg) }
+                        }
+                        loadBubbleEvents()
+                    }
+                }
+            }
+        }
+    }
+
+    fun handleDeepLink(rawUri: String?) {
+        if (rawUri.isNullOrBlank()) return
+        if (rawUri.startsWith("sanka://invite/")) {
+            val token = rawUri.removePrefix("sanka://invite/").trim()
+            if (token.isNotBlank()) {
+                _state.update { it.copy(pendingInviteToken = token) }
+            }
+        }
+    }
+
+    fun clearMessages() {
+        _state.update { it.copy(errorMessage = null, bannerMessage = null) }
+    }
+
+    fun selectTab(tab: SankaTab) {
+        _state.update { it.copy(activeTab = tab) }
+        when (tab) {
+            SankaTab.MAP -> _state.value.selectedGroupId?.let { loadGroupLive(it) }
+            SankaTab.GROUPS -> {
+                loadGroups()
+                loadIncomingGroupInvites()
+            }
+            SankaTab.BUBBLES -> {
+                loadBubbles()
+                loadBubbleEvents()
+            }
+            SankaTab.ADMIN -> loadAdminData()
+            SankaTab.SETTINGS -> refreshMe()
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        repo.store.themeMode = mode
+        _state.update { it.copy(themeMode = mode) }
+    }
+
+    fun checkServer(rawUrl: String) {
+        val normalized = repo.normalizeServerUrl(rawUrl)
+        if (normalized.isBlank()) {
+            _state.update { it.copy(errorMessage = "Please enter your Sanka server URL") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                repo.apiFor(normalized).getSystemStatus()
+            }.onSuccess { status ->
+                repo.store.serverUrl = normalized
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        serverUrl = normalized,
+                        serverChecked = true,
+                        serverInitialized = status.initialized,
+                        serverVersion = status.version
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(isLoading = false, errorMessage = "Cannot reach server: ${err.localizedMessage ?: "Network error"}")
+                }
+            }
+        }
+    }
+
+    fun bootstrapAdmin(username: String, displayName: String, password: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                repo.apiFor(_state.value.serverUrl).bootstrapAdmin(
+                    BootstrapAdminRequest(username.trim(), displayName.trim(), password, repo.store.deviceId)
+                )
+            }.onSuccess { pair ->
+                repo.persistAuth(_state.value.serverUrl, pair)
+                _state.update {
+                    it.copy(isLoading = false, isAuthenticated = true, currentUser = pair.user, serverInitialized = true)
+                }
+                refreshAll()
+            }.onFailure { err ->
+                _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Admin setup failed") }
+            }
+        }
+    }
+
+    fun registerWithInvite(token: String, username: String, displayName: String, password: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                repo.apiFor(_state.value.serverUrl).registerWithInvite(
+                    RegisterInviteRequest(token.trim(), username.trim(), displayName.trim(), password, repo.store.deviceId)
+                )
+            }.onSuccess { pair ->
+                repo.persistAuth(_state.value.serverUrl, pair)
+                _state.update {
+                    it.copy(isLoading = false, isAuthenticated = true, currentUser = pair.user, pendingInviteToken = "")
+                }
+                refreshAll()
+            }.onFailure { err ->
+                _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Invite registration failed") }
+            }
+        }
+    }
+
+    fun login(username: String, password: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                repo.apiFor(_state.value.serverUrl).login(
+                    LoginRequest(username.trim(), password, repo.store.deviceId)
+                )
+            }.onSuccess { pair ->
+                repo.persistAuth(_state.value.serverUrl, pair)
+                _state.update { it.copy(isLoading = false, isAuthenticated = true, currentUser = pair.user) }
+                refreshAll()
+            }.onFailure { err ->
+                _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Invalid credentials") }
+            }
+        }
+    }
+
+    fun logout() {
+        LocationForegroundService.stop(app)
+        viewModelScope.launch {
+            repo.logout()
+            _state.update {
+                SankaUiState(
+                    serverUrl = repo.store.serverUrl,
+                    serverChecked = repo.store.serverUrl.isNotBlank(),
+                    themeMode = repo.store.themeMode
+                )
+            }
+        }
+    }
+
+    fun refreshAll() {
+        refreshMe()
+        loadGroups()
+        loadIncomingGroupInvites()
+        loadBubbles()
+        loadBubbleEvents()
+        pushCurrentDeviceStatus()
+        if (_state.value.currentUser?.role == "admin") {
+            loadAdminData()
+        }
+    }
+
+    fun refreshMe() {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().getMe() }.onSuccess { user ->
+                repo.store.saveUser(user)
+                _state.update { it.copy(currentUser = user) }
+            }
+        }
+    }
+
+    fun pushCurrentDeviceStatus() {
+        viewModelScope.launch {
+            val status = DeviceInfoCollector.collect(app, repo.store.deviceId)
+            runCatching { repo.apiFor().updateDevice(status) }
+        }
+    }
+
+    fun setTrackingEnabled(enabled: Boolean) {
+        repo.store.trackingEnabled = enabled
+        _state.update { it.copy(trackingEnabled = enabled) }
+        if (enabled) {
+            LocationForegroundService.start(app)
+            pushCurrentDeviceStatus()
+        } else {
+            LocationForegroundService.stop(app)
+        }
+    }
+
+    fun setHighPrecision(enabled: Boolean) {
+        repo.store.highPrecisionTracking = enabled
+        _state.update { it.copy(highPrecision = enabled) }
+        if (_state.value.trackingEnabled) {
+            LocationForegroundService.start(app)
+        }
+    }
+
+    fun updateGlobalSharing(enabled: Boolean, pauseMinutes: Int? = null) {
+        viewModelScope.launch {
+            runCatching {
+                repo.apiFor().updateGlobalSharing(UpdateGlobalSharingRequest(enabled, pauseMinutes))
+            }.onSuccess { updated ->
+                repo.store.saveUser(updated)
+                val msg = when {
+                    !enabled -> "Ghost Mode enabled — location hidden in all groups"
+                    pauseMinutes != null && pauseMinutes > 0 -> "Sharing paused for ${pauseMinutes / 60}h"
+                    else -> "Location sharing active"
+                }
+                _state.update { it.copy(currentUser = updated, bannerMessage = msg) }
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.localizedMessage) }
+            }
+        }
+    }
+
+    fun clearHistory(hoursAgo: Long? = null) {
+        viewModelScope.launch {
+            val beforeIso = hoursAgo?.let { Instant.now().minus(it, ChronoUnit.HOURS).toString() }
+            runCatching { repo.apiFor().deleteOwnHistory(beforeIso) }
+                .onSuccess { res ->
+                    _state.update { it.copy(bannerMessage = "Cleared ${res.deletedPoints} recorded location points") }
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    // ---- Private Groups ----
+
+    fun loadGroups() {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().listGroups().groups }.onSuccess { list ->
+                val currentSel = _state.value.selectedGroupId
+                val nextSel = when {
+                    currentSel != null && list.any { it.id == currentSel } -> currentSel
+                    else -> list.firstOrNull()?.id
+                }
+                _state.update { it.copy(groups = list, selectedGroupId = nextSel) }
+                if (nextSel != null) loadGroupLive(nextSel)
+            }
+        }
+    }
+
+    fun selectGroup(groupId: String) {
+        _state.update { it.copy(selectedGroupId = groupId, historyMember = null, historyResponse = null) }
+        loadGroupLive(groupId)
+    }
+
+    fun loadGroupLive(groupId: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().getGroupLive(groupId) }.onSuccess { resp ->
+                val firstLoc = resp.members.firstOrNull { it.location != null }?.location
+                _state.update { cur ->
+                    cur.copy(
+                        liveMembers = resp.members,
+                        cameraTarget = if (cur.cameraTarget == null && firstLoc != null) {
+                            CameraTarget(firstLoc.latitude, firstLoc.longitude, 14.0)
+                        } else cur.cameraTarget
+                    )
+                }
+            }
+        }
+    }
+
+    fun focusOnMember(member: GroupMemberLiveDto) {
+        val loc = member.location ?: return
+        _state.update { it.copy(cameraTarget = CameraTarget(loc.latitude, loc.longitude, 15.5)) }
+    }
+
+    fun focusOnCoordinate(lat: Double, lng: Double, zoom: Double = 15.0) {
+        _state.update { it.copy(cameraTarget = CameraTarget(lat, lng, zoom)) }
+    }
+
+    fun createGroup(name: String, icon: String, accentColor: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().createGroup(CreateGroupRequest(name.trim(), icon, accentColor)) }
+                .onSuccess { created ->
+                    _state.update { it.copy(bannerMessage = "Private group '${created.name}' created", selectedGroupId = created.id) }
+                    loadGroups()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun toggleGroupSharing(groupId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().updateMyGroupSharing(groupId, UpdateGroupSharingRequest(enabled)) }
+                .onSuccess {
+                    loadGroups()
+                    _state.update {
+                        it.copy(bannerMessage = if (enabled) "Sharing enabled for group" else "Sharing paused for group")
+                    }
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun inviteToGroup(groupId: String, username: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().inviteGroupMember(groupId, InviteGroupMemberRequest(username = username.trim())) }
+                .onSuccess { inv ->
+                    if (inv.joinCode.isNotBlank()) {
+                        _state.update { it.copy(latestGroupJoinCode = inv.joinCode, bannerMessage = "Private join code ready") }
+                    } else {
+                        _state.update { it.copy(bannerMessage = "Invitation sent to @$username") }
+                    }
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun clearLatestJoinCode() {
+        _state.update { it.copy(latestGroupJoinCode = null) }
+    }
+
+    fun loadIncomingGroupInvites() {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().listIncomingGroupInvites().invites }
+                .onSuccess { list -> _state.update { it.copy(incomingGroupInvites = list) } }
+        }
+    }
+
+    fun respondGroupInvite(inviteId: String, accept: Boolean, sharingEnabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().respondGroupInvite(inviteId, RespondGroupInviteRequest(accept, sharingEnabled)) }
+                .onSuccess {
+                    loadIncomingGroupInvites()
+                    loadGroups()
+                    _state.update { it.copy(bannerMessage = if (accept) "Joined private group" else "Invitation declined") }
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun joinGroupByCode(code: String, sharingEnabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().joinGroupByCode(JoinGroupCodeRequest(code.trim(), sharingEnabled)) }
+                .onSuccess {
+                    loadGroups()
+                    _state.update { it.copy(bannerMessage = "Joined private group") }
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    // ---- Path History ----
+
+    fun openMemberHistory(member: GroupMemberLiveDto, days: Int = 1) {
+        val gid = _state.value.selectedGroupId ?: return
+        _state.update { it.copy(historyMember = member, historyDays = days, scrubberIndex = 0) }
+        viewModelScope.launch {
+            val to = Instant.now()
+            val from = to.minus(days.toLong(), ChronoUnit.DAYS)
+            runCatching {
+                repo.apiFor().getMemberHistory(gid, member.userId, from.toString(), to.toString())
+            }.onSuccess { hist ->
+                val firstPt = hist.segments.firstOrNull()?.points?.firstOrNull()
+                _state.update {
+                    it.copy(
+                        historyResponse = hist,
+                        scrubberIndex = 0,
+                        cameraTarget = firstPt?.let { p -> CameraTarget(p.latitude, p.longitude, 14.5) } ?: it.cameraTarget
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.localizedMessage ?: "Unable to load path history") }
+            }
+        }
+    }
+
+    fun closeMemberHistory() {
+        _state.update { it.copy(historyMember = null, historyResponse = null, scrubberIndex = 0) }
+    }
+
+    fun setScrubberIndex(index: Int) {
+        val pts = _state.value.allHistoryPoints
+        if (pts.isEmpty()) return
+        val clamped = index.coerceIn(0, pts.lastIndex)
+        val pt = pts[clamped].second
+        _state.update {
+            it.copy(
+                scrubberIndex = clamped,
+                cameraTarget = CameraTarget(pt.latitude, pt.longitude, 15.2)
+            )
+        }
+    }
+
+    // ---- Bubble Map Spaces ----
+
+    fun toggleBubblesOnMap() {
+        _state.update { it.copy(showBubblesOnMap = !it.showBubblesOnMap) }
+    }
+
+    fun loadBubbles() {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().listBubbles().bubbles }
+                .onSuccess { list -> _state.update { it.copy(bubbles = list) } }
+        }
+    }
+
+    fun loadBubbleEvents() {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().listBubbleEvents(50).events }
+                .onSuccess { list -> _state.update { it.copy(bubbleEvents = list) } }
+        }
+    }
+
+    fun startBubbleStudio(centerLat: Double? = null, centerLng: Double? = null) {
+        val fallback = _state.value.liveMembers.firstOrNull { it.location != null }?.location
+        val lat = centerLat ?: fallback?.latitude ?: 14.5995
+        val lng = centerLng ?: fallback?.longitude ?: 120.9842
+        _state.update {
+            it.copy(
+                activeTab = SankaTab.BUBBLES,
+                bubbleDraft = BubbleDraft(
+                    active = true,
+                    centerLat = lat,
+                    centerLng = lng,
+                    groupId = it.selectedGroupId
+                ),
+                cameraTarget = CameraTarget(lat, lng, 15.0)
+            )
+        }
+    }
+
+    fun updateBubbleDraft(transform: (BubbleDraft) -> BubbleDraft) {
+        _state.update { it.copy(bubbleDraft = transform(it.bubbleDraft)) }
+    }
+
+    fun saveBubbleDraft() {
+        val draft = _state.value.bubbleDraft
+        if (draft.name.trim().isEmpty()) {
+            _state.update { it.copy(errorMessage = "Please give your bubble a name (e.g. Home, Office)") }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                repo.apiFor().createBubble(
+                    CreateBubbleRequest(
+                        scope = draft.scope,
+                        groupId = if (draft.scope == "group") (draft.groupId ?: _state.value.selectedGroupId) else null,
+                        name = draft.name.trim(),
+                        icon = draft.icon,
+                        color = draft.color,
+                        centerLat = draft.centerLat,
+                        centerLng = draft.centerLng,
+                        radiusM = draft.radiusM,
+                        triggerOnEnter = draft.triggerOnEnter,
+                        triggerOnExit = draft.triggerOnExit
+                    )
+                )
+            }.onSuccess { created ->
+                _state.update {
+                    it.copy(
+                        bubbleDraft = BubbleDraft(active = false),
+                        bannerMessage = "Bubble '${created.name}' created"
+                    )
+                }
+                loadBubbles()
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.localizedMessage ?: "Failed to create bubble") }
+            }
+        }
+    }
+
+    fun deleteBubble(bubbleId: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().deleteBubble(bubbleId) }
+                .onSuccess {
+                    loadBubbles()
+                    _state.update { it.copy(bannerMessage = "Bubble deleted") }
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun toggleBubbleMute(bubble: BubbleDto) {
+        viewModelScope.launch {
+            runCatching {
+                repo.apiFor().updateBubbleSubscription(
+                    bubble.id,
+                    BubbleSubscriptionRequest(bubble.triggerOnEnter, bubble.triggerOnExit, !bubble.muted)
+                )
+            }.onSuccess { loadBubbles() }
+        }
+    }
+
+    // ---- Admin Console (Account & Invite Management Only) ----
+
+    fun loadAdminData() {
+        if (_state.value.currentUser?.role != "admin") return
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminListInvites().invites }
+                .onSuccess { list -> _state.update { it.copy(adminInvites = list) } }
+            runCatching { repo.apiFor().adminListUsers().users }
+                .onSuccess { list -> _state.update { it.copy(adminUsers = list) } }
+        }
+    }
+
+    fun createAdminInvite(label: String, ttlHours: Int, maxUses: Int) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminCreateInvite(CreateAdminInviteRequest(label.trim(), ttlHours, maxUses)) }
+                .onSuccess { inv ->
+                    _state.update { it.copy(latestCreatedInvite = inv, bannerMessage = "User creation link generated") }
+                    loadAdminData()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+
+    fun revokeAdminInvite(inviteId: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminRevokeInvite(inviteId) }
+                .onSuccess {
+                    loadAdminData()
+                    _state.update { it.copy(bannerMessage = "Invite link revoked") }
+                }
+        }
+    }
+
+    fun setUserActive(userId: String, isActive: Boolean) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminSetUserActive(userId, SetUserActiveRequest(isActive)) }
+                .onSuccess { loadAdminData() }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+        }
+    }
+}

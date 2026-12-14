@@ -1,0 +1,219 @@
+import SwiftUI
+import UIKit
+
+struct GroupsView: View {
+    @ObservedObject var vm: SankaViewModel
+
+    @State private var showCreateSheet = false
+    @State private var showJoinSheet = false
+    @State private var newGroupName = ""
+    @State private var joinCodeInput = ""
+    @State private var inviteGroup: GroupDto?
+    @State private var inviteUsername = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Private Groups").font(.title2.bold())
+                Text("Strictly private circles with per-group sharing toggles")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    showCreateSheet = true
+                } label: {
+                    Label("Create Group", systemImage: "person.badge.plus")
+                }
+                .buttonStyle(SankaPrimaryButtonStyle())
+
+                Button {
+                    showJoinSheet = true
+                } label: {
+                    Label("Join Code", systemImage: "key.fill")
+                }
+                .buttonStyle(SankaSecondaryButtonStyle())
+            }
+
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    if !vm.incomingGroupInvites.isEmpty {
+                        Text("Pending Invitations")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ForEach(vm.incomingGroupInvites) { inv in
+                            SankaCard {
+                                Text(inv.groupName ?? "Private Group").font(.headline)
+                                Text("Invited by \(inv.invitedByName ?? "Member")")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 10) {
+                                    Button("Decline") {
+                                        Task { await vm.respondGroupInvite(id: inv.id, accept: false, sharingEnabled: false) }
+                                    }
+                                    .buttonStyle(SankaSecondaryButtonStyle())
+                                    Button {
+                                        Task { await vm.respondGroupInvite(id: inv.id, accept: true, sharingEnabled: true) }
+                                    } label: {
+                                        Label("Accept & Share", systemImage: "checkmark")
+                                    }
+                                    .buttonStyle(SankaPrimaryButtonStyle())
+                                }
+                            }
+                        }
+                    }
+
+                    if vm.groups.isEmpty {
+                        SankaCard {
+                            Text("No private groups yet").font(.headline)
+                            Text("Create a private group for friends, family, or trips and invite members by username or expiring join code.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        ForEach(vm.groups) { grp in
+                            SankaCard {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "lock.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(SankaColors.brandPrimary)
+                                            Text(grp.name).font(.headline)
+                                        }
+                                        Text("\(grp.memberCount) member(s) • Role: \(grp.myRole)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Toggle("", isOn: Binding(
+                                        get: { grp.mySharingEnabled },
+                                        set: { val in Task { await vm.toggleGroupSharing(groupId: grp.id, enabled: val) } }
+                                    ))
+                                    .labelsHidden()
+                                    .tint(SankaColors.brandPrimary)
+                                }
+
+                                Text(grp.mySharingEnabled ? "Sharing live location & device info in this group" : "Sharing paused in this group")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+
+                                HStack(spacing: 10) {
+                                    Button {
+                                        vm.selectGroup(grp.id)
+                                        vm.activeTab = .map
+                                    } label: {
+                                        Label("View Map", systemImage: "map.fill")
+                                    }
+                                    .buttonStyle(SankaSecondaryButtonStyle())
+
+                                    if grp.myRole == "owner" || grp.myRole == "admin" {
+                                        Button {
+                                            vm.latestGroupJoinCode = nil
+                                            inviteUsername = ""
+                                            inviteGroup = grp
+                                        } label: {
+                                            Label("Invite", systemImage: "person.badge.plus")
+                                        }
+                                        .buttonStyle(SankaPrimaryButtonStyle())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(.systemGroupedBackground))
+        .sheet(isPresented: $showCreateSheet) {
+            NavigationStack {
+                VStack(spacing: 16) {
+                    TextField("Group Name (Family, Squad…)", text: $newGroupName)
+                        .padding(12)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                    Button("Create Private Group") {
+                        let name = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !name.isEmpty else { return }
+                        Task {
+                            await vm.createGroup(name: name)
+                            newGroupName = ""
+                            showCreateSheet = false
+                        }
+                    }
+                    .buttonStyle(SankaPrimaryButtonStyle())
+                    Spacer()
+                }
+                .padding(20)
+                .navigationTitle("New Private Group")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showCreateSheet = false } } }
+            }
+            .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showJoinSheet) {
+            NavigationStack {
+                VStack(spacing: 16) {
+                    TextField("Private Join Code (GRP-XXXX-XXXX)", text: $joinCodeInput)
+                        .textInputAutocapitalization(.characters)
+                        .padding(12)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                    Button("Join Group") {
+                        let code = joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !code.isEmpty else { return }
+                        Task {
+                            await vm.joinGroupByCode(code)
+                            joinCodeInput = ""
+                            showJoinSheet = false
+                        }
+                    }
+                    .buttonStyle(SankaPrimaryButtonStyle())
+                    Spacer()
+                }
+                .padding(20)
+                .navigationTitle("Join Private Group")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showJoinSheet = false } } }
+            }
+            .presentationDetents([.medium])
+        }
+        .sheet(item: $inviteGroup) { grp in
+            NavigationStack {
+                VStack(spacing: 16) {
+                    TextField("Friend's username (leave blank for join code)", text: $inviteUsername)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+
+                    Button(inviteUsername.trimmingCharacters(in: .whitespaces).isEmpty ? "Generate Private Join Code" : "Send Invitation") {
+                        Task { await vm.inviteToGroup(groupId: grp.id, username: inviteUsername) }
+                    }
+                    .buttonStyle(SankaPrimaryButtonStyle())
+
+                    if let code = vm.latestGroupJoinCode {
+                        QrCodeView(content: code, size: 164)
+                        Text(code).font(.title3.monospaced().bold())
+                        HStack(spacing: 10) {
+                            Button {
+                                UIPasteboard.general.string = code
+                            } label: {
+                                Label("Copy", systemImage: "doc.on.doc")
+                            }
+                            .buttonStyle(SankaSecondaryButtonStyle())
+
+                            ShareLink(item: "Join my private Sanka group '\(grp.name)' using code: \(code)") {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                            }
+                            .buttonStyle(SankaPrimaryButtonStyle())
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(20)
+                .navigationTitle("Invite to \(grp.name)")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inviteGroup = nil } } }
+            }
+            .presentationDetents([.large])
+        }
+    }
+}

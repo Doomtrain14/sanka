@@ -1,0 +1,367 @@
+package com.sanka.app.data.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class SystemStatusResponse(
+    val initialized: Boolean,
+    val version: String = ""
+)
+
+@Serializable
+data class UserDto(
+    val id: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    @SerialName("avatar_color") val avatarColor: String = "#0D9488",
+    val role: String = "member",
+    @SerialName("is_active") val isActive: Boolean = true,
+    @SerialName("global_sharing_enabled") val globalSharingEnabled: Boolean = true,
+    @SerialName("sharing_paused_until") val sharingPausedUntil: String? = null,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class TokenPairResponse(
+    @SerialName("access_token") val accessToken: String,
+    @SerialName("refresh_token") val refreshToken: String,
+    @SerialName("expires_at") val expiresAt: String,
+    val user: UserDto
+)
+
+@Serializable
+data class BootstrapAdminRequest(
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    val password: String,
+    @SerialName("device_id") val deviceId: String
+)
+
+@Serializable
+data class RegisterInviteRequest(
+    val token: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    val password: String,
+    @SerialName("device_id") val deviceId: String
+)
+
+@Serializable
+data class LoginRequest(
+    val username: String,
+    val password: String,
+    @SerialName("device_id") val deviceId: String
+)
+
+@Serializable
+data class RefreshRequest(
+    @SerialName("refresh_token") val refreshToken: String,
+    @SerialName("device_id") val deviceId: String
+)
+
+@Serializable
+data class InvitePreviewResponse(
+    val valid: Boolean,
+    val label: String = "",
+    @SerialName("expires_at") val expiresAt: String = "",
+    @SerialName("remaining_uses") val remainingUses: Int = 0
+)
+
+@Serializable
+data class AdminInviteDto(
+    val id: String,
+    @SerialName("short_code") val shortCode: String,
+    val label: String = "",
+    @SerialName("max_uses") val maxUses: Int = 1,
+    @SerialName("use_count") val useCount: Int = 0,
+    @SerialName("expires_at") val expiresAt: String,
+    @SerialName("revoked_at") val revokedAt: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("invite_url") val inviteUrl: String = "",
+    @SerialName("deep_link") val deepLink: String = "",
+    val token: String = ""
+)
+
+@Serializable
+data class AdminInvitesListResponse(val invites: List<AdminInviteDto> = emptyList())
+
+@Serializable
+data class CreateAdminInviteRequest(
+    val label: String,
+    @SerialName("ttl_hours") val ttlHours: Int = 72,
+    @SerialName("max_uses") val maxUses: Int = 1
+)
+
+@Serializable
+data class AdminUserDto(
+    val id: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    @SerialName("avatar_color") val avatarColor: String = "#0D9488",
+    val role: String,
+    @SerialName("is_active") val isActive: Boolean,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class AdminUsersListResponse(val users: List<AdminUserDto> = emptyList())
+
+@Serializable
+data class SetUserActiveRequest(@SerialName("is_active") val isActive: Boolean)
+
+@Serializable
+data class UpdateGlobalSharingRequest(
+    @SerialName("global_sharing_enabled") val globalSharingEnabled: Boolean,
+    @SerialName("pause_minutes") val pauseMinutes: Int? = null
+)
+
+@Serializable
+data class GroupDto(
+    val id: String,
+    val name: String,
+    val icon: String = "people",
+    @SerialName("accent_color") val accentColor: String = "#0D9488",
+    @SerialName("my_role") val myRole: String = "member",
+    @SerialName("my_sharing_enabled") val mySharingEnabled: Boolean = true,
+    @SerialName("member_count") val memberCount: Int = 1,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class GroupsListResponse(val groups: List<GroupDto> = emptyList())
+
+@Serializable
+data class CreateGroupRequest(
+    val name: String,
+    val icon: String = "people",
+    @SerialName("accent_color") val accentColor: String = "#0D9488"
+)
+
+@Serializable
+data class GroupInviteDto(
+    val id: String,
+    @SerialName("group_id") val groupId: String,
+    @SerialName("group_name") val groupName: String = "",
+    @SerialName("group_icon") val groupIcon: String = "people",
+    @SerialName("group_accent_color") val groupAccentColor: String = "#0D9488",
+    @SerialName("invited_by_name") val invitedByName: String = "",
+    @SerialName("join_code") val joinCode: String = "",
+    val status: String = "pending",
+    @SerialName("expires_at") val expiresAt: String = ""
+)
+
+@Serializable
+data class GroupInvitesListResponse(val invites: List<GroupInviteDto> = emptyList())
+
+@Serializable
+data class InviteGroupMemberRequest(
+    val username: String = "",
+    @SerialName("ttl_hours") val ttlHours: Int = 72,
+    @SerialName("max_uses") val maxUses: Int = 1
+)
+
+@Serializable
+data class RespondGroupInviteRequest(
+    val accept: Boolean,
+    @SerialName("sharing_enabled") val sharingEnabled: Boolean = true
+)
+
+@Serializable
+data class JoinGroupCodeRequest(
+    @SerialName("join_code") val joinCode: String,
+    @SerialName("sharing_enabled") val sharingEnabled: Boolean = true
+)
+
+@Serializable
+data class UpdateGroupSharingRequest(@SerialName("sharing_enabled") val sharingEnabled: Boolean)
+
+@Serializable
+data class DeviceStatus(
+    @SerialName("user_id") val userId: String = "",
+    @SerialName("device_id") val deviceId: String = "",
+    @SerialName("device_model") val deviceModel: String = "",
+    @SerialName("os_name") val osName: String = "Android",
+    @SerialName("os_version") val osVersion: String = "",
+    @SerialName("app_version") val appVersion: String = "",
+    @SerialName("battery_level") val batteryLevel: Int = -1,
+    @SerialName("is_charging") val isCharging: Boolean = false,
+    @SerialName("low_power_mode") val lowPowerMode: Boolean = false,
+    @SerialName("network_type") val networkType: String = "unknown",
+    @SerialName("location_permission") val locationPermission: String = "unknown",
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class LiveLocationDto(
+    val latitude: Double,
+    val longitude: Double,
+    @SerialName("accuracy_m") val accuracyM: Double = 0.0,
+    @SerialName("altitude_m") val altitudeM: Double = 0.0,
+    @SerialName("speed_mps") val speedMps: Double = 0.0,
+    @SerialName("heading_deg") val headingDeg: Double = 0.0,
+    @SerialName("activity_type") val activityType: String = "unknown",
+    @SerialName("activity_confidence") val activityConfidence: String = "low",
+    @SerialName("recorded_at") val recordedAt: String = ""
+)
+
+@Serializable
+data class GroupMemberLiveDto(
+    @SerialName("user_id") val userId: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    @SerialName("avatar_color") val avatarColor: String = "#0D9488",
+    val role: String = "member",
+    @SerialName("sharing_visible") val sharingVisible: Boolean = false,
+    val location: LiveLocationDto? = null,
+    val device: DeviceStatus? = null
+)
+
+@Serializable
+data class GroupLiveResponse(
+    @SerialName("group_id") val groupId: String,
+    val members: List<GroupMemberLiveDto> = emptyList()
+)
+
+@Serializable
+data class PointInputDto(
+    val latitude: Double,
+    val longitude: Double,
+    @SerialName("accuracy_m") val accuracyM: Double = 0.0,
+    @SerialName("altitude_m") val altitudeM: Double = 0.0,
+    @SerialName("speed_mps") val speedMps: Double = 0.0,
+    @SerialName("heading_deg") val headingDeg: Double = 0.0,
+    @SerialName("activity_type") val activityType: String = "unknown",
+    @SerialName("activity_confidence") val activityConfidence: String = "low",
+    @SerialName("recorded_at") val recordedAt: String
+)
+
+@Serializable
+data class LocationBatchRequest(
+    val points: List<PointInputDto>,
+    val device: DeviceStatus? = null
+)
+
+@Serializable
+data class LocationBatchResponse(
+    val accepted: Int = 0,
+    @SerialName("bubbles_notified") val bubblesNotified: Int = 0
+)
+
+@Serializable
+data class PathCoordinateDto(
+    val latitude: Double,
+    val longitude: Double,
+    @SerialName("speed_mps") val speedMps: Double = 0.0,
+    @SerialName("recorded_at") val recordedAt: String = ""
+)
+
+@Serializable
+data class ActivitySegmentDto(
+    @SerialName("activity_type") val activityType: String,
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String,
+    @SerialName("duration_sec") val durationSec: Long = 0,
+    @SerialName("distance_m") val distanceM: Double = 0.0,
+    @SerialName("avg_speed_mps") val avgSpeedMps: Double = 0.0,
+    @SerialName("max_speed_mps") val maxSpeedMps: Double = 0.0,
+    @SerialName("is_stop") val isStop: Boolean = false,
+    @SerialName("center_lat") val centerLat: Double = 0.0,
+    @SerialName("center_lng") val centerLng: Double = 0.0,
+    val points: List<PathCoordinateDto> = emptyList()
+)
+
+@Serializable
+data class HistorySummaryDto(
+    @SerialName("walking_distance_m") val walkingDistanceM: Double = 0.0,
+    @SerialName("running_distance_m") val runningDistanceM: Double = 0.0,
+    @SerialName("cycling_distance_m") val cyclingDistanceM: Double = 0.0,
+    @SerialName("driving_distance_m") val drivingDistanceM: Double = 0.0,
+    @SerialName("transit_distance_m") val transitDistanceM: Double = 0.0,
+    @SerialName("total_distance_m") val totalDistanceM: Double = 0.0,
+    @SerialName("stop_count") val stopCount: Int = 0
+)
+
+@Serializable
+data class MemberHistoryResponse(
+    @SerialName("user_id") val userId: String,
+    val from: String = "",
+    val to: String = "",
+    val summary: HistorySummaryDto = HistorySummaryDto(),
+    val segments: List<ActivitySegmentDto> = emptyList()
+)
+
+@Serializable
+data class BubbleDto(
+    val id: String,
+    @SerialName("owner_user_id") val ownerUserId: String,
+    val scope: String,
+    @SerialName("group_id") val groupId: String? = null,
+    val name: String,
+    val icon: String = "pin",
+    val color: String = "#0D9488",
+    @SerialName("center_lat") val centerLat: Double,
+    @SerialName("center_lng") val centerLng: Double,
+    @SerialName("radius_m") val radiusM: Double,
+    @SerialName("trigger_on_enter") val triggerOnEnter: Boolean = true,
+    @SerialName("trigger_on_exit") val triggerOnExit: Boolean = true,
+    @SerialName("cooldown_sec") val cooldownSec: Int = 120,
+    @SerialName("is_active") val isActive: Boolean = true,
+    val muted: Boolean = false
+)
+
+@Serializable
+data class BubblesListResponse(val bubbles: List<BubbleDto> = emptyList())
+
+@Serializable
+data class CreateBubbleRequest(
+    val scope: String = "personal",
+    @SerialName("group_id") val groupId: String? = null,
+    val name: String,
+    val icon: String = "pin",
+    val color: String = "#0D9488",
+    @SerialName("center_lat") val centerLat: Double,
+    @SerialName("center_lng") val centerLng: Double,
+    @SerialName("radius_m") val radiusM: Double,
+    @SerialName("trigger_on_enter") val triggerOnEnter: Boolean = true,
+    @SerialName("trigger_on_exit") val triggerOnExit: Boolean = true,
+    @SerialName("cooldown_sec") val cooldownSec: Int = 120
+)
+
+@Serializable
+data class BubbleSubscriptionRequest(
+    @SerialName("notify_on_enter") val notifyOnEnter: Boolean,
+    @SerialName("notify_on_exit") val notifyOnExit: Boolean,
+    val muted: Boolean
+)
+
+@Serializable
+data class BubbleEventDto(
+    val id: Long,
+    @SerialName("bubble_id") val bubbleId: String,
+    @SerialName("bubble_name") val bubbleName: String,
+    @SerialName("bubble_icon") val bubbleIcon: String = "pin",
+    @SerialName("bubble_color") val bubbleColor: String = "#0D9488",
+    @SerialName("subject_user_id") val subjectUserId: String,
+    @SerialName("subject_name") val subjectName: String,
+    @SerialName("event_type") val eventType: String,
+    val latitude: Double,
+    val longitude: Double,
+    @SerialName("triggered_at") val triggeredAt: String
+)
+
+@Serializable
+data class BubbleEventsResponse(val events: List<BubbleEventDto> = emptyList())
+
+@Serializable
+data class PushTokenRequest(
+    @SerialName("device_id") val deviceId: String,
+    val platform: String = "android",
+    val token: String
+)
+
+@Serializable
+data class StatusResponse(val status: String = "ok")
+
+@Serializable
+data class DeleteHistoryResponse(@SerialName("deleted_points") val deletedPoints: Long = 0)

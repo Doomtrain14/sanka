@@ -1,0 +1,413 @@
+import Foundation
+
+struct SystemStatusResponse: Codable {
+    let initialized: Bool
+    let version: String
+}
+
+struct UserDto: Codable, Identifiable {
+    let id: String
+    let username: String
+    let displayName: String
+    let avatarColor: String
+    let role: String
+    let isActive: Bool
+    let globalSharingEnabled: Bool
+    let sharingPausedUntil: String?
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, username, role
+        case displayName = "display_name"
+        case avatarColor = "avatar_color"
+        case isActive = "is_active"
+        case globalSharingEnabled = "global_sharing_enabled"
+        case sharingPausedUntil = "sharing_paused_until"
+        case createdAt = "created_at"
+    }
+}
+
+struct TokenPairResponse: Codable {
+    let accessToken: String
+    let refreshToken: String
+    let expiresAt: String
+    let user: UserDto
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case refreshToken = "refresh_token"
+        case expiresAt = "expires_at"
+        case user
+    }
+}
+
+struct AdminInviteDto: Codable, Identifiable {
+    let id: String
+    let shortCode: String
+    let label: String
+    let maxUses: Int
+    let useCount: Int
+    let expiresAt: String
+    let revokedAt: String?
+    let createdAt: String?
+    let inviteURL: String?
+    let deepLink: String?
+    let token: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, token
+        case shortCode = "short_code"
+        case maxUses = "max_uses"
+        case useCount = "use_count"
+        case expiresAt = "expires_at"
+        case revokedAt = "revoked_at"
+        case createdAt = "created_at"
+        case inviteURL = "invite_url"
+        case deepLink = "deep_link"
+    }
+}
+
+struct AdminInvitesListResponse: Codable {
+    let invites: [AdminInviteDto]
+}
+
+struct AdminUserDto: Codable, Identifiable {
+    let id: String
+    let username: String
+    let displayName: String
+    let avatarColor: String
+    let role: String
+    let isActive: Bool
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, username, role
+        case displayName = "display_name"
+        case avatarColor = "avatar_color"
+        case isActive = "is_active"
+        case createdAt = "created_at"
+    }
+}
+
+struct AdminUsersListResponse: Codable {
+    let users: [AdminUserDto]
+}
+
+struct GroupDto: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let icon: String
+    let accentColor: String
+    let myRole: String
+    let mySharingEnabled: Bool
+    let memberCount: Int
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, icon
+        case accentColor = "accent_color"
+        case myRole = "my_role"
+        case mySharingEnabled = "my_sharing_enabled"
+        case memberCount = "member_count"
+        case createdAt = "created_at"
+    }
+}
+
+struct GroupsListResponse: Codable {
+    let groups: [GroupDto]
+}
+
+struct GroupInviteDto: Codable, Identifiable {
+    let id: String
+    let groupId: String
+    let groupName: String?
+    let groupIcon: String?
+    let groupAccentColor: String?
+    let invitedByName: String?
+    let joinCode: String?
+    let status: String
+    let expiresAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, status
+        case groupId = "group_id"
+        case groupName = "group_name"
+        case groupIcon = "group_icon"
+        case groupAccentColor = "group_accent_color"
+        case invitedByName = "invited_by_name"
+        case joinCode = "join_code"
+        case expiresAt = "expires_at"
+    }
+}
+
+struct GroupInvitesListResponse: Codable {
+    let invites: [GroupInviteDto]
+}
+
+struct DeviceStatus: Codable {
+    let userId: String?
+    let deviceId: String
+    let deviceModel: String
+    let osName: String
+    let osVersion: String
+    let appVersion: String
+    let batteryLevel: Int
+    let isCharging: Bool
+    let lowPowerMode: Bool
+    let networkType: String
+    let locationPermission: String
+    let updatedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case userId = "user_id"
+        case deviceId = "device_id"
+        case deviceModel = "device_model"
+        case osName = "os_name"
+        case osVersion = "os_version"
+        case appVersion = "app_version"
+        case batteryLevel = "battery_level"
+        case isCharging = "is_charging"
+        case lowPowerMode = "low_power_mode"
+        case networkType = "network_type"
+        case locationPermission = "location_permission"
+        case updatedAt = "updated_at"
+    }
+}
+
+struct LiveLocationDto: Codable {
+    let latitude: Double
+    let longitude: Double
+    let accuracyM: Double
+    let altitudeM: Double
+    let speedMPS: Double
+    let headingDeg: Double
+    let activityType: String
+    let activityConfidence: String
+    let recordedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case latitude, longitude
+        case accuracyM = "accuracy_m"
+        case altitudeM = "altitude_m"
+        case speedMPS = "speed_mps"
+        case headingDeg = "heading_deg"
+        case activityType = "activity_type"
+        case activityConfidence = "activity_confidence"
+        case recordedAt = "recorded_at"
+    }
+}
+
+struct GroupMemberLiveDto: Codable, Identifiable {
+    var id: String { userId }
+    let userId: String
+    let username: String
+    let displayName: String
+    let avatarColor: String
+    let role: String
+    let sharingVisible: Bool
+    let location: LiveLocationDto?
+    let device: DeviceStatus?
+
+    enum CodingKeys: String, CodingKey {
+        case username, role, location, device
+        case userId = "user_id"
+        case displayName = "display_name"
+        case avatarColor = "avatar_color"
+        case sharingVisible = "sharing_visible"
+    }
+}
+
+struct GroupLiveResponse: Codable {
+    let groupId: String
+    let members: [GroupMemberLiveDto]
+
+    enum CodingKeys: String, CodingKey {
+        case groupId = "group_id"
+        case members
+    }
+}
+
+struct PointInputDto: Codable {
+    let latitude: Double
+    let longitude: Double
+    let accuracyM: Double
+    let altitudeM: Double
+    let speedMPS: Double
+    let headingDeg: Double
+    let activityType: String
+    let activityConfidence: String
+    let recordedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case latitude, longitude
+        case accuracyM = "accuracy_m"
+        case altitudeM = "altitude_m"
+        case speedMPS = "speed_mps"
+        case headingDeg = "heading_deg"
+        case activityType = "activity_type"
+        case activityConfidence = "activity_confidence"
+        case recordedAt = "recorded_at"
+    }
+}
+
+struct LocationBatchResponse: Codable {
+    let accepted: Int
+    let bubblesNotified: Int
+
+    enum CodingKeys: String, CodingKey {
+        case accepted
+        case bubblesNotified = "bubbles_notified"
+    }
+}
+
+struct PathCoordinateDto: Codable {
+    let latitude: Double
+    let longitude: Double
+    let speedMPS: Double
+    let recordedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case latitude, longitude
+        case speedMPS = "speed_mps"
+        case recordedAt = "recorded_at"
+    }
+}
+
+struct ActivitySegmentDto: Codable, Identifiable {
+    var id: String { "\(startedAt)-\(activityType)" }
+    let activityType: String
+    let startedAt: String
+    let endedAt: String
+    let durationSec: Int64
+    let distanceM: Double
+    let avgSpeedMPS: Double
+    let maxSpeedMPS: Double
+    let isStop: Bool
+    let centerLat: Double
+    let centerLng: Double
+    let points: [PathCoordinateDto]
+
+    enum CodingKeys: String, CodingKey {
+        case points
+        case activityType = "activity_type"
+        case startedAt = "started_at"
+        case endedAt = "ended_at"
+        case durationSec = "duration_sec"
+        case distanceM = "distance_m"
+        case avgSpeedMPS = "avg_speed_mps"
+        case maxSpeedMPS = "max_speed_mps"
+        case isStop = "is_stop"
+        case centerLat = "center_lat"
+        case centerLng = "center_lng"
+    }
+}
+
+struct HistorySummaryDto: Codable {
+    let walkingDistanceM: Double
+    let runningDistanceM: Double
+    let cyclingDistanceM: Double
+    let drivingDistanceM: Double
+    let transitDistanceM: Double
+    let totalDistanceM: Double
+    let stopCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case walkingDistanceM = "walking_distance_m"
+        case runningDistanceM = "running_distance_m"
+        case cyclingDistanceM = "cycling_distance_m"
+        case drivingDistanceM = "driving_distance_m"
+        case transitDistanceM = "transit_distance_m"
+        case totalDistanceM = "total_distance_m"
+        case stopCount = "stop_count"
+    }
+}
+
+struct MemberHistoryResponse: Codable {
+    let userId: String
+    let from: String
+    let to: String
+    let summary: HistorySummaryDto
+    let segments: [ActivitySegmentDto]
+
+    enum CodingKeys: String, CodingKey {
+        case from, to, summary, segments
+        case userId = "user_id"
+    }
+}
+
+struct BubbleDto: Codable, Identifiable {
+    let id: String
+    let ownerUserId: String
+    let scope: String
+    let groupId: String?
+    let name: String
+    let icon: String
+    let color: String
+    let centerLat: Double
+    let centerLng: Double
+    let radiusM: Double
+    let triggerOnEnter: Bool
+    let triggerOnExit: Bool
+    let cooldownSec: Int
+    let isActive: Bool
+    let muted: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, scope, name, icon, color, muted
+        case ownerUserId = "owner_user_id"
+        case groupId = "group_id"
+        case centerLat = "center_lat"
+        case centerLng = "center_lng"
+        case radiusM = "radius_m"
+        case triggerOnEnter = "trigger_on_enter"
+        case triggerOnExit = "trigger_on_exit"
+        case cooldownSec = "cooldown_sec"
+        case isActive = "is_active"
+    }
+}
+
+struct BubblesListResponse: Codable {
+    let bubbles: [BubbleDto]
+}
+
+struct BubbleEventDto: Codable, Identifiable {
+    let id: Int64
+    let bubbleId: String
+    let bubbleName: String
+    let bubbleIcon: String
+    let bubbleColor: String
+    let subjectUserId: String
+    let subjectName: String
+    let eventType: String
+    let latitude: Double
+    let longitude: Double
+    let triggeredAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, latitude, longitude
+        case bubbleId = "bubble_id"
+        case bubbleName = "bubble_name"
+        case bubbleIcon = "bubble_icon"
+        case bubbleColor = "bubble_color"
+        case subjectUserId = "subject_user_id"
+        case subjectName = "subject_name"
+        case eventType = "event_type"
+        case triggeredAt = "triggered_at"
+    }
+}
+
+struct BubbleEventsResponse: Codable {
+    let events: [BubbleEventDto]
+}
+
+struct DeleteHistoryResponse: Codable {
+    let deletedPoints: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case deletedPoints = "deleted_points"
+    }
+}
+
+struct APIErrorPayload: Codable {
+    let error: String
+}

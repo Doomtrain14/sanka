@@ -1,0 +1,100 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SANKA_DOMAIN: ${SANKA_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      sanka-api:
+        condition: service_healthy
+    networks:
+      - sanka_net
+
+  sanka-api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-0.1.0}
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://localhost}
+      DATABASE_URL: postgres://${POSTGRES_USER:-sanka}:${POSTGRES_PASSWORD:-change_me_pg}@postgres:5432/${POSTGRES_DB:-sanka}?sslmode=disable
+      REDIS_URL: redis://:${REDIS_PASSWORD:-change_me_redis}@redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-change_me_to_a_64_char_random_hex_secret}
+      ACCESS_TOKEN_TTL_MIN: ${ACCESS_TOKEN_TTL_MIN:-30}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      LOCATION_RETENTION_DAYS: ${LOCATION_RETENTION_DAYS:-30}
+      RETENTION_SWEEP_INTERVAL_MIN: ${RETENTION_SWEEP_INTERVAL_MIN:-60}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-com.sanka.app}
+      APNS_KEY_FILE: ${APNS_KEY_FILE:-}
+      APNS_PRODUCTION: ${APNS_PRODUCTION:-true}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      FCM_CREDENTIALS_FILE: ${FCM_CREDENTIALS_FILE:-}
+    volumes:
+      - ./secrets:/run/secrets:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - sanka_net
+
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sanka}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_pg}
+      POSTGRES_DB: ${POSTGRES_DB:-sanka}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sanka} -d ${POSTGRES_DB:-sanka}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sanka_net
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-change_me_redis}"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-change_me_redis}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sanka_net
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_data:
+  redis_data:
+
+networks:
+  sanka_net:
+    driver: bridge

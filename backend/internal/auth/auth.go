@@ -1,0 +1,746 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/argon2"
+)
+
+var (
+	ErrAlreadyInitialized = errors.New("server is already initialized with an admin")
+	ErrInvalidCredentials = errors.New("invalid username or password")
+	ErrAccountDisabled    = errors.New("account is disabled")
+	ErrInvalidInvite      = errors.New("invite link is invalid, expired, or already used")
+	ErrUsernameTaken      = errors.New("username is already taken")
+	ErrInvalidInput       = errors.New("invalid input")
+	ErrInvalidToken       = errors.New("invalid or expired token")
+	ErrNotFound           = errors.New("not found")
+)
+
+var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{3,32}$`)
+
+const (
+	argonTime    = 2
+	argonMemory  = 64 * 1024
+	argonThreads = 2
+	argonKeyLen  = 32
+	saltLen      = 16
+)
+
+type User struct {
+	ID                   uuid.UUID  `json:"id"`
+	Username             string     `json:"username"`
+	DisplayName          string     `json:"display_name"`
+	AvatarColor          string     `json:"avatar_color"`
+	Role                 string     `json:"role"`
+	IsActive             bool       `json:"is_active"`
+	GlobalSharingEnabled bool       `json:"global_sharing_enabled"`
+	SharingPausedUntil   *time.Time `json:"sharing_paused_until,omitempty"`
+	CreatedAt            time.Time  `json:"created_at"`
+}
+
+// AdminUserView intentionally exposes ONLY identity metadata — zero location,
+// path history, or device telemetry fields.
+type AdminUserView struct {
+	ID          uuid.UUID `json:"id"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name"`
+	AvatarColor string    `json:"avatar_color"`
+	Role        string    `json:"role"`
+	IsActive    bool      `json:"is_active"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type Invite struct {
+	ID        uuid.UUID  `json:"id"`
+	ShortCode string     `json:"short_code"`
+	Label     string     `json:"label"`
+	MaxUses   int        `json:"max_uses"`
+	UseCount  int        `json:"use_count"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	InviteURL string     `json:"invite_url,omitempty"`
+	DeepLink  string     `json:"deep_link,omitempty"`
+	Token     string     `json:"token,omitempty"`
+}
+
+type InvitePreview struct {
+	Valid     bool      `json:"valid"`
+	Label     string    `json:"label,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	Remaining int       `json:"remaining_uses,omitempty"`
+}
+
+type TokenPair struct {
+	AccessToken  string    `json:"access_token"`
+	RefreshToken string    `json:"refresh_token"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	User         User      `json:"user"`
+}
+
+type Claims struct {
+	UserID uuid.UUID
+	Role   string
+}
+
+type jwtClaims struct {
+	Role string `json:"role"`
+	jwt.RegisteredClaims
+}
+
+type Service struct {
+	pool            *pgxpool.Pool
+	jwtSecret       []byte
+	accessTokenTTL  time.Duration
+	refreshTokenTTL time.Duration
+	publicBaseURL   string
+}
+
+func NewService(pool *pgxpool.Pool, jwtSecret string, accessTTL, refreshTTL time.Duration, publicBaseURL string) *Service {
+	return &Service{
+		pool:            pool,
+		jwtSecret:       []byte(jwtSecret),
+		accessTokenTTL:  accessTTL,
+		refreshTokenTTL: refreshTTL,
+		publicBaseURL:   strings.TrimRight(publicBaseURL, "/"),
+	}
+}
+
+func HashPassword(password string) (string, error) {
+	if len(password) < 8 {
+		return "", fmt.Errorf("%w: password must be at least 8 characters", ErrInvalidInput)
+	}
+	salt := make([]byte, saltLen)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	hash := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	return fmt.Sprintf("argon2id$%d$%d$%d$%s$%s",
+		argonTime, argonMemory, argonThreads,
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(hash),
+	), nil
+}
+
+func VerifyPassword(password, encoded string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 6 || parts[0] != "argon2id" {
+		return false
+	}
+	var t, m uint32
+	var p uint8
+	if _, err := fmt.Sscanf(parts[1]+" "+parts[2]+" "+parts[3], "%d %d %d", &t, &m, &p); err != nil {
+		return false
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
+	if err != nil {
+		return false
+	}
+	expected, err := base64.RawStdEncoding.DecodeString(parts[5])
+	if err != nil {
+		return false
+	}
+	actual := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(expected)))
+	return subtle.ConstantTimeCompare(actual, expected) == 1
+}
+
+func HashOpaqueToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func randomURLToken(nBytes int) (string, error) {
+	buf := make([]byte, nBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func randomShortCode() (string, error) {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	out := make([]byte, 8)
+	for i, b := range buf {
+		out[i] = alphabet[int(b)%len(alphabet)]
+	}
+	return fmt.Sprintf("SNK-%s-%s", string(out[:4]), string(out[4:])), nil
+}
+
+func validateUserFields(username, displayName, password string) (string, string, error) {
+	u := strings.TrimSpace(strings.ToLower(username))
+	d := strings.TrimSpace(displayName)
+	if !usernamePattern.MatchString(u) {
+		return "", "", fmt.Errorf("%w: username must be 3-32 characters (letters, numbers, _, ., -)", ErrInvalidInput)
+	}
+	if len(d) < 1 || len(d) > 64 {
+		return "", "", fmt.Errorf("%w: display name must be 1-64 characters", ErrInvalidInput)
+	}
+	if len(password) < 8 || len(password) > 128 {
+		return "", "", fmt.Errorf("%w: password must be 8-128 characters", ErrInvalidInput)
+	}
+	return u, d, nil
+}
+
+func pickAvatarColor(seed string) string {
+	palette := []string{"#0D9488", "#4F46E5", "#0284C7", "#059669", "#D97706", "#7C3AED", "#E11D48", "#0891B2"}
+	h := sha256.Sum256([]byte(seed))
+	return palette[int(h[0])%len(palette)]
+}
+
+func (s *Service) IsInitialized(ctx context.Context) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists)
+	return exists, err
+}
+
+// BootstrapAdmin atomically registers the very first account as server Admin.
+// Once any user exists, this endpoint permanently returns ErrAlreadyInitialized.
+func (s *Service) BootstrapAdmin(ctx context.Context, username, displayName, password, deviceID string) (*TokenPair, error) {
+	u, d, err := validateUserFields(username, displayName, password)
+	if err != nil {
+		return nil, err
+	}
+	pwHash, err := HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Transaction-scoped advisory lock prevents concurrent first-admin races.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7265201)`); err != nil {
+		return nil, err
+	}
+
+	var count int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		return nil, ErrAlreadyInitialized
+	}
+
+	var user User
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users (username, display_name, avatar_color, password_hash, role, is_bootstrap_admin)
+		VALUES ($1, $2, $3, $4, 'admin', TRUE)
+		RETURNING id, username, display_name, avatar_color, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+	`, u, d, pickAvatarColor(u), pwHash).Scan(
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &user.Role,
+		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	pair, err := s.issueTokensTx(ctx, tx, user, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return pair, nil
+}
+
+func (s *Service) CreateInvite(ctx context.Context, adminID uuid.UUID, label string, ttlHours, maxUses int) (*Invite, error) {
+	if ttlHours <= 0 || ttlHours > 720 {
+		ttlHours = 72
+	}
+	if maxUses <= 0 || maxUses > 50 {
+		maxUses = 1
+	}
+	label = strings.TrimSpace(label)
+	if len(label) > 80 {
+		label = label[:80]
+	}
+
+	rawToken, err := randomURLToken(24)
+	if err != nil {
+		return nil, err
+	}
+	shortCode, err := randomShortCode()
+	if err != nil {
+		return nil, err
+	}
+	expiresAt := time.Now().UTC().Add(time.Duration(ttlHours) * time.Hour)
+
+	var inv Invite
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO user_invites (token_hash, short_code, created_by_admin_id, label, max_uses, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, short_code, label, max_uses, use_count, expires_at, revoked_at, created_at
+	`, HashOpaqueToken(rawToken), shortCode, adminID, label, maxUses, expiresAt).Scan(
+		&inv.ID, &inv.ShortCode, &inv.Label, &inv.MaxUses, &inv.UseCount, &inv.ExpiresAt, &inv.RevokedAt, &inv.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	inv.Token = rawToken
+	inv.InviteURL = fmt.Sprintf("%s/invite/%s", s.publicBaseURL, rawToken)
+	inv.DeepLink = fmt.Sprintf("sanka://invite/%s", rawToken)
+	return &inv, nil
+}
+
+func (s *Service) ListInvites(ctx context.Context) ([]Invite, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, short_code, label, max_uses, use_count, expires_at, revoked_at, created_at
+		FROM user_invites
+		ORDER BY created_at DESC
+		LIMIT 100
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	invites := make([]Invite, 0)
+	for rows.Next() {
+		var inv Invite
+		if err := rows.Scan(&inv.ID, &inv.ShortCode, &inv.Label, &inv.MaxUses, &inv.UseCount, &inv.ExpiresAt, &inv.RevokedAt, &inv.CreatedAt); err != nil {
+			return nil, err
+		}
+		invites = append(invites, inv)
+	}
+	return invites, rows.Err()
+}
+
+func (s *Service) RevokeInvite(ctx context.Context, inviteID uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE user_invites SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL
+	`, inviteID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Service) PreviewInvite(ctx context.Context, tokenOrCode string) (*InvitePreview, error) {
+	key := strings.TrimSpace(tokenOrCode)
+	if key == "" {
+		return &InvitePreview{Valid: false}, nil
+	}
+	tokenHash := HashOpaqueToken(key)
+	upperCode := strings.ToUpper(key)
+
+	var label string
+	var maxUses, useCount int
+	var expiresAt time.Time
+	var revokedAt *time.Time
+	err := s.pool.QueryRow(ctx, `
+		SELECT label, max_uses, use_count, expires_at, revoked_at
+		FROM user_invites
+		WHERE token_hash = $1 OR short_code = $2
+	`, tokenHash, upperCode).Scan(&label, &maxUses, &useCount, &expiresAt, &revokedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &InvitePreview{Valid: false}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if revokedAt != nil || time.Now().UTC().After(expiresAt) || useCount >= maxUses {
+		return &InvitePreview{Valid: false}, nil
+	}
+	return &InvitePreview{
+		Valid:     true,
+		Label:     label,
+		ExpiresAt: expiresAt,
+		Remaining: maxUses - useCount,
+	}, nil
+}
+
+func (s *Service) RegisterWithInvite(ctx context.Context, tokenOrCode, username, displayName, password, deviceID string) (*TokenPair, error) {
+	u, d, err := validateUserFields(username, displayName, password)
+	if err != nil {
+		return nil, err
+	}
+	pwHash, err := HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	key := strings.TrimSpace(tokenOrCode)
+	if key == "" {
+		return nil, ErrInvalidInvite
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var inviteID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		UPDATE user_invites
+		SET use_count = use_count + 1
+		WHERE (token_hash = $1 OR short_code = $2)
+		  AND revoked_at IS NULL
+		  AND expires_at > NOW()
+		  AND use_count < max_uses
+		RETURNING id
+	`, HashOpaqueToken(key), strings.ToUpper(key)).Scan(&inviteID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrInvalidInvite
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var user User
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users (username, display_name, avatar_color, password_hash, role, is_bootstrap_admin)
+		VALUES ($1, $2, $3, $4, 'member', FALSE)
+		RETURNING id, username, display_name, avatar_color, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+	`, u, d, pickAvatarColor(u), pwHash).Scan(
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &user.Role,
+		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
+	)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return nil, ErrUsernameTaken
+		}
+		return nil, err
+	}
+
+	pair, err := s.issueTokensTx(ctx, tx, user, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return pair, nil
+}
+
+func (s *Service) Login(ctx context.Context, username, password, deviceID string) (*TokenPair, error) {
+	u := strings.TrimSpace(strings.ToLower(username))
+	var user User
+	var pwHash string
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, username, display_name, avatar_color, password_hash, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		FROM users
+		WHERE LOWER(username) = $1
+	`, u).Scan(
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &pwHash,
+		&user.Role, &user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrInvalidCredentials
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !VerifyPassword(password, pwHash) {
+		return nil, ErrInvalidCredentials
+	}
+	if !user.IsActive {
+		return nil, ErrAccountDisabled
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	pair, err := s.issueTokensTx(ctx, tx, user, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return pair, nil
+}
+
+func (s *Service) Refresh(ctx context.Context, rawRefreshToken, deviceID string) (*TokenPair, error) {
+	tokenHash := HashOpaqueToken(strings.TrimSpace(rawRefreshToken))
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var userID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		UPDATE refresh_tokens
+		SET revoked_at = NOW()
+		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
+		RETURNING user_id
+	`, tokenHash).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrInvalidToken
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var user User
+	err = tx.QueryRow(ctx, `
+		SELECT id, username, display_name, avatar_color, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		FROM users WHERE id = $1
+	`, userID).Scan(
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &user.Role,
+		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if !user.IsActive {
+		return nil, ErrAccountDisabled
+	}
+
+	pair, err := s.issueTokensTx(ctx, tx, user, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return pair, nil
+}
+
+func (s *Service) Logout(ctx context.Context, rawRefreshToken string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL
+	`, HashOpaqueToken(strings.TrimSpace(rawRefreshToken)))
+	return err
+}
+
+func (s *Service) GetUser(ctx context.Context, userID uuid.UUID) (*User, error) {
+	var user User
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, username, display_name, avatar_color, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		FROM users WHERE id = $1
+	`, userID).Scan(
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &user.Role,
+		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &user, err
+}
+
+func (s *Service) UpdateProfile(ctx context.Context, userID uuid.UUID, displayName, avatarColor, newPassword *string) (*User, error) {
+	if displayName != nil {
+		d := strings.TrimSpace(*displayName)
+		if len(d) < 1 || len(d) > 64 {
+			return nil, fmt.Errorf("%w: display name must be 1-64 characters", ErrInvalidInput)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE users SET display_name = $2, updated_at = NOW() WHERE id = $1`, userID, d); err != nil {
+			return nil, err
+		}
+	}
+	if avatarColor != nil && strings.HasPrefix(*avatarColor, "#") && len(*avatarColor) == 7 {
+		if _, err := s.pool.Exec(ctx, `UPDATE users SET avatar_color = $2, updated_at = NOW() WHERE id = $1`, userID, *avatarColor); err != nil {
+			return nil, err
+		}
+	}
+	if newPassword != nil && *newPassword != "" {
+		pwHash, err := HashPassword(*newPassword)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1`, userID, pwHash); err != nil {
+			return nil, err
+		}
+	}
+	return s.GetUser(ctx, userID)
+}
+
+func (s *Service) UpdateGlobalSharing(ctx context.Context, userID uuid.UUID, enabled bool, pauseMinutes *int) (*User, error) {
+	var pausedUntil *time.Time
+	if pauseMinutes != nil && *pauseMinutes > 0 {
+		t := time.Now().UTC().Add(time.Duration(*pauseMinutes) * time.Minute)
+		pausedUntil = &t
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE users
+		SET global_sharing_enabled = $2,
+		    sharing_paused_until = $3,
+		    updated_at = NOW()
+		WHERE id = $1
+	`, userID, enabled, pausedUntil)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetUser(ctx, userID)
+}
+
+// ListUsersAdmin returns identity-only account rows for the Admin console.
+func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, username, display_name, avatar_color, role, is_active, created_at
+		FROM users
+		ORDER BY created_at ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	users := make([]AdminUserView, 0)
+	for rows.Next() {
+		var u AdminUserView
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &u.Role, &u.IsActive, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
+func (s *Service) SetUserActiveAdmin(ctx context.Context, adminID, targetUserID uuid.UUID, isActive bool) (*AdminUserView, error) {
+	if adminID == targetUserID && !isActive {
+		return nil, fmt.Errorf("%w: admin cannot deactivate own account", ErrInvalidInput)
+	}
+	var u AdminUserView
+	err := s.pool.QueryRow(ctx, `
+		UPDATE users
+		SET is_active = $2, updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, username, display_name, avatar_color, role, is_active, created_at
+	`, targetUserID, isActive).Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &u.Role, &u.IsActive, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !isActive {
+		_, _ = s.pool.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`, targetUserID)
+	}
+	return &u, nil
+}
+
+func (s *Service) issueTokensTx(ctx context.Context, tx pgx.Tx, user User, deviceID string) (*TokenPair, error) {
+	now := time.Now().UTC()
+	accessExp := now.Add(s.accessTokenTTL)
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwtClaims{
+		Role: user.Role,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   user.ID.String(),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(accessExp),
+			Issuer:    "sanka",
+		},
+	})
+	accessStr, err := token.SignedString(s.jwtSecret)
+	if err != nil {
+		return nil, err
+	}
+
+	rawRefresh, err := randomURLToken(32)
+	if err != nil {
+		return nil, err
+	}
+	refreshExp := now.Add(s.refreshTokenTTL)
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO refresh_tokens (user_id, token_hash, device_id, expires_at)
+		VALUES ($1, $2, $3, $4)
+	`, user.ID, HashOpaqueToken(rawRefresh), deviceID, refreshExp); err != nil {
+		return nil, err
+	}
+
+	return &TokenPair{
+		AccessToken:  accessStr,
+		RefreshToken: rawRefresh,
+		ExpiresAt:    accessExp,
+		User:         user,
+	}, nil
+}
+
+func (s *Service) ParseAccessToken(tokenStr string) (*Claims, error) {
+	parsed, err := jwt.ParseWithClaims(tokenStr, &jwtClaims{}, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, ErrInvalidToken
+		}
+		return s.jwtSecret, nil
+	})
+	if err != nil || !parsed.Valid {
+		return nil, ErrInvalidToken
+	}
+	jc, ok := parsed.Claims.(*jwtClaims)
+	if !ok {
+		return nil, ErrInvalidToken
+	}
+	uid, err := uuid.Parse(jc.Subject)
+	if err != nil {
+		return nil, ErrInvalidToken
+	}
+	return &Claims{UserID: uid, Role: jc.Role}, nil
+}
+
+type contextKey string
+
+const claimsContextKey contextKey = "sanka_auth_claims"
+
+func ClaimsFromContext(ctx context.Context) (*Claims, bool) {
+	c, ok := ctx.Value(claimsContextKey).(*Claims)
+	return c, ok
+}
+
+func (s *Service) AuthenticateMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw := ""
+		authHeader := r.Header.Get("Authorization")
+		if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+			raw = strings.TrimSpace(authHeader[7:])
+		} else if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
+			raw = q
+		}
+		if raw == "" {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		claims, err := s.ParseAccessToken(raw)
+		if err != nil {
+			http.Error(w, `{"error":"invalid or expired token"}`, http.StatusUnauthorized)
+			return
+		}
+		ctx := context.WithValue(r.Context(), claimsContextKey, claims)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func RequireAdminMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := ClaimsFromContext(r.Context())
+		if !ok || claims.Role != "admin" {
+			http.Error(w, `{"error":"admin access required"}`, http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

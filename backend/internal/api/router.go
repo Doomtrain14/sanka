@@ -1,0 +1,1005 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/Doomtrain14/sanka/backend/internal/auth"
+	"github.com/Doomtrain14/sanka/backend/internal/bubbles"
+	"github.com/Doomtrain14/sanka/backend/internal/devices"
+	"github.com/Doomtrain14/sanka/backend/internal/groups"
+	"github.com/Doomtrain14/sanka/backend/internal/locations"
+	"github.com/Doomtrain14/sanka/backend/internal/notify"
+	"github.com/Doomtrain14/sanka/backend/internal/privacy"
+	"github.com/Doomtrain14/sanka/backend/internal/realtime"
+	"github.com/Doomtrain14/sanka/backend/internal/version"
+	"github.com/Doomtrain14/sanka/backend/internal/web"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
+	"github.com/google/uuid"
+)
+
+type Server struct {
+	auth      *auth.Service
+	privacy   *privacy.Service
+	groups    *groups.Service
+	locations *locations.Service
+	bubbles   *bubbles.Service
+	devices   *devices.Service
+	hub       *realtime.Hub
+	notifier  *notify.Dispatcher
+}
+
+func NewServer(
+	authSvc *auth.Service,
+	privSvc *privacy.Service,
+	grpSvc *groups.Service,
+	locSvc *locations.Service,
+	bubSvc *bubbles.Service,
+	devSvc *devices.Service,
+	hub *realtime.Hub,
+	notifier *notify.Dispatcher,
+) *Server {
+	return &Server{
+		auth:      authSvc,
+		privacy:   privSvc,
+		groups:    grpSvc,
+		locations: locSvc,
+		bubbles:   bubSvc,
+		devices:   devSvc,
+		hub:       hub,
+		notifier:  notifier,
+	}
+}
+
+func (s *Server) Router() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Logger)
+	r.Use(middleware.Recoverer)
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   []string{"*"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
+		AllowCredentials: false,
+		MaxAge:           300,
+	}))
+
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version.Version})
+	})
+
+	// Embedded responsive web invite signup & static icons
+	web.RegisterRoutes(r)
+
+	r.Route("/api/v1", func(r chi.Router) {
+		// Public endpoints
+		r.Get("/system/status", s.handleSystemStatus)
+		r.Post("/auth/bootstrap-admin", s.handleBootstrapAdmin)
+		r.Post("/auth/register-invite", s.handleRegisterInvite)
+		r.Post("/auth/login", s.handleLogin)
+		r.Post("/auth/refresh", s.handleRefresh)
+		r.Post("/auth/logout", s.handleLogout)
+		r.Get("/invites/{token}/preview", s.handlePreviewInvite)
+
+		// Authenticated endpoints
+		r.Group(func(r chi.Router) {
+			r.Use(s.auth.AuthenticateMiddleware)
+
+			r.Get("/me", s.handleGetMe)
+			r.Patch("/me/profile", s.handleUpdateProfile)
+			r.Patch("/me/sharing", s.handleUpdateGlobalSharing)
+			r.Put("/me/device", s.handleUpdateDevice)
+			r.Put("/me/push-token", s.handleUpsertPushToken)
+			r.Delete("/me/push-token", s.handleDeletePushToken)
+			r.Delete("/me/history", s.handleDeleteOwnHistory)
+			r.Get("/me/group-invites", s.handleListIncomingGroupInvites)
+
+			// Strictly Private Groups
+			r.Post("/groups", s.handleCreateGroup)
+			r.Get("/groups", s.handleListGroups)
+			r.Get("/groups/{groupId}", s.handleGetGroup)
+			r.Patch("/groups/{groupId}", s.handleUpdateGroup)
+			r.Delete("/groups/{groupId}", s.handleDeleteGroup)
+			r.Post("/groups/{groupId}/invites", s.handleInviteGroupMember)
+			r.Patch("/groups/{groupId}/my-settings", s.handleUpdateMyGroupSharing)
+			r.Delete("/groups/{groupId}/members/{userId}", s.handleRemoveGroupMember)
+			r.Post("/groups/join-code", s.handleJoinGroupByCode)
+			r.Post("/group-invites/{inviteId}/respond", s.handleRespondGroupInvite)
+
+			// Locations & Activity Paths
+			r.Post("/locations/batch", s.handleLocationBatch)
+			r.Get("/groups/{groupId}/live", s.handleGroupLive)
+			r.Get("/groups/{groupId}/members/{userId}/history", s.handleMemberHistory)
+
+			// Bubble Map Spaces (Geofences)
+			r.Post("/bubbles", s.handleCreateBubble)
+			r.Get("/bubbles", s.handleListBubbles)
+			r.Patch("/bubbles/{bubbleId}", s.handleUpdateBubble)
+			r.Delete("/bubbles/{bubbleId}", s.handleDeleteBubble)
+			r.Put("/bubbles/{bubbleId}/subscription", s.handleUpsertBubbleSubscription)
+			r.Get("/bubbles/events", s.handleListBubbleEvents)
+
+			// Real-time WebSocket stream
+			r.Get("/ws", s.handleWS)
+
+			// Admin-only account & invite management (ZERO location/device access)
+			r.Route("/admin", func(r chi.Router) {
+				r.Use(auth.RequireAdminMiddleware)
+				r.Post("/invites", s.handleAdminCreateInvite)
+				r.Get("/invites", s.handleAdminListInvites)
+				r.Delete("/invites/{inviteId}", s.handleAdminRevokeInvite)
+				r.Get("/users", s.handleAdminListUsers)
+				r.Patch("/users/{userId}", s.handleAdminSetUserActive)
+			})
+		})
+	})
+
+	return r
+}
+
+func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
+	initialized, err := s.auth.IsInitialized(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to query system status")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"initialized": initialized,
+		"version":     version.Version,
+	})
+}
+
+func (s *Server) handleBootstrapAdmin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+		DeviceID    string `json:"device_id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	pair, err := s.auth.BootstrapAdmin(r.Context(), body.Username, body.DisplayName, body.Password, body.DeviceID)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrAlreadyInitialized):
+			writeErr(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to create admin account")
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, pair)
+}
+
+func (s *Server) handlePreviewInvite(w http.ResponseWriter, r *http.Request) {
+	token := chi.URLParam(r, "token")
+	preview, err := s.auth.PreviewInvite(r.Context(), token)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to validate invite")
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
+}
+
+func (s *Server) handleRegisterInvite(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Token       string `json:"token"`
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+		DeviceID    string `json:"device_id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	pair, err := s.auth.RegisterWithInvite(r.Context(), body.Token, body.Username, body.DisplayName, body.Password, body.DeviceID)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrInvalidInvite):
+			writeErr(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, auth.ErrUsernameTaken):
+			writeErr(w, http.StatusConflict, err.Error())
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "registration failed")
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, pair)
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		DeviceID string `json:"device_id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	pair, err := s.auth.Login(r.Context(), body.Username, body.Password, body.DeviceID)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrInvalidCredentials):
+			writeErr(w, http.StatusUnauthorized, err.Error())
+		case errors.Is(err, auth.ErrAccountDisabled):
+			writeErr(w, http.StatusForbidden, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "login failed")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, pair)
+}
+
+func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RefreshToken string `json:"refresh_token"`
+		DeviceID     string `json:"device_id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	pair, err := s.auth.Refresh(r.Context(), body.RefreshToken, body.DeviceID)
+	if err != nil {
+		if errors.Is(err, auth.ErrAccountDisabled) {
+			writeErr(w, http.StatusForbidden, err.Error())
+			return
+		}
+		writeErr(w, http.StatusUnauthorized, "invalid or expired refresh token")
+		return
+	}
+	writeJSON(w, http.StatusOK, pair)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	_ = decodeJSON(r, &body)
+	if body.RefreshToken != "" {
+		_ = s.auth.Logout(r.Context(), body.RefreshToken)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
+}
+
+func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	user, err := s.auth.GetUser(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, user)
+}
+
+func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		DisplayName *string `json:"display_name"`
+		AvatarColor *string `json:"avatar_color"`
+		NewPassword *string `json:"new_password"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	user, err := s.auth.UpdateProfile(r.Context(), claims.UserID, body.DisplayName, body.AvatarColor, body.NewPassword)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, user)
+}
+
+func (s *Server) handleUpdateGlobalSharing(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		GlobalSharingEnabled bool `json:"global_sharing_enabled"`
+		PauseMinutes         *int `json:"pause_minutes"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	user, err := s.auth.UpdateGlobalSharing(r.Context(), claims.UserID, body.GlobalSharingEnabled, body.PauseMinutes)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to update sharing settings")
+		return
+	}
+	writeJSON(w, http.StatusOK, user)
+}
+
+func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body devices.DeviceStatus
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid device payload")
+		return
+	}
+	saved, err := s.devices.UpsertDeviceStatus(r.Context(), claims.UserID, body)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to save device status")
+		return
+	}
+
+	viewers, err := s.privacy.EligibleViewersForSubject(r.Context(), claims.UserID)
+	if err == nil && len(viewers) > 0 {
+		ids := make([]uuid.UUID, 0, len(viewers))
+		for vid := range viewers {
+			ids = append(ids, vid)
+		}
+		s.hub.Publish(r.Context(), ids, "member.device", saved)
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Server) handleUpsertPushToken(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		DeviceID string `json:"device_id"`
+		Platform string `json:"platform"`
+		Token    string `json:"token"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid push token payload")
+		return
+	}
+	if err := s.devices.UpsertPushToken(r.Context(), claims.UserID, body.DeviceID, body.Platform, body.Token); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to register push token")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "registered"})
+}
+
+func (s *Server) handleDeletePushToken(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	deviceID := r.URL.Query().Get("device_id")
+	_ = s.devices.DeletePushToken(r.Context(), claims.UserID, deviceID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleDeleteOwnHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var before *time.Time
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid before timestamp (use RFC3339)")
+			return
+		}
+		before = &parsed
+	}
+	deleted, err := s.locations.DeleteOwnHistory(r.Context(), claims.UserID, before)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to clear history")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted_points": deleted})
+}
+
+func (s *Server) handleAdminCreateInvite(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		Label    string `json:"label"`
+		TTLHours int    `json:"ttl_hours"`
+		MaxUses  int    `json:"max_uses"`
+	}
+	_ = decodeJSON(r, &body)
+	inv, err := s.auth.CreateInvite(r.Context(), claims.UserID, body.Label, body.TTLHours, body.MaxUses)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to create invite link")
+		return
+	}
+	writeJSON(w, http.StatusCreated, inv)
+}
+
+func (s *Server) handleAdminListInvites(w http.ResponseWriter, r *http.Request) {
+	invites, err := s.auth.ListInvites(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to list invites")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"invites": invites})
+}
+
+func (s *Server) handleAdminRevokeInvite(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "inviteId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid invite id")
+		return
+	}
+	if err := s.auth.RevokeInvite(r.Context(), id); err != nil {
+		if errors.Is(err, auth.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "invite not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to revoke invite")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
+}
+
+func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := s.auth.ListUsersAdmin(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to list users")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+func (s *Server) handleAdminSetUserActive(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	targetID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	var body struct {
+		IsActive bool `json:"is_active"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	u, err := s.auth.SetUserActiveAdmin(r.Context(), claims.UserID, targetID, body.IsActive)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, auth.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "user not found")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to update user")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		Name        string `json:"name"`
+		Icon        string `json:"icon"`
+		AccentColor string `json:"accent_color"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	g, err := s.groups.Create(r.Context(), claims.UserID, body.Name, body.Icon, body.AccentColor)
+	if err != nil {
+		if errors.Is(err, groups.ErrInvalidInput) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to create group")
+		return
+	}
+	writeJSON(w, http.StatusCreated, g)
+}
+
+func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	list, err := s.groups.ListForUser(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to list groups")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"groups": list})
+}
+
+func (s *Server) handleGetGroup(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	gid, err := uuid.Parse(chi.URLParam(r, "groupId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+	detail, err := s.groups.GetForMember(r.Context(), claims.UserID, gid)
+	if err != nil {
+		if errors.Is(err, groups.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "group not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to load group")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	gid, err := uuid.Parse(chi.URLParam(r, "groupId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+	var body struct {
+		Name        *string `json:"name"`
+		Icon        *string `json:"icon"`
+		AccentColor *string `json:"accent_color"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	detail, err := s.groups.Update(r.Context(), claims.UserID, gid, body.Name, body.Icon, body.AccentColor)
+	if err != nil {
+		switch {
+		case errors.Is(err, groups.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "group not found")
+		case errors.Is(err, groups.ErrForbidden):
+			writeErr(w, http.StatusForbidden, "insufficient group permissions")
+		case errors.Is(err, groups.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to update group")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	gid, err := uuid.Parse(chi.URLParam(r, "groupId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+	if err := s.groups.Delete(r.Context(), claims.UserID, gid); err != nil {
+		switch {
+		case errors.Is(err, groups.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "group not found")
+		case errors.Is(err, groups.ErrForbidden):
+			writeErr(w, http.StatusForbidden, "only the group owner can delete this group")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to delete group")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleInviteGroupMember(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	gid, err := uuid.Parse(chi.URLParam(r, "groupId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+	var body struct {
+		Username string `json:"username"`
+		TTLHours int    `json:"ttl_hours"`
+		MaxUses  int    `json:"max_uses"`
+	}
+	_ = decodeJSON(r, &body)
+	inv, err := s.groups.InviteMember(r.Context(), claims.UserID, gid, body.Username, body.TTLHours, body.MaxUses)
+	if err != nil {
+		switch {
+		case errors.Is(err, groups.ErrNotFound):
+			writeErr(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, groups.ErrForbidden):
+			writeErr(w, http.StatusForbidden, "insufficient group permissions")
+		case errors.Is(err, groups.ErrAlreadyIn):
+			writeErr(w, http.StatusConflict, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to create group invite")
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, inv)
+}
+
+func (s *Server) handleListIncomingGroupInvites(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	invites, err := s.groups.ListIncomingInvites(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to list invitations")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"invites": invites})
+}
+
+func (s *Server) handleRespondGroupInvite(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	invID, err := uuid.Parse(chi.URLParam(r, "inviteId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid invite id")
+		return
+	}
+	var body struct {
+		Accept         bool  `json:"accept"`
+		SharingEnabled *bool `json:"sharing_enabled"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	initialSharing := true
+	if body.SharingEnabled != nil {
+		initialSharing = *body.SharingEnabled
+	}
+	detail, err := s.groups.RespondToInvite(r.Context(), claims.UserID, invID, body.Accept, initialSharing)
+	if err != nil {
+		if errors.Is(err, groups.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "invitation not found or expired")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to respond to invitation")
+		return
+	}
+	if !body.Accept {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "declined"})
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleJoinGroupByCode(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		JoinCode       string `json:"join_code"`
+		SharingEnabled *bool  `json:"sharing_enabled"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	initialSharing := true
+	if body.SharingEnabled != nil {
+		initialSharing = *body.SharingEnabled
+	}
+	detail, err := s.groups.JoinByCode(r.Context(), claims.UserID, body.JoinCode, initialSharing)
+	if err != nil {
+		if errors.Is(err, groups.ErrInvalidCode) {
+			writeErr(w, http.StatusForbidden, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to join group")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleUpdateMyGroupSharing(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	gid, err := uuid.Parse(chi.URLParam(r, "groupId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+	var body struct {
+		SharingEnabled bool `json:"sharing_enabled"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.groups.UpdateMySharing(r.Context(), claims.UserID, gid, body.SharingEnabled); err != nil {
+		if errors.Is(err, groups.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "group membership not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to update group sharing")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"group_id": gid, "sharing_enabled": body.SharingEnabled})
+}
+
+func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	gid, err := uuid.Parse(chi.URLParam(r, "groupId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+	targetID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	if err := s.groups.RemoveMember(r.Context(), claims.UserID, gid, targetID); err != nil {
+		switch {
+		case errors.Is(err, groups.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "membership not found")
+		case errors.Is(err, groups.ErrForbidden):
+			writeErr(w, http.StatusForbidden, "not allowed to remove this member")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to remove member")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
+}
+
+func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		Points []locations.PointInput `json:"points"`
+		Device *devices.DeviceStatus  `json:"device"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid location batch payload")
+		return
+	}
+
+	var savedDevice *devices.DeviceStatus
+	if body.Device != nil {
+		if d, err := s.devices.UpsertDeviceStatus(r.Context(), claims.UserID, *body.Device); err == nil {
+			savedDevice = d
+		}
+	}
+
+	latest, accepted, err := s.locations.IngestBatch(r.Context(), claims.UserID, body.Points)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to ingest locations")
+		return
+	}
+
+	triggeredCount := 0
+	if latest != nil {
+		viewers, err := s.privacy.EligibleViewersForSubject(r.Context(), claims.UserID)
+		if err == nil && len(viewers) > 0 {
+			ids := make([]uuid.UUID, 0, len(viewers))
+			for vid := range viewers {
+				ids = append(ids, vid)
+			}
+			s.hub.Publish(r.Context(), ids, "member.location", map[string]any{
+				"user_id":  claims.UserID,
+				"location": latest,
+				"device":   savedDevice,
+			})
+		}
+
+		alerts, err := s.bubbles.EvaluateLocationUpdate(
+			r.Context(), claims.UserID, latest.Latitude, latest.Longitude, latest.AccuracyM, latest.RecordedAt,
+		)
+		if err == nil && len(alerts) > 0 {
+			triggeredCount = len(alerts)
+			for _, al := range alerts {
+				s.hub.Publish(r.Context(), al.RecipientIDs, "bubble.triggered", al)
+				verb := "arrived at"
+				if al.EventType == "exit" {
+					verb = "left"
+				}
+				s.notifier.SendToUsers(r.Context(), al.RecipientIDs, notify.PushMessage{
+					Title: fmt.Sprintf("Sanka • %s", al.BubbleName),
+					Body:  fmt.Sprintf("%s %s %s", al.SubjectName, verb, al.BubbleName),
+					Data: map[string]string{
+						"type":            "bubble.triggered",
+						"bubble_id":       al.BubbleID.String(),
+						"subject_user_id": al.SubjectUserID.String(),
+						"event_type":      al.EventType,
+					},
+				})
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"accepted":         accepted,
+		"bubbles_notified": triggeredCount,
+	})
+}
+
+func (s *Server) handleGroupLive(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	gid, err := uuid.Parse(chi.URLParam(r, "groupId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+	members, err := s.locations.GetGroupLive(r.Context(), claims.UserID, gid)
+	if err != nil {
+		if errors.Is(err, locations.ErrForbidden) {
+			writeErr(w, http.StatusForbidden, "not a member of this private group")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to load live group locations")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"group_id": gid, "members": members})
+}
+
+func (s *Server) handleMemberHistory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	gid, err := uuid.Parse(chi.URLParam(r, "groupId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+	subjectID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+
+	var from, to time.Time
+	if f := r.URL.Query().Get("from"); f != "" {
+		parsed, err := time.Parse(time.RFC3339, f)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid from parameter (RFC3339)")
+			return
+		}
+		from = parsed
+	}
+	if t := r.URL.Query().Get("to"); t != "" {
+		parsed, err := time.Parse(time.RFC3339, t)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid to parameter (RFC3339)")
+			return
+		}
+		to = parsed
+	}
+
+	hist, err := s.locations.GetMemberHistory(r.Context(), claims.UserID, gid, subjectID, from, to)
+	if err != nil {
+		if errors.Is(err, locations.ErrForbidden) {
+			writeErr(w, http.StatusForbidden, "location history is private or sharing is paused")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to load location history")
+		return
+	}
+	writeJSON(w, http.StatusOK, hist)
+}
+
+func (s *Server) handleCreateBubble(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body bubbles.CreateBubbleInput
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid bubble payload")
+		return
+	}
+	b, err := s.bubbles.Create(r.Context(), claims.UserID, body)
+	if err != nil {
+		switch {
+		case errors.Is(err, bubbles.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, bubbles.ErrForbidden):
+			writeErr(w, http.StatusForbidden, "not allowed to create bubble in this group")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to create bubble")
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, b)
+}
+
+func (s *Server) handleListBubbles(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	list, err := s.bubbles.ListForUser(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to list bubbles")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"bubbles": list})
+}
+
+func (s *Server) handleUpdateBubble(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	bid, err := uuid.Parse(chi.URLParam(r, "bubbleId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid bubble id")
+		return
+	}
+	var body bubbles.UpdateBubbleInput
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid update payload")
+		return
+	}
+	b, err := s.bubbles.Update(r.Context(), claims.UserID, bid, body)
+	if err != nil {
+		switch {
+		case errors.Is(err, bubbles.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "bubble not found")
+		case errors.Is(err, bubbles.ErrForbidden):
+			writeErr(w, http.StatusForbidden, "not allowed to edit this bubble")
+		case errors.Is(err, bubbles.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to update bubble")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, b)
+}
+
+func (s *Server) handleDeleteBubble(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	bid, err := uuid.Parse(chi.URLParam(r, "bubbleId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid bubble id")
+		return
+	}
+	if err := s.bubbles.Delete(r.Context(), claims.UserID, bid); err != nil {
+		switch {
+		case errors.Is(err, bubbles.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "bubble not found")
+		case errors.Is(err, bubbles.ErrForbidden):
+			writeErr(w, http.StatusForbidden, "not allowed to delete this bubble")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to delete bubble")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleUpsertBubbleSubscription(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	bid, err := uuid.Parse(chi.URLParam(r, "bubbleId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid bubble id")
+		return
+	}
+	var body struct {
+		NotifyOnEnter bool `json:"notify_on_enter"`
+		NotifyOnExit  bool `json:"notify_on_exit"`
+		Muted         bool `json:"muted"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid subscription payload")
+		return
+	}
+	if err := s.bubbles.UpsertSubscription(r.Context(), claims.UserID, bid, body.NotifyOnEnter, body.NotifyOnExit, body.Muted); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to save bubble preference")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
+}
+
+func (s *Server) handleListBubbleEvents(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			limit = n
+		}
+	}
+	events, err := s.bubbles.ListEventsForUser(r.Context(), claims.UserID, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load bubble events")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+}
+
+func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	s.hub.HandleWebSocket(w, r, claims.UserID)
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 2<<20))
+	return dec.Decode(dst)
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeErr(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}

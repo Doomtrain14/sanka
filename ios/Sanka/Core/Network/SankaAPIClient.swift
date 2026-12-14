@@ -1,0 +1,124 @@
+import Foundation
+
+enum SankaAPIError: LocalizedError {
+    case invalidURL
+    case serverError(Int, String)
+    case unauthorized
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "Invalid server URL"
+        case .serverError(_, let msg): return msg
+        case .unauthorized: return "Session expired. Please sign in again."
+        }
+    }
+}
+
+final class SankaAPIClient {
+    private let store: SessionStore
+    private let session: URLSession
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
+
+    init(store: SessionStore) {
+        self.store = store
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 20
+        self.session = URLSession(configuration: cfg)
+    }
+
+    static func normalizeServerURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmed.isEmpty { return "" }
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+            return trimmed
+        }
+        return "https://\(trimmed)"
+    }
+
+    func request<T: Decodable>(
+        _ method: String,
+        path: String,
+        body: Encodable? = nil,
+        baseURLOverride: String? = nil,
+        authenticated: Bool = true,
+        allowRetry: Bool = true
+    ) async throws -> T {
+        let base = Self.normalizeServerURL(baseURLOverride ?? store.serverURL)
+        guard !base.isEmpty, let url = URL(string: base + path) else {
+            throw SankaAPIError.invalidURL
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try encoder.encode(AnyEncodable(body))
+        }
+        if authenticated, let token = store.accessToken, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else {
+            throw SankaAPIError.serverError(0, "Unexpected response")
+        }
+
+        if http.statusCode == 401 && authenticated && allowRetry, let refreshed = await tryRefresh(base: base) {
+            store.accessToken = refreshed.accessToken
+            store.refreshToken = refreshed.refreshToken
+            store.saveUser(refreshed.user)
+            return try await request(method, path: path, body: body, baseURLOverride: base, authenticated: true, allowRetry: false)
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            if let apiErr = try? decoder.decode(APIErrorPayload.self, from: data) {
+                throw SankaAPIError.serverError(http.statusCode, apiErr.error)
+            }
+            if http.statusCode == 401 {
+                throw SankaAPIError.unauthorized
+            }
+            throw SankaAPIError.serverError(http.statusCode, "Request failed (HTTP \(http.statusCode))")
+        }
+
+        return try decoder.decode(T.self, from: data)
+    }
+
+    func requestVoid(
+        _ method: String,
+        path: String,
+        body: Encodable? = nil,
+        authenticated: Bool = true
+    ) async throws {
+        struct EmptyOk: Decodable {}
+        _ = try await request(method, path: path, body: body, authenticated: authenticated) as EmptyOk
+    }
+
+    private func tryRefresh(base: String) async -> TokenPairResponse? {
+        guard let refresh = store.refreshToken, !refresh.isEmpty,
+              let url = URL(string: base + "/api/v1/auth/refresh") else { return nil }
+        struct RefreshPayload: Encodable {
+            let refresh_token: String
+            let device_id: String
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? encoder.encode(RefreshPayload(refresh_token: refresh, device_id: store.deviceID))
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) else { return nil }
+        return try? decoder.decode(TokenPairResponse.self, from: data)
+    }
+}
+
+private struct AnyEncodable: Encodable {
+    private let encodeImpl: (Encoder) throws -> Void
+    init(_ wrapped: Encodable) {
+        self.encodeImpl = wrapped.encode
+    }
+    func encode(to encoder: Encoder) throws {
+        try encodeImpl(encoder)
+    }
+}

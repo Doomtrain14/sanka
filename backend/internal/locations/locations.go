@@ -1,0 +1,649 @@
+package locations
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Doomtrain14/sanka/backend/internal/devices"
+	"github.com/Doomtrain14/sanka/backend/internal/privacy"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	ErrForbidden = errors.New("forbidden")
+	ErrInvalid   = errors.New("invalid location input")
+)
+
+type PointInput struct {
+	Latitude           float64   `json:"latitude"`
+	Longitude          float64   `json:"longitude"`
+	AccuracyM          float64   `json:"accuracy_m"`
+	AltitudeM          float64   `json:"altitude_m"`
+	SpeedMPS           float64   `json:"speed_mps"`
+	HeadingDeg         float64   `json:"heading_deg"`
+	ActivityType       string    `json:"activity_type"`
+	ActivityConfidence string    `json:"activity_confidence"`
+	RecordedAt         time.Time `json:"recorded_at"`
+}
+
+type PathCoordinate struct {
+	Latitude   float64   `json:"latitude"`
+	Longitude  float64   `json:"longitude"`
+	SpeedMPS   float64   `json:"speed_mps"`
+	RecordedAt time.Time `json:"recorded_at"`
+}
+
+type ActivitySegment struct {
+	ActivityType string           `json:"activity_type"`
+	StartedAt    time.Time        `json:"started_at"`
+	EndedAt      time.Time        `json:"ended_at"`
+	DurationSec  int64            `json:"duration_sec"`
+	DistanceM    float64          `json:"distance_m"`
+	AvgSpeedMPS  float64          `json:"avg_speed_mps"`
+	MaxSpeedMPS  float64          `json:"max_speed_mps"`
+	IsStop       bool             `json:"is_stop"`
+	CenterLat    float64          `json:"center_lat"`
+	CenterLng    float64          `json:"center_lng"`
+	Points       []PathCoordinate `json:"points"`
+}
+
+type HistorySummary struct {
+	WalkingDistanceM float64 `json:"walking_distance_m"`
+	RunningDistanceM float64 `json:"running_distance_m"`
+	CyclingDistanceM float64 `json:"cycling_distance_m"`
+	DrivingDistanceM float64 `json:"driving_distance_m"`
+	TransitDistanceM float64 `json:"transit_distance_m"`
+	TotalDistanceM   float64 `json:"total_distance_m"`
+	StopCount        int     `json:"stop_count"`
+}
+
+type MemberHistoryResponse struct {
+	UserID   uuid.UUID         `json:"user_id"`
+	From     time.Time         `json:"from"`
+	To       time.Time         `json:"to"`
+	Summary  HistorySummary    `json:"summary"`
+	Segments []ActivitySegment `json:"segments"`
+}
+
+type LiveLocation struct {
+	Latitude           float64   `json:"latitude"`
+	Longitude          float64   `json:"longitude"`
+	AccuracyM          float64   `json:"accuracy_m"`
+	AltitudeM          float64   `json:"altitude_m"`
+	SpeedMPS           float64   `json:"speed_mps"`
+	HeadingDeg         float64   `json:"heading_deg"`
+	ActivityType       string    `json:"activity_type"`
+	ActivityConfidence string    `json:"activity_confidence"`
+	RecordedAt         time.Time `json:"recorded_at"`
+}
+
+type GroupMemberLive struct {
+	UserID         uuid.UUID             `json:"user_id"`
+	Username       string                `json:"username"`
+	DisplayName    string                `json:"display_name"`
+	AvatarColor    string                `json:"avatar_color"`
+	Role           string                `json:"role"`
+	SharingVisible bool                  `json:"sharing_visible"`
+	Location       *LiveLocation         `json:"location,omitempty"`
+	Device         *devices.DeviceStatus `json:"device,omitempty"`
+}
+
+type Service struct {
+	pool    *pgxpool.Pool
+	privacy *privacy.Service
+}
+
+func NewService(pool *pgxpool.Pool, priv *privacy.Service) *Service {
+	return &Service{pool: pool, privacy: priv}
+}
+
+func HaversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
+	const earthRadiusM = 6371000.0
+	dLat := (lat2 - lat1) * math.Pi / 180.0
+	dLng := (lng2 - lng1) * math.Pi / 180.0
+	rLat1 := lat1 * math.Pi / 180.0
+	rLat2 := lat2 * math.Pi / 180.0
+
+	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
+		math.Cos(rLat1)*math.Cos(rLat2)*math.Sin(dLng/2)*math.Sin(dLng/2)
+	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
+	return earthRadiusM * c
+}
+
+func NormalizeActivity(raw string, speedMPS float64) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "stationary", "still":
+		return "stationary"
+	case "walking", "on_foot":
+		return "walking"
+	case "running":
+		return "running"
+	case "cycling", "on_bicycle":
+		return "cycling"
+	case "driving", "automotive", "in_vehicle":
+		return "driving"
+	case "transit":
+		return "transit"
+	}
+	if speedMPS < 0.4 {
+		return "stationary"
+	}
+	if speedMPS < 2.4 {
+		return "walking"
+	}
+	if speedMPS < 4.8 {
+		return "running"
+	}
+	if speedMPS < 8.5 {
+		return "cycling"
+	}
+	return "driving"
+}
+
+func NormalizeConfidence(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "high", "medium", "low":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "low"
+	}
+}
+
+// FilterLocationBatch removes invalid coordinates, extreme GPS accuracy spikes (>120m),
+// and physically impossible teleport jumps (>110 m/s), sorted chronologically.
+func FilterLocationBatch(points []PointInput) []PointInput {
+	valid := make([]PointInput, 0, len(points))
+	now := time.Now().UTC().Add(5 * time.Minute)
+	for _, p := range points {
+		if math.IsNaN(p.Latitude) || math.IsNaN(p.Longitude) ||
+			p.Latitude < -90 || p.Latitude > 90 ||
+			p.Longitude < -180 || p.Longitude > 180 {
+			continue
+		}
+		if p.AccuracyM > 120 {
+			continue
+		}
+		if p.RecordedAt.IsZero() {
+			p.RecordedAt = time.Now().UTC()
+		}
+		if p.RecordedAt.After(now) {
+			continue
+		}
+		if p.SpeedMPS < 0 {
+			p.SpeedMPS = 0
+		}
+		p.ActivityType = NormalizeActivity(p.ActivityType, p.SpeedMPS)
+		p.ActivityConfidence = NormalizeConfidence(p.ActivityConfidence)
+		valid = append(valid, p)
+	}
+
+	sort.Slice(valid, func(i, j int) bool {
+		return valid[i].RecordedAt.Before(valid[j].RecordedAt)
+	})
+
+	cleaned := make([]PointInput, 0, len(valid))
+	for _, p := range valid {
+		if len(cleaned) > 0 {
+			prev := cleaned[len(cleaned)-1]
+			dt := p.RecordedAt.Sub(prev.RecordedAt).Seconds()
+			dist := HaversineMeters(prev.Latitude, prev.Longitude, p.Latitude, p.Longitude)
+			if dt > 0 && dist/dt > 110.0 && dist > 150.0 {
+				continue
+			}
+		}
+		cleaned = append(cleaned, p)
+	}
+	return cleaned
+}
+
+// SimplifyPath applies Douglas-Peucker simplification with tolerance in meters.
+func SimplifyPath(pts []PathCoordinate, toleranceMeters float64) []PathCoordinate {
+	if len(pts) <= 2 || toleranceMeters <= 0 {
+		return pts
+	}
+	first := pts[0]
+	last := pts[len(pts)-1]
+	maxDist := 0.0
+	index := 0
+	for i := 1; i < len(pts)-1; i++ {
+		d := pointToSegmentDistanceMeters(pts[i], first, last)
+		if d > maxDist {
+			maxDist = d
+			index = i
+		}
+	}
+	if maxDist > toleranceMeters {
+		left := SimplifyPath(pts[:index+1], toleranceMeters)
+		right := SimplifyPath(pts[index:], toleranceMeters)
+		out := make([]PathCoordinate, 0, len(left)+len(right)-1)
+		out = append(out, left[:len(left)-1]...)
+		out = append(out, right...)
+		return out
+	}
+	return []PathCoordinate{first, last}
+}
+
+func pointToSegmentDistanceMeters(p, a, b PathCoordinate) float64 {
+	// Local equirectangular projection around segment midpoint
+	midLat := (a.Latitude + b.Latitude) * 0.5 * math.Pi / 180.0
+	const degToM = 111320.0
+	cosLat := math.Cos(midLat)
+
+	ax, ay := a.Longitude*degToM*cosLat, a.Latitude*degToM
+	bx, by := b.Longitude*degToM*cosLat, b.Latitude*degToM
+	px, py := p.Longitude*degToM*cosLat, p.Latitude*degToM
+
+	dx, dy := bx-ax, by-ay
+	lenSq := dx*dx + dy*dy
+	if lenSq == 0 {
+		return math.Hypot(px-ax, py-ay)
+	}
+	t := ((px-ax)*dx + (py-ay)*dy) / lenSq
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	projX, projY := ax+t*dx, ay+t*dy
+	return math.Hypot(px-projX, py-projY)
+}
+
+// BuildActivitySegments groups chronological points into clean walking, driving,
+// running, cycling, transit, and stationary stop segments for intuitive map display.
+func BuildActivitySegments(points []PointInput) ([]ActivitySegment, HistorySummary) {
+	var summary HistorySummary
+	if len(points) == 0 {
+		return []ActivitySegment{}, summary
+	}
+
+	const maxGapSec = 600.0   // Split segments if >10 min signal gap
+	const stopMinSec = 180    // Stationary >= 3 min marks a stop pin
+
+	rawSegments := make([][]PointInput, 0)
+	current := []PointInput{points[0]}
+
+	for i := 1; i < len(points); i++ {
+		prev := current[len(current)-1]
+		cur := points[i]
+		gap := cur.RecordedAt.Sub(prev.RecordedAt).Seconds()
+		if cur.ActivityType != prev.ActivityType || gap > maxGapSec {
+			rawSegments = append(rawSegments, current)
+			current = []PointInput{cur}
+		} else {
+			current = append(current, cur)
+		}
+	}
+	rawSegments = append(rawSegments, current)
+
+	segments := make([]ActivitySegment, 0, len(rawSegments))
+	for _, grp := range rawSegments {
+		coords := make([]PathCoordinate, 0, len(grp))
+		var distM, maxSpeed, sumLat, sumLng float64
+		for i, p := range grp {
+			coords = append(coords, PathCoordinate{
+				Latitude:   p.Latitude,
+				Longitude:  p.Longitude,
+				SpeedMPS:   p.SpeedMPS,
+				RecordedAt: p.RecordedAt,
+			})
+			sumLat += p.Latitude
+			sumLng += p.Longitude
+			if p.SpeedMPS > maxSpeed {
+				maxSpeed = p.SpeedMPS
+			}
+			if i > 0 {
+				distM += HaversineMeters(grp[i-1].Latitude, grp[i-1].Longitude, p.Latitude, p.Longitude)
+			}
+		}
+		start := grp[0].RecordedAt
+		end := grp[len(grp)-1].RecordedAt
+		durSec := int64(end.Sub(start).Seconds())
+		avgSpeed := 0.0
+		if durSec > 0 {
+			avgSpeed = distM / float64(durSec)
+		}
+		act := grp[0].ActivityType
+		isStop := act == "stationary" && durSec >= stopMinSec
+
+		simplified := coords
+		if !isStop && len(coords) > 4 {
+			simplified = SimplifyPath(coords, 6.0)
+		} else if isStop {
+			simplified = []PathCoordinate{{
+				Latitude:   sumLat / float64(len(grp)),
+				Longitude:  sumLng / float64(len(grp)),
+				SpeedMPS:   0,
+				RecordedAt: start,
+			}}
+		}
+
+		seg := ActivitySegment{
+			ActivityType: act,
+			StartedAt:    start,
+			EndedAt:      end,
+			DurationSec:  durSec,
+			DistanceM:    math.Round(distM*10) / 10,
+			AvgSpeedMPS:  math.Round(avgSpeed*100) / 100,
+			MaxSpeedMPS:  math.Round(maxSpeed*100) / 100,
+			IsStop:       isStop,
+			CenterLat:    sumLat / float64(len(grp)),
+			CenterLng:    sumLng / float64(len(grp)),
+			Points:       simplified,
+		}
+		segments = append(segments, seg)
+
+		if isStop {
+			summary.StopCount++
+		} else {
+			summary.TotalDistanceM += distM
+			switch act {
+			case "walking":
+				summary.WalkingDistanceM += distM
+			case "running":
+				summary.RunningDistanceM += distM
+			case "cycling":
+				summary.CyclingDistanceM += distM
+			case "driving":
+				summary.DrivingDistanceM += distM
+			case "transit":
+				summary.TransitDistanceM += distM
+			}
+		}
+	}
+
+	summary.WalkingDistanceM = math.Round(summary.WalkingDistanceM*10) / 10
+	summary.RunningDistanceM = math.Round(summary.RunningDistanceM*10) / 10
+	summary.CyclingDistanceM = math.Round(summary.CyclingDistanceM*10) / 10
+	summary.DrivingDistanceM = math.Round(summary.DrivingDistanceM*10) / 10
+	summary.TransitDistanceM = math.Round(summary.TransitDistanceM*10) / 10
+	summary.TotalDistanceM = math.Round(summary.TotalDistanceM*10) / 10
+
+	return segments, summary
+}
+
+func (s *Service) IngestBatch(ctx context.Context, userID uuid.UUID, raw []PointInput) (*LiveLocation, int, error) {
+	cleaned := FilterLocationBatch(raw)
+	if len(cleaned) == 0 {
+		return nil, 0, nil
+	}
+	if len(cleaned) > 500 {
+		cleaned = cleaned[len(cleaned)-500:]
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	for _, p := range cleaned {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO location_points (
+				user_id, geom, latitude, longitude, accuracy_m, altitude_m,
+				speed_mps, heading_deg, activity_type, activity_confidence, recorded_at
+			) VALUES (
+				$1, ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography, $2, $3, $4, $5, $6, $7, $8, $9, $10
+			)
+		`, userID, p.Latitude, p.Longitude, p.AccuracyM, p.AltitudeM, p.SpeedMPS, p.HeadingDeg, p.ActivityType, p.ActivityConfidence, p.RecordedAt); err != nil {
+			return nil, 0, err
+		}
+	}
+
+	latest := cleaned[len(cleaned)-1]
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO user_latest_locations (
+			user_id, geom, latitude, longitude, accuracy_m, altitude_m,
+			speed_mps, heading_deg, activity_type, activity_confidence, recorded_at, updated_at
+		) VALUES (
+			$1, ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW()
+		)
+		ON CONFLICT (user_id) DO UPDATE SET
+			geom = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.geom ELSE user_latest_locations.geom END,
+			latitude = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.latitude ELSE user_latest_locations.latitude END,
+			longitude = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.longitude ELSE user_latest_locations.longitude END,
+			accuracy_m = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.accuracy_m ELSE user_latest_locations.accuracy_m END,
+			altitude_m = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.altitude_m ELSE user_latest_locations.altitude_m END,
+			speed_mps = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.speed_mps ELSE user_latest_locations.speed_mps END,
+			heading_deg = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.heading_deg ELSE user_latest_locations.heading_deg END,
+			activity_type = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.activity_type ELSE user_latest_locations.activity_type END,
+			activity_confidence = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.activity_confidence ELSE user_latest_locations.activity_confidence END,
+			recorded_at = GREATEST(user_latest_locations.recorded_at, EXCLUDED.recorded_at),
+			updated_at = NOW()
+	`, userID, latest.Latitude, latest.Longitude, latest.AccuracyM, latest.AltitudeM, latest.SpeedMPS, latest.HeadingDeg, latest.ActivityType, latest.ActivityConfidence, latest.RecordedAt); err != nil {
+		return nil, 0, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, 0, err
+	}
+
+	return &LiveLocation{
+		Latitude:           latest.Latitude,
+		Longitude:          latest.Longitude,
+		AccuracyM:          latest.AccuracyM,
+		AltitudeM:          latest.AltitudeM,
+		SpeedMPS:           latest.SpeedMPS,
+		HeadingDeg:         latest.HeadingDeg,
+		ActivityType:       latest.ActivityType,
+		ActivityConfidence: latest.ActivityConfidence,
+		RecordedAt:         latest.RecordedAt,
+	}, len(cleaned), nil
+}
+
+// GetGroupLive returns live locations and basic device info for members of a private group.
+// Members who paused sharing globally or in this group have nil Location and nil Device.
+func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID) ([]GroupMemberLive, error) {
+	isMember, err := s.privacy.IsGroupMember(ctx, viewerID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if !isMember {
+		return nil, ErrForbidden
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT
+			u.id, u.username, u.display_name, u.avatar_color, gm.role,
+			(u.id = $1 OR (u.global_sharing_enabled = TRUE AND (u.sharing_paused_until IS NULL OR u.sharing_paused_until <= NOW()) AND gm.sharing_enabled = TRUE)) AS visible,
+			l.latitude, l.longitude, l.accuracy_m, l.altitude_m, l.speed_mps, l.heading_deg, l.activity_type, l.activity_confidence, l.recorded_at,
+			d.device_id, d.device_model, d.os_name, d.os_version, d.app_version, d.battery_level, d.is_charging, d.low_power_mode, d.network_type, d.location_permission, d.updated_at
+		FROM group_members gm
+		JOIN users u ON u.id = gm.user_id
+		LEFT JOIN user_latest_locations l ON l.user_id = u.id
+		LEFT JOIN device_status d ON d.user_id = u.id
+		WHERE gm.group_id = $2 AND u.is_active = TRUE
+		ORDER BY u.display_name ASC
+	`, viewerID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	members := make([]GroupMemberLive, 0)
+	for rows.Next() {
+		var m GroupMemberLive
+		var lat, lng, acc, alt, spd, hdg *float64
+		var act, conf *string
+		var recAt *time.Time
+
+		var devID, devModel, osName, osVer, appVer, netType, locPerm *string
+		var batt *int
+		var charging, lowPow *bool
+		var devUpdated *time.Time
+
+		if err := rows.Scan(
+			&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &m.Role, &m.SharingVisible,
+			&lat, &lng, &acc, &alt, &spd, &hdg, &act, &conf, &recAt,
+			&devID, &devModel, &osName, &osVer, &appVer, &batt, &charging, &lowPow, &netType, &locPerm, &devUpdated,
+		); err != nil {
+			return nil, err
+		}
+
+		if m.SharingVisible {
+			if lat != nil && lng != nil && recAt != nil {
+				m.Location = &LiveLocation{
+					Latitude:           *lat,
+					Longitude:          *lng,
+					AccuracyM:          derefFloat(acc),
+					AltitudeM:          derefFloat(alt),
+					SpeedMPS:           derefFloat(spd),
+					HeadingDeg:         derefFloat(hdg),
+					ActivityType:       derefStr(act),
+					ActivityConfidence: derefStr(conf),
+					RecordedAt:         *recAt,
+				}
+			}
+			if devUpdated != nil {
+				m.Device = &devices.DeviceStatus{
+					DeviceID:           derefStr(devID),
+					DeviceModel:        derefStr(devModel),
+					OSName:             derefStr(osName),
+					OSVersion:          derefStr(osVer),
+					AppVersion:         derefStr(appVer),
+					BatteryLevel:       derefInt(batt, -1),
+					IsCharging:         derefBool(charging),
+					LowPowerMode:       derefBool(lowPow),
+					NetworkType:        derefStr(netType),
+					LocationPermission: derefStr(locPerm),
+					UpdatedAt:          *devUpdated,
+				}
+			}
+		}
+		members = append(members, m)
+	}
+	return members, rows.Err()
+}
+
+func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subjectID uuid.UUID, from, to time.Time) (*MemberHistoryResponse, error) {
+	allowed, err := s.privacy.CanViewUserTelemetry(ctx, viewerID, subjectID, &groupID)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, ErrForbidden
+	}
+
+	if to.IsZero() {
+		to = time.Now().UTC()
+	}
+	if from.IsZero() {
+		from = to.Add(-24 * time.Hour)
+	}
+	if to.Sub(from) > 31*24*time.Hour {
+		from = to.Add(-31 * 24 * time.Hour)
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT latitude, longitude, accuracy_m, altitude_m, speed_mps, heading_deg, activity_type, activity_confidence, recorded_at
+		FROM location_points
+		WHERE user_id = $1 AND recorded_at >= $2 AND recorded_at <= $3
+		ORDER BY recorded_at ASC
+		LIMIT 20000
+	`, subjectID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	pts := make([]PointInput, 0)
+	for rows.Next() {
+		var p PointInput
+		if err := rows.Scan(&p.Latitude, &p.Longitude, &p.AccuracyM, &p.AltitudeM, &p.SpeedMPS, &p.HeadingDeg, &p.ActivityType, &p.ActivityConfidence, &p.RecordedAt); err != nil {
+			return nil, err
+		}
+		pts = append(pts, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	segments, summary := BuildActivitySegments(pts)
+	return &MemberHistoryResponse{
+		UserID:   subjectID,
+		From:     from,
+		To:       to,
+		Summary:  summary,
+		Segments: segments,
+	}, nil
+}
+
+func (s *Service) DeleteOwnHistory(ctx context.Context, userID uuid.UUID, before *time.Time) (int64, error) {
+	if before == nil {
+		tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE user_id = $1`, userID)
+		if err != nil {
+			return 0, err
+		}
+		_, _ = s.pool.Exec(ctx, `DELETE FROM user_latest_locations WHERE user_id = $1`, userID)
+		return tag.RowsAffected(), nil
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE user_id = $1 AND recorded_at <= $2`, userID, *before)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s *Service) PurgeExpiredHistory(ctx context.Context, retentionDays int) (int64, error) {
+	cutoff := time.Now().UTC().AddDate(0, 0, -retentionDays)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE recorded_at < $1`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("purge location_points: %w", err)
+	}
+	_, _ = s.pool.Exec(ctx, `DELETE FROM bubble_events WHERE triggered_at < $1`, cutoff)
+	return tag.RowsAffected(), nil
+}
+
+func (s *Service) StartRetentionWorker(ctx context.Context, retentionDays int, interval time.Duration) {
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				deleted, err := s.PurgeExpiredHistory(ctx, retentionDays)
+				if err != nil {
+					slog.Error("retention purge failed", "error", err)
+				} else if deleted > 0 {
+					slog.Info("retention purge completed", "deleted_points", deleted, "retention_days", retentionDays)
+				}
+			}
+		}
+	}()
+}
+
+func derefFloat(v *float64) float64 {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+func derefStr(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+func derefInt(v *int, fallback int) int {
+	if v == nil {
+		return fallback
+	}
+	return *v
+}
+
+func derefBool(v *bool) bool {
+	if v == nil {
+		return false
+	}
+	return *v
+}
