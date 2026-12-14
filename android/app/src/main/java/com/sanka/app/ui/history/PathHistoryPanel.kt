@@ -189,10 +189,11 @@ fun PathHistoryPanel(
                     val startStr = runCatching { timeFmt.format(Instant.parse(seg.startedAt)) }.getOrDefault("")
                     val endStr = runCatching { timeFmt.format(Instant.parse(seg.endedAt)) }.getOrDefault("")
                     Surface(
+                        onClick = { onFocusSegment(seg) },
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.fillMaxWidth().clickable { onFocusSegment(seg) }
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

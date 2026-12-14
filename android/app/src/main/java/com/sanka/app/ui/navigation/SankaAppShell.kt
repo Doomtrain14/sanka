@@ -56,9 +56,10 @@ fun SankaAppShell(
     }
     val chromeBg = if (darkTheme) SankaColors.ChromeDark else SankaColors.SurfaceLight
 
-    LaunchedEffect(state.errorMessage, state.bannerMessage) {
+    LaunchedEffect(state.errorMessage, state.bannerMessage, state.isAuthenticated) {
         val msg = state.errorMessage ?: state.bannerMessage
-        if (!msg.isNullOrBlank()) {
+        // Signed-out screens show errors inline; only the signed-in shell has a snackbar host.
+        if (!msg.isNullOrBlank() && state.isAuthenticated) {
             snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
             vm.clearMessages()
         }

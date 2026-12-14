@@ -10,6 +10,7 @@ import com.sanka.app.data.model.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,6 +34,9 @@ import java.util.concurrent.TimeUnit
 /** Turns Retrofit/network failures into the server's human-readable `{"error": "..."}` message. */
 fun Throwable.apiMessage(fallback: String = "Something went wrong"): String {
     if (this is HttpException) {
+        if (code() == 401 && response()?.raw()?.request?.header("Authorization") != null) {
+            return "Your session expired. Please sign in again."
+        }
         val body = runCatching { response()?.errorBody()?.string() }.getOrNull()
         val parsed = body?.let {
             runCatching {
@@ -61,6 +65,16 @@ class SankaRepository(context: Context) {
     }
     private val refreshLock = Any()
     private val flushMutex = Mutex()
+    private val _sessionExpired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Emits when the server rejects the stored refresh token, so the UI can ask the user to sign in again. */
+    val sessionExpired: SharedFlow<Unit> = _sessionExpired
+
+    private sealed interface RefreshOutcome {
+        data class Success(val pair: TokenPairResponse) : RefreshOutcome
+        data object Rejected : RefreshOutcome
+        data object Unreachable : RefreshOutcome
+    }
 
     @Volatile
     private var cachedBaseUrl: String = ""
@@ -100,7 +114,11 @@ class SankaRepository(context: Context) {
 
         val tokenAuthenticator = Authenticator { _: Route?, response: Response ->
             if (response.request.header("X-Sanka-Retried") != null) return@Authenticator null
-            val refresh = store.refreshToken ?: return@Authenticator null
+            val refresh = store.refreshToken
+            if (refresh.isNullOrBlank()) {
+                if (!store.accessToken.isNullOrBlank()) _sessionExpired.tryEmit(Unit)
+                return@Authenticator null
+            }
             synchronized(refreshLock) {
                 val currentAccess = store.accessToken
                 val reqAuth = response.request.header("Authorization")
@@ -110,7 +128,15 @@ class SankaRepository(context: Context) {
                         .header("X-Sanka-Retried", "1")
                         .build()
                 }
-                val refreshed = performBlockingRefresh(normalized, refresh) ?: return@Authenticator null
+                val refreshed = when (val outcome = performBlockingRefresh(normalized, store.refreshToken ?: refresh)) {
+                    is RefreshOutcome.Success -> outcome.pair
+                    RefreshOutcome.Rejected -> {
+                        // The server no longer honours this session (revoked, expired, or account disabled).
+                        _sessionExpired.tryEmit(Unit)
+                        return@Authenticator null
+                    }
+                    RefreshOutcome.Unreachable -> return@Authenticator null
+                }
                 store.accessToken = refreshed.accessToken
                 store.refreshToken = refreshed.refreshToken
                 store.saveUser(refreshed.user)
@@ -141,7 +167,7 @@ class SankaRepository(context: Context) {
         return created
     }
 
-    private fun performBlockingRefresh(baseUrl: String, refreshToken: String): TokenPairResponse? {
+    private fun performBlockingRefresh(baseUrl: String, refreshToken: String): RefreshOutcome {
         return runCatching {
             val bareClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).build()
             val payload = json.encodeToString(
@@ -153,11 +179,16 @@ class SankaRepository(context: Context) {
                 .post(payload.toRequestBody("application/json".toMediaType()))
                 .build()
             bareClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
-                json.decodeFromString<TokenPairResponse>(body)
+                when {
+                    resp.code == 401 || resp.code == 403 -> RefreshOutcome.Rejected
+                    !resp.isSuccessful -> RefreshOutcome.Unreachable
+                    else -> {
+                        val body = resp.body?.string() ?: return@use RefreshOutcome.Unreachable
+                        RefreshOutcome.Success(json.decodeFromString<TokenPairResponse>(body))
+                    }
+                }
             }
-        }.getOrNull()
+        }.getOrDefault(RefreshOutcome.Unreachable)
     }
 
     fun persistAuth(serverUrl: String, pair: TokenPairResponse) {
@@ -182,6 +213,11 @@ class SankaRepository(context: Context) {
         if (!refresh.isNullOrBlank() && store.serverUrl.isNotBlank()) {
             runCatching { apiFor().logout(mapOf("refresh_token" to refresh)) }
         }
+        endLocalSession()
+    }
+
+    /** Drops the local session without calling the server (used when the server already rejected it). */
+    fun endLocalSession() {
         webSocket.disconnect()
         store.clearSession()
     }

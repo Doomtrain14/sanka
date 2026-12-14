@@ -54,25 +54,26 @@ fun BubblesScreen(
     var showEventsTab by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 16.dp),
+        modifier = Modifier.fillMaxSize().padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SankaRadarHeroCard(
             title = "Bubble Map Spaces",
             subtitle = "Draw personal or group geofence zones for instant arrival & departure alerts",
             icon = Icons.Rounded.Radar,
-            badgeText = "${state.bubbles.size} active"
+            badgeText = "${state.bubbles.size} active",
+            modifier = Modifier.padding(horizontal = 16.dp)
         )
 
         SankaPrimaryButton(
             text = "Create New Bubble Space",
             icon = Icons.Rounded.AddLocationAlt,
             onClick = { vm.startBubbleStudio() },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
         )
 
         // Aligned equal-width segmented toggle
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!showEventsTab) {
                 SankaPrimaryButton("My Bubbles (${state.bubbles.size})", { showEventsTab = false }, Modifier.weight(1f))
                 SankaSecondaryButton("Alerts (${state.bubbleEvents.size})", { showEventsTab = true }, Modifier.weight(1f))
@@ -84,7 +85,7 @@ fun BubblesScreen(
 
         if (!showEventsTab) {
             if (state.bubbles.isEmpty()) {
-                SankaCard {
+                SankaCard(modifier = Modifier.padding(horizontal = 16.dp)) {
                     Text("Create your first Bubble Space", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -103,14 +104,14 @@ fun BubblesScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = LocalBottomBarClearance.current),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = LocalBottomBarClearance.current),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(state.bubbles, key = { it.id }) { b ->
                         val tint = SankaColors.parseHex(b.color)
                         SankaCard(
                             padding = 12.dp,
-                            modifier = Modifier.clickable { vm.editBubble(b) }
+                            onClick = { vm.editBubble(b) }
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -158,7 +159,7 @@ fun BubblesScreen(
             }
         } else {
             if (state.bubbleEvents.isEmpty()) {
-                SankaCard {
+                SankaCard(modifier = Modifier.padding(horizontal = 16.dp)) {
                     Text("No bubble alerts yet", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -170,7 +171,7 @@ fun BubblesScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = LocalBottomBarClearance.current),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = LocalBottomBarClearance.current),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(state.bubbleEvents, key = { it.id }) { ev ->

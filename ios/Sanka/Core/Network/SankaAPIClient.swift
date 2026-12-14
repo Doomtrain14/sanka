@@ -39,6 +39,8 @@ final class SankaAPIClient: @unchecked Sendable {
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
     private let refreshCoordinator = RefreshCoordinator()
+    /// Called when the server definitively rejects the stored refresh token (not on network errors).
+    var onSessionExpired: (() -> Void)?
 
     init(store: SessionStore) {
         self.store = store
@@ -93,6 +95,9 @@ final class SankaAPIClient: @unchecked Sendable {
         }
 
         guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 401 && authenticated {
+                throw SankaAPIError.unauthorized
+            }
             if let apiErr = try? decoder.decode(APIErrorPayload.self, from: data) {
                 throw SankaAPIError.serverError(http.statusCode, apiErr.error)
             }
@@ -149,6 +154,9 @@ final class SankaAPIClient: @unchecked Sendable {
         }
 
         guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 401 {
+                throw SankaAPIError.unauthorized
+            }
             if let apiErr = try? decoder.decode(APIErrorPayload.self, from: respData) {
                 throw SankaAPIError.serverError(http.statusCode, apiErr.error)
             }
@@ -159,8 +167,11 @@ final class SankaAPIClient: @unchecked Sendable {
 
     private func tryRefresh(base: String) async -> TokenPairResponse? {
         await refreshCoordinator.refresh { [self] in
-            guard let refresh = store.refreshToken, !refresh.isEmpty,
-                  let url = URL(string: base + "/api/v1/auth/refresh") else { return nil }
+            guard let refresh = store.refreshToken, !refresh.isEmpty else {
+                if store.accessToken?.isEmpty == false { onSessionExpired?() }
+                return nil
+            }
+            guard let url = URL(string: base + "/api/v1/auth/refresh") else { return nil }
             struct RefreshPayload: Encodable {
                 let refresh_token: String
                 let device_id: String
@@ -170,8 +181,12 @@ final class SankaAPIClient: @unchecked Sendable {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try? encoder.encode(RefreshPayload(refresh_token: refresh, device_id: store.deviceID))
             guard let (data, resp) = try? await session.data(for: req),
-                  let http = resp as? HTTPURLResponse,
-                  (200...299).contains(http.statusCode),
+                  let http = resp as? HTTPURLResponse else { return nil }
+            if http.statusCode == 401 || http.statusCode == 403 {
+                onSessionExpired?()
+                return nil
+            }
+            guard (200...299).contains(http.statusCode),
                   let pair = try? decoder.decode(TokenPairResponse.self, from: data) else { return nil }
             store.accessToken = pair.accessToken
             store.refreshToken = pair.refreshToken

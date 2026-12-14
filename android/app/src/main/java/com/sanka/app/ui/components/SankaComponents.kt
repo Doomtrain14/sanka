@@ -212,18 +212,43 @@ fun SankaSecondaryButton(
 fun SankaCard(
     modifier: Modifier = Modifier,
     padding: Dp = 14.dp,
+    onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth().animateContentSize(
-            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-        ),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 3.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(modifier = Modifier.padding(padding), content = content)
+    // animateContentSize clips to bounds, so it lives inside the Surface; outside it would cut the
+    // card's own shadow into a rectangle and leave grey square bits past the rounded corners.
+    val body: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .animateContentSize(
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                )
+                .padding(padding),
+            content = content
+        )
+    }
+    val shape = RoundedCornerShape(12.dp)
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    if (onClick != null) {
+        // Surface(onClick) clips the press ripple to the rounded shape
+        Surface(
+            onClick = onClick,
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 3.dp,
+            border = border,
+            content = body
+        )
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 3.dp,
+            border = border,
+            content = body
+        )
     }
 }
 

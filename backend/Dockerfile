@@ -7,9 +7,11 @@ RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /src
 
 COPY backend/ ./
-ARG APP_VERSION=0.1.0
+# The version reported by /api/v1/system/status always comes from the repo's VERSION file,
+# so a stale APP_VERSION in deploy/.env can no longer mislabel a fresh build.
+COPY VERSION ./VERSION
 
-RUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build \
+RUN APP_VERSION="$(tr -d '[:space:]' < VERSION)" && go mod tidy && CGO_ENABLED=0 GOOS=linux go build \
     -trimpath \
     -ldflags="-s -w -X github.com/Doomtrain14/sanka/backend/internal/version.Version=${APP_VERSION}" \
     -o /out/sanka-server ./cmd/server

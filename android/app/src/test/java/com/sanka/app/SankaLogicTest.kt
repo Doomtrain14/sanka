@@ -1,6 +1,9 @@
 package com.sanka.app
 
 import com.sanka.app.data.local.AvatarImageCache
+import com.sanka.app.data.repo.apiMessage
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.ui.components.CodeHyphenTransformation
 import com.sanka.app.ui.components.extractGroupJoinCode
@@ -137,5 +140,27 @@ class SankaLogicTest {
         assertEquals("GRP-ABCD-2345", extractGroupJoinCode("abcd2345"))
         assertNull(extractGroupJoinCode("https://example.com/some/other/qr"))
         assertEquals("tok123", extractInviteToken("Create your account:\nhttps://sanka.doomtrain.org/invite/tok123\n\nOr enter code: SNK-AAAA-BBBB"))
+    }
+
+    @Test
+    fun unauthorizedResponsesExplainSessionExpiryButKeepLoginErrors() {
+        fun http401(withAuthHeader: Boolean, serverMessage: String): retrofit2.HttpException {
+            val request = okhttp3.Request.Builder()
+                .url("https://sanka.example.com/api/v1/groups")
+                .apply { if (withAuthHeader) header("Authorization", "Bearer expired") }
+                .build()
+            val raw = okhttp3.Response.Builder()
+                .request(request)
+                .protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(401)
+                .message("Unauthorized")
+                .build()
+            val body = """{"error":"$serverMessage"}""".toResponseBody("application/json".toMediaType())
+            return retrofit2.HttpException(retrofit2.Response.error<Any>(body, raw))
+        }
+        // A signed-in call that still fails after refresh means the session is gone, not that a code expired.
+        assertEquals("Your session expired. Please sign in again.", http401(true, "invalid or expired token").apiMessage())
+        // Sign-in failures keep the server's explanation.
+        assertEquals("Invalid username or password", http401(false, "invalid username or password").apiMessage())
     }
 }

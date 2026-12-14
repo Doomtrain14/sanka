@@ -56,19 +56,20 @@ fun GroupsScreen(
     var confirmRemoveMember by remember { mutableStateOf<Pair<GroupDto, GroupMemberDto>?>(null) }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 16.dp),
+        modifier = Modifier.fillMaxSize().padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SankaRadarHeroCard(
             title = "Private Groups",
             subtitle = "Invite-only circles with independent location & device sharing controls",
             icon = Icons.Rounded.Groups,
-            badgeText = "${state.groups.size} groups"
+            badgeText = "${state.groups.size} groups",
+            modifier = Modifier.padding(horizontal = 16.dp)
         )
 
         // Equal-width aligned action row + one-tap QR scan to join
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -110,7 +111,7 @@ fun GroupsScreen(
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = LocalBottomBarClearance.current),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = LocalBottomBarClearance.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Pending incoming invitations requiring explicit user consent

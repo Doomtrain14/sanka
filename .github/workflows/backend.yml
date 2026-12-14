@@ -65,4 +65,4 @@ jobs:
       - name: Build production Docker image
         run: |
           APP_VER="$(tr -d '[:space:]' < VERSION)"
-          docker build -f backend/Dockerfile --build-arg APP_VERSION="${APP_VER}" -t "sanka-api:${APP_VER}" .
+          docker build -f backend/Dockerfile -t "sanka-api:${APP_VER}" .

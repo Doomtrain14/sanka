@@ -264,11 +264,15 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	pair, err := s.auth.Refresh(r.Context(), body.RefreshToken, body.DeviceID)
 	if err != nil {
-		if errors.Is(err, auth.ErrAccountDisabled) {
+		switch {
+		case errors.Is(err, auth.ErrAccountDisabled):
 			writeErr(w, http.StatusForbidden, err.Error())
-			return
+		case errors.Is(err, auth.ErrInvalidToken):
+			writeErr(w, http.StatusUnauthorized, "invalid or expired refresh token")
+		default:
+			// Transient failures must not look like a revoked session, or clients would sign the user out.
+			writeErr(w, http.StatusInternalServerError, "failed to refresh session")
 		}
-		writeErr(w, http.StatusUnauthorized, "invalid or expired refresh token")
 		return
 	}
 	writeJSON(w, http.StatusOK, pair)

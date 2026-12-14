@@ -172,7 +172,27 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             fetchOwnLocationOnce(centerCamera = true)
         }
         observeRealtimeEvents()
+        observeSessionExpiry()
         startLivePollFallback()
+    }
+
+    private fun observeSessionExpiry() {
+        viewModelScope.launch {
+            repo.sessionExpired.collect {
+                if (!_state.value.isAuthenticated) return@collect
+                LocationForegroundService.stop(app)
+                repo.endLocalSession()
+                _state.update {
+                    SankaUiState(
+                        serverUrl = repo.store.serverUrl,
+                        serverChecked = repo.store.serverUrl.isNotBlank(),
+                        themeMode = repo.store.themeMode,
+                        accentColorHex = repo.store.accentColorHex,
+                        errorMessage = "Your session expired. Please sign in again."
+                    )
+                }
+            }
+        }
     }
 
     private fun startLivePollFallback() {
@@ -316,7 +336,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(activeTab = SankaTab.GROUPS) }
                 joinGroupFromScan(rawUri)
             } else {
-                _state.update { it.copy(bannerMessage = "Sign in first, then scan the group QR code again") }
+                _state.update { it.copy(errorMessage = "Sign in first, then scan the group QR code again") }
             }
             return
         }

@@ -166,6 +166,12 @@ final class SankaViewModel: ObservableObject {
             }
         }
 
+        api.onSessionExpired = { [weak self] in
+            Task { @MainActor in
+                self?.endExpiredSession()
+            }
+        }
+
         locationTracker.onPointRecorded = { [weak self] point in
             Task { @MainActor in
                 guard let self else { return }
@@ -398,6 +404,18 @@ final class SankaViewModel: ObservableObject {
         if let refresh = store.refreshToken {
             try? await api.requestVoid("POST", path: "/api/v1/auth/logout", body: ["refresh_token": refresh], authenticated: false)
         }
+        clearLocalSession()
+    }
+
+    /// The server rejected this device's session (revoked, expired, or account disabled): ask to sign in again.
+    private func endExpiredSession() {
+        guard isAuthenticated else { return }
+        locationTracker.stop()
+        clearLocalSession()
+        errorMessage = "Your session expired. Please sign in again."
+    }
+
+    private func clearLocalSession() {
         ws.disconnect()
         store.clearSession()
         isAuthenticated = false
