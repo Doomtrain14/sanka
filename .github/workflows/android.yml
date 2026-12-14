@@ -29,9 +29,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Optional Firebase google-services.json
-        if: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '' }}
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          echo "${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}" | base64 --decode > android/app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_B64" ]; then
+            echo "$GOOGLE_SERVICES_B64" | base64 --decode > android/app/google-services.json
+          fi
 
       - name: Run unit tests & assemble debug APK
         working-directory: android
@@ -46,19 +49,23 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk "dist-android/Sanka-${APP_VER}-debug.apk"
 
       - name: Assemble signed release APK (when signing secrets are configured)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
         working-directory: android
         env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PATH: /tmp/sanka-release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > /tmp/sanka-release.jks
-          ./gradlew assembleRelease --no-daemon
-          APP_VER="$(tr -d '[:space:]' < ../VERSION)"
-          cp app/build/outputs/apk/release/app-release.apk "../dist-android/Sanka-${APP_VER}-release.apk"
-          rm -f /tmp/sanka-release.jks
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 --decode > /tmp/sanka-release.jks
+            ./gradlew assembleRelease --no-daemon
+            APP_VER="$(tr -d '[:space:]' < ../VERSION)"
+            cp app/build/outputs/apk/release/app-release.apk "../dist-android/Sanka-${APP_VER}-release.apk"
+            rm -f /tmp/sanka-release.jks
+          else
+            echo "No Android release signing secrets configured; skipping signed release APK."
+          fi
 
       - name: Upload Android APK artifact(s)
         uses: actions/upload-artifact@v4

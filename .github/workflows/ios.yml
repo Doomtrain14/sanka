@@ -60,14 +60,18 @@ jobs:
           (cd ios/ipa-stage && zip -r -y "../../dist-ios/Sanka-${APP_VER}-unsigned.ipa" Payload)
 
       - name: Build signed IPA (when Apple signing secrets are configured)
-        if: ${{ secrets.APPLE_CERT_P12_BASE64 != '' && secrets.APPLE_CERT_PASSWORD != '' && secrets.APPLE_PROVISIONING_PROFILE_BASE64 != '' && secrets.APPLE_TEAM_ID != '' }}
         env:
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
           APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_EXPORT_METHOD: ${{ secrets.APPLE_EXPORT_METHOD || 'ad-hoc' }}
+          APPLE_EXPORT_METHOD: ${{ secrets.APPLE_EXPORT_METHOD }}
         run: |
+          if [ -z "$APPLE_CERT_P12_BASE64" ] || [ -z "$APPLE_CERT_PASSWORD" ] || [ -z "$APPLE_PROVISIONING_PROFILE_BASE64" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "No Apple signing secrets configured; skipping signed IPA."
+            exit 0
+          fi
+          EXPORT_METHOD="${APPLE_EXPORT_METHOD:-ad-hoc}"
           APP_VER="$(tr -d '[:space:]' < VERSION)"
           KEYCHAIN_PATH="$RUNNER_TEMP/sanka-signing.keychain-db"
           KEYCHAIN_PASS="$(openssl rand -hex 16)"
@@ -92,7 +96,7 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>method</key><string>${APPLE_EXPORT_METHOD}</string>
+            <key>method</key><string>${EXPORT_METHOD}</string>
             <key>teamID</key><string>${APPLE_TEAM_ID}</string>
             <key>signingStyle</key><string>manual</string>
             <key>provisioningProfiles</key>
