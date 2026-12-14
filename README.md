@@ -29,7 +29,7 @@ sanka/
 ├── backend/                # Go API, WebSocket hub, PostGIS geofence engine & embedded web signup
 ├── android/                # Native Kotlin + Jetpack Compose + MapLibre phone & tablet app
 ├── ios/                    # Native SwiftUI + XcodeGen + MapLibre iPhone & iPad app
-├── deploy/                 # Production Docker Compose (Caddy HTTPS + API + PostGIS + Redis)
+├── deploy/                 # Production Docker Compose (API + PostGIS + Redis; no bundled proxy)
 ├── docs/                   # Architecture, OpenAPI spec, Design System, VPS & signing guides
 └── .github/workflows/      # CI/CD compiling Go tests, Android .apk, and iOS .ipa
 ```

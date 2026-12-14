@@ -1,30 +1,33 @@
 # Deploying Sanka Backend on Your VPS with Docker
 
+Sanka's Docker Compose stack runs **locally on your VPS without a bundled reverse proxy** (`sanka-api` + PostgreSQL/PostGIS + Redis) so you can put it behind **NetBird Reverse Proxy** (or any existing reverse proxy) on any free port.
+
 ## Prerequisites
 - A Linux VPS (Ubuntu 22.04/24.04 or Debian 12+, 1 vCPU / 1 GB RAM minimum)
 - Docker Engine + Docker Compose plugin (`docker compose version`)
-- A domain/subdomain pointing an `A` (and optional `AAAA`) DNS record to your VPS public IP (e.g. `sanka.yourdomain.com`)
-- Open firewall ports `80/tcp` and `443/tcp` (for automatic Let's Encrypt HTTPS via Caddy)
+- An external reverse proxy such as **NetBird Reverse Proxy** pointing your chosen domain to Sanka's local bind address & port
 
 ## Step 1 — Clone & Configure Environment
 
 ```bash
 git clone https://github.com/Doomtrain14/sanka.git
 cd sanka/deploy
+mkdir -p secrets
 cp .env.example .env
 ```
 
-Edit `deploy/.env` and set strong random values:
+Generate strong random secrets:
 ```bash
-# Generate secrets cleanly:
-openssl rand -hex 32   # use for JWT_SECRET
-openssl rand -hex 24   # use for POSTGRES_PASSWORD and REDIS_PASSWORD
+echo "JWT_SECRET=$(openssl rand -hex 32)"
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+echo "REDIS_PASSWORD=$(openssl rand -hex 24)"
 ```
 
-Set:
-- `SANKA_DOMAIN=sanka.yourdomain.com`
-- `PUBLIC_BASE_URL=https://sanka.yourdomain.com`
-- `LOCATION_RETENTION_DAYS=30` (default 30 days)
+Edit `deploy/.env` (`nano .env`):
+- `SANKA_BIND_HOST`: `127.0.0.1` (default — local to the VPS; set to your NetBird peer IP `100.x.x.x` or `0.0.0.0` if NetBird forwards to the NetBird interface)
+- `SANKA_PORT`: any free host port (default `8090` — avoids `80`, `443`, and `8080`; Postgres `5432` and Redis `6379` stay private inside Docker and never bind to your host)
+- `PUBLIC_BASE_URL`: your public NetBird reverse-proxied URL (e.g. `https://sanka.yourdomain.com`), used when generating Admin user-creation invite links
+- `LOCATION_RETENTION_DAYS`: `30` (default 30 days)
 
 ## Step 2 — Launch the Stack
 
@@ -33,16 +36,25 @@ cd sanka/deploy
 docker compose up -d --build
 ```
 
-Verify health:
+Verify locally on the VPS:
 ```bash
 docker compose ps
-curl -s https://sanka.yourdomain.com/api/v1/system/status
+curl -s http://127.0.0.1:8090/api/v1/system/status
 # Expected: {"initialized":false,"version":"0.1.x"}
 ```
 
-## Step 3 — Create the First Admin Account
+## Step 3 — Point NetBird Reverse Proxy to Sanka
 
-1. Open the Sanka iOS or Android app and enter `https://sanka.yourdomain.com`.
+In your NetBird Reverse Proxy configuration, route your domain (e.g. `https://sanka.yourdomain.com`) to `http://<SANKA_BIND_HOST>:<SANKA_PORT>` (e.g. `http://127.0.0.1:8090` or `http://<netbird-peer-ip>:8090`). Ensure WebSockets are allowed so `/api/v1/ws` streams live friend updates.
+
+Verify externally:
+```bash
+curl -s https://sanka.yourdomain.com/api/v1/system/status
+```
+
+## Step 4 — Create the First Admin Account
+
+1. Open the Sanka iOS or Android app and enter your `PUBLIC_BASE_URL` (e.g. `https://sanka.yourdomain.com`).
 2. Because `initialized` is `false`, Sanka opens **Create Admin Account**.
 3. Once your Admin account is created, open registration closes automatically.
 4. Open the **Admin** tab to generate expiring **User Creation Links** to invite friends.
