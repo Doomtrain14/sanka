@@ -26,6 +26,7 @@ struct ChatView: View {
 
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
+    @State private var removingThread: ChatThreadDto?
 
     private var myId: String? { vm.currentUser?.id }
 
@@ -43,6 +44,7 @@ struct ChatView: View {
                     headerTitle(peer: peer, typing: typing)
                     Spacer()
                     Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(SankaColors.muted)
+                    optionsMenu(thread)
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 58)
@@ -101,7 +103,10 @@ struct ChatView: View {
         }
         .background(SankaColors.bgCanvas.ignoresSafeArea())
         .animation(.spring(response: 0.3, dampingFraction: 0.88), value: conv.error)
-        .modifier(ChatChrome(embedded: embedded, title: { headerTitle(peer: peer, typing: typing) }))
+        .modifier(ChatChrome(embedded: embedded, title: { headerTitle(peer: peer, typing: typing) }, trailing: { optionsMenu(thread) }))
+        .removeChatDialog(thread: $removingThread) { t in
+            Task { await vm.removeChat(t.id) }
+        }
         .onAppear {
             Task { await inbox.openConversation(threadId) }
         }
@@ -288,6 +293,25 @@ struct ChatView: View {
 
     // MARK: Composer
 
+    @ViewBuilder
+    private func optionsMenu(_ thread: ChatThreadDto?) -> some View {
+        if let thread {
+            Menu {
+                Button(role: .destructive) {
+                    removingThread = thread
+                } label: {
+                    Label("Remove conversation", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(SankaColors.ink)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+        }
+    }
+
     private var composer: some View {
         let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(alignment: .bottom, spacing: 8) {
@@ -329,9 +353,10 @@ struct ChatView: View {
 }
 
 /// Pushed (iPhone) chats use the navigation bar and hide the tab bar; embedded (iPad) ones don't.
-private struct ChatChrome<Title: View>: ViewModifier {
+private struct ChatChrome<Title: View, Trailing: View>: ViewModifier {
     let embedded: Bool
     @ViewBuilder let title: () -> Title
+    @ViewBuilder let trailing: () -> Trailing
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -344,6 +369,7 @@ private struct ChatChrome<Title: View>: ViewModifier {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .principal) { title() }
+                    ToolbarItem(placement: .topBarTrailing) { trailing() }
                 }
         }
     }

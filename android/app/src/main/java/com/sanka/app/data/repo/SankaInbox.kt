@@ -106,6 +106,7 @@ class SankaInbox(
     private val typingSentAt = HashMap<String, Long>()
     private val typingStopJobs = HashMap<String, Job>()
     private var catchUpJob: Job? = null
+    @Volatile private var lastBackgroundPollMs = 0L
 
     private val me: String? get() = repo.store.loadUser()?.id
     private fun signedIn() = repo.store.serverUrl.isNotBlank() && !repo.store.accessToken.isNullOrBlank()
@@ -123,6 +124,32 @@ class SankaInbox(
                 }
             }
         }
+        // Fallback while the app is open: if the realtime socket is down (flaky network or a proxy
+        // dropping WebSockets) keep chats and alerts fresh by polling instead of waiting.
+        scope.launch {
+            var tick = 0
+            while (true) {
+                delay(4_000)
+                tick++
+                if (!appInForeground || !signedIn() || _state.value.connected) continue
+                visibleThreadId?.let { loadNewer(it) }
+                if (tick % 5 == 0) catchUp(postAlerts = false)
+            }
+        }
+    }
+
+    /**
+     * Called on every background location fix. If the socket isn't connected, poll for new
+     * chats/alerts (at most once a minute) so system notifications still show up.
+     */
+    fun backgroundPollIfDue() {
+        if (appInForeground || !signedIn() || _state.value.connected) return
+        val now = System.currentTimeMillis()
+        if (now - lastBackgroundPollMs < 60_000) return
+        lastBackgroundPollMs = now
+        repo.connectRealtimeIfAuthenticated()
+        repo.webSocket.reconnectNow()
+        catchUp(postAlerts = true)
     }
 
     fun onAppForegroundChanged(foreground: Boolean) {
@@ -184,6 +211,9 @@ class SankaInbox(
                     updateConversation(d.threadId) { c -> c.copy(messages = c.messages.filterNot { it.id == d.messageId }) }
                     refreshThreadsQuietly()
                 }
+            "chat.cleared" -> runCatching {
+                json.parseToJsonElement(ev.rawPayload).jsonObject["thread_id"]?.jsonPrimitive?.content
+            }.getOrNull()?.let { removeThreadLocally(it) }
             "bubble.triggered" -> onBubbleTriggered(ev.rawPayload)
         }
     }
@@ -613,6 +643,31 @@ class SankaInbox(
     }
 
     fun clearConversationError(threadId: String) = updateConversation(threadId) { it.copy(error = null) }
+
+    private fun removeThreadLocally(threadId: String) {
+        SankaNotifications.cancelChat(appContext, threadId)
+        _state.update { s ->
+            s.copy(
+                threads = s.threads.filterNot { it.id == threadId },
+                conversations = s.conversations - threadId,
+                typingUntil = s.typingUntil - threadId
+            )
+        }
+    }
+
+    /** Removes a conversation from this user's inbox only; the other person keeps their copy. */
+    fun clearThread(threadId: String, onError: (String) -> Unit = {}) {
+        val before = _state.value
+        if (visibleThreadId == threadId) visibleThreadId = null
+        removeThreadLocally(threadId)
+        scope.launch {
+            runCatching { api().clearChat(threadId) }
+                .onFailure { err ->
+                    _state.update { it.copy(threads = before.threads, conversations = before.conversations) }
+                    onError(err.apiMessage("Couldn't remove conversation"))
+                }
+        }
+    }
 
     fun deleteMessage(threadId: String, messageId: String, onError: (String) -> Unit = {}) {
         val before = _state.value.conversation(threadId).messages

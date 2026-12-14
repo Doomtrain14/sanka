@@ -92,6 +92,7 @@ final class SankaViewModel: ObservableObject {
 
     @Published var trackingEnabled: Bool
     @Published var highPrecision: Bool
+    @Published var liveBackground: Bool
     @Published var ownLocation: LiveLocationDto?
     @Published var ownDevice: DeviceStatus?
 
@@ -184,6 +185,8 @@ final class SankaViewModel: ObservableObject {
         SankaColors.activeAccentHex = store.accentColorHex
         self.trackingEnabled = store.trackingEnabled
         self.highPrecision = store.highPrecisionTracking
+        self.liveBackground = store.liveBackgroundUpdates
+        locationTracker.setLiveBackground(store.liveBackgroundUpdates)
 
         ws.tokenProvider = { [store] in store.accessToken }
         ws.onEvent = { [weak self] ev in
@@ -435,9 +438,14 @@ final class SankaViewModel: ObservableObject {
         SankaNotificationManager.shared.requestAuthorization()
     }
 
+    /// With live background updates on, iOS keeps the app running for continuous location, so the
+    /// socket stays open and chats/alerts arrive in real time. Otherwise it closes (a live socket in
+    /// a suspended sideloaded app can stall reinstalls) and location wakes poll for news instead.
     func pauseRealtime() {
         inbox.isAppActive = false
-        ws.disconnect()
+        if !(liveBackground && trackingEnabled) {
+            ws.disconnect()
+        }
     }
 
     func resumeRealtime() {
@@ -549,6 +557,15 @@ final class SankaViewModel: ObservableObject {
             Task { await pushDeviceStatus() }
         } else {
             locationTracker.stop()
+        }
+    }
+
+    func setLiveBackground(_ enabled: Bool) {
+        store.liveBackgroundUpdates = enabled
+        liveBackground = enabled
+        locationTracker.setLiveBackground(enabled)
+        if enabled && locationTracker.authorizationStatus != .authorizedAlways {
+            bannerMessage = "Set Location to \"Always\" in iOS Settings for background updates"
         }
     }
 
@@ -1008,6 +1025,16 @@ final class SankaViewModel: ObservableObject {
 
     func openChat(_ threadId: String) {
         activeChatThreadId = threadId
+    }
+
+    /// Removes a conversation from this user's inbox (the other person keeps theirs).
+    func removeChat(_ threadId: String) async {
+        if activeChatThreadId == threadId { activeChatThreadId = nil }
+        if let err = await inbox.clearThread(threadId) {
+            errorMessage = err
+        } else {
+            bannerMessage = "Conversation removed"
+        }
     }
 
     func closeChat() {

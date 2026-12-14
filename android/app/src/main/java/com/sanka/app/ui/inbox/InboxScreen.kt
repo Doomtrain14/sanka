@@ -114,7 +114,8 @@ fun InboxScreen(
                         inbox = inbox,
                         selectedThreadId = if (isTablet) state.activeChatThreadId else null,
                         onOpen = { vm.openChat(it) },
-                        onNewChat = openNewChat
+                        onNewChat = openNewChat,
+                        onRemove = { vm.removeChat(it) }
                     )
                     InboxSegment.ALERTS -> AlertsList(state = state, inbox = inbox, vm = vm)
                 }
@@ -252,25 +253,36 @@ fun CountBadge(count: Int, color: Color = SankaColors.PhotoPinRed) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatsList(
     state: SankaUiState,
     inbox: InboxState,
     selectedThreadId: String?,
     onOpen: (String) -> Unit,
-    onNewChat: () -> Unit
+    onNewChat: () -> Unit,
+    onRemove: (String) -> Unit
 ) {
     val threads = inbox.threads.filter { it.lastMessage != null }
+    var confirmRemove by remember { mutableStateOf<ChatThreadDto?>(null) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                if (threads.isEmpty()) "Conversations" else "Conversations (${threads.size})",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f)
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (threads.isEmpty()) "Conversations" else "Conversations (${threads.size})",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (threads.isNotEmpty()) {
+                    Text(
+                        "Swipe a chat left to remove it",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             SankaPrimaryButton(text = "New chat", icon = Icons.Rounded.AddComment, onClick = onNewChat)
         }
         if (threads.isEmpty()) {
@@ -289,19 +301,66 @@ private fun ChatsList(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(threads, key = { it.id }) { t ->
-                    ChatThreadRow(
-                        thread = t,
-                        serverUrl = state.serverUrl,
-                        myId = state.currentUser?.id,
-                        typing = inbox.isPeerTyping(t.id),
-                        selected = t.id == selectedThreadId,
-                        onClick = { onOpen(t.id) },
-                        modifier = Modifier.animateItem()
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            // Snap back and ask first; removal happens from the dialog.
+                            if (value == SwipeToDismissBoxValue.EndToStart) confirmRemove = t
+                            false
+                        }
                     )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        enableDismissFromStartToEnd = false,
+                        modifier = Modifier.animateItem(),
+                        backgroundContent = {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.error.copy(alpha = 0.16f))
+                                    .padding(horizontal = 20.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    ) {
+                        ChatThreadRow(
+                            thread = t,
+                            serverUrl = state.serverUrl,
+                            myId = state.currentUser?.id,
+                            typing = inbox.isPeerTyping(t.id),
+                            selected = t.id == selectedThreadId,
+                            onClick = { onOpen(t.id) }
+                        )
+                    }
                 }
             }
         }
     }
+
+    confirmRemove?.let { t ->
+        RemoveChatDialog(
+            peerName = t.peer.displayName.ifBlank { t.peer.username },
+            onConfirm = {
+                confirmRemove = null
+                onRemove(t.id)
+            },
+            onDismiss = { confirmRemove = null }
+        )
+    }
+}
+
+@Composable
+fun RemoveChatDialog(peerName: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text("Remove conversation?") },
+        text = { Text("This removes your chat with $peerName from your inbox only. $peerName keeps their copy, and new messages will start a fresh conversation.") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

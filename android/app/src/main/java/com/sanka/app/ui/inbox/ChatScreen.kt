@@ -170,6 +170,17 @@ fun ChatConversation(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    var confirmRemove by remember { mutableStateOf(false) }
+    if (confirmRemove) {
+        RemoveChatDialog(
+            peerName = peer?.displayName?.ifBlank { peer.username } ?: "this person",
+            onConfirm = {
+                confirmRemove = false
+                vm.removeChat(threadId)
+            },
+            onDismiss = { confirmRemove = false }
+        )
+    }
 
     LaunchedEffect(listState, threadId) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
@@ -186,7 +197,6 @@ fun ChatConversation(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .imePadding()
     ) {
         ChatHeader(
             peer = peer,
@@ -194,7 +204,8 @@ fun ChatConversation(
             typing = peerTyping,
             connected = inbox.connected,
             onBack = onBack,
-            standalone = onBack != null
+            standalone = onBack != null,
+            onRemove = { confirmRemove = true }
         )
 
         AnimatedVisibility(
@@ -295,7 +306,9 @@ fun ChatConversation(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -318,8 +331,10 @@ private fun ChatHeader(
     typing: Boolean,
     connected: Boolean,
     onBack: (() -> Unit)?,
-    standalone: Boolean
+    standalone: Boolean,
+    onRemove: () -> Unit
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth()
@@ -329,7 +344,7 @@ private fun ChatHeader(
             modifier = Modifier
                 .then(if (standalone) Modifier.statusBarsPadding() else Modifier)
                 .height(60.dp)
-                .padding(start = if (onBack != null) 4.dp else 14.dp, end = 12.dp),
+                .padding(start = if (onBack != null) 4.dp else 14.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (onBack != null) {
@@ -382,6 +397,21 @@ private fun ChatHeader(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
             )
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "More")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Remove conversation", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuOpen = false
+                            onRemove()
+                        }
+                    )
+                }
+            }
         }
         HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
       }
@@ -672,8 +702,9 @@ private fun ChatComposer(onTyping: (Boolean) -> Unit, onSend: (String) -> Unit) 
       Column {
         HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
         Row(
+            // One bottom inset: the keyboard when it's open, otherwise the navigation bar.
             modifier = Modifier
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Bottom
         ) {

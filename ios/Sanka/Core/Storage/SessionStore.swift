@@ -20,6 +20,12 @@ final class SessionStore {
         set { defaults.set(newValue, forKey: "sanka_high_precision") }
     }
 
+    /// Opt-in: keep GPS and the realtime connection running while the app is in the background.
+    var liveBackgroundUpdates: Bool {
+        get { defaults.bool(forKey: "sanka_live_background") }
+        set { defaults.set(newValue, forKey: "sanka_live_background") }
+    }
+
     var themeMode: SankaThemeMode {
         get { SankaThemeMode(rawValue: defaults.string(forKey: "sanka_theme_mode") ?? "") ?? .system }
         set { defaults.set(newValue.rawValue, forKey: "sanka_theme_mode") }

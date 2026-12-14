@@ -589,7 +589,9 @@ fun DeviceInfoChipsRow(
             val (nIcon, nLabel) = when (device.networkType.lowercase()) {
                 "wifi" -> Icons.Rounded.Wifi to "Wi-Fi"
                 "cellular_5g" -> Icons.Rounded.SignalCellularAlt to "5G"
-                "cellular_lte" -> Icons.Rounded.SignalCellularAlt to "LTE"
+                "cellular_lte" -> Icons.Rounded.SignalCellularAlt to "4G"
+                "cellular_3g" -> Icons.Rounded.SignalCellularAlt to "3G"
+                "cellular_2g" -> Icons.Rounded.SignalCellularAlt to "E"
                 "cellular" -> Icons.Rounded.SignalCellularAlt to "Cell"
                 "offline" -> Icons.Rounded.SignalWifiOff to "Off"
                 else -> Icons.Rounded.SignalCellularAlt to device.networkType.take(4)

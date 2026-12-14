@@ -5,6 +5,7 @@ import android.app.Application
 import android.os.Bundle
 import com.sanka.app.data.repo.SankaInbox
 import com.sanka.app.data.repo.SankaRepository
+import com.sanka.app.service.CellularGeneration
 import com.sanka.app.service.SankaNotifications
 import org.maplibre.android.MapLibre
 
@@ -20,6 +21,7 @@ class SankaApplication : Application() {
         super.onCreate()
         MapLibre.getInstance(this)
         SankaNotifications.ensureChannels(this)
+        CellularGeneration.start(this)
         repository = SankaRepository(this)
         inbox = SankaInbox(this, repository)
         inbox.start()

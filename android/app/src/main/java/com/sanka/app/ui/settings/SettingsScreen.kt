@@ -23,6 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
 import com.sanka.app.BuildConfig
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.ui.SankaUiState
@@ -239,6 +245,14 @@ fun SettingsScreen(
                         onCheckedChange = { vm.setHighPrecision(it) }
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (state.highPrecision) "Updates every few seconds while moving and at least every minute when still."
+                    else "Updates while moving and at least every 2 minutes when still.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                BatteryOptimizationRow()
             }
         }
 
@@ -344,4 +358,53 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+/**
+ * Battery optimization can freeze the background service (no location, no chat alerts), so offer
+ * a one-tap exemption while Sanka is still restricted.
+ */
+@Composable
+private fun BatteryOptimizationRow() {
+    val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    fun isExempt(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+    var exempt by remember { mutableStateOf(isExempt()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) exempt = isExempt()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    if (exempt) return
+    Spacer(Modifier.height(12.dp))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+    Spacer(Modifier.height(12.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Rounded.BatteryAlert, contentDescription = null, tint = SankaColors.BatteryMedium)
+        Column(Modifier.weight(1f)) {
+            Text("Battery optimization is on", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Android may pause Sanka in the background, delaying location updates and message alerts.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    SankaSecondaryButton(
+        text = "Allow background activity",
+        icon = Icons.Rounded.BatteryChargingFull,
+        onClick = {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+            runCatching { context.startActivity(intent) }.onFailure {
+                runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
 }

@@ -351,6 +351,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(activeChatThreadId = threadId) }
     }
 
+    /** Removes a conversation from this user's inbox (the other person keeps theirs). */
+    fun removeChat(threadId: String) {
+        if (_state.value.activeChatThreadId == threadId) _state.update { it.copy(activeChatThreadId = null) }
+        inbox.clearThread(threadId) { msg -> _state.update { it.copy(errorMessage = msg) } }
+        _state.update { it.copy(bannerMessage = "Conversation removed") }
+    }
+
     fun closeChat() {
         _state.value.activeChatThreadId?.let { inbox.closeConversation(it) }
         _state.update { it.copy(activeChatThreadId = null) }

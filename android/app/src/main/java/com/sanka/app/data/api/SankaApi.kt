@@ -165,6 +165,10 @@ interface SankaApi {
     @GET("api/v1/chats/{threadId}")
     suspend fun getChat(@Path("threadId") threadId: String): ChatThreadDto
 
+    /** Removes the conversation from this user's inbox only. */
+    @DELETE("api/v1/chats/{threadId}")
+    suspend fun clearChat(@Path("threadId") threadId: String): StatusResponse
+
     @GET("api/v1/chats/{threadId}/messages")
     suspend fun listChatMessages(
         @Path("threadId") threadId: String,

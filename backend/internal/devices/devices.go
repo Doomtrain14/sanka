@@ -41,7 +41,7 @@ func NewService(pool *pgxpool.Pool) *Service {
 
 func sanitizeNetworkType(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "wifi", "cellular_5g", "cellular_lte", "cellular", "offline":
+	case "wifi", "cellular_5g", "cellular_lte", "cellular_3g", "cellular_2g", "cellular", "offline":
 		return strings.ToLower(strings.TrimSpace(v))
 	default:
 		return "unknown"

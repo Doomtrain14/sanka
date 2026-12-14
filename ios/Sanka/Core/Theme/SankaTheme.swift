@@ -532,18 +532,8 @@ struct DeviceInfoChipsView: View {
                     compactPill(icon: icon, text: "\(d.batteryLevel)%", tint: color)
                         .fixedSize()
                 }
-                if let d = device, !d.networkType.isEmpty, d.networkType != "unknown" {
-                    let (icon, label): (String, String) = {
-                        switch d.networkType.lowercased() {
-                        case "wifi": return ("wifi", "Wi-Fi")
-                        case "cellular_5g": return ("antenna.radiowaves.left.and.right", "5G")
-                        case "cellular_lte": return ("antenna.radiowaves.left.and.right", "LTE")
-                        case "cellular": return ("antenna.radiowaves.left.and.right", "Cell")
-                        case "offline": return ("wifi.slash", "Off")
-                        default: return ("antenna.radiowaves.left.and.right", String(d.networkType.prefix(4)))
-                        }
-                    }()
-                    compactPill(icon: icon, text: label, tint: .secondary)
+                if let d = device, let net = MemberPresence.network(d.networkType) {
+                    compactPill(icon: net.symbol, text: net.label, tint: .secondary)
                         .fixedSize()
                 }
                 if !shortModel.isEmpty {

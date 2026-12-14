@@ -8,6 +8,10 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     private let iso = ISO8601DateFormatter()
     private var isTrackingActive = false
     private var lastHighPrecision = false
+    private var liveBackground = false
+    private var isInBackground = false
+    private var lastEmitAt = Date.distantPast
+    private var heartbeat: Timer?
 
     var onPointRecorded: ((PointInputDto) -> Void)?
     var authorizationStatus: CLAuthorizationStatus { manager.authorizationStatus }
@@ -27,23 +31,65 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         NotificationCenter.default.removeObserver(self)
     }
 
-    /// Releases continuous GPS/Motion assertions in the background and hands off to
-    /// low-power significant-location monitoring so iOS can cleanly suspend/replace
-    /// the app (fixes Sideloadly/installd hang during updates and saves battery).
+    /// By default the app releases continuous GPS/Motion in the background and hands off to
+    /// low-power significant-location monitoring (~500 m), so iOS can cleanly suspend/replace the
+    /// app (avoids the Sideloadly/installd hang during updates and saves battery). With live
+    /// background updates on, continuous updates keep running at a coarser filter instead.
     @objc private func handleDidEnterBackground() {
+        isInBackground = true
+        stopHeartbeat()
         guard isTrackingActive else { return }
         motion.stop()
-        manager.stopUpdatingLocation()
-        manager.allowsBackgroundLocationUpdates = false
-        if manager.authorizationStatus == .authorizedAlways {
+        let always = manager.authorizationStatus == .authorizedAlways
+        if liveBackground && always {
+            manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+            manager.distanceFilter = 30
+            manager.pausesLocationUpdatesAutomatically = true
+            manager.allowsBackgroundLocationUpdates = true
+            manager.showsBackgroundLocationIndicator = true
+            manager.startUpdatingLocation()
+        } else {
+            manager.stopUpdatingLocation()
+            manager.allowsBackgroundLocationUpdates = false
+        }
+        // Significant changes also resume updates after iOS auto-pauses them.
+        if always {
             manager.startMonitoringSignificantLocationChanges()
         }
     }
 
     @objc private func handleWillEnterForeground() {
+        isInBackground = false
         guard isTrackingActive else { return }
         manager.stopMonitoringSignificantLocationChanges()
         applyForegroundTracking(highPrecision: lastHighPrecision)
+    }
+
+    /// Keeps continuous background updates running while the app isn't in front (opt-in).
+    func setLiveBackground(_ enabled: Bool) {
+        liveBackground = enabled
+        if isInBackground { handleDidEnterBackground() }
+    }
+
+    /// Moves are reported by the distance filter; the heartbeat refreshes "last updated" for a
+    /// phone sitting still (every 2 min, or 1 min with high precision) while the app is open.
+    private func startHeartbeat() {
+        stopHeartbeat()
+        let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
+            guard let self, self.isTrackingActive, !self.isInBackground else { return }
+            let interval: TimeInterval = self.lastHighPrecision ? 60 : 120
+            guard Date().timeIntervalSince(self.lastEmitAt) >= interval else { return }
+            // Restarting updates makes Core Location deliver a fresh fix right away.
+            self.manager.stopUpdatingLocation()
+            self.manager.startUpdatingLocation()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        heartbeat = t
+    }
+
+    private func stopHeartbeat() {
+        heartbeat?.invalidate()
+        heartbeat = nil
     }
 
     @objc private func handleWillTerminate() {
@@ -62,13 +108,16 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     private func applyForegroundTracking(highPrecision: Bool) {
         manager.desiredAccuracy = highPrecision ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
         manager.distanceFilter = highPrecision ? 8 : 15
+        manager.pausesLocationUpdatesAutomatically = true
         manager.allowsBackgroundLocationUpdates = false
         motion.start()
         manager.startUpdatingLocation()
+        startHeartbeat()
     }
 
     func stop() {
         isTrackingActive = false
+        stopHeartbeat()
         motion.stop()
         manager.allowsBackgroundLocationUpdates = false
         manager.stopUpdatingLocation()
@@ -118,6 +167,7 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
             activityConfidence: confidence,
             recordedAt: iso.string(from: loc.timestamp)
         )
+        lastEmitAt = Date()
         onPointRecorded?(dto)
     }
 }

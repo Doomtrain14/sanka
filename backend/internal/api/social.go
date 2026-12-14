@@ -288,6 +288,21 @@ func (s *Server) handleGetChat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, t)
 }
 
+// handleClearChat removes a conversation from the caller's inbox only.
+func (s *Server) handleClearChat(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	tid, ok := threadIDParam(w, r)
+	if !ok {
+		return
+	}
+	if err := s.chat.ClearThread(r.Context(), claims.UserID, tid); err != nil {
+		writeChatErr(w, err, "failed to remove conversation")
+		return
+	}
+	s.hub.Publish(r.Context(), []uuid.UUID{claims.UserID}, "chat.cleared", map[string]any{"thread_id": tid})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
+}
+
 func (s *Server) handleListChatMessages(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	tid, ok := threadIDParam(w, r)

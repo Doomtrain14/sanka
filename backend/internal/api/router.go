@@ -152,6 +152,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/chats", s.handleOpenChat)
 			r.Get("/chats/contacts", s.handleListChatContacts)
 			r.Get("/chats/{threadId}", s.handleGetChat)
+			r.Delete("/chats/{threadId}", s.handleClearChat)
 			r.Get("/chats/{threadId}/messages", s.handleListChatMessages)
 			r.Post("/chats/{threadId}/messages", s.handleSendChatMessage)
 			r.Delete("/chats/{threadId}/messages/{messageId}", s.handleDeleteChatMessage)

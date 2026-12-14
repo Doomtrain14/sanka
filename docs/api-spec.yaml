@@ -151,6 +151,8 @@ paths:
   /chats/{threadId}:
     get:
       summary: One conversation summary
+    delete:
+      summary: Remove the conversation from your own inbox only (the other participant keeps it; a new message brings it back with only newer messages). Emits chat.cleared to your other devices
   /chats/{threadId}/messages:
     get:
       summary: Messages in chronological order (`limit`, `before` for older pages, `after` for catch-up)
@@ -167,4 +169,4 @@ paths:
       summary: Broadcast a typing indicator (`{"typing": true|false}`) to the other participant
   /ws:
     get:
-      summary: Authenticated WebSocket stream (member.location, member.device, member.profile, bubble.triggered, notification.new, notification.state, chat.message, chat.read, chat.typing, chat.deleted)
+      summary: Authenticated WebSocket stream (member.location, member.device, member.profile, bubble.triggered, notification.new, notification.state, chat.message, chat.read, chat.typing, chat.deleted, chat.cleared)

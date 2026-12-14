@@ -27,6 +27,7 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
@@ -82,7 +83,8 @@ fun MapLibreMapView(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val mapView = remember { MapView(context) }
+    // TextureView rendering lets the frosted-glass overlays blur the live map behind them.
+    val mapView = remember { MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true)) }
     val latestInsets = rememberUpdatedState(cameraInsets)
     val latestMemberTap = rememberUpdatedState(onMemberTap)
     val mapRef = remember { mutableStateOf<MapLibreMap?>(null) }

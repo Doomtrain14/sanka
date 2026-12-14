@@ -156,6 +156,32 @@ struct SettingsView: View {
                         }
                     }
                     .tint(SankaColors.brandPrimary)
+
+                    Toggle(isOn: Binding(
+                        get: { vm.liveBackground },
+                        set: { vm.setLiveBackground($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Live Background Updates").font(.subheadline.weight(.medium))
+                            Text("Keeps your location and chats live while Sanka is closed. Uses more battery; turn it off before reinstalling with Sideloadly.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(SankaColors.brandPrimary)
+                    .disabled(!vm.trackingEnabled)
+
+                    Label {
+                        Text(vm.liveBackground
+                             ? "Updates when you move (30 m+) even in the background, and every \(vm.highPrecision ? 1 : 2) min while the app is open."
+                             : "Updates when you move and every \(vm.highPrecision ? 1 : 2) min while the app is open. In the background iOS only wakes Sanka after larger moves (~500 m).")
+                            .font(.caption)
+                            .foregroundStyle(SankaColors.muted)
+                    } icon: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.caption)
+                            .foregroundStyle(SankaColors.muted)
+                    }
                 }
 
                 SankaCard {

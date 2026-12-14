@@ -50,6 +50,12 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sanka.app.data.local.AvatarImageCache
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
+import com.sanka.app.ui.components.sankaGlass
+import com.sanka.app.data.model.BubbleDto
 import com.sanka.app.data.model.GroupMemberLiveDto
 import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.SankaUiState
@@ -152,12 +158,18 @@ fun MapHubScreen(
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit
 ) {
-    if (isTablet) {
-        TabletMapHub(state, vm, darkTheme, onRequestStartTracking)
-    } else {
-        PhoneMapHub(state, vm, darkTheme, onRequestStartTracking)
+    val mapHaze = remember { HazeState() }
+    CompositionLocalProvider(LocalMapHaze provides mapHaze) {
+        if (isTablet) {
+            TabletMapHub(state, vm, darkTheme, onRequestStartTracking)
+        } else {
+            PhoneMapHub(state, vm, darkTheme, onRequestStartTracking)
+        }
     }
 }
+
+/** Backdrop recorded from the map so floating controls render as frosted glass. */
+private val LocalMapHaze = staticCompositionLocalOf<HazeState?> { null }
 
 @Composable
 private fun PhoneMapHub(
@@ -230,7 +242,7 @@ private fun PhoneMapHub(
                 MapCameraInsets(left = 14.dp.roundToPx(), top = (statusTop + 66.dp).roundToPx())
             },
             onMemberTap = { uid -> state.displayMembers.firstOrNull { it.userId == uid }?.let(focusMember) },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().then(LocalMapHaze.current?.let { Modifier.haze(it) } ?: Modifier)
         )
 
         // Top: group switcher + live sharing status
@@ -289,6 +301,7 @@ private fun PhoneMapHub(
                     isSelf = m.userId == state.currentUser?.id,
                     serverUrl = state.serverUrl,
                     darkTheme = darkTheme,
+                    bubbles = state.bubbles,
                     canOpenHistory = m.sharingVisible && state.selectedGroupId != null,
                     onLocate = { vm.focusOnMember(m) },
                     onHistory = { vm.openMemberHistory(m, 1) },
@@ -425,7 +438,7 @@ private fun TabletMapHub(
                 focusedMemberId = uid
                 state.displayMembers.firstOrNull { it.userId == uid }?.let { vm.focusOnMember(it) }
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().then(LocalMapHaze.current?.let { Modifier.haze(it) } ?: Modifier)
         )
 
         // Floating glass side panel keeps the map edge-to-edge behind it
@@ -557,10 +570,9 @@ private fun GlassCircleButton(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.size(48.dp),
+        modifier = modifier.size(48.dp).sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
         shape = CircleShape,
-        color = glassColor(darkTheme),
-        border = BorderStroke(1.dp, glassHairline(darkTheme)),
+        color = Color.Transparent,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -590,8 +602,9 @@ private fun GroupSwitcherPill(
         Surface(
             onClick = { if (state.groups.isEmpty()) vm.selectTab(SankaTab.GROUPS) else menuOpen = true },
             shape = RoundedCornerShape(24.dp),
-            color = if (elevated) glassColor(darkTheme) else MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, glassHairline(darkTheme))
+            color = if (elevated) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
+            border = if (elevated) null else BorderStroke(1.dp, glassHairline(darkTheme)),
+            modifier = if (elevated) Modifier.sankaGlass(LocalMapHaze.current, RoundedCornerShape(24.dp), darkTheme) else Modifier
         ) {
             Row(
                 modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
@@ -696,8 +709,9 @@ private fun LiveStatusPill(
     Surface(
         onClick = { if (!state.trackingEnabled) onRequestStartTracking() else vm.locateMe() },
         shape = CircleShape,
-        color = if (ghost) SankaColors.GhostViolet else glassColor(darkTheme),
-        border = BorderStroke(1.dp, glassHairline(darkTheme)),
+        color = if (ghost) SankaColors.GhostViolet else Color.Transparent,
+        border = if (ghost) BorderStroke(1.dp, glassHairline(darkTheme)) else null,
+        modifier = if (ghost) Modifier else Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
     ) {
         Row(
             modifier = Modifier.height(46.dp).padding(horizontal = 14.dp),
@@ -733,10 +747,9 @@ private fun MapControlRail(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.sankaGlass(LocalMapHaze.current, RoundedCornerShape(18.dp), darkTheme),
         shape = RoundedCornerShape(18.dp),
-        color = glassColor(darkTheme),
-        border = BorderStroke(1.dp, glassHairline(darkTheme)),
+        color = Color.Transparent,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             RailButton(
@@ -794,8 +807,8 @@ private fun RailButton(icon: ImageVector, contentDescription: String, active: Bo
 private fun ActivityLegend(darkTheme: Boolean) {
     Surface(
         shape = CircleShape,
-        color = glassColor(darkTheme),
-        border = BorderStroke(1.dp, glassHairline(darkTheme)),
+        color = Color.Transparent,
+        modifier = Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -824,6 +837,7 @@ private fun FocusedMemberCard(
     isSelf: Boolean,
     serverUrl: String,
     darkTheme: Boolean,
+    bubbles: List<BubbleDto>,
     canOpenHistory: Boolean,
     onLocate: () -> Unit,
     onHistory: () -> Unit,
@@ -836,9 +850,8 @@ private fun FocusedMemberCard(
     Surface(
         onClick = onLocate,
         shape = RoundedCornerShape(20.dp),
-        color = glassColor(darkTheme),
-        border = BorderStroke(1.dp, glassHairline(darkTheme)),
-        modifier = Modifier.fillMaxWidth()
+        color = Color.Transparent,
+        modifier = Modifier.fillMaxWidth().sankaGlass(LocalMapHaze.current, RoundedCornerShape(20.dp), darkTheme)
     ) {
         Row(
             modifier = Modifier.padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
@@ -852,25 +865,31 @@ private fun FocusedMemberCard(
                 isMoving = moving,
                 size = 42.dp
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        if (isSelf) "${member.displayName} (You)" else member.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (member.sharingVisible && member.location != null) {
-                        ActivityBadge(member.location.activityType, member.location.speedMps)
-                    } else if (!member.sharingVisible) {
-                        Text("Paused", style = MaterialTheme.typography.labelSmall, color = SankaColors.GhostViolet)
+            // Fixed layout: the text column takes the leftover width so long names ellipsize
+            // instead of pushing the buttons or resizing the card.
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val labelMax = maxWidth * 0.55f
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (isSelf) "${member.displayName} (You)" else member.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        MemberActivityPlace(member, bubbles, modifier = Modifier.widthIn(max = labelMax), compact = true)
                     }
                 }
-                if (member.sharingVisible) {
-                    DeviceInfoChipsRow(member.device, member.location?.recordedAt)
-                }
+                val updated = memberUpdatedLabel(member)
+                Text(
+                    if (updated.isNotBlank()) "Updated $updated" else " ",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
             }
             if (onMessage != null && !isSelf) {
                 Surface(
@@ -1000,10 +1019,8 @@ private fun MembersSheetContent(
                             isSelf = m.userId == state.currentUser?.id,
                             focused = m.userId == focusedMemberId,
                             serverUrl = state.serverUrl,
-                            canOpenHistory = m.sharingVisible && state.selectedGroupId != null,
-                            onFocus = { onFocus(m) },
-                            onHistory = { onHistory(m) },
-                            onMessage = onMessage?.let { cb -> { cb(m) } }
+                            bubbles = state.bubbles,
+                            onFocus = { onFocus(m) }
                         )
                     }
                 }
@@ -1122,22 +1139,21 @@ private fun MemberListRow(
     isSelf: Boolean,
     focused: Boolean,
     serverUrl: String,
-    canOpenHistory: Boolean,
-    onFocus: () -> Unit,
-    onHistory: () -> Unit,
-    onMessage: (() -> Unit)? = null
+    bubbles: List<BubbleDto>,
+    onFocus: () -> Unit
 ) {
     val loc = member.location
     val moving = loc != null && loc.activityType != "stationary" && loc.activityType != "unknown"
+    val primary = MaterialTheme.colorScheme.primary
     Surface(
         onClick = onFocus,
-        shape = RoundedCornerShape(16.dp),
-        color = if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = if (focused) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null,
+        shape = RoundedCornerShape(14.dp),
+        color = if (focused) primary.copy(alpha = 0.08f) else Color.Transparent,
+        border = BorderStroke(1.dp, if (focused) primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 4.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1149,56 +1165,28 @@ private fun MemberListRow(
                 size = 40.dp
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = if (isSelf) "${member.displayName} (You)" else member.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (member.sharingVisible && loc != null) {
-                        ActivityBadge(loc.activityType, loc.speedMps)
-                    } else if (!member.sharingVisible) {
-                        Text("Paused", style = MaterialTheme.typography.labelSmall, color = SankaColors.GhostViolet)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val labelMax = maxWidth * 0.55f
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (isSelf) "${member.displayName} (You)" else member.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        MemberActivityPlace(member, bubbles, modifier = Modifier.widthIn(max = labelMax))
                     }
                 }
                 if (member.sharingVisible) {
-                    DeviceInfoChipsRow(member.device, loc?.recordedAt)
-                }
-            }
-            if (onMessage != null && !isSelf) {
-                Surface(
-                    onClick = onMessage,
-                    shape = RoundedCornerShape(11.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.ChatBubbleOutline,
-                            contentDescription = "Message",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-            if (canOpenHistory) {
-                Surface(
-                    onClick = onHistory,
-                    shape = RoundedCornerShape(11.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.Timeline,
-                            contentDescription = "Path history",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp)
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MemberDeviceLine(member.device, modifier = Modifier.weight(1f))
+                        val updated = memberUpdatedLabel(member)
+                        if (updated.isNotBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(updated, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp, maxLines = 1)
+                        }
                     }
                 }
             }

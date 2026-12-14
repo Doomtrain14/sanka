@@ -55,7 +55,7 @@ object DeviceInfoCollector {
         val caps = cm.getNetworkCapabilities(active) ?: return "offline"
         return when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> CellularGeneration.networkTypeValue(context)
             else -> "unknown"
         }
     }

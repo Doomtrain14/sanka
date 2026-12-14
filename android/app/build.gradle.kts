@@ -125,6 +125,8 @@ dependencies {
 
     // MapLibre Native (OpenFreeMap / OpenStreetMap vector maps)
     implementation("org.maplibre.gl:android-sdk:11.6.1")
+    // Backdrop blur ("glass") for floating chrome over the map and lists
+    implementation("dev.chrisbanes.haze:haze:1.1.1")
 
     // Networking & Serialization
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

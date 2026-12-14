@@ -413,6 +413,27 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	doJSON(t, ts.Client(), http.MethodDelete, chatURL+"/messages/"+m1.ID.String(), bobPair.AccessToken, nil, http.StatusNotFound, nil)
 	doJSON(t, ts.Client(), http.MethodDelete, chatURL+"/messages/"+m1.ID.String(), alicePair.AccessToken, nil, http.StatusOK, nil)
 
+	// Bob removes the conversation from his own inbox; Alice keeps it, and a new message brings it back for Bob with only new messages
+	doJSON(t, ts.Client(), http.MethodDelete, chatURL, bobPair.AccessToken, nil, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", bobPair.AccessToken, nil, http.StatusOK, &bobChats)
+	if len(bobChats.Threads) != 0 {
+		t.Fatalf("expected Bob's cleared chat to disappear, got %+v", bobChats.Threads)
+	}
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", alicePair.AccessToken, nil, http.StatusOK, &aliceChats)
+	if len(aliceChats.Threads) != 1 {
+		t.Fatalf("expected Alice to keep the conversation, got %+v", aliceChats.Threads)
+	}
+	doJSON(t, ts.Client(), http.MethodDelete, chatURL, adminPair.AccessToken, nil, http.StatusNotFound, nil)
+	time.Sleep(10 * time.Millisecond)
+	doJSON(t, ts.Client(), http.MethodPost, chatURL+"/messages", alicePair.AccessToken, map[string]any{"body": "Still there?"}, http.StatusCreated, nil)
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", bobPair.AccessToken, nil, http.StatusOK, &bobChats)
+	if len(bobChats.Threads) != 1 || bobChats.UnreadTotal != 1 {
+		t.Fatalf("expected the chat to return for Bob with 1 unread, got %+v", bobChats)
+	}
+	doJSON(t, ts.Client(), http.MethodGet, chatURL+"/messages", bobPair.AccessToken, nil, http.StatusOK, &page)
+	if len(page.Messages) != 1 || page.Messages[0].Body != "Still there?" {
+		t.Fatalf("expected Bob to see only messages after clearing, got %+v", page.Messages)
+	}
 	// 15. Admin user-creation invites: delete one, clear used/expired, clear all
 	var invCarol, invSpare, invDave auth.Invite
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/admin/invites", adminPair.AccessToken, map[string]any{

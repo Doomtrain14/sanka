@@ -590,10 +590,8 @@ struct MapHubView: View {
                         isSelf: member.userId == vm.currentUser?.id,
                         focused: member.userId == focusedMemberId,
                         serverURL: vm.serverURL,
-                        canOpenHistory: member.sharingVisible && vm.selectedGroupId != nil,
-                        onFocus: { focus(member) },
-                        onHistory: { openHistory(member) },
-                        onMessage: { Task { await vm.openChatWith(userId: member.userId) } }
+                        bubbles: vm.bubbles,
+                        onFocus: { focus(member) }
                     )
                 }
             }
@@ -615,24 +613,21 @@ struct MapHubView: View {
                 size: 42
             )
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+                SplitLine {
                     Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
                         .font(.sanka(15, weight: .semibold))
                         .foregroundStyle(SankaColors.ink)
                         .lineLimit(1)
-                    if member.sharingVisible, let loc = member.location {
-                        ActivityBadgeView(activityType: loc.activityType, speedMPS: loc.speedMPS)
-                    } else if !member.sharingVisible {
-                        Text("Paused")
-                            .font(.sanka(11, weight: .semibold))
-                            .foregroundStyle(SankaColors.ghostViolet)
-                    }
+                } trailing: {
+                    MemberActivityPlace(member: member, bubbles: vm.bubbles, compact: true)
                 }
-                if member.sharingVisible {
-                    DeviceInfoChipsView(device: member.device, lastSeenISO: member.location?.recordedAt)
-                }
+                let updated = SankaFormatting.relativeTime(member.location?.recordedAt ?? member.device?.updatedAt)
+                Text(updated.isEmpty ? " " : "Updated \(updated)")
+                    .font(.sanka(12.5))
+                    .foregroundStyle(SankaColors.muted)
+                    .lineLimit(1)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if !isSelf {
                 Button {
                     SankaHaptics.tap()
@@ -742,14 +737,13 @@ private struct MemberListRow: View {
     let isSelf: Bool
     let focused: Bool
     let serverURL: String
-    let canOpenHistory: Bool
+    let bubbles: [BubbleDto]
     let onFocus: () -> Void
-    let onHistory: () -> Void
-    var onMessage: (() -> Void)? = nil
 
     var body: some View {
         let moving = member.location.map { $0.activityType != "stationary" && $0.activityType != "unknown" } ?? false
-        HStack(spacing: 8) {
+        let updated = SankaFormatting.relativeTime(member.location?.recordedAt ?? member.device?.updatedAt)
+        HStack(spacing: 10) {
             MemberAvatarView(
                 displayName: member.displayName,
                 colorHex: member.avatarColor,
@@ -757,51 +751,31 @@ private struct MemberListRow: View {
                 isMoving: moving,
                 size: 40
             )
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
+                SplitLine {
                     Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
                         .font(.sanka(14.5, weight: .semibold))
                         .foregroundStyle(SankaColors.ink)
                         .lineLimit(1)
-                    if member.sharingVisible, let loc = member.location {
-                        ActivityBadgeView(activityType: loc.activityType, speedMPS: loc.speedMPS)
-                    } else if !member.sharingVisible {
-                        Text("Paused")
-                            .font(.sanka(11, weight: .semibold))
-                            .foregroundStyle(SankaColors.ghostViolet)
+                } trailing: {
+                    MemberActivityPlace(member: member, bubbles: bubbles)
+                }
+                if member.sharingVisible && (member.device != nil || !updated.isEmpty) {
+                    SplitLine(trailingMaxFraction: 0.35) {
+                        MemberDeviceLine(device: member.device)
+                    } trailing: {
+                        Text(updated)
+                            .font(.sanka(11.5, weight: .medium))
+                            .foregroundStyle(SankaColors.muted)
+                            .lineLimit(1)
                     }
-                    Spacer(minLength: 0)
-                }
-                if member.sharingVisible {
-                    DeviceInfoChipsView(device: member.device, lastSeenISO: member.location?.recordedAt)
                 }
             }
-            if let onMessage, !isSelf {
-                Button(action: onMessage) {
-                    Image(systemName: "bubble.left")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .frame(width: 38, height: 38)
-                        .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Message")
-            }
-            if canOpenHistory {
-                Button(action: onHistory) {
-                    Image(systemName: "point.topleft.down.to.point.bottomright.curvepath.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .frame(width: 38, height: 38)
-                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, 2)
-        .padding(.trailing, 10)
-        .padding(.vertical, 6)
+        .padding(.leading, 4)
+        .padding(.trailing, 12)
+        .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(focused ? SankaColors.brandPrimary.opacity(0.08) : SankaColors.bgElevated.opacity(0.6))

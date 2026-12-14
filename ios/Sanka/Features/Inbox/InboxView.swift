@@ -7,6 +7,7 @@ struct InboxView: View {
 
     @State private var showNewChat = false
     @State private var confirmClearAll = false
+    @State private var removingThread: ChatThreadDto?
     @State private var freshAlertIds: Set<String> = []
     @Namespace private var segmentNS
 
@@ -60,6 +61,9 @@ struct InboxView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Unanswered group invites can still be answered from the Groups tab.")
+        }
+        .removeChatDialog(thread: $removingThread) { t in
+            Task { await vm.removeChat(t.id) }
         }
         .task {
             await inbox.refreshThreads()
@@ -152,8 +156,15 @@ struct InboxView: View {
         let threads = inbox.visibleThreads
         Section {
             HStack {
-                Text(threads.isEmpty ? "Conversations" : "Conversations (\(threads.count))")
-                    .font(.sanka(16, weight: .semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(threads.isEmpty ? "Conversations" : "Conversations (\(threads.count))")
+                        .font(.sanka(16, weight: .semibold))
+                    if !threads.isEmpty {
+                        Text("Swipe a chat left to remove it")
+                            .font(.sanka(11.5))
+                            .foregroundStyle(SankaColors.muted)
+                    }
+                }
                 Spacer()
                 Button(action: openNewChat) {
                     Label("New chat", systemImage: "square.and.pencil")
@@ -192,6 +203,21 @@ struct InboxView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button {
+                            removingThread = t
+                        } label: {
+                            Label("Remove", systemImage: "trash")
+                        }
+                        .tint(.red)
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            removingThread = t
+                        } label: {
+                            Label("Remove conversation", systemImage: "trash")
+                        }
+                    }
                     .cardRow(top: 4)
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -314,6 +340,27 @@ private extension View {
             .listRowInsets(EdgeInsets(top: top, leading: 16, bottom: 4, trailing: 16))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
+    }
+}
+
+extension View {
+    /// Confirms removing a conversation from this user's inbox only.
+    func removeChatDialog(thread: Binding<ChatThreadDto?>, onConfirm: @escaping (ChatThreadDto) -> Void) -> some View {
+        let name = thread.wrappedValue?.peer.nameOrUsername ?? "this person"
+        return confirmationDialog(
+            "Remove conversation?",
+            isPresented: Binding(get: { thread.wrappedValue != nil }, set: { if !$0 { thread.wrappedValue = nil } }),
+            titleVisibility: .visible,
+            presenting: thread.wrappedValue
+        ) { t in
+            Button("Remove", role: .destructive) {
+                SankaHaptics.tap()
+                onConfirm(t)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This removes your chat with \(name) from your inbox only. \(name) keeps their copy, and new messages will start a fresh conversation.")
+        }
     }
 }
 

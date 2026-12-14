@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.theme.SankaColors
+import com.sanka.app.ui.components.LocalShellHaze
+import com.sanka.app.ui.components.sankaGlass
 
 /** Shared state for the floating tab bar so screens (e.g. the map sheet) can minimize/restore it. */
 class FloatingNavState {
@@ -149,8 +151,8 @@ fun SankaFloatingNavBar(
                     onExpand()
                 },
                 shape = CircleShape,
-                color = glass,
-                border = BorderStroke(1.dp, hairline)
+                color = Color.Transparent,
+                modifier = Modifier.sankaGlass(LocalShellHaze.current, CircleShape, darkTheme)
             ) {
                 Row(
                     modifier = Modifier.height(50.dp).padding(start = 7.dp, end = 14.dp),
@@ -186,9 +188,11 @@ fun SankaFloatingNavBar(
         } else {
             Surface(
                 shape = RoundedCornerShape(30.dp),
-                color = glass,
-                border = BorderStroke(1.dp, hairline),
-                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
+                color = Color.Transparent,
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .sankaGlass(LocalShellHaze.current, RoundedCornerShape(30.dp), darkTheme)
             ) {
                 BoxWithConstraints(modifier = Modifier.height(FloatingNavBarHeight).padding(horizontal = 6.dp)) {
                     val itemWidth = maxWidth / items.size.coerceAtLeast(1)

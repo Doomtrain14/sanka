@@ -84,16 +84,17 @@ const threadSelect = `
 	       lm.id::text, lm.sender_id::text, lm.body, lm.created_at,
 	       (SELECT COUNT(*) FROM chat_messages m
 	        WHERE m.thread_id = t.id AND m.sender_id <> $1
-	          AND m.created_at > COALESCE(myr.last_read_at, 'epoch'::timestamptz)),
+	          AND m.created_at > GREATEST(COALESCE(myr.last_read_at, 'epoch'::timestamptz), COALESCE(myr.cleared_at, 'epoch'::timestamptz))),
 	       pr.last_read_at,
 	       p.is_active AND ` + sharesGroupSQL + `
 	FROM chat_threads t
 	JOIN users p ON p.id = CASE WHEN t.user_a = $1 THEN t.user_b ELSE t.user_a END
+	LEFT JOIN chat_reads myr ON myr.thread_id = t.id AND myr.user_id = $1
 	LEFT JOIN LATERAL (
 		SELECT id, sender_id, body, created_at FROM chat_messages
-		WHERE thread_id = t.id ORDER BY created_at DESC LIMIT 1
+		WHERE thread_id = t.id AND created_at > COALESCE(myr.cleared_at, 'epoch'::timestamptz)
+		ORDER BY created_at DESC LIMIT 1
 	) lm ON TRUE
-	LEFT JOIN chat_reads myr ON myr.thread_id = t.id AND myr.user_id = $1
 	LEFT JOIN chat_reads pr ON pr.thread_id = t.id AND pr.user_id = p.id
 	WHERE (t.user_a = $1 OR t.user_b = $1)`
 
@@ -130,6 +131,7 @@ func scanThread(row pgx.Row) (*Thread, error) {
 func (s *Service) ListThreads(ctx context.Context, me uuid.UUID) ([]Thread, error) {
 	rows, err := s.pool.Query(ctx, threadSelect+`
 		AND t.last_message_at IS NOT NULL
+		AND (myr.cleared_at IS NULL OR t.last_message_at > myr.cleared_at)
 		ORDER BY t.last_message_at DESC
 		LIMIT 200
 	`, me)
@@ -200,9 +202,19 @@ func (s *Service) PeerOf(ctx context.Context, me, threadID uuid.UUID) (uuid.UUID
 
 // Messages returns a chronological page. With after set it returns newer
 // messages (catch-up); otherwise the newest messages older than before.
+// Messages from before the user cleared the conversation are never returned.
 func (s *Service) Messages(ctx context.Context, me, threadID uuid.UUID, limit int, before, after *time.Time) ([]Message, error) {
 	if _, err := s.PeerOf(ctx, me, threadID); err != nil {
 		return nil, err
+	}
+	floor := time.Unix(0, 0).UTC()
+	var clearedAt *time.Time
+	_ = s.pool.QueryRow(ctx, `SELECT cleared_at FROM chat_reads WHERE thread_id = $1 AND user_id = $2`, threadID, me).Scan(&clearedAt)
+	if clearedAt != nil {
+		floor = *clearedAt
+	}
+	if after != nil && after.Before(floor) {
+		after = &floor
 	}
 	if limit <= 0 || limit > 200 {
 		limit = 60
@@ -224,9 +236,10 @@ func (s *Service) Messages(ctx context.Context, me, threadID uuid.UUID, limit in
 			SELECT id, thread_id, sender_id, body, COALESCE(client_id, ''), created_at
 			FROM chat_messages
 			WHERE thread_id = $1 AND ($2::timestamptz IS NULL OR created_at < $2::timestamptz)
+			  AND created_at > $4::timestamptz
 			ORDER BY created_at DESC
 			LIMIT $3
-		`, threadID, before, limit)
+		`, threadID, before, limit, floor)
 	}
 	if err != nil {
 		return nil, err
@@ -356,6 +369,21 @@ func (s *Service) DeleteMessage(ctx context.Context, me, threadID, messageID uui
 	return peer, nil
 }
 
+// ClearThread removes the conversation from the user's own inbox. The other
+// participant keeps their copy; a new message brings the thread back with
+// only the messages sent after the clear.
+func (s *Service) ClearThread(ctx context.Context, me, threadID uuid.UUID) error {
+	if _, err := s.PeerOf(ctx, me, threadID); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO chat_reads (thread_id, user_id, last_read_at, cleared_at) VALUES ($1, $2, NOW(), NOW())
+		ON CONFLICT (thread_id, user_id) DO UPDATE
+		SET cleared_at = NOW(), last_read_at = GREATEST(chat_reads.last_read_at, NOW())
+	`, threadID, me)
+	return err
+}
+
 // UnreadTotal counts unread incoming messages across all of the user's threads.
 func (s *Service) UnreadTotal(ctx context.Context, me uuid.UUID) (int, error) {
 	var n int64
@@ -366,7 +394,7 @@ func (s *Service) UnreadTotal(ctx context.Context, me uuid.UUID) (int, error) {
 		LEFT JOIN chat_reads r ON r.thread_id = t.id AND r.user_id = $1
 		WHERE (t.user_a = $1 OR t.user_b = $1)
 		  AND m.sender_id <> $1
-		  AND m.created_at > COALESCE(r.last_read_at, 'epoch'::timestamptz)
+		  AND m.created_at > GREATEST(COALESCE(r.last_read_at, 'epoch'::timestamptz), COALESCE(r.cleared_at, 'epoch'::timestamptz))
 	`, me).Scan(&n)
 	return int(n), err
 }

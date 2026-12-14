@@ -35,6 +35,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sanka.app.ui.SankaTab
+import com.sanka.app.ui.components.LocalShellHaze
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.admin.AdminScreen
@@ -130,15 +133,15 @@ fun SankaAppShell(
                     darkTheme = darkTheme,
                     onRequestStartTracking = onRequestStartTracking
                 )
-                SankaTab.GROUPS -> Box(Modifier.fillMaxSize().statusBarsPadding()) { GroupsScreen(state = state, vm = vm) }
-                SankaTab.INBOX -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                SankaTab.GROUPS -> Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) { GroupsScreen(state = state, vm = vm) }
+                SankaTab.INBOX -> Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
                     InboxScreen(state = state, inbox = inboxState, vm = vm, isTablet = isTablet)
                 }
-                SankaTab.BUBBLES -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                SankaTab.BUBBLES -> Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
                     BubblesScreen(state = state, vm = vm, isTablet = isTablet, darkTheme = darkTheme)
                 }
-                SankaTab.ADMIN -> Box(Modifier.fillMaxSize().statusBarsPadding()) { AdminScreen(state = state, vm = vm) }
-                SankaTab.SETTINGS -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                SankaTab.ADMIN -> Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) { AdminScreen(state = state, vm = vm) }
+                SankaTab.SETTINGS -> Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
                     SettingsScreen(state = state, vm = vm, onRequestStartTracking = onRequestStartTracking)
                 }
             }
@@ -159,6 +162,7 @@ fun SankaAppShell(
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
                     .statusBarsPadding()
+                    .imePadding()
             ) {
                 CompositionLocalProvider(
                     LocalBottomBarClearance provides WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp,
@@ -251,6 +255,7 @@ fun SankaAppShell(
         // Floating glass tab bar that minimizes on scroll down and restores on scroll up (Reddit-style)
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val barHidden = state.bubbleDraft.active
+        val shellHaze = remember { HazeState() }
         val clearance = if (barHidden) navInset + 12.dp else navInset + FloatingNavBarHeight + FloatingNavBarBottomMargin + 12.dp
         Box(
             modifier = Modifier
@@ -262,7 +267,7 @@ fun SankaAppShell(
                 LocalFloatingNav provides navState,
                 LocalBottomBarClearance provides clearance
             ) {
-                contentBody(Modifier.fillMaxSize())
+                contentBody(Modifier.fillMaxSize().haze(shellHaze))
             }
             AnimatedVisibility(
                 visible = !barHidden,
@@ -270,6 +275,7 @@ fun SankaAppShell(
                 exit = slideOutVertically { it } + fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
+                CompositionLocalProvider(LocalShellHaze provides shellHaze) {
                 SankaFloatingNavBar(
                     items = destinations,
                     badges = badges,
@@ -286,6 +292,7 @@ fun SankaAppShell(
                         .padding(horizontal = 16.dp)
                         .padding(bottom = FloatingNavBarBottomMargin)
                 )
+                }
             }
             overlays()
             snackbar(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))

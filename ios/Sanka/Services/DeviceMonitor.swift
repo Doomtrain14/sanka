@@ -1,4 +1,5 @@
 import CoreLocation
+import CoreTelephony
 import Foundation
 import Network
 import UIKit
@@ -7,6 +8,7 @@ final class DeviceMonitor {
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.sanka.device.network")
     private var currentNetwork = "unknown"
+    private let telephony = CTTelephonyNetworkInfo()
 
     init() {
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -56,10 +58,35 @@ final class DeviceMonitor {
             batteryLevel: batteryPct,
             isCharging: isCharging,
             lowPowerMode: lowPower,
-            networkType: currentNetwork,
+            networkType: currentNetwork == "cellular" ? cellularType() : currentNetwork,
             locationPermission: perm,
             updatedAt: nil
         )
+    }
+
+    /// Radio generation of the active data SIM (5G/4G/3G/E), falling back to plain "cellular".
+    private func cellularType() -> String {
+        let radios = telephony.serviceCurrentRadioAccessTechnology ?? [:]
+        let tech = telephony.dataServiceIdentifier.flatMap { radios[$0] } ?? radios.values.first
+        return Self.classifyRadio(tech)
+    }
+
+    static func classifyRadio(_ tech: String?) -> String {
+        guard let tech else { return "cellular" }
+        switch tech {
+        case CTRadioAccessTechnologyNR, CTRadioAccessTechnologyNRNSA:
+            return "cellular_5g"
+        case CTRadioAccessTechnologyLTE:
+            return "cellular_lte"
+        case CTRadioAccessTechnologyWCDMA, CTRadioAccessTechnologyHSDPA, CTRadioAccessTechnologyHSUPA,
+             CTRadioAccessTechnologyCDMAEVDORev0, CTRadioAccessTechnologyCDMAEVDORevA,
+             CTRadioAccessTechnologyCDMAEVDORevB, CTRadioAccessTechnologyeHRPD:
+            return "cellular_3g"
+        case CTRadioAccessTechnologyEdge, CTRadioAccessTechnologyGPRS, CTRadioAccessTechnologyCDMA1x:
+            return "cellular_2g"
+        default:
+            return "cellular"
+        }
     }
 
     private func hardwareModelName() -> String {

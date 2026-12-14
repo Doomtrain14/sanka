@@ -45,6 +45,7 @@ fun OnboardingScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .padding(20.dp)
                 .verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.Center

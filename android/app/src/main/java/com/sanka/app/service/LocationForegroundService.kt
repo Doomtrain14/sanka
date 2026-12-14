@@ -16,10 +16,14 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.sanka.app.SankaApplication
 import com.sanka.app.data.model.LiveLocationDto
 import com.sanka.app.data.model.PointInputDto
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -34,6 +38,8 @@ class LocationForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var fusedClient: FusedLocationProviderClient
     private var locationCallback: LocationCallback? = null
+    private var heartbeatJob: Job? = null
+    @Volatile private var lastFixUploadMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -114,9 +120,11 @@ class LocationForegroundService : Service() {
                 recordedAt = recordedAt
             )
             val device = DeviceInfoCollector.collect(this@LocationForegroundService, repo.store.deviceId)
+            lastFixUploadMs = System.currentTimeMillis()
             scope.launch {
                 repo.enqueueAndFlushLocation(point, device)
             }
+            (application as SankaApplication).inbox.backgroundPollIfDue()
         }
 
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
@@ -134,10 +142,33 @@ class LocationForegroundService : Service() {
             fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
         } catch (_: SecurityException) {
             stopSelf()
+            return
+        }
+
+        // Movement-based updates go quiet while the phone sits still, so "last updated" would grow
+        // stale. A heartbeat takes a fresh fix whenever nothing was sent for a couple of minutes.
+        val heartbeatMs = if (highPrecision) HEARTBEAT_HIGH_PRECISION_MS else HEARTBEAT_BALANCED_MS
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            while (isActive) {
+                delay(30_000)
+                if (System.currentTimeMillis() - lastFixUploadMs < heartbeatMs) continue
+                try {
+                    fusedClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, CancellationTokenSource().token)
+                        .addOnSuccessListener { fresh -> if (fresh != null) handleLocation(fresh) }
+                } catch (_: SecurityException) {
+                    break
+                }
+                // Even without a fix, keep battery/network fresh for group members.
+                val device = DeviceInfoCollector.collect(this@LocationForegroundService, repo.store.deviceId)
+                runCatching { repo.apiFor().updateDevice(device) }
+                (application as SankaApplication).inbox.backgroundPollIfDue()
+            }
         }
     }
 
     override fun onDestroy() {
+        heartbeatJob?.cancel()
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
         scope.cancel()
         super.onDestroy()
@@ -146,6 +177,8 @@ class LocationForegroundService : Service() {
     companion object {
         const val ACTION_START = "com.sanka.app.action.START_TRACKING"
         const val ACTION_STOP = "com.sanka.app.action.STOP_TRACKING"
+        const val HEARTBEAT_BALANCED_MS = 120_000L
+        const val HEARTBEAT_HIGH_PRECISION_MS = 60_000L
 
         private val _liveOwnLocation = MutableStateFlow<LiveLocationDto?>(null)
         val liveOwnLocation: StateFlow<LiveLocationDto?> = _liveOwnLocation.asStateFlow()

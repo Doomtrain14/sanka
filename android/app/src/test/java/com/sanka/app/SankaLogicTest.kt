@@ -22,7 +22,13 @@ import com.sanka.app.ui.components.formatDuration
 import com.sanka.app.ui.components.groupJoinDeepLink
 import com.sanka.app.ui.components.sanitizeCodeInput
 import com.sanka.app.ui.components.shortenDeviceModel
+import com.sanka.app.ui.maphub.bubbleContaining
 import com.sanka.app.ui.maphub.geodesicCirclePolygon
+import com.sanka.app.ui.maphub.shortPlaceName
+import com.sanka.app.service.CellularGeneration
+import com.sanka.app.data.model.BubbleDto
+import android.telephony.TelephonyDisplayInfo
+import android.telephony.TelephonyManager
 import com.sanka.app.ui.theme.SankaColors
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -203,5 +209,30 @@ class SankaLogicTest {
         val now = Instant.parse("2026-12-15T12:00:00Z")
         assertEquals("Today", chatDayLabel(Instant.parse("2026-12-15T01:00:00Z"), now, zone))
         assertEquals("Yesterday", chatDayLabel(Instant.parse("2026-12-14T23:00:00Z"), now, zone))
+    }
+
+    @Test
+    fun memberPlacePrefersSmallestContainingBubble() {
+        fun bubble(id: String, lat: Double, lng: Double, r: Double, active: Boolean = true) =
+            BubbleDto(id = id, ownerUserId = "o", scope = "personal", name = id, centerLat = lat, centerLng = lng, radiusM = r, isActive = active)
+        val home = bubble("Home", 14.6000, 120.9800, 120.0)
+        val barangay = bubble("Barangay", 14.6000, 120.9800, 900.0)
+        val paused = bubble("Paused", 14.6000, 120.9800, 50.0, active = false)
+        assertEquals("Home", bubbleContaining(14.6005, 120.9800, listOf(barangay, home, paused))?.name)
+        assertEquals("Barangay", bubbleContaining(14.6040, 120.9800, listOf(barangay, home))?.name)
+        assertNull(bubbleContaining(14.7000, 120.9800, listOf(barangay, home)))
+        assertEquals("Poblacion", shortPlaceName(" Poblacion ", "Makati", "Metro Manila", "NCR"))
+        assertEquals("Makati", shortPlaceName(null, "Makati", null, "NCR"))
+        assertNull(shortPlaceName("", null, " ", null))
+    }
+
+    @Test
+    fun cellularGenerationLabels() {
+        assertEquals("cellular_5g", CellularGeneration.classify(TelephonyManager.NETWORK_TYPE_LTE, TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA))
+        assertEquals("cellular_5g", CellularGeneration.classify(TelephonyManager.NETWORK_TYPE_NR))
+        assertEquals("cellular_lte", CellularGeneration.classify(TelephonyManager.NETWORK_TYPE_LTE))
+        assertEquals("cellular_3g", CellularGeneration.classify(TelephonyManager.NETWORK_TYPE_HSPAP))
+        assertEquals("cellular_2g", CellularGeneration.classify(TelephonyManager.NETWORK_TYPE_EDGE))
+        assertEquals("cellular", CellularGeneration.classify(TelephonyManager.NETWORK_TYPE_UNKNOWN))
     }
 }

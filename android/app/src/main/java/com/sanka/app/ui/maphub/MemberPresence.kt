@@ -1,0 +1,223 @@
+package com.sanka.app.ui.maphub
+
+import android.content.Context
+import android.location.Address
+import android.location.Geocoder
+import android.os.Build
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Battery0Bar
+import androidx.compose.material.icons.rounded.Battery4Bar
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.SignalWifiOff
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sanka.app.data.model.BubbleDto
+import com.sanka.app.data.model.DeviceStatus
+import com.sanka.app.data.model.GroupMemberLiveDto
+import com.sanka.app.ui.components.activityIcon
+import com.sanka.app.ui.components.activityLabel
+import com.sanka.app.ui.components.formatRelativeTime
+import com.sanka.app.ui.components.shortenDeviceModel
+import com.sanka.app.ui.theme.SankaColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+    val r = 6_371_000.0
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLng = Math.toRadians(lng2 - lng1)
+    val a = sin(dLat / 2).pow(2) + cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2).pow(2)
+    return 2 * r * asin(sqrt(a))
+}
+
+/** The smallest active bubble that contains the point, so "Home" wins over a larger "Neighborhood". */
+fun bubbleContaining(lat: Double, lng: Double, bubbles: List<BubbleDto>): BubbleDto? =
+    bubbles
+        .filter { it.isActive && distanceMeters(lat, lng, it.centerLat, it.centerLng) <= it.radiusM }
+        .minByOrNull { it.radiusM }
+
+/** Short "where" text for a reverse-geocoded address: neighborhood, else city, else province. */
+fun shortPlaceName(subLocality: String?, locality: String?, subAdminArea: String?, adminArea: String?): String? =
+    listOf(subLocality, locality, subAdminArea, adminArea).firstOrNull { !it.isNullOrBlank() }?.trim()
+
+/** Cached reverse geocoding (about 110 m buckets) so scrolling the member list stays cheap. */
+object PlaceNameCache {
+    private val cache = ConcurrentHashMap<String, String>()
+
+    private fun key(lat: Double, lng: Double) = String.format(Locale.US, "%.3f,%.3f", lat, lng)
+
+    fun cached(lat: Double, lng: Double): String? = cache[key(lat, lng)]?.takeIf { it.isNotEmpty() }
+
+    suspend fun lookup(context: Context, lat: Double, lng: Double): String? {
+        val k = key(lat, lng)
+        cache[k]?.let { return it.ifEmpty { null } }
+        if (!Geocoder.isPresent()) return null
+        val geocoder = Geocoder(context.applicationContext, Locale.getDefault())
+        val address: Address? = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { cont ->
+                    geocoder.getFromLocation(lat, lng, 1, object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) { cont.resume(addresses.firstOrNull()) }
+                        override fun onError(errorMessage: String?) { cont.resume(null) }
+                    })
+                }
+            } else {
+                withContext(Dispatchers.IO) {
+                    @Suppress("DEPRECATION")
+                    geocoder.getFromLocation(lat, lng, 1)?.firstOrNull()
+                }
+            }
+        }.getOrNull()
+        val name = address?.let { shortPlaceName(it.subLocality, it.locality, it.subAdminArea, it.adminArea) }
+        // Remember misses too (as empty) so offline devices don't retry on every recomposition.
+        cache[k] = name.orEmpty()
+        return name
+    }
+}
+
+data class MemberPlace(val label: String, val inBubble: Boolean)
+
+@Composable
+fun rememberMemberPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>): MemberPlace? {
+    val loc = member.location ?: return null
+    if (!member.sharingVisible) return null
+    val bubble = bubbleContaining(loc.latitude, loc.longitude, bubbles)
+    if (bubble != null) return MemberPlace(bubble.name, inBubble = true)
+    val context = LocalContext.current
+    val name by produceState(PlaceNameCache.cached(loc.latitude, loc.longitude), loc.latitude, loc.longitude) {
+        value = PlaceNameCache.lookup(context, loc.latitude, loc.longitude)
+    }
+    return name?.let { MemberPlace(it, inBubble = false) }
+}
+
+/** Right-aligned "Walking · in Makati" / "Stationary · at Home" label for a member. */
+@Composable
+fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, modifier: Modifier = Modifier, compact: Boolean = false) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    if (!member.sharingVisible) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = SankaColors.GhostViolet, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Paused", color = SankaColors.GhostViolet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        return
+    }
+    val loc = member.location
+    if (loc == null) {
+        Text("No location yet", modifier = modifier, color = muted, fontSize = 12.sp, maxLines = 1)
+        return
+    }
+    val place = rememberMemberPlace(member, bubbles)
+    val color = SankaColors.activityColor(loc.activityType)
+    val activity = activityLabel(loc.activityType)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Icon(activityIcon(loc.activityType), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        // Compact mode (floating card) keeps only the activity icon when a place is known.
+        if (!compact || place == null) {
+            Text(activity, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        }
+        if (place != null) {
+            if (!compact) Text(" · ", color = muted, fontSize = 12.sp, maxLines = 1)
+            if (place.inBubble) {
+                Icon(Icons.Rounded.Radar, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+            }
+            Text(
+                (if (place.inBubble) "at " else "in ") + place.label,
+                color = if (place.inBubble) MaterialTheme.colorScheme.primary else muted,
+                fontSize = 12.sp,
+                fontWeight = if (place.inBubble) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        }
+    }
+}
+
+private data class NetworkVisual(val icon: ImageVector, val label: String)
+
+private fun networkVisual(type: String): NetworkVisual? = when (type.lowercase()) {
+    "wifi" -> NetworkVisual(Icons.Rounded.Wifi, "Wi-Fi")
+    "cellular_5g" -> NetworkVisual(Icons.Rounded.SignalCellularAlt, "5G")
+    "cellular_lte" -> NetworkVisual(Icons.Rounded.SignalCellularAlt, "4G")
+    "cellular_3g" -> NetworkVisual(Icons.Rounded.SignalCellularAlt, "3G")
+    "cellular_2g" -> NetworkVisual(Icons.Rounded.SignalCellularAlt, "E")
+    "cellular" -> NetworkVisual(Icons.Rounded.SignalCellularAlt, "Cell")
+    "offline" -> NetworkVisual(Icons.Rounded.SignalWifiOff, "Offline")
+    else -> null
+}
+
+/** Left-aligned battery · network · phone line (plain icons, no pill backgrounds). */
+@Composable
+fun MemberDeviceLine(device: DeviceStatus?, modifier: Modifier = Modifier) {
+    if (device == null) return
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (device.batteryLevel >= 0) {
+            val bColor = if (device.isCharging) SankaColors.ChargingBlue else SankaColors.batteryColor(device.batteryLevel)
+            val bIcon = when {
+                device.isCharging -> Icons.Rounded.BatteryChargingFull
+                device.batteryLevel >= 75 -> Icons.Rounded.BatteryFull
+                device.batteryLevel >= 25 -> Icons.Rounded.Battery4Bar
+                else -> Icons.Rounded.Battery0Bar
+            }
+            InlineStat(bIcon, "${device.batteryLevel}%", bColor, textColor = muted)
+        }
+        networkVisual(device.networkType)?.let { InlineStat(it.icon, it.label, muted) }
+        val model = shortenDeviceModel(device.deviceModel)
+        if (model.isNotBlank()) {
+            InlineStat(Icons.Rounded.PhoneAndroid, model, muted, modifier = Modifier.weight(1f, fill = false))
+        }
+    }
+}
+
+@Composable
+private fun InlineStat(icon: ImageVector, label: String, tint: Color, modifier: Modifier = Modifier, textColor: Color = tint) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(3.dp))
+        Text(label, color = textColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** "Updated 3m ago" style text for a member's latest fix. */
+fun memberUpdatedLabel(member: GroupMemberLiveDto): String {
+    val iso = member.location?.recordedAt ?: member.device?.updatedAt
+    val rel = formatRelativeTime(iso)
+    return if (rel.isBlank()) "" else rel
+}

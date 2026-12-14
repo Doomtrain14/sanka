@@ -78,6 +78,22 @@ final class SankaInboxStore: ObservableObject {
                 }
             }
         }
+        // While the app is open but the socket is down (network change, proxy hiccup), poll so
+        // chats and alerts still arrive within seconds instead of waiting for the reconnect.
+        Task { [weak self] in
+            var ticks = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard let self else { return }
+                guard self.isAppActive, !self.connected, self.isSignedIn() else { ticks = 0; continue }
+                ticks += 1
+                if ticks % 5 == 0 {
+                    self.catchUp(postAlerts: true)
+                } else if let visible = self.readingThreadId {
+                    await self.loadNewer(visible)
+                }
+            }
+        }
     }
 
     func thread(_ id: String) -> ChatThreadDto? { threads.first { $0.id == id } }
@@ -140,6 +156,10 @@ final class SankaInboxStore: ObservableObject {
                   userId != currentUserId() else { return }
             let typing = ev.payload["typing"] as? Bool ?? true
             typingUntil[threadId] = typing ? Date().addingTimeInterval(7) : nil
+        case "chat.cleared":
+            // This user removed the conversation on another device.
+            guard let threadId = ev.payload["thread_id"] as? String else { return }
+            removeThreadLocally(threadId)
         case "chat.deleted":
             guard let threadId = ev.payload["thread_id"] as? String,
                   let messageId = ev.payload["message_id"] as? String else { return }
@@ -519,6 +539,30 @@ final class SankaInboxStore: ObservableObject {
                     if message.localizedCaseInsensitiveContains("share a group") { conv.canSend = false }
                 }
             }
+        }
+    }
+
+    private func removeThreadLocally(_ threadId: String) {
+        if visibleThreadId == threadId { visibleThreadId = nil }
+        notifier.clearChat(threadId: threadId)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+            threads.removeAll { $0.id == threadId }
+        }
+        conversations[threadId] = nil
+        typingUntil[threadId] = nil
+    }
+
+    /// Removes a conversation from this user's inbox only; the other person keeps their copy and a
+    /// new message starts it fresh.
+    func clearThread(_ threadId: String) async -> String? {
+        let before = (threads, conversations)
+        removeThreadLocally(threadId)
+        do {
+            try await api.requestVoid("DELETE", path: "/api/v1/chats/\(threadId)")
+            return nil
+        } catch {
+            (threads, conversations) = before
+            return error.localizedDescription
         }
     }
 

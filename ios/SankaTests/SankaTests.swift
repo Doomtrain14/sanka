@@ -1,3 +1,4 @@
+import CoreTelephony
 import UIKit
 import XCTest
 @testable import Sanka
@@ -21,6 +22,33 @@ final class SankaTests: XCTestCase {
         let metersPerPoint = 40_075_016.686 * cos(14.6 * Double.pi / 180.0) / (512.0 * pow(2.0, 15.0))
         let expectedDeltaDeg = 150.0 * metersPerPoint / 111_320.0
         XCTAssertEqual(14.6 - shifted.latitude, expectedDeltaDeg, accuracy: expectedDeltaDeg * 0.05)
+    }
+
+    func testCellularRadioClassification() {
+        XCTAssertEqual(DeviceMonitor.classifyRadio(CTRadioAccessTechnologyNR), "cellular_5g")
+        XCTAssertEqual(DeviceMonitor.classifyRadio(CTRadioAccessTechnologyNRNSA), "cellular_5g")
+        XCTAssertEqual(DeviceMonitor.classifyRadio(CTRadioAccessTechnologyLTE), "cellular_lte")
+        XCTAssertEqual(DeviceMonitor.classifyRadio(CTRadioAccessTechnologyHSDPA), "cellular_3g")
+        XCTAssertEqual(DeviceMonitor.classifyRadio(CTRadioAccessTechnologyEdge), "cellular_2g")
+        XCTAssertEqual(DeviceMonitor.classifyRadio(nil), "cellular")
+    }
+
+    func testBubbleContainingPicksSmallestActiveBubble() {
+        func bubble(_ id: String, radius: Double, active: Bool = true, lat: Double = 14.6) -> BubbleDto {
+            BubbleDto(id: id, ownerUserId: "u", scope: "personal", groupId: nil, name: id, icon: "home", color: "#448AFF",
+                      centerLat: lat, centerLng: 121.0, radiusM: radius, triggerOnEnter: true, triggerOnExit: true,
+                      cooldownSec: 300, isActive: active, muted: false)
+        }
+        let bubbles = [bubble("Area", radius: 2000), bubble("Home", radius: 150), bubble("Off", radius: 50, active: false), bubble("Far", radius: 100, lat: 15.0)]
+        XCTAssertEqual(MemberPresence.bubbleContaining(latitude: 14.6005, longitude: 121.0, bubbles: bubbles)?.name, "Home")
+        XCTAssertEqual(MemberPresence.bubbleContaining(latitude: 14.605, longitude: 121.0, bubbles: bubbles)?.name, "Area")
+        XCTAssertNil(MemberPresence.bubbleContaining(latitude: 14.7, longitude: 121.0, bubbles: bubbles))
+    }
+
+    func testShortPlaceNamePrefersNeighborhood() {
+        XCTAssertEqual(MemberPresence.shortPlaceName(subLocality: "Diliman", locality: "Quezon City", subAdministrativeArea: nil, administrativeArea: "NCR"), "Diliman")
+        XCTAssertEqual(MemberPresence.shortPlaceName(subLocality: " ", locality: "Makati", subAdministrativeArea: nil, administrativeArea: nil), "Makati")
+        XCTAssertNil(MemberPresence.shortPlaceName(subLocality: nil, locality: nil, subAdministrativeArea: nil, administrativeArea: nil))
     }
 
     func testMotionSpeedFallbackClassification() {
