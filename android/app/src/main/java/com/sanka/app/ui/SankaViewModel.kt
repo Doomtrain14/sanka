@@ -1,9 +1,15 @@
 package com.sanka.app.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.sanka.app.SankaApplication
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.*
@@ -61,9 +67,11 @@ data class SankaUiState(
     val errorMessage: String? = null,
     val bannerMessage: String? = null,
 
-    // Tracking
+    // Tracking & Own Immediate GPS Fix (ensures your own PhotoPin always renders)
     val trackingEnabled: Boolean = false,
     val highPrecision: Boolean = false,
+    val ownLocation: LiveLocationDto? = null,
+    val ownDevice: DeviceStatus? = null,
 
     // Private Groups & Live Map
     val groups: List<GroupDto> = emptyList(),
@@ -94,6 +102,42 @@ data class SankaUiState(
         get() = historyResponse?.segments.orEmpty().flatMap { seg ->
             seg.points.map { seg.activityType to it }
         }
+
+    /**
+     * Members to display on the map & friend list, always including the signed-in user's
+     * latest avatar and live GPS fix so your own PhotoPin is always visible.
+     */
+    val displayMembers: List<GroupMemberLiveDto>
+        get() {
+            val me = currentUser ?: return liveMembers
+            val merged = liveMembers.map { m ->
+                if (m.userId == me.id) {
+                    m.copy(
+                        displayName = me.displayName,
+                        avatarColor = me.avatarColor,
+                        avatarUrl = me.avatarUrl ?: m.avatarUrl,
+                        sharingVisible = true,
+                        location = ownLocation ?: m.location,
+                        device = ownDevice ?: m.device
+                    )
+                } else m
+            }
+            if (merged.any { it.userId == me.id }) {
+                return merged
+            }
+            val selfEntry = GroupMemberLiveDto(
+                userId = me.id,
+                username = me.username,
+                displayName = me.displayName,
+                avatarColor = me.avatarColor,
+                avatarUrl = me.avatarUrl,
+                role = me.role,
+                sharingVisible = true,
+                location = ownLocation,
+                device = ownDevice
+            )
+            return listOf(selfEntry) + merged
+        }
 }
 
 class SankaViewModel(application: Application) : AndroidViewModel(application) {
@@ -114,11 +158,108 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<SankaUiState> = _state.asStateFlow()
 
     init {
+        observeOwnLocation()
         if (_state.value.isAuthenticated) {
             repo.connectRealtimeIfAuthenticated()
             refreshAll()
+            fetchOwnLocationOnce(centerCamera = true)
         }
         observeRealtimeEvents()
+    }
+
+    private fun observeOwnLocation() {
+        viewModelScope.launch {
+            LocationForegroundService.liveOwnLocation.collect { loc ->
+                if (loc != null) {
+                    val dev = DeviceInfoCollector.collect(app, repo.store.deviceId)
+                    _state.update { cur ->
+                        cur.copy(
+                            ownLocation = loc,
+                            ownDevice = dev,
+                            cameraTarget = cur.cameraTarget ?: CameraTarget(loc.latitude, loc.longitude, 15.0)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    fun fetchOwnLocationOnce(centerCamera: Boolean = false, uploadToServer: Boolean = true) {
+        if (!hasLocationPermission()) return
+        val fused = LocationServices.getFusedLocationProviderClient(app)
+
+        val applyLoc: (android.location.Location) -> Unit = { loc ->
+            val speed = if (loc.hasSpeed()) loc.speed.toDouble().coerceAtLeast(0.0) else 0.0
+            val act = LocationForegroundService.classifyActivityFromSpeed(speed)
+            val recAt = Instant.ofEpochMilli(loc.time).toString()
+            val live = LiveLocationDto(
+                latitude = loc.latitude,
+                longitude = loc.longitude,
+                accuracyM = loc.accuracy.toDouble(),
+                altitudeM = loc.altitude,
+                speedMps = speed,
+                headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
+                activityType = act,
+                activityConfidence = if (loc.accuracy <= 25f) "high" else "medium",
+                recordedAt = recAt
+            )
+            val dev = DeviceInfoCollector.collect(app, repo.store.deviceId)
+            _state.update { cur ->
+                cur.copy(
+                    ownLocation = live,
+                    ownDevice = dev,
+                    cameraTarget = if (centerCamera || cur.cameraTarget == null) {
+                        CameraTarget(live.latitude, live.longitude, 15.2)
+                    } else cur.cameraTarget
+                )
+            }
+            if (uploadToServer && _state.value.isAuthenticated) {
+                viewModelScope.launch {
+                    val pt = PointInputDto(
+                        latitude = live.latitude,
+                        longitude = live.longitude,
+                        accuracyM = live.accuracyM,
+                        altitudeM = live.altitudeM,
+                        speedMps = live.speedMps,
+                        headingDeg = live.headingDeg,
+                        activityType = live.activityType,
+                        activityConfidence = live.activityConfidence,
+                        recordedAt = live.recordedAt
+                    )
+                    repo.enqueueAndFlushLocation(pt, dev)
+                }
+            }
+        }
+
+        try {
+            fused.lastLocation.addOnSuccessListener { last ->
+                if (last != null) applyLoc(last)
+            }
+            val cts = CancellationTokenSource()
+            fused.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
+                .addOnSuccessListener { fresh ->
+                    if (fresh != null) applyLoc(fresh)
+                }
+        } catch (_: SecurityException) {
+            // Permission revoked mid-flight
+        }
+    }
+
+    fun locateMe(): Boolean {
+        if (!hasLocationPermission()) return false
+        val existing = _state.value.ownLocation
+            ?: _state.value.displayMembers.firstOrNull { it.userId == _state.value.currentUser?.id }?.location
+        if (existing != null) {
+            _state.update { it.copy(cameraTarget = CameraTarget(existing.latitude, existing.longitude, 15.8)) }
+        }
+        fetchOwnLocationOnce(centerCamera = true, uploadToServer = true)
+        return true
     }
 
     private fun observeRealtimeEvents() {
@@ -288,6 +429,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         loadBubbles()
         loadBubbleEvents()
         pushCurrentDeviceStatus()
+        fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
         if (_state.value.currentUser?.role == "admin") {
             loadAdminData()
         }
@@ -362,6 +504,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(trackingEnabled = enabled) }
         if (enabled) {
             LocationForegroundService.start(app)
+            fetchOwnLocationOnce(centerCamera = true, uploadToServer = true)
             pushCurrentDeviceStatus()
         } else {
             LocationForegroundService.stop(app)
@@ -586,7 +729,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startBubbleStudio(centerLat: Double? = null, centerLng: Double? = null) {
-        val fallback = _state.value.liveMembers.firstOrNull { it.location != null }?.location
+        val fallback = _state.value.ownLocation
+            ?: _state.value.liveMembers.firstOrNull { it.location != null }?.location
         val lat = centerLat ?: fallback?.latitude ?: 14.5995
         val lng = centerLng ?: fallback?.longitude ?: 120.9842
         _state.update {

@@ -45,7 +45,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private const val STYLE_LIGHT = "https://tiles.openfreemap.org/styles/liberty"
-private const val STYLE_DARK = "https://tiles.openfreemap.org/styles/dark"
+private const val STYLE_DARK = "https://tiles.openfreemap.org/styles/fiord"
 
 private const val SRC_BUBBLES = "sanka-bubbles-src"
 private const val SRC_DRAFT_BUBBLE = "sanka-draft-bubble-src"
@@ -58,6 +58,7 @@ private const val SRC_MEMBERS = "sanka-members-src"
 @Composable
 fun MapLibreMapView(
     serverUrl: String = "",
+    currentUserId: String? = null,
     members: List<GroupMemberLiveDto>,
     bubbles: List<BubbleDto>,
     showBubbles: Boolean,
@@ -105,32 +106,71 @@ fun MapLibreMapView(
         }
     }
 
-    LaunchedEffect(styleReady.value, serverUrl, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft) {
+    LaunchedEffect(styleReady.value, serverUrl, currentUserId, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft) {
         val style = mapRef.value?.style ?: return@LaunchedEffect
         if (!styleReady.value || !style.isFullyLoaded) return@LaunchedEffect
 
-        // Register circular PhotoPin bitmaps (with initials fallback first, then photo once loaded)
-        val pinKeys = mutableMapOf<String, String>()
+        // Pass 1: Immediately render using cached avatars or initials (zero latency!)
+        val initialPinKeys = mutableMapOf<String, String>()
+        val uncachedUrls = mutableListOf<Pair<GroupMemberLiveDto, String>>()
         members.forEach { m ->
             val loc = m.location ?: return@forEach
             val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
+            val cachedBmp = AvatarImageCache.getCached(fullUrl)
+            if (!fullUrl.isNullOrBlank() && cachedBmp == null) {
+                uncachedUrls.add(m to fullUrl)
+            }
             val actHex = SankaColors.activityHex(loc.activityType)
-            val avatarBmp = AvatarImageCache.load(fullUrl)
-            val hasPhotoTag = if (avatarBmp != null) (fullUrl ?: "img") else "init"
-            val pinId = "sanka-pin-${m.userId}-${actHex}-${hasPhotoTag.hashCode()}"
+            val isSelf = m.userId == currentUserId
+            val tag = if (cachedBmp != null) (fullUrl ?: "img") else "init"
+            val pinId = "sanka-pin-${m.userId}-${actHex}-${if (isSelf) "me" else "fr"}-${tag.hashCode()}"
             if (registeredPins.add(pinId)) {
                 val pinBmp = PhotoPinRenderer.drawPhotoPinBitmap(
-                    avatar = avatarBmp,
+                    avatar = cachedBmp,
                     displayName = m.displayName,
                     avatarColorHex = m.avatarColor,
-                    activityColorHex = actHex
+                    activityColorHex = actHex,
+                    isSelf = isSelf
                 )
                 style.addImage(pinId, pinBmp)
             }
-            pinKeys[m.userId] = pinId
+            initialPinKeys[m.userId] = pinId
         }
+        updateGeoJson(style, members, initialPinKeys, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
 
-        updateGeoJson(style, members, pinKeys, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
+        // Pass 2: Fetch any uncached avatar photos and upgrade their PhotoPins seamlessly
+        if (uncachedUrls.isNotEmpty()) {
+            var loadedAny = false
+            for ((_, url) in uncachedUrls) {
+                if (AvatarImageCache.load(url) != null) {
+                    loadedAny = true
+                }
+            }
+            if (loadedAny && style.isFullyLoaded) {
+                val upgradedPinKeys = mutableMapOf<String, String>()
+                members.forEach { m ->
+                    val loc = m.location ?: return@forEach
+                    val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
+                    val bmp = AvatarImageCache.getCached(fullUrl)
+                    val actHex = SankaColors.activityHex(loc.activityType)
+                    val isSelf = m.userId == currentUserId
+                    val tag = if (bmp != null) (fullUrl ?: "img") else "init"
+                    val pinId = "sanka-pin-${m.userId}-${actHex}-${if (isSelf) "me" else "fr"}-${tag.hashCode()}"
+                    if (registeredPins.add(pinId)) {
+                        val pinBmp = PhotoPinRenderer.drawPhotoPinBitmap(
+                            avatar = bmp,
+                            displayName = m.displayName,
+                            avatarColorHex = m.avatarColor,
+                            activityColorHex = actHex,
+                            isSelf = isSelf
+                        )
+                        style.addImage(pinId, pinBmp)
+                    }
+                    upgradedPinKeys[m.userId] = pinId
+                }
+                updateGeoJson(style, members, upgradedPinKeys, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
+            }
+        }
     }
 
     LaunchedEffect(cameraTarget?.seq, mapRef.value) {
@@ -258,23 +298,26 @@ private fun setupLayers(style: Style) {
         )
     }
 
-    // Live friend PhotoPin markers + name labels
+    // Live friend PhotoPin markers (pure icon layer — name pill is baked into bitmap so OpenFreeMap font glyphs never block rendering)
+    if (style.getLayer("sanka-members-anchor") == null) {
+        style.addLayer(
+            CircleLayer("sanka-members-anchor", SRC_MEMBERS).withProperties(
+                PropertyFactory.circleColor(Expression.get("activity_color")),
+                PropertyFactory.circleRadius(6.0f),
+                PropertyFactory.circleOpacity(0.45f),
+                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeWidth(1.5f)
+            )
+        )
+    }
     if (style.getLayer("sanka-members-photopin") == null) {
         style.addLayer(
             SymbolLayer("sanka-members-photopin", SRC_MEMBERS).withProperties(
                 PropertyFactory.iconImage(Expression.get("pin_icon")),
                 PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
-                PropertyFactory.iconSize(0.46f),
+                PropertyFactory.iconSize(0.45f),
                 PropertyFactory.iconAllowOverlap(true),
-                PropertyFactory.iconIgnorePlacement(true),
-                PropertyFactory.textField(Expression.get("label")),
-                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-                PropertyFactory.textSize(12.0f),
-                PropertyFactory.textOffset(arrayOf(0f, 0.35f)),
-                PropertyFactory.textColor(Color.WHITE),
-                PropertyFactory.textHaloColor("#0F172A"),
-                PropertyFactory.textHaloWidth(1.6f),
-                PropertyFactory.textAllowOverlap(true)
+                PropertyFactory.iconIgnorePlacement(true)
             )
         )
     }
@@ -347,7 +390,7 @@ private fun updateGeoJson(
         val pinIcon = pinKeys[m.userId] ?: return@mapNotNull null
         Feature.fromGeometry(Point.fromLngLat(loc.longitude, loc.latitude)).apply {
             addStringProperty("pin_icon", pinIcon)
-            addStringProperty("label", m.displayName)
+            addStringProperty("activity_color", SankaColors.activityHex(loc.activityType))
         }
     }
     style.getSourceAs<GeoJsonSource>(SRC_MEMBERS)?.setGeoJson(FeatureCollection.fromFeatures(memberFeatures))

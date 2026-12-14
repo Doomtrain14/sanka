@@ -36,21 +36,12 @@ fun AdminScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("Admin Console", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(6.dp))
-            SankaCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        "Zero-Trust Privacy: Admin accounts manage user creation links and account access only. User locations and device info remain private unless explicitly shared in a mutual group.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            SankaRadarHeroCard(
+                title = "Admin Console",
+                subtitle = "Zero-trust user invites & accounts — locations stay strictly private unless shared in a group",
+                icon = Icons.Rounded.AdminPanelSettings,
+                badgeText = "${state.adminUsers.size} users"
+            )
         }
 
         // User Creation Link Generator

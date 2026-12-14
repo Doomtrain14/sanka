@@ -7,18 +7,23 @@ struct GroupsView: View {
     @State private var showCreateSheet = false
     @State private var showJoinSheet = false
     @State private var newGroupName = ""
+    @State private var newGroupIcon = "people"
+    @State private var newGroupColor = "#0D9488"
     @State private var joinCodeInput = ""
     @State private var inviteGroup: GroupDto?
     @State private var inviteUsername = ""
 
+    private let groupIcons = ["people", "family", "car", "work", "heart", "flight"]
+    private let groupColors = ["#0D9488", "#4F46E5", "#10B981", "#F59E0B", "#E11D48", "#06B6D4"]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Private Groups").font(.title2.bold())
-                Text("Strictly private circles with per-group sharing toggles")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+            SankaRadarHeroCard(
+                title: "Private Groups",
+                subtitle: "Invite-only circles with independent location & device sharing controls",
+                symbol: "person.3.fill",
+                badge: "\(vm.groups.count) groups"
+            )
 
             HStack(spacing: 10) {
                 Button {
@@ -73,16 +78,22 @@ struct GroupsView: View {
                         }
                     } else {
                         ForEach(vm.groups) { grp in
+                            let accent = Color(hex: grp.accentColor)
                             SankaCard {
-                                HStack {
+                                HStack(spacing: 12) {
+                                    Image(systemName: SankaIconCatalog.groupSymbol(grp.icon))
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(accent)
+                                        .frame(width: 44, height: 44)
+                                        .background(accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     VStack(alignment: .leading, spacing: 3) {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: "lock.fill")
-                                                .font(.caption)
-                                                .foregroundStyle(SankaColors.brandPrimary)
+                                        HStack(spacing: 5) {
                                             Text(grp.name).font(.headline)
+                                            Image(systemName: "lock.fill")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
                                         }
-                                        Text("\(grp.memberCount) member(s) • Role: \(grp.myRole)")
+                                        Text("\(grp.memberCount) member(s) • \(grp.myRole.capitalized)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
@@ -133,11 +144,37 @@ struct GroupsView: View {
                     TextField("Group Name (Family, Squad…)", text: $newGroupName)
                         .padding(12)
                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+
+                    HStack(spacing: 8) {
+                        ForEach(groupIcons, id: \.self) { ic in
+                            let sel = newGroupIcon == ic
+                            Button { newGroupIcon = ic } label: {
+                                Image(systemName: SankaIconCatalog.groupSymbol(ic))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(sel ? .white : .secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 38)
+                                    .background(sel ? Color(hex: newGroupColor) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 12) {
+                        ForEach(groupColors, id: \.self) { hex in
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 28, height: 28)
+                                .overlay(Circle().stroke(Color.primary, lineWidth: newGroupColor == hex ? 2.5 : 0))
+                                .onTapGesture { newGroupColor = hex }
+                        }
+                        Spacer()
+                    }
+
                     Button("Create Private Group") {
                         let name = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !name.isEmpty else { return }
                         Task {
-                            await vm.createGroup(name: name)
+                            await vm.createGroup(name: name, icon: newGroupIcon, accentColor: newGroupColor)
                             newGroupName = ""
                             showCreateSheet = false
                         }

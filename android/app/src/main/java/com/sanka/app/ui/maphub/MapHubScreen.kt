@@ -151,7 +151,8 @@ private fun BoxScope.MapCanvasWithControls(
 
     MapLibreMapView(
         serverUrl = state.serverUrl,
-        members = state.liveMembers,
+        currentUserId = state.currentUser?.id,
+        members = state.displayMembers,
         bubbles = state.bubbles,
         showBubbles = state.showBubblesOnMap,
         historySegments = state.historyResponse?.segments.orEmpty(),
@@ -163,7 +164,7 @@ private fun BoxScope.MapCanvasWithControls(
         modifier = Modifier.fillMaxSize()
     )
 
-    // Top Status Pill (Ghost Mode / Live Sharing)
+    // Top Status Pill (Ghost Mode / Animated Pulsing Live Sharing)
     val sharingOff = state.currentUser?.globalSharingEnabled == false
     Row(
         modifier = Modifier.align(Alignment.TopStart).padding(14.dp),
@@ -171,24 +172,38 @@ private fun BoxScope.MapCanvasWithControls(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
+            onClick = {
+                if (!state.trackingEnabled) onRequestStartTracking() else vm.locateMe()
+            },
             shape = RoundedCornerShape(999.dp),
             color = if (sharingOff) SankaColors.GhostViolet else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-            shadowElevation = 4.dp
+            shadowElevation = 5.dp
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = if (sharingOff) Icons.Rounded.VisibilityOff else Icons.Rounded.MyLocation,
-                    contentDescription = null,
-                    tint = if (sharingOff) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
+                if (sharingOff) {
+                    Icon(
+                        imageVector = Icons.Rounded.VisibilityOff,
+                        contentDescription = null,
+                        tint = androidx.compose.ui.graphics.Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else if (state.trackingEnabled) {
+                    PulsingLiveDot(color = SankaColors.ActivityWalking, size = 8.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.MyLocation,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
                 Text(
-                    text = if (sharingOff) "Ghost Mode" else if (state.trackingEnabled) "Sharing Live" else "Tracking Off",
+                    text = if (sharingOff) "Ghost Mode" else if (state.trackingEnabled) "Sharing Live" else "Tap to Share",
                     style = MaterialTheme.typography.labelLarge,
                     color = if (sharingOff) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
                 )
@@ -202,6 +217,14 @@ private fun BoxScope.MapCanvasWithControls(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        FloatingMapActionButton(
+            icon = Icons.Rounded.MyLocation,
+            contentDescription = "Center on My PhotoPin",
+            active = state.ownLocation != null,
+            onClick = {
+                if (!vm.locateMe()) onRequestStartTracking()
+            }
+        )
         FloatingMapActionButton(
             icon = if (state.trackingEnabled) Icons.Rounded.GpsFixed else Icons.Rounded.GpsOff,
             contentDescription = "Toggle Live Tracking",
@@ -224,7 +247,10 @@ private fun BoxScope.MapCanvasWithControls(
         FloatingMapActionButton(
             icon = Icons.Rounded.Refresh,
             contentDescription = "Refresh Group",
-            onClick = { state.selectedGroupId?.let { vm.loadGroupLive(it) } }
+            onClick = {
+                vm.fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
+                state.selectedGroupId?.let { vm.loadGroupLive(it) }
+            }
         )
     }
 
@@ -273,35 +299,29 @@ private fun FriendsPanelContent(
     ) {
         // Group Selector Row
         if (state.groups.isEmpty()) {
-            SankaCard {
-                Text("No Private Groups Yet", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Create a private group or accept an invitation to start sharing locations and device status with friends.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(12.dp))
-                SankaPrimaryButton(
-                    text = "Open Private Groups",
-                    icon = Icons.Rounded.Groups,
-                    onClick = onOpenGroups,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            return
-        }
-
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(state.groups, key = { it.id }) { grp ->
-                FilterChip(
-                    selected = grp.id == state.selectedGroupId,
-                    onClick = { onSelectGroup(grp.id) },
-                    label = { Text("${grp.name} (${grp.memberCount})") },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
-                    }
-                )
+            SankaRadarHeroCard(
+                title = "Welcome to Sanka",
+                subtitle = "Create a private group or join with a code to see friends' PhotoPins and live activity.",
+                icon = Icons.Rounded.Groups
+            )
+            SankaPrimaryButton(
+                text = "Create or Join Private Group",
+                icon = Icons.Rounded.GroupAdd,
+                onClick = onOpenGroups,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.groups, key = { it.id }) { grp ->
+                    FilterChip(
+                        selected = grp.id == state.selectedGroupId,
+                        onClick = { onSelectGroup(grp.id) },
+                        label = { Text("${grp.name} (${grp.memberCount})") },
+                        leadingIcon = {
+                            Icon(groupIconVector(grp.icon), contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
+                    )
+                }
             }
         }
 
@@ -309,7 +329,8 @@ private fun FriendsPanelContent(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(state.liveMembers, key = { it.userId }) { member ->
+            items(state.displayMembers, key = { it.userId }) { member ->
+                val isSelf = member.userId == state.currentUser?.id
                 val isMoving = member.location != null &&
                     member.location.activityType != "stationary" &&
                     member.location.activityType != "unknown"
@@ -321,7 +342,7 @@ private fun FriendsPanelContent(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         MemberAvatar(
                             displayName = member.displayName,
@@ -329,18 +350,24 @@ private fun FriendsPanelContent(
                             avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, member.avatarUrl),
                             isMoving = isMoving
                         )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(member.displayName, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = if (isSelf) "${member.displayName} (You)" else member.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(Modifier.width(6.dp))
                                 if (member.sharingVisible && member.location != null) {
                                     ActivityBadge(member.location.activityType, member.location.speedMps)
                                 } else if (!member.sharingVisible) {
                                     Text(
-                                        "Sharing paused",
+                                        "Paused",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SankaColors.GhostViolet
                                     )
@@ -353,7 +380,7 @@ private fun FriendsPanelContent(
                         }
                     }
 
-                    if (member.sharingVisible) {
+                    if (member.sharingVisible && (member.location != null || state.selectedGroupId != null)) {
                         Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -366,12 +393,14 @@ private fun FriendsPanelContent(
                                 onClick = { onFocusMember(member) },
                                 modifier = Modifier.weight(1f)
                             )
-                            SankaPrimaryButton(
-                                text = "Path History",
-                                icon = Icons.Rounded.Timeline,
-                                onClick = { onOpenHistory(member) },
-                                modifier = Modifier.weight(1f)
-                            )
+                            if (state.selectedGroupId != null) {
+                                SankaPrimaryButton(
+                                    text = "Path History",
+                                    icon = Icons.Rounded.Timeline,
+                                    onClick = { onOpenHistory(member) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }

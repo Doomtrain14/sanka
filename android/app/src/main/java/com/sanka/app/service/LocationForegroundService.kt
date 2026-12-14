@@ -17,11 +17,15 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.sanka.app.SankaApplication
+import com.sanka.app.data.model.LiveLocationDto
 import com.sanka.app.data.model.PointInputDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.Instant
 
@@ -82,31 +86,51 @@ class LocationForegroundService : Service() {
             .setMinUpdateDistanceMeters(if (highPrecision) 5f else 12f)
             .build()
 
+        val handleLocation: (android.location.Location) -> Unit = { loc ->
+            val speed = if (loc.hasSpeed()) loc.speed.toDouble().coerceAtLeast(0.0) else 0.0
+            val activity = classifyActivityFromSpeed(speed)
+            val recordedAt = Instant.ofEpochMilli(loc.time).toString()
+            val conf = if (loc.hasSpeed() && loc.accuracy <= 25f) "high" else "medium"
+            val point = PointInputDto(
+                latitude = loc.latitude,
+                longitude = loc.longitude,
+                accuracyM = loc.accuracy.toDouble(),
+                altitudeM = loc.altitude,
+                speedMps = speed,
+                headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
+                activityType = activity,
+                activityConfidence = conf,
+                recordedAt = recordedAt
+            )
+            _liveOwnLocation.value = LiveLocationDto(
+                latitude = loc.latitude,
+                longitude = loc.longitude,
+                accuracyM = loc.accuracy.toDouble(),
+                altitudeM = loc.altitude,
+                speedMps = speed,
+                headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
+                activityType = activity,
+                activityConfidence = conf,
+                recordedAt = recordedAt
+            )
+            val device = DeviceInfoCollector.collect(this@LocationForegroundService, repo.store.deviceId)
+            scope.launch {
+                repo.enqueueAndFlushLocation(point, device)
+            }
+        }
+
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
-                val speed = if (loc.hasSpeed()) loc.speed.toDouble().coerceAtLeast(0.0) else 0.0
-                val activity = classifyActivityFromSpeed(speed)
-                val point = PointInputDto(
-                    latitude = loc.latitude,
-                    longitude = loc.longitude,
-                    accuracyM = loc.accuracy.toDouble(),
-                    altitudeM = loc.altitude,
-                    speedMps = speed,
-                    headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
-                    activityType = activity,
-                    activityConfidence = if (loc.hasSpeed() && loc.accuracy <= 25f) "high" else "medium",
-                    recordedAt = Instant.ofEpochMilli(loc.time).toString()
-                )
-                val device = DeviceInfoCollector.collect(this@LocationForegroundService, repo.store.deviceId)
-                scope.launch {
-                    repo.enqueueAndFlushLocation(point, device)
-                }
+                handleLocation(loc)
             }
         }
         locationCallback = callback
         try {
+            fusedClient.lastLocation.addOnSuccessListener { last ->
+                if (last != null) handleLocation(last)
+            }
             fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
         } catch (_: SecurityException) {
             stopSelf()
@@ -122,6 +146,9 @@ class LocationForegroundService : Service() {
     companion object {
         const val ACTION_START = "com.sanka.app.action.START_TRACKING"
         const val ACTION_STOP = "com.sanka.app.action.STOP_TRACKING"
+
+        private val _liveOwnLocation = MutableStateFlow<LiveLocationDto?>(null)
+        val liveOwnLocation: StateFlow<LiveLocationDto?> = _liveOwnLocation.asStateFlow()
 
         fun classifyActivityFromSpeed(speedMps: Double): String = when {
             speedMps < 0.4 -> "stationary"

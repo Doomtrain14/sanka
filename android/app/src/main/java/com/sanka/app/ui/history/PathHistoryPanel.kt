@@ -7,9 +7,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -110,7 +110,7 @@ fun PathHistoryPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             SummaryStatPill(
-                icon = Icons.Rounded.DirectionsWalk,
+                icon = Icons.AutoMirrored.Rounded.DirectionsWalk,
                 label = "Walked",
                 value = formatDistance(history.summary.walkingDistanceM),
                 tint = SankaColors.ActivityWalking,

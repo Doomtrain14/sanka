@@ -7,10 +7,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -231,7 +231,7 @@ fun OnboardingScreen(
                                     } else {
                                         SankaPrimaryButton(
                                             text = "Sign In",
-                                            icon = Icons.Rounded.Login,
+                                            icon = Icons.AutoMirrored.Rounded.Login,
                                             loading = state.isLoading,
                                             onClick = { onLogin(username, password) },
                                             modifier = Modifier.fillMaxWidth()

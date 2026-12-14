@@ -35,8 +35,11 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(resolved?.absoluteString, "https://sanka.doomtrain.org/api/v1/users/abc/avatar?v=42")
         XCTAssertNil(AvatarImageCache.resolveFullURL(serverURL: "https://sanka.doomtrain.org", avatarURL: nil))
 
-        let pin = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Alex Cruz", avatarColorHex: "#0D9488", activityColorHex: "#10B981")
-        XCTAssertEqual(Int(pin.size.width), 60)
-        XCTAssertEqual(Int(pin.size.height), 72)
+        let pin = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Alex Cruz", avatarColorHex: "#0D9488", activityColorHex: "#10B981", isSelf: true)
+        XCTAssertEqual(Int(pin.size.width), 82)
+        XCTAssertEqual(Int(pin.size.height), 94)
+
+        XCTAssertEqual(SankaFormatting.shortDeviceModel("Samsung SM-S928B"), "SM-S928B")
+        XCTAssertEqual(SankaFormatting.shortDeviceModel("Google Pixel 9"), "Pixel 9")
     }
 }

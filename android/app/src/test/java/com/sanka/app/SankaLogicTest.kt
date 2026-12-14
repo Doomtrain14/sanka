@@ -2,14 +2,17 @@ package com.sanka.app
 
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.service.LocationForegroundService
+import com.sanka.app.ui.components.formatCompactRelativeTime
 import com.sanka.app.ui.components.formatDistance
 import com.sanka.app.ui.components.formatDuration
+import com.sanka.app.ui.components.shortenDeviceModel
 import com.sanka.app.ui.maphub.geodesicCirclePolygon
 import com.sanka.app.ui.theme.SankaColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 class SankaLogicTest {
 
@@ -58,5 +61,13 @@ class SankaLogicTest {
         )
         assertNull(AvatarImageCache.resolveFullUrl("https://sanka.example.com", null))
         assertNull(AvatarImageCache.resolveFullUrl("https://sanka.example.com", ""))
+    }
+
+    @Test
+    fun compactStatusBadgeHelpersKeepLabelsShort() {
+        assertEquals("SM-S928B", shortenDeviceModel("Samsung SM-S928B"))
+        assertEquals("Pixel 9 Pro", shortenDeviceModel("Google Pixel 9 Pro"))
+        assertEquals("Now", formatCompactRelativeTime(Instant.now().minusSeconds(10).toString()))
+        assertEquals("5m", formatCompactRelativeTime(Instant.now().minusSeconds(310).toString()))
     }
 }

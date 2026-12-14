@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -246,7 +247,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(14.dp))
                 SankaSecondaryButton(
                     text = "Sign Out",
-                    icon = Icons.Rounded.Logout,
+                    icon = Icons.AutoMirrored.Rounded.Logout,
                     tint = MaterialTheme.colorScheme.error,
                     onClick = { vm.logout() },
                     modifier = Modifier.fillMaxWidth()

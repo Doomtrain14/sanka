@@ -267,59 +267,197 @@ struct ActivityBadgeView: View {
     }
 }
 
+struct PulsingLiveDotView: View {
+    var color: Color = SankaColors.activityWalking
+    var size: CGFloat = 8
+    @State private var animate = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(color.opacity(animate ? 0.0 : 0.55))
+                .frame(width: size, height: size)
+                .scaleEffect(animate ? 2.1 : 1.0)
+                .animation(.easeOut(duration: 1.3).repeatForever(autoreverses: false), value: animate)
+            Circle()
+                .fill(color)
+                .frame(width: size, height: size)
+        }
+        .frame(width: size * 2.1, height: size * 2.1)
+        .onAppear { animate = true }
+    }
+}
+
+struct SankaRadarHeroCard: View {
+    let title: String
+    let subtitle: String
+    let symbol: String
+    var badge: String? = nil
+
+    @State private var pulse = false
+    @State private var orbit = false
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: "#0D9488"), Color(hex: "#155E75"), Color(hex: "#312E81")],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            // Animated decorative radar rings + orbiting friend beacon
+            GeometryReader { geo in
+                let cx = geo.size.width - 48
+                let cy = geo.size.height * 0.52
+                ZStack {
+                    Circle()
+                        .fill(Color(hex: "#5EEAD4").opacity(0.16))
+                        .frame(width: 72, height: 72)
+                        .scaleEffect(pulse ? 1.18 : 0.86)
+                    Circle()
+                        .stroke(Color(hex: "#99F6E4").opacity(0.38), lineWidth: 1.4)
+                        .frame(width: 72, height: 72)
+                        .scaleEffect(pulse ? 1.18 : 0.86)
+                    Circle()
+                        .stroke(Color(hex: "#5EEAD4").opacity(0.28), lineWidth: 1.2)
+                        .frame(width: 124, height: 124)
+                    Circle()
+                        .stroke(Color(hex: "#818CF8").opacity(0.22), lineWidth: 1.0)
+                        .frame(width: 176, height: 176)
+
+                    // Orbiting glowing beacon on middle ring
+                    Circle()
+                        .fill(Color(hex: "#5EEAD4"))
+                        .frame(width: 8, height: 8)
+                        .shadow(color: Color(hex: "#5EEAD4"), radius: 4)
+                        .offset(x: 62)
+                        .rotationEffect(.degrees(orbit ? 360 : 0))
+                }
+                .position(x: cx, y: cy)
+            }
+
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 46, height: 46)
+                    .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(.white.opacity(0.28), lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(title).font(.title3.bold()).foregroundStyle(.white)
+                        if let badge, !badge.isEmpty {
+                            Text(badge)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(.white.opacity(0.20), in: Capsule())
+                        }
+                    }
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.86))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(18)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onAppear {
+            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { pulse = true }
+            withAnimation(.linear(duration: 11.0).repeatForever(autoreverses: false)) { orbit = true }
+        }
+    }
+}
+
+enum SankaIconCatalog {
+    static func groupSymbol(_ name: String) -> String {
+        switch name.lowercased() {
+        case "home", "family": return "house.fill"
+        case "car", "roadtrip": return "car.fill"
+        case "work": return "briefcase.fill"
+        case "heart": return "heart.fill"
+        case "flight", "travel": return "airplane"
+        case "sports": return "basketball.fill"
+        default: return "person.3.fill"
+        }
+    }
+
+    static func bubbleSymbol(_ name: String) -> String {
+        switch name.lowercased() {
+        case "home": return "house.fill"
+        case "work": return "briefcase.fill"
+        case "school": return "graduationcap.fill"
+        case "cafe": return "cup.and.saucer.fill"
+        case "gym": return "dumbbell.fill"
+        case "radar": return "dot.radiowaves.left.and.right"
+        default: return "mappin.circle.fill"
+        }
+    }
+}
+
+/// Simplified single-row, non-scrolling status strip:
+/// [Battery] [Network] [Short Phone Model] [Updated]
 struct DeviceInfoChipsView: View {
     let device: DeviceStatus?
     let lastSeenISO: String?
 
     var body: some View {
         if device != nil || lastSeenISO != nil {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    if let d = device, d.batteryLevel >= 0 {
-                        let color = d.isCharging ? SankaColors.chargingBlue : SankaColors.batteryColor(d.batteryLevel)
-                        let icon = d.isCharging ? "battery.100.bolt" : (d.batteryLevel < 20 ? "battery.25" : "battery.75")
-                        chip(icon: icon, text: "\(d.batteryLevel)%\(d.lowPowerMode ? " LPM" : "")", tint: color)
-                    }
-                    if let d = device, !d.networkType.isEmpty, d.networkType != "unknown" {
-                        let (icon, label): (String, String) = {
-                            switch d.networkType.lowercased() {
-                            case "wifi": return ("wifi", "Wi-Fi")
-                            case "cellular_5g": return ("antenna.radiowaves.left.and.right", "5G")
-                            case "cellular_lte": return ("antenna.radiowaves.left.and.right", "LTE")
-                            case "cellular": return ("antenna.radiowaves.left.and.right", "Cellular")
-                            case "offline": return ("wifi.slash", "Offline")
-                            default: return ("antenna.radiowaves.left.and.right", d.networkType)
-                            }
-                        }()
-                        chip(icon: icon, text: label, tint: .secondary)
-                    }
-                    if let d = device, !d.deviceModel.isEmpty {
-                        let tag = d.osName.isEmpty ? d.deviceModel : "\(d.deviceModel) • \(d.osName)"
-                        chip(icon: "iphone", text: tag, tint: .secondary)
-                    }
-                    let rel = SankaFormatting.relativeTime(lastSeenISO ?? device?.updatedAt)
-                    if !rel.isEmpty {
-                        chip(icon: nil, text: rel, tint: .secondary)
-                    }
+            let shortModel = SankaFormatting.shortDeviceModel(device?.deviceModel)
+            let rel = SankaFormatting.compactRelativeTime(lastSeenISO ?? device?.updatedAt)
+
+            HStack(spacing: 5) {
+                if let d = device, d.batteryLevel >= 0 {
+                    let color = d.isCharging ? SankaColors.chargingBlue : SankaColors.batteryColor(d.batteryLevel)
+                    let icon = d.isCharging ? "battery.100.bolt" : (d.batteryLevel < 20 ? "battery.25" : "battery.75")
+                    compactPill(icon: icon, text: "\(d.batteryLevel)%", tint: color)
+                        .fixedSize()
                 }
+                if let d = device, !d.networkType.isEmpty, d.networkType != "unknown" {
+                    let (icon, label): (String, String) = {
+                        switch d.networkType.lowercased() {
+                        case "wifi": return ("wifi", "Wi-Fi")
+                        case "cellular_5g": return ("antenna.radiowaves.left.and.right", "5G")
+                        case "cellular_lte": return ("antenna.radiowaves.left.and.right", "LTE")
+                        case "cellular": return ("antenna.radiowaves.left.and.right", "Cell")
+                        case "offline": return ("wifi.slash", "Off")
+                        default: return ("antenna.radiowaves.left.and.right", String(d.networkType.prefix(4)))
+                        }
+                    }()
+                    compactPill(icon: icon, text: label, tint: .secondary)
+                        .fixedSize()
+                }
+                if !shortModel.isEmpty {
+                    compactPill(icon: "iphone", text: shortModel, tint: .secondary)
+                        .layoutPriority(-1)
+                }
+                if !rel.isEmpty {
+                    compactPill(icon: "clock", text: rel, tint: .secondary)
+                        .fixedSize()
+                }
+                Spacer(minLength: 0)
             }
         }
     }
 
-    private func chip(icon: String?, text: String, tint: Color) -> some View {
-        HStack(spacing: 4) {
+    private func compactPill(icon: String?, text: String, tint: Color) -> some View {
+        HStack(spacing: 3) {
             if let icon {
                 Image(systemName: icon)
-                    .font(.caption2)
+                    .font(.system(size: 10, weight: .medium))
             }
             Text(text)
-                .font(.caption2.weight(.medium))
+                .font(.system(size: 11, weight: .medium))
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 
@@ -373,6 +511,28 @@ enum SankaFormatting {
     static func shortTimeString(_ iso: String?) -> String {
         guard let date = parseISO(iso) else { return "" }
         return shortTime.string(from: date)
+    }
+
+    static func shortDeviceModel(_ raw: String?) -> String {
+        guard let raw else { return "" }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let prefixes = ["samsung ", "google ", "xiaomi ", "oneplus ", "motorola ", "huawei ", "oppo ", "vivo ", "realme ", "sony "]
+        let lower = trimmed.lowercased()
+        for p in prefixes where lower.hasPrefix(p) {
+            let cut = String(trimmed.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
+            return cut.isEmpty ? trimmed : cut
+        }
+        return trimmed
+    }
+
+    static func compactRelativeTime(_ iso: String?) -> String {
+        guard let date = parseISO(iso) else { return "" }
+        let secs = max(0, Int(Date().timeIntervalSince(date)))
+        if secs < 45 { return "Now" }
+        if secs < 3600 { return "\(secs / 60)m" }
+        if secs < 86400 { return "\(secs / 3600)h" }
+        return "\(secs / 86400)d"
     }
 
     static func relativeTime(_ iso: String?) -> String {

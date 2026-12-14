@@ -9,18 +9,12 @@ struct AdminView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Admin Console").font(.title2.bold())
-
-                SankaCard {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "checkmark.shield.fill")
-                            .font(.title3)
-                            .foregroundStyle(SankaColors.brandPrimary)
-                        Text("Zero-Trust Privacy: Admin accounts manage user creation links and account status only. Locations and device info stay private unless explicitly shared in a mutual group.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                SankaRadarHeroCard(
+                    title: "Admin Console",
+                    subtitle: "Zero-trust user invites & accounts — locations stay strictly private unless shared in a group",
+                    symbol: "shield.checkered",
+                    badge: "\(vm.adminUsers.count) users"
+                )
 
                 SankaCard {
                     Text("Generate User Creation Link").font(.headline)

@@ -1,15 +1,25 @@
 package com.sanka.app.ui.bubbles
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
@@ -25,6 +36,7 @@ import com.sanka.app.ui.maphub.MapLibreMapView
 import com.sanka.app.ui.theme.SankaColors
 
 private val bubblePalette = listOf("#0D9488", "#4F46E5", "#10B981", "#F59E0B", "#E11D48", "#06B6D4")
+private val bubbleIcons = listOf("home", "work", "school", "cafe", "gym", "pin")
 
 @Composable
 fun BubblesScreen(
@@ -44,25 +56,19 @@ fun BubblesScreen(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text("Bubble Map Spaces", style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    "Personal & group geofence triggers",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            SankaPrimaryButton(
-                text = "New Bubble",
-                icon = Icons.Rounded.AddLocationAlt,
-                onClick = { vm.startBubbleStudio() }
-            )
-        }
+        SankaRadarHeroCard(
+            title = "Bubble Map Spaces",
+            subtitle = "Draw personal or group geofence zones for instant arrival & departure alerts",
+            icon = Icons.Rounded.Radar,
+            badgeText = "${state.bubbles.size} active"
+        )
+
+        SankaPrimaryButton(
+            text = "Create New Bubble Space",
+            icon = Icons.Rounded.AddLocationAlt,
+            onClick = { vm.startBubbleStudio() },
+            modifier = Modifier.fillMaxWidth()
+        )
 
         // Aligned equal-width segmented toggle
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -112,7 +118,7 @@ fun BubblesScreen(
                                     modifier = Modifier.size(44.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.Radar, contentDescription = null, tint = tint)
+                                        Icon(bubbleIconVector(b.icon), contentDescription = null, tint = tint)
                                     }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
@@ -163,7 +169,7 @@ fun BubblesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (ev.eventType == "exit") Icons.Rounded.Logout else Icons.Rounded.Login,
+                                    imageVector = if (ev.eventType == "exit") Icons.AutoMirrored.Rounded.Logout else Icons.AutoMirrored.Rounded.Login,
                                     contentDescription = null,
                                     tint = tint
                                 )
@@ -194,7 +200,7 @@ private fun BubbleStudioView(
     val draft = state.bubbleDraft
     val formContent: @Composable () -> Unit = {
         Column(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -208,12 +214,6 @@ private fun BubbleStudioView(
                 }
             }
 
-            Text(
-                "Pan the map to center your bubble, then adjust the radius slider.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { v -> vm.updateBubbleDraft { it.copy(name = v) } },
@@ -224,7 +224,34 @@ private fun BubbleStudioView(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Radius Slider (50m – 5,000m) synced live to map polygon!
+            // Icon picker row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                bubbleIcons.forEach { ic ->
+                    val selected = draft.icon.equals(ic, ignoreCase = true)
+                    val accent = SankaColors.parseHex(draft.color)
+                    Surface(
+                        onClick = { vm.updateBubbleDraft { it.copy(icon = ic) } },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) accent else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.weight(1f).height(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                bubbleIconVector(ic),
+                                contentDescription = ic,
+                                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Radius Slider + quick preset chips synced live to map polygon
             Column {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -239,6 +266,16 @@ private fun BubbleStudioView(
                     valueRange = 50f..5000f,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(100.0 to "100m", 250.0 to "250m", 500.0 to "500m", 1000.0 to "1km").forEach { (rVal, rLbl) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(draft.radiusM - rVal) < 20.0,
+                            onClick = { vm.updateBubbleDraft { it.copy(radiusM = rVal) } },
+                            label = { Text(rLbl) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
 
             // Personal Private vs Shared Group scope
@@ -310,10 +347,26 @@ private fun BubbleStudioView(
     }
 
     val mapContent: @Composable () -> Unit = {
+        val pulseTransition = rememberInfiniteTransition(label = "studioRadar")
+        val pulseScale by pulseTransition.animateFloat(
+            initialValue = 0.7f,
+            targetValue = 1.65f,
+            animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Restart),
+            label = "studioPulse"
+        )
+        val pulseAlpha by pulseTransition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Restart),
+            label = "studioPulseAlpha"
+        )
+        val draftTint = SankaColors.parseHex(draft.color)
+
         Box(modifier = Modifier.fillMaxSize()) {
             MapLibreMapView(
                 serverUrl = state.serverUrl,
-                members = state.liveMembers,
+                currentUserId = state.currentUser?.id,
+                members = state.displayMembers,
                 bubbles = state.bubbles,
                 showBubbles = true,
                 historySegments = emptyList(),
@@ -326,13 +379,30 @@ private fun BubbleStudioView(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            // Center crosshair pin showing exact bubble anchor
-            Icon(
-                imageVector = Icons.Rounded.MyLocation,
-                contentDescription = "Bubble Center",
-                tint = SankaColors.parseHex(draft.color),
-                modifier = Modifier.align(Alignment.Center).size(30.dp)
-            )
+            // Animated pulsing radar crosshair showing exact bubble anchor
+            Canvas(modifier = Modifier.align(Alignment.Center).size(72.dp)) {
+                drawCircle(
+                    color = draftTint.copy(alpha = pulseAlpha),
+                    radius = (size.minDimension / 2.6f) * pulseScale,
+                    style = Stroke(width = 2.5.dp.toPx())
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = draftTint,
+                border = BorderStroke(2.5.dp, Color.White),
+                shadowElevation = 6.dp,
+                modifier = Modifier.align(Alignment.Center).size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = bubbleIconVector(draft.icon),
+                        contentDescription = "Bubble Center",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
     }
 

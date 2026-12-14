@@ -69,6 +69,8 @@ final class SankaViewModel: ObservableObject {
 
     @Published var trackingEnabled: Bool
     @Published var highPrecision: Bool
+    @Published var ownLocation: LiveLocationDto?
+    @Published var ownDevice: DeviceStatus?
 
     @Published var groups: [GroupDto] = []
     @Published var incomingGroupInvites: [GroupInviteDto] = []
@@ -97,6 +99,42 @@ final class SankaViewModel: ObservableObject {
         }
     }
 
+    /// Always merges the signed-in user's latest avatar & live GPS fix so your own PhotoPin is always visible on the map.
+    var displayMembers: [GroupMemberLiveDto] {
+        guard let me = currentUser else { return liveMembers }
+        let merged = liveMembers.map { m -> GroupMemberLiveDto in
+            if m.userId == me.id {
+                return GroupMemberLiveDto(
+                    userId: m.userId,
+                    username: m.username,
+                    displayName: me.displayName,
+                    avatarColor: me.avatarColor,
+                    avatarURL: me.avatarURL ?? m.avatarURL,
+                    role: m.role,
+                    sharingVisible: true,
+                    location: ownLocation ?? m.location,
+                    device: ownDevice ?? m.device
+                )
+            }
+            return m
+        }
+        if merged.contains(where: { $0.userId == me.id }) {
+            return merged
+        }
+        let selfEntry = GroupMemberLiveDto(
+            userId: me.id,
+            username: me.username,
+            displayName: me.displayName,
+            avatarColor: me.avatarColor,
+            avatarURL: me.avatarURL,
+            role: me.role,
+            sharingVisible: true,
+            location: ownLocation,
+            device: ownDevice
+        )
+        return [selfEntry] + merged
+    }
+
     init() {
         let initialURL = store.serverURL
         let savedUser = store.loadUser()
@@ -115,7 +153,24 @@ final class SankaViewModel: ObservableObject {
 
         locationTracker.onPointRecorded = { [weak self] point in
             Task { @MainActor in
-                await self?.enqueueAndFlushLocation(point)
+                guard let self else { return }
+                let live = LiveLocationDto(
+                    latitude: point.latitude,
+                    longitude: point.longitude,
+                    accuracyM: point.accuracyM,
+                    altitudeM: point.altitudeM,
+                    speedMPS: point.speedMPS,
+                    headingDeg: point.headingDeg,
+                    activityType: point.activityType,
+                    activityConfidence: point.activityConfidence,
+                    recordedAt: point.recordedAt
+                )
+                self.ownLocation = live
+                self.ownDevice = self.deviceMonitor.collect(deviceID: self.store.deviceID, authStatus: self.locationTracker.authorizationStatus)
+                if self.cameraTarget == nil {
+                    self.cameraTarget = CameraTarget(latitude: live.latitude, longitude: live.longitude, zoom: 15.2)
+                }
+                await self.enqueueAndFlushLocation(point)
             }
         }
 
@@ -125,9 +180,18 @@ final class SankaViewModel: ObservableObject {
             }
             if trackingEnabled {
                 locationTracker.start(highPrecision: highPrecision)
+            } else {
+                locationTracker.requestOneShotFix()
             }
             Task { await refreshAll() }
         }
+    }
+
+    func locateMe() {
+        if let loc = ownLocation ?? displayMembers.first(where: { $0.userId == currentUser?.id })?.location {
+            cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.8)
+        }
+        locationTracker.requestOneShotFix()
     }
 
     func handleDeepLink(_ url: URL) {
@@ -290,6 +354,7 @@ final class SankaViewModel: ObservableObject {
         await loadBubbles()
         await loadBubbleEvents()
         await pushDeviceStatus()
+        locationTracker.requestOneShotFix()
         if currentUser?.role == "admin" {
             await loadAdminData()
         }
@@ -437,10 +502,10 @@ final class SankaViewModel: ObservableObject {
         cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.5)
     }
 
-    func createGroup(name: String) async {
+    func createGroup(name: String, icon: String = "people", accentColor: String = "#0D9488") async {
         struct Req: Encodable { let name, icon, accent_color: String }
         do {
-            let created: GroupDto = try await api.request("POST", path: "/api/v1/groups", body: Req(name: name, icon: "people", accent_color: "#0D9488"))
+            let created: GroupDto = try await api.request("POST", path: "/api/v1/groups", body: Req(name: name, icon: icon, accent_color: accentColor))
             selectedGroupId = created.id
             bannerMessage = "Private group '\(created.name)' created"
             await loadGroups()
@@ -551,7 +616,7 @@ final class SankaViewModel: ObservableObject {
     }
 
     func startBubbleStudio(lat: Double? = nil, lng: Double? = nil) {
-        let fallback = liveMembers.compactMap { $0.location }.first
+        let fallback = ownLocation ?? liveMembers.compactMap { $0.location }.first
         let cLat = lat ?? fallback?.latitude ?? 14.5995
         let cLng = lng ?? fallback?.longitude ?? 120.9842
         activeTab = .bubbles

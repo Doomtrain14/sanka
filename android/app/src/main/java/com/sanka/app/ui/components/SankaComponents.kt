@@ -2,10 +2,15 @@ package com.sanka.app.ui.components
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,12 +20,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,20 +37,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
+import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Battery0Bar
 import androidx.compose.material.icons.rounded.Battery4Bar
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryFull
-import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.DirectionsTransit
-import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.FlightTakeoff
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SignalWifiOff
+import androidx.compose.material.icons.rounded.SportsBasketball
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,14 +79,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.sanka.app.data.local.AvatarImageCache
@@ -78,6 +99,8 @@ import com.sanka.app.data.model.DeviceStatus
 import com.sanka.app.ui.theme.SankaColors
 import java.time.Duration
 import java.time.Instant
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun SankaPrimaryButton(
@@ -88,10 +111,19 @@ fun SankaPrimaryButton(
     enabled: Boolean = true,
     loading: Boolean = false
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "primaryBtnScale"
+    )
+
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.height(48.dp),
+        interactionSource = interaction,
+        modifier = modifier.height(48.dp).scale(scale),
         shape = RoundedCornerShape(14.dp),
         contentPadding = PaddingValues(horizontal = 16.dp),
         colors = ButtonDefaults.buttonColors(
@@ -129,10 +161,19 @@ fun SankaSecondaryButton(
     enabled: Boolean = true,
     tint: Color = MaterialTheme.colorScheme.onSurface
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "secondaryBtnScale"
+    )
+
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(48.dp),
+        interactionSource = interaction,
+        modifier = modifier.height(48.dp).scale(scale),
         shape = RoundedCornerShape(14.dp),
         contentPadding = PaddingValues(horizontal = 16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -158,7 +199,9 @@ fun SankaCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().animateContentSize(
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        ),
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -175,13 +218,22 @@ fun FloatingMapActionButton(
     active: Boolean = false,
     activeTint: Color = MaterialTheme.colorScheme.primary
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "fabScale"
+    )
+
     Surface(
         onClick = onClick,
-        modifier = Modifier.size(44.dp),
+        interactionSource = interaction,
+        modifier = Modifier.size(44.dp).scale(scale),
         shape = RoundedCornerShape(14.dp),
         color = if (active) activeTint else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-        shadowElevation = 4.dp
+        shadowElevation = 5.dp
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -192,6 +244,148 @@ fun FloatingMapActionButton(
             )
         }
     }
+}
+
+@Composable
+fun PulsingLiveDot(
+    color: Color = SankaColors.ActivityWalking,
+    size: Dp = 9.dp
+) {
+    val transition = rememberInfiniteTransition(label = "liveDot")
+    val pulse by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 2.1f,
+        animationSpec = infiniteRepeatable(tween(1300), RepeatMode.Restart),
+        label = "liveDotScale"
+    )
+    val alpha by transition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(1300), RepeatMode.Restart),
+        label = "liveDotAlpha"
+    )
+    Box(modifier = Modifier.size(size * 2.2f), contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.size(size)) {
+            drawCircle(color = color.copy(alpha = alpha), radius = (this.size.minDimension / 2f) * pulse)
+            drawCircle(color = color, radius = this.size.minDimension / 2f)
+        }
+    }
+}
+
+/**
+ * Branded animated gradient hero card with live concentric radar rings and an orbiting friend beacon.
+ */
+@Composable
+fun SankaRadarHeroCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    badgeText: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val infinite = rememberInfiniteTransition(label = "heroRadar")
+    val ringWave by infinite.animateFloat(
+        initialValue = 0.75f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(tween(2400), RepeatMode.Reverse),
+        label = "heroRingWave"
+    )
+    val orbitAngle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Restart),
+        label = "heroOrbit"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF0D9488), Color(0xFF155E75), Color(0xFF312E81))
+                )
+            )
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val cx = size.width - 54.dp.toPx()
+            val cy = size.height * 0.52f
+            val r1 = 36.dp.toPx() * ringWave
+            val r2 = 64.dp.toPx() * (0.9f + (ringWave - 0.75f) * 0.35f)
+            val r3 = 96.dp.toPx()
+
+            drawCircle(color = Color(0x285EEAD4), radius = r1, center = Offset(cx, cy))
+            drawCircle(color = Color(0x5299F6E4), radius = r1, center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
+            drawCircle(color = Color(0x365EEAD4), radius = r2, center = Offset(cx, cy), style = Stroke(width = 1.2.dp.toPx()))
+            drawCircle(color = Color(0x22818CF8), radius = r3, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
+
+            val rad = Math.toRadians(orbitAngle.toDouble())
+            val bx = cx + (r2 * cos(rad)).toFloat()
+            val by = cy + (r2 * sin(rad)).toFloat()
+            drawCircle(color = Color(0x555EEAD4), radius = 8.dp.toPx(), center = Offset(bx, by))
+            drawCircle(color = Color(0xFF5EEAD4), radius = 4.dp.toPx(), center = Offset(bx, by))
+        }
+
+        Row(
+            modifier = Modifier.padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    if (!badgeText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.20f)
+                        ) {
+                            Text(
+                                badgeText,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    subtitle,
+                    color = Color.White.copy(alpha = 0.84f),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+    }
+}
+
+fun groupIconVector(iconName: String): ImageVector = when (iconName.lowercase()) {
+    "home", "family" -> Icons.Rounded.Home
+    "car", "roadtrip" -> Icons.Rounded.DirectionsCar
+    "work" -> Icons.Rounded.Work
+    "heart" -> Icons.Rounded.Favorite
+    "flight", "travel" -> Icons.Rounded.FlightTakeoff
+    "sports" -> Icons.Rounded.SportsBasketball
+    else -> Icons.Rounded.Groups
+}
+
+fun bubbleIconVector(iconName: String): ImageVector = when (iconName.lowercase()) {
+    "home" -> Icons.Rounded.Home
+    "work" -> Icons.Rounded.Work
+    "school" -> Icons.Rounded.School
+    "cafe" -> Icons.Rounded.LocalCafe
+    "gym" -> Icons.Rounded.FitnessCenter
+    "radar" -> Icons.Rounded.Radar
+    else -> Icons.Rounded.LocationOn
 }
 
 @Composable
@@ -265,9 +459,9 @@ fun MemberAvatar(
 }
 
 fun activityIcon(type: String): ImageVector = when (type.lowercase()) {
-    "walking" -> Icons.Rounded.DirectionsWalk
-    "running" -> Icons.Rounded.DirectionsRun
-    "cycling" -> Icons.Rounded.DirectionsBike
+    "walking" -> Icons.AutoMirrored.Rounded.DirectionsWalk
+    "running" -> Icons.AutoMirrored.Rounded.DirectionsRun
+    "cycling" -> Icons.AutoMirrored.Rounded.DirectionsBike
     "driving" -> Icons.Rounded.DirectionsCar
     "transit" -> Icons.Rounded.DirectionsTransit
     else -> Icons.Rounded.LocationOn
@@ -307,28 +501,37 @@ fun ActivityBadge(
             border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(activityIcon(act), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-                Text(text, color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                Icon(activityIcon(act), contentDescription = null, tint = color, modifier = Modifier.size(13.dp))
+                Text(text, color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Simplified single-row, non-scrolling status strip:
+ * [Battery] [Network] [Short Phone Model] [Updated]
+ * Automatically fits on one clean horizontal line on any phone or tablet without scrolling.
+ */
 @Composable
 fun DeviceInfoChipsRow(
     device: DeviceStatus?,
     lastSeenIso: String? = null
 ) {
     if (device == null && lastSeenIso == null) return
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+    val shortModel = shortenDeviceModel(device?.deviceModel)
+    val relTime = formatCompactRelativeTime(lastSeenIso ?: device?.updatedAt)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
+        // 1. Battery
         if (device != null && device.batteryLevel >= 0) {
             val bColor = if (device.isCharging) SankaColors.ChargingBlue else SankaColors.batteryColor(device.batteryLevel)
             val bIcon = when {
@@ -337,50 +540,100 @@ fun DeviceInfoChipsRow(
                 device.batteryLevel >= 25 -> Icons.Rounded.Battery4Bar
                 else -> Icons.Rounded.Battery0Bar
             }
-            InfoChip(
-                icon = bIcon,
-                label = "${device.batteryLevel}%${if (device.lowPowerMode) " Saver" else ""}",
-                tint = bColor
-            )
+            CompactStatusPill(icon = bIcon, label = "${device.batteryLevel}%", tint = bColor)
         }
+
+        // 2. Network (Wi-Fi / 5G / LTE / Cell / Off)
         if (device != null && device.networkType.isNotBlank() && device.networkType != "unknown") {
             val (nIcon, nLabel) = when (device.networkType.lowercase()) {
                 "wifi" -> Icons.Rounded.Wifi to "Wi-Fi"
                 "cellular_5g" -> Icons.Rounded.SignalCellularAlt to "5G"
                 "cellular_lte" -> Icons.Rounded.SignalCellularAlt to "LTE"
-                "cellular" -> Icons.Rounded.SignalCellularAlt to "Cellular"
-                "offline" -> Icons.Rounded.SignalWifiOff to "Offline"
-                else -> Icons.Rounded.SignalCellularAlt to device.networkType
+                "cellular" -> Icons.Rounded.SignalCellularAlt to "Cell"
+                "offline" -> Icons.Rounded.SignalWifiOff to "Off"
+                else -> Icons.Rounded.SignalCellularAlt to device.networkType.take(4)
             }
-            InfoChip(icon = nIcon, label = nLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            CompactStatusPill(icon = nIcon, label = nLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (device != null && device.deviceModel.isNotBlank()) {
-            val osTag = if (device.osName.isNotBlank()) "${device.deviceModel} • ${device.osName}" else device.deviceModel
-            InfoChip(icon = Icons.Rounded.PhoneAndroid, label = osTag, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        // 3. Phone model (flexes cleanly with ellipsis so row never overflows or scrolls)
+        if (shortModel.isNotBlank()) {
+            CompactStatusPill(
+                icon = Icons.Rounded.PhoneAndroid,
+                label = shortModel,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f, fill = false)
+            )
         }
-        val relTime = formatRelativeTime(lastSeenIso ?: device?.updatedAt)
+
+        // 4. Last updated
         if (relTime.isNotBlank()) {
-            InfoChip(icon = null, label = relTime, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            CompactStatusPill(
+                icon = Icons.Rounded.Schedule,
+                label = relTime,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
 
 @Composable
-private fun InfoChip(icon: ImageVector?, label: String, tint: Color) {
+private fun CompactStatusPill(
+    icon: ImageVector?,
+    label: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
     Surface(
+        modifier = modifier,
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
             }
-            Text(label, color = tint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = label,
+                color = tint,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+    }
+}
+
+fun shortenDeviceModel(raw: String?): String {
+    val cleaned = raw?.trim().orEmpty()
+    if (cleaned.isEmpty()) return ""
+    // Strip verbose vendor prefixes so the model fits comfortably in the compact badge
+    val stripped = cleaned
+        .replace(Regex("^(samsung|google|xiaomi|oneplus|motorola|huawei|oppo|vivo|realme|sony|asus|nothing)\\s+", RegexOption.IGNORE_CASE), "")
+        .trim()
+    return stripped.ifBlank { cleaned }
+}
+
+fun formatCompactRelativeTime(iso: String?): String {
+    if (iso.isNullOrBlank()) return ""
+    return try {
+        val then = Instant.parse(iso)
+        val secs = Duration.between(then, Instant.now()).seconds.coerceAtLeast(0)
+        when {
+            secs < 45 -> "Now"
+            secs < 3600 -> "${secs / 60}m"
+            secs < 86400 -> "${secs / 3600}h"
+            else -> "${secs / 86400}d"
+        }
+    } catch (_: Throwable) {
+        ""
     }
 }
 
