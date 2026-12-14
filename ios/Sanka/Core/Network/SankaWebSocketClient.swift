@@ -5,31 +5,55 @@ struct SankaRealtimeEvent {
     let payload: [String: Any]
 }
 
-final class SankaWebSocketClient {
-    private var task: URLSessionWebSocketTask?
-    private var session: URLSession = URLSession(configuration: .default)
-    private var baseURL: String = ""
-    private var token: String = ""
-    private var shouldRun = false
-    var onEvent: ((SankaRealtimeEvent) -> Void)?
+/// Realtime connection. Each (re)connect reads the current access token; a rejected handshake asks
+/// the app to refresh its session first, and reconnects back off up to 30 seconds. After every
+/// successful connect a synthetic `connectedEventType` event lets listeners catch up.
+final class SankaWebSocketClient: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    static let connectedEventType = "ws.connected"
 
-    func connect(baseURL: String, accessToken: String) {
-        guard !baseURL.isEmpty, !accessToken.isEmpty else { return }
+    private let lock = NSLock()
+    private var task: URLSessionWebSocketTask?
+    private lazy var session: URLSession = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+    private var baseURL: String = ""
+    private var shouldRun = false
+    private var attempt = 0
+
+    var tokenProvider: (() -> String?)?
+    var onEvent: ((SankaRealtimeEvent) -> Void)?
+    var onConnectionChange: ((Bool) -> Void)?
+    /// Invoked after a 401 handshake so the API client can rotate the access token.
+    var onAuthRejected: (() async -> Void)?
+
+    func connect(baseURL: String) {
+        guard !baseURL.isEmpty, let token = tokenProvider?(), !token.isEmpty else { return }
+        lock.lock()
+        let alreadyRunning = shouldRun && self.baseURL == baseURL && task != nil
         self.baseURL = baseURL
-        self.token = accessToken
-        self.shouldRun = true
-        open()
+        shouldRun = true
+        attempt = 0
+        lock.unlock()
+        if !alreadyRunning { open() }
     }
 
     func disconnect() {
+        lock.lock()
         shouldRun = false
-        task?.cancel(with: .goingAway, reason: nil)
+        let old = task
         task = nil
+        lock.unlock()
+        old?.cancel(with: .goingAway, reason: nil)
+        onConnectionChange?(false)
     }
 
     private func open() {
-        task?.cancel()
-        var wsString = baseURL
+        guard let token = tokenProvider?(), !token.isEmpty else { return }
+        lock.lock()
+        let base = baseURL
+        let old = task
+        lock.unlock()
+        old?.cancel()
+
+        var wsString = base
         if wsString.hasPrefix("https://") {
             wsString = "wss://" + wsString.dropFirst("https://".count)
         } else if wsString.hasPrefix("http://") {
@@ -41,9 +65,17 @@ final class SankaWebSocketClient {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         let ws = session.webSocketTask(with: req)
+        lock.lock()
         task = ws
+        lock.unlock()
         ws.resume()
         receiveLoop(ws)
+    }
+
+    private func isCurrent(_ ws: URLSessionWebSocketTask) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return ws === task
     }
 
     private func receiveLoop(_ ws: URLSessionWebSocketTask) {
@@ -60,12 +92,44 @@ final class SankaWebSocketClient {
                 }
                 self.receiveLoop(ws)
             case .failure:
-                guard self.shouldRun else { return }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 4.0) { [weak self] in
-                    guard let self, self.shouldRun else { return }
-                    self.open()
-                }
+                guard self.isCurrent(ws) else { return }
+                let status = (ws.response as? HTTPURLResponse)?.statusCode
+                self.scheduleReconnect(authRejected: status == 401)
             }
         }
+    }
+
+    private func scheduleReconnect(authRejected: Bool) {
+        onConnectionChange?(false)
+        lock.lock()
+        guard shouldRun else { lock.unlock(); return }
+        let wait = min(30.0, 2.0 * pow(2.0, Double(min(attempt, 4))))
+        attempt += 1
+        lock.unlock()
+        Task { [weak self] in
+            if authRejected { await self?.onAuthRejected?() }
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard let self else { return }
+            self.lock.lock()
+            let run = self.shouldRun
+            self.lock.unlock()
+            if run { self.open() }
+        }
+    }
+
+    // MARK: URLSessionWebSocketDelegate
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        guard isCurrent(webSocketTask) else { return }
+        lock.lock()
+        attempt = 0
+        lock.unlock()
+        onConnectionChange?(true)
+        onEvent?(SankaRealtimeEvent(type: Self.connectedEventType, payload: [:]))
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        guard isCurrent(webSocketTask) else { return }
+        onConnectionChange?(false)
     }
 }

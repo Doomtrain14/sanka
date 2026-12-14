@@ -358,6 +358,31 @@ func (s *Service) RevokeInvite(ctx context.Context, inviteID uuid.UUID) error {
 	return nil
 }
 
+// DeleteInvite permanently removes a user-creation invite; an active link stops working immediately.
+func (s *Service) DeleteInvite(ctx context.Context, inviteID uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM user_invites WHERE id = $1`, inviteID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ClearInvites deletes either only unusable invites (revoked, expired, or fully redeemed) or all of them.
+func (s *Service) ClearInvites(ctx context.Context, onlyInactive bool) (int64, error) {
+	query := `DELETE FROM user_invites`
+	if onlyInactive {
+		query += ` WHERE revoked_at IS NOT NULL OR expires_at <= NOW() OR use_count >= max_uses`
+	}
+	tag, err := s.pool.Exec(ctx, query)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // normalizeInviteInput accepts raw tokens, full invite URLs (https://.../invite/<tok> or sanka://invite/<tok>),
 // and hyphenated or unhyphenated short codes (SNK-XXXX-XXXX or SNKXXXXXXXX).
 func normalizeInviteInput(raw string) (token string, shortCode string) {

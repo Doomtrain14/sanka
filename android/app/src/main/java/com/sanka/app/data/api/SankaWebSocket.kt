@@ -5,7 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -22,40 +25,74 @@ data class RealtimeEvent(
     val rawPayload: String
 )
 
+/**
+ * Process-wide realtime connection. Every (re)connect reads the current access token, a rejected
+ * handshake asks the repository to refresh the session first, and reconnects back off up to 30s.
+ * A synthetic [EVENT_CONNECTED] event is emitted after each successful connect so listeners can
+ * catch up on anything missed while offline.
+ */
 class SankaWebSocket(
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val tokenProvider: () -> String?,
+    private val onAuthRejected: suspend () -> Unit
 ) {
+    companion object {
+        const val EVENT_CONNECTED = "ws.connected"
+    }
+
     private val client = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val _events = MutableSharedFlow<RealtimeEvent>(extraBufferCapacity = 64)
+    private val _events = MutableSharedFlow<RealtimeEvent>(extraBufferCapacity = 128)
     val events: SharedFlow<RealtimeEvent> = _events
+
+    private val _connected = MutableStateFlow(false)
+    val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
     private var socket: WebSocket? = null
     private var reconnectJob: Job? = null
     private var activeBaseUrl: String = ""
-    private var activeToken: String = ""
+    @Volatile
     private var shouldRun = false
+    private var attempt = 0
 
-    fun connect(baseUrl: String, accessToken: String) {
-        if (baseUrl.isBlank() || accessToken.isBlank()) return
-        activeBaseUrl = baseUrl.trimEnd('/')
-        activeToken = accessToken
+    @Synchronized
+    fun connect(baseUrl: String) {
+        if (baseUrl.isBlank() || tokenProvider().isNullOrBlank()) return
+        val normalized = baseUrl.trimEnd('/')
+        if (shouldRun && normalized == activeBaseUrl && socket != null) return
+        activeBaseUrl = normalized
         shouldRun = true
+        attempt = 0
         openSocket()
     }
 
+    /** Forces a fresh connection (e.g. after the app returns to the foreground). */
+    @Synchronized
+    fun reconnectNow() {
+        if (!shouldRun) return
+        if (_connected.value) return
+        reconnectJob?.cancel()
+        attempt = 0
+        openSocket()
+    }
+
+    @Synchronized
     fun disconnect() {
         shouldRun = false
         reconnectJob?.cancel()
         socket?.close(1000, "client disconnect")
         socket = null
+        _connected.value = false
     }
 
+    @Synchronized
     private fun openSocket() {
+        val token = tokenProvider()
+        if (token.isNullOrBlank() || activeBaseUrl.isBlank()) return
         socket?.cancel()
         val wsUrl = activeBaseUrl
             .replaceFirst("https://", "wss://")
@@ -63,10 +100,17 @@ class SankaWebSocket(
 
         val req = Request.Builder()
             .url(wsUrl)
-            .addHeader("Authorization", "Bearer $activeToken")
+            .addHeader("Authorization", "Bearer $token")
             .build()
 
         socket = client.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== socket) return
+                attempt = 0
+                _connected.value = true
+                _events.tryEmit(RealtimeEvent(EVENT_CONNECTED, "{}"))
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 runCatching {
                     val obj = json.decodeFromString<JsonObject>(text)
@@ -77,20 +121,27 @@ class SankaWebSocket(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                scheduleReconnect()
+                if (webSocket !== socket) return
+                _connected.value = false
+                scheduleReconnect(authRejected = false)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                scheduleReconnect()
+                if (webSocket !== socket) return
+                _connected.value = false
+                scheduleReconnect(authRejected = response?.code == 401)
             }
         })
     }
 
-    private fun scheduleReconnect() {
+    private fun scheduleReconnect(authRejected: Boolean) {
         if (!shouldRun) return
         reconnectJob?.cancel()
+        val waitMs = (2_000L shl attempt.coerceAtMost(4)).coerceAtMost(30_000L)
+        attempt++
         reconnectJob = scope.launch(Dispatchers.IO) {
-            delay(4000)
+            if (authRejected) runCatching { onAuthRejected() }
+            delay(waitMs)
             if (shouldRun) openSocket()
         }
     }

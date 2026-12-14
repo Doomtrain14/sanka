@@ -57,11 +57,11 @@ curl -s https://sanka.yourdomain.com/api/v1/system/status
 1. Open the Sanka iOS or Android app and enter your `PUBLIC_BASE_URL` (e.g. `https://sanka.yourdomain.com`).
 2. Because `initialized` is `false`, Sanka opens **Create Admin Account**.
 3. Once your Admin account is created, open registration closes automatically.
-4. Open the **Admin** tab to generate expiring **User Creation Links** to invite friends.
+4. Open **Settings → Admin Console** to generate expiring **User Creation Links** to invite friends (and clear used or expired ones later).
 
 ## Optional — Enable APNs (iOS) & FCM (Android) Push Notifications
 
-Sanka works immediately over WebSockets without push keys. To deliver bubble arrival/departure alerts while mobile apps are closed:
+Sanka works immediately over WebSockets without push keys: chats, group invites and bubble alerts arrive live while the app is open (and on Android while location sharing keeps Sanka running), and anything missed is waiting in the in-app Inbox. To also deliver them while the mobile apps are fully closed:
 
 ### Android (FCM HTTP v1)
 1. Create a free Firebase project and register Android package `com.sanka.app`.

@@ -592,7 +592,8 @@ struct MapHubView: View {
                         serverURL: vm.serverURL,
                         canOpenHistory: member.sharingVisible && vm.selectedGroupId != nil,
                         onFocus: { focus(member) },
-                        onHistory: { openHistory(member) }
+                        onHistory: { openHistory(member) },
+                        onMessage: { Task { await vm.openChatWith(userId: member.userId) } }
                     )
                 }
             }
@@ -632,6 +633,21 @@ struct MapHubView: View {
                 }
             }
             Spacer(minLength: 0)
+            if !isSelf {
+                Button {
+                    SankaHaptics.tap()
+                    Task { await vm.openChatWith(userId: member.userId) }
+                } label: {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                        .frame(width: 40, height: 40)
+                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.brandPrimary.opacity(0.30), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Message")
+            }
             if member.sharingVisible && vm.selectedGroupId != nil {
                 Button {
                     openHistory(member)
@@ -729,6 +745,7 @@ private struct MemberListRow: View {
     let canOpenHistory: Bool
     let onFocus: () -> Void
     let onHistory: () -> Void
+    var onMessage: (() -> Void)? = nil
 
     var body: some View {
         let moving = member.location.map { $0.activityType != "stationary" && $0.activityType != "unknown" } ?? false
@@ -758,6 +775,18 @@ private struct MemberListRow: View {
                 if member.sharingVisible {
                     DeviceInfoChipsView(device: member.device, lastSeenISO: member.location?.recordedAt)
                 }
+            }
+            if let onMessage, !isSelf {
+                Button(action: onMessage) {
+                    Image(systemName: "bubble.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                        .frame(width: 38, height: 38)
+                        .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Message")
             }
             if canOpenHistory {
                 Button(action: onHistory) {

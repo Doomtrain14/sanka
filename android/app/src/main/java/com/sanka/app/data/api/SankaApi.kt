@@ -55,7 +55,14 @@ interface SankaApi {
     suspend fun adminListInvites(): AdminInvitesListResponse
 
     @DELETE("api/v1/admin/invites/{id}")
+    suspend fun adminDeleteInvite(@Path("id") id: String): StatusResponse
+
+    @POST("api/v1/admin/invites/{id}/revoke")
     suspend fun adminRevokeInvite(@Path("id") id: String): StatusResponse
+
+    /** scope = "inactive" (used, expired or revoked) or "all". */
+    @DELETE("api/v1/admin/invites")
+    suspend fun adminClearInvites(@Query("scope") scope: String): ClearInvitesResponse
 
     @GET("api/v1/admin/users")
     suspend fun adminListUsers(): AdminUsersListResponse
@@ -130,4 +137,51 @@ interface SankaApi {
 
     @GET("api/v1/bubbles/events")
     suspend fun listBubbleEvents(@Query("limit") limit: Int = 50): BubbleEventsResponse
+
+    // Notification inbox
+    @GET("api/v1/notifications")
+    suspend fun listNotifications(@Query("limit") limit: Int = 60): NotificationsListResponse
+
+    @POST("api/v1/notifications/read")
+    suspend fun markNotificationsRead(@Body body: MarkNotificationsReadRequest): UnreadCountResponse
+
+    @DELETE("api/v1/notifications/{id}")
+    suspend fun deleteNotification(@Path("id") id: String): UnreadCountResponse
+
+    /** scope = "all" or "read". */
+    @DELETE("api/v1/notifications")
+    suspend fun clearNotifications(@Query("scope") scope: String): UnreadCountResponse
+
+    // Member-to-member chat
+    @GET("api/v1/chats")
+    suspend fun listChats(): ChatThreadsResponse
+
+    @GET("api/v1/chats/contacts")
+    suspend fun listChatContacts(): ChatContactsResponse
+
+    @POST("api/v1/chats")
+    suspend fun openChat(@Body body: OpenChatRequest): ChatThreadDto
+
+    @GET("api/v1/chats/{threadId}")
+    suspend fun getChat(@Path("threadId") threadId: String): ChatThreadDto
+
+    @GET("api/v1/chats/{threadId}/messages")
+    suspend fun listChatMessages(
+        @Path("threadId") threadId: String,
+        @Query("limit") limit: Int = 80,
+        @Query("before") before: String? = null,
+        @Query("after") after: String? = null
+    ): ChatMessagesResponse
+
+    @POST("api/v1/chats/{threadId}/messages")
+    suspend fun sendChatMessage(@Path("threadId") threadId: String, @Body body: SendChatMessageRequest): ChatMessageDto
+
+    @DELETE("api/v1/chats/{threadId}/messages/{messageId}")
+    suspend fun deleteChatMessage(@Path("threadId") threadId: String, @Path("messageId") messageId: String): StatusResponse
+
+    @POST("api/v1/chats/{threadId}/read")
+    suspend fun markChatRead(@Path("threadId") threadId: String): ChatReadResponse
+
+    @POST("api/v1/chats/{threadId}/typing")
+    suspend fun sendChatTyping(@Path("threadId") threadId: String, @Body body: ChatTypingRequest): Map<String, Boolean>
 }

@@ -11,11 +11,12 @@
 
 ## Key Features
 
-- **First-User Admin & Invite-Only Accounts**: The first registered account becomes the server Admin. Public registration closes automatically afterward, and the Admin generates single-use expiring **user creation links** redeemable via a clean web signup page or inside the mobile apps.
+- **First-User Admin & Invite-Only Accounts**: The first registered account becomes the server Admin. Public registration closes automatically afterward, and the Admin generates single-use expiring **user creation links** redeemable via a clean web signup page or inside the mobile apps. Used or expired links can be cleared in bulk or deleted one by one from **Settings → Admin Console**.
 - **Zero-Trust Admin Privacy**: Admin accounts manage users and invites only. Admins **cannot** view any user's location, travel paths, or device info unless explicitly shared inside a mutual private group.
 - **Strictly Private Groups & Granular Sharing**: Create independent private groups with consent-based invitations (username invite or expiring join code). Toggle sharing independently **per group** or pause globally with **Ghost Mode**.
 - **Activity Recognition & Intuitive Path History**: Automatically detects walking, running, cycling, driving, transit, and stationary stops using native `CoreMotion` (iOS) and `ActivityRecognitionClient` (Android). View color-coded routes on the map with stop pins, trip summary cards, and a smooth interactive timeline scrubber (30-day default retention, user-clearable anytime).
 - **Bubble Map Spaces (Geofences)**: Visually place and resize personal private bubbles or group-shared places directly on the map for arrival and departure notifications via APNs, FCM, and live WebSockets.
+- **Inbox, Alerts & Member Chat**: A notification inbox keeps group invites, new members and bubble alerts (even ones that arrived while you were offline), and real-time private chats with anyone who shares a group with you, with typing indicators, read receipts, and system notifications.
 - **Member Device Telemetry**: See basic device info of group members who share with you — battery level, charging state, low-power mode, network type (Wi-Fi/5G/LTE/Offline), device model/OS, GPS accuracy, and last-seen timestamp.
 - **Modern Adaptive UI**: Unified light/dark design system, aligned buttons, fluid spring/map animations, and tablet-native layouts (`NavigationSplitView` on iPadOS, `NavigationRail` + dual-pane sidebar on Android tablets).
 

@@ -55,7 +55,7 @@ class SankaRepository(context: Context) {
     val store = SessionStore(appContext)
     val offlineQueue = OfflineLocationQueue(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val webSocket = SankaWebSocket(scope)
+    val webSocket = SankaWebSocket(scope, tokenProvider = { store.accessToken }, onAuthRejected = { refreshSessionQuietly() })
     val realtimeEvents: SharedFlow<RealtimeEvent> = webSocket.events
 
     private val json = Json {
@@ -197,15 +197,21 @@ class SankaRepository(context: Context) {
         store.accessToken = pair.accessToken
         store.refreshToken = pair.refreshToken
         store.saveUser(pair.user)
-        webSocket.connect(norm, pair.accessToken)
+        webSocket.connect(norm)
     }
 
     fun connectRealtimeIfAuthenticated() {
         val url = store.serverUrl
         val tok = store.accessToken
         if (url.isNotBlank() && !tok.isNullOrBlank()) {
-            webSocket.connect(url, tok)
+            webSocket.connect(url)
         }
+    }
+
+    /** Any authenticated call lets the OkHttp authenticator rotate an expired access token. */
+    private suspend fun refreshSessionQuietly() {
+        if (store.serverUrl.isBlank() || store.refreshToken.isNullOrBlank()) return
+        runCatching { apiFor().getMe() }
     }
 
     suspend fun logout() {

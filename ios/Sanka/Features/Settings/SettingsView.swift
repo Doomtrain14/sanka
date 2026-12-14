@@ -75,6 +75,35 @@ struct SettingsView: View {
                         }
                     }
 
+                    if user.role == "admin" {
+                        let activeLinks = vm.adminInvites.filter { $0.revokedAt == nil && $0.useCount < $0.maxUses }.count
+                        Button {
+                            SankaHaptics.tap()
+                            vm.showAdminConsole = true
+                        } label: {
+                            SankaCard {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "shield.checkered")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundStyle(SankaColors.brandPrimary)
+                                        .frame(width: 40, height: 40)
+                                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Admin Console").font(.headline).foregroundStyle(SankaColors.ink)
+                                        Text(activeLinks > 0 ? "User creation links & accounts • \(activeLinks) active" : "User creation links & accounts")
+                                            .font(.caption)
+                                            .foregroundStyle(SankaColors.muted)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(SankaColors.muted)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     SankaCard {
                         Toggle(isOn: Binding(
                             get: { user.globalSharingEnabled },

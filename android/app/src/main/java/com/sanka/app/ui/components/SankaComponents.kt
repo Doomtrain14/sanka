@@ -215,8 +215,8 @@ fun SankaCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    // animateContentSize clips to bounds, so it lives inside the Surface; outside it would cut the
-    // card's own shadow into a rectangle and leave grey square bits past the rounded corners.
+    // Crisp iOS-style card: hairline border, no drop shadow. animateContentSize clips to bounds, so it
+    // stays inside the Surface where the rounded shape already clips.
     val body: @Composable () -> Unit = {
         Column(
             modifier = Modifier
@@ -236,7 +236,6 @@ fun SankaCard(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
             color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 3.dp,
             border = border,
             content = body
         )
@@ -245,7 +244,6 @@ fun SankaCard(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
             color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 3.dp,
             border = border,
             content = body
         )
@@ -274,8 +272,7 @@ fun FloatingMapActionButton(
         modifier = Modifier.size(42.dp).scale(scale),
         shape = RoundedCornerShape(10.dp),
         color = if (active) activeTint else MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        shadowElevation = 5.dp
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -492,7 +489,10 @@ fun MemberAvatar(
                     text = initials,
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    // Scale initials with the avatar so small chat avatars don't overflow.
+                    fontSize = (size.value * 0.36f).coerceIn(9f, 22f).sp,
+                    maxLines = 1
                 )
             }
         }

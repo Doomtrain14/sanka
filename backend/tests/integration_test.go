@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -14,10 +15,12 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/api"
 	"github.com/Doomtrain14/sanka/backend/internal/auth"
 	"github.com/Doomtrain14/sanka/backend/internal/bubbles"
+	"github.com/Doomtrain14/sanka/backend/internal/chat"
 	"github.com/Doomtrain14/sanka/backend/internal/config"
 	"github.com/Doomtrain14/sanka/backend/internal/db"
 	"github.com/Doomtrain14/sanka/backend/internal/devices"
 	"github.com/Doomtrain14/sanka/backend/internal/groups"
+	"github.com/Doomtrain14/sanka/backend/internal/inbox"
 	"github.com/Doomtrain14/sanka/backend/internal/locations"
 	"github.com/Doomtrain14/sanka/backend/internal/notify"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
@@ -60,7 +63,7 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	bubSvc := bubbles.NewService(pool, privSvc)
 	hub := realtime.NewHub(nil)
 	notifier := notify.NewDispatcher(cfg, devSvc)
-	ts := httptest.NewServer(api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier).Router())
+	ts := httptest.NewServer(api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier, inbox.NewService(pool), chat.NewService(pool)).Router())
 	defer ts.Close()
 
 	// 1. Verify system starts uninitialized
@@ -290,6 +293,184 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/join-code", adminPair.AccessToken, map[string]any{
 		"join_code": "GRP-ZZZZ-ZZZZ", "sharing_enabled": true,
 	}, http.StatusNotFound, nil)
+
+	// 13. Notification inbox keeps invites, joins and bubble alerts for offline devices
+	type inboxResp struct {
+		Notifications []inbox.Notification `json:"notifications"`
+		UnreadCount   int                  `json:"unread_count"`
+	}
+	var bobInbox inboxResp
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/notifications", bobPair.AccessToken, nil, http.StatusOK, &bobInbox)
+	sawInvite, sawBubble := false, false
+	for _, n := range bobInbox.Notifications {
+		switch n.Type {
+		case inbox.TypeGroupInvite:
+			sawInvite = true
+			if !n.Read || n.Data["status"] != "accepted" || n.Data["group_name"] != "Weekend Roadtrip" {
+				t.Fatalf("answered group invite should be read and resolved, got %+v", n)
+			}
+			if n.Actor == nil || n.Actor.UserID != alicePair.User.ID {
+				t.Fatalf("group invite notification should name Alice as actor, got %+v", n.Actor)
+			}
+		case inbox.TypeBubbleAlert:
+			sawBubble = true
+		}
+	}
+	if !sawInvite || !sawBubble || bobInbox.UnreadCount < 1 {
+		t.Fatalf("expected invite + unread bubble alert in Bob's inbox, got %+v", bobInbox)
+	}
+	var unreadResp struct {
+		UnreadCount int `json:"unread_count"`
+	}
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/notifications/read", bobPair.AccessToken, map[string]any{}, http.StatusOK, &unreadResp)
+	if unreadResp.UnreadCount != 0 {
+		t.Fatalf("expected 0 unread after mark-all-read, got %d", unreadResp.UnreadCount)
+	}
+
+	var aliceInbox inboxResp
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/notifications", alicePair.AccessToken, nil, http.StatusOK, &aliceInbox)
+	var joinedNote *inbox.Notification
+	for i := range aliceInbox.Notifications {
+		n := aliceInbox.Notifications[i]
+		if n.Type == inbox.TypeMemberJoined && n.Actor != nil && n.Actor.UserID == bobPair.User.ID {
+			joinedNote = &n
+			break
+		}
+	}
+	if joinedNote == nil {
+		t.Fatalf("expected Alice to be told Bob joined, got %+v", aliceInbox.Notifications)
+	}
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/notifications/"+joinedNote.ID.String(), alicePair.AccessToken, nil, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/notifications/"+joinedNote.ID.String(), alicePair.AccessToken, nil, http.StatusNotFound, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/notifications/"+joinedNote.ID.String(), bobPair.AccessToken, nil, http.StatusNotFound, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/notifications?scope=all", bobPair.AccessToken, nil, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/notifications", bobPair.AccessToken, nil, http.StatusOK, &bobInbox)
+	if len(bobInbox.Notifications) != 0 {
+		t.Fatalf("expected empty inbox after clear, got %d", len(bobInbox.Notifications))
+	}
+
+	// 14. Direct chat between group mates: one thread per pair, idempotent sends, unread + read receipts
+	var aliceThread, bobThread chat.Thread
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/chats", alicePair.AccessToken, map[string]any{
+		"user_id": bobPair.User.ID.String(),
+	}, http.StatusOK, &aliceThread)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/chats", bobPair.AccessToken, map[string]any{
+		"user_id": alicePair.User.ID.String(),
+	}, http.StatusOK, &bobThread)
+	if aliceThread.ID != bobThread.ID || aliceThread.Peer.UserID != bobPair.User.ID || !aliceThread.CanSend {
+		t.Fatalf("expected one shared sendable thread, got %+v vs %+v", aliceThread, bobThread)
+	}
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/chats", alicePair.AccessToken, map[string]any{
+		"user_id": alicePair.User.ID.String(),
+	}, http.StatusBadRequest, nil)
+
+	chatURL := ts.URL + "/api/v1/chats/" + aliceThread.ID.String()
+	var m1, m1Retry chat.Message
+	doJSON(t, ts.Client(), http.MethodPost, chatURL+"/messages", alicePair.AccessToken, map[string]any{
+		"body": "  On my way!  ", "client_id": "c-1",
+	}, http.StatusCreated, &m1)
+	doJSON(t, ts.Client(), http.MethodPost, chatURL+"/messages", alicePair.AccessToken, map[string]any{
+		"body": "On my way!", "client_id": "c-1",
+	}, http.StatusOK, &m1Retry)
+	if m1.Body != "On my way!" || m1Retry.ID != m1.ID {
+		t.Fatalf("expected trimmed body and idempotent retry, got %+v / %+v", m1, m1Retry)
+	}
+	doJSON(t, ts.Client(), http.MethodPost, chatURL+"/messages", alicePair.AccessToken, map[string]any{"body": "   "}, http.StatusBadRequest, nil)
+
+	type chatList struct {
+		Threads     []chat.Thread `json:"threads"`
+		UnreadTotal int           `json:"unread_total"`
+	}
+	var bobChats chatList
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", bobPair.AccessToken, nil, http.StatusOK, &bobChats)
+	if bobChats.UnreadTotal != 1 || len(bobChats.Threads) != 1 || bobChats.Threads[0].LastMessage == nil || bobChats.Threads[0].LastMessage.Body != "On my way!" {
+		t.Fatalf("expected Bob to have 1 unread message from Alice, got %+v", bobChats)
+	}
+	doJSON(t, ts.Client(), http.MethodPost, chatURL+"/messages", bobPair.AccessToken, map[string]any{"body": "See you there"}, http.StatusCreated, nil)
+	var page struct {
+		Messages []chat.Message `json:"messages"`
+	}
+	doJSON(t, ts.Client(), http.MethodGet, chatURL+"/messages", bobPair.AccessToken, nil, http.StatusOK, &page)
+	if len(page.Messages) != 2 || page.Messages[0].ID != m1.ID || page.Messages[1].Body != "See you there" {
+		t.Fatalf("expected chronological 2-message history, got %+v", page.Messages)
+	}
+	doJSON(t, ts.Client(), http.MethodGet, chatURL+"/messages?after="+url.QueryEscape(m1.CreatedAt.Format(time.RFC3339Nano)), bobPair.AccessToken, nil, http.StatusOK, &page)
+	if len(page.Messages) != 1 || page.Messages[0].Body != "See you there" {
+		t.Fatalf("expected catch-up page with only the newer message, got %+v", page.Messages)
+	}
+	doJSON(t, ts.Client(), http.MethodPost, chatURL+"/read", bobPair.AccessToken, nil, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", bobPair.AccessToken, nil, http.StatusOK, &bobChats)
+	if bobChats.UnreadTotal != 0 {
+		t.Fatalf("expected Bob unread=0 after reading, got %d", bobChats.UnreadTotal)
+	}
+	var aliceChats chatList
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", alicePair.AccessToken, nil, http.StatusOK, &aliceChats)
+	if aliceChats.UnreadTotal != 1 || aliceChats.Threads[0].PeerLastReadAt == nil {
+		t.Fatalf("expected Alice unread=1 with Bob's read receipt, got %+v", aliceChats)
+	}
+	// Outsiders cannot read the thread; only the author can delete a message
+	doJSON(t, ts.Client(), http.MethodGet, chatURL+"/messages", adminPair.AccessToken, nil, http.StatusNotFound, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, chatURL+"/messages/"+m1.ID.String(), bobPair.AccessToken, nil, http.StatusNotFound, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, chatURL+"/messages/"+m1.ID.String(), alicePair.AccessToken, nil, http.StatusOK, nil)
+
+	// 15. Admin user-creation invites: delete one, clear used/expired, clear all
+	var invCarol, invSpare, invDave auth.Invite
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/admin/invites", adminPair.AccessToken, map[string]any{
+		"label": "Carol", "ttl_hours": 24, "max_uses": 1,
+	}, http.StatusCreated, &invCarol)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/admin/invites", adminPair.AccessToken, map[string]any{
+		"label": "Spare", "ttl_hours": 24, "max_uses": 1,
+	}, http.StatusCreated, &invSpare)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/admin/invites", adminPair.AccessToken, map[string]any{
+		"label": "Dave", "ttl_hours": 24, "max_uses": 1,
+	}, http.StatusCreated, &invDave)
+	var carolPair auth.TokenPair
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/auth/register-invite", "", map[string]any{
+		"token": invCarol.ShortCode, "username": "carol", "display_name": "Carol", "password": "Password123!",
+	}, http.StatusCreated, &carolPair)
+	// Carol shares no group with Alice, so a chat cannot be started
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/chats", alicePair.AccessToken, map[string]any{
+		"user_id": carolPair.User.ID.String(),
+	}, http.StatusForbidden, nil)
+	var contacts struct {
+		Contacts []chat.Peer `json:"contacts"`
+	}
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats/contacts", alicePair.AccessToken, nil, http.StatusOK, &contacts)
+	hasBob, hasCarol := false, false
+	for _, c := range contacts.Contacts {
+		hasBob = hasBob || c.UserID == bobPair.User.ID
+		hasCarol = hasCarol || c.UserID == carolPair.User.ID
+	}
+	if !hasBob || hasCarol {
+		t.Fatalf("expected Alice's contacts to include Bob but not Carol, got %+v", contacts.Contacts)
+	}
+
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/admin/invites/"+invSpare.ID.String()+"/revoke", adminPair.AccessToken, nil, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/invites", bobPair.AccessToken, nil, http.StatusForbidden, nil)
+	var cleared struct {
+		Deleted int `json:"deleted"`
+	}
+	// Alice, Bob and Carol links are used up and Spare is revoked; Dave stays
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/invites?scope=inactive", adminPair.AccessToken, nil, http.StatusOK, &cleared)
+	if cleared.Deleted != 4 {
+		t.Fatalf("expected 4 inactive invites cleared, got %d", cleared.Deleted)
+	}
+	var invList struct {
+		Invites []auth.Invite `json:"invites"`
+	}
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/admin/invites", adminPair.AccessToken, nil, http.StatusOK, &invList)
+	if len(invList.Invites) != 1 || invList.Invites[0].ID != invDave.ID {
+		t.Fatalf("expected only Dave's active invite to remain, got %+v", invList.Invites)
+	}
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/invites/"+invDave.ID.String(), adminPair.AccessToken, nil, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/invites/"+invDave.ID.String(), adminPair.AccessToken, nil, http.StatusNotFound, nil)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/admin/invites", adminPair.AccessToken, map[string]any{
+		"label": "Eve", "ttl_hours": 24, "max_uses": 1,
+	}, http.StatusCreated, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/invites?scope=all", adminPair.AccessToken, nil, http.StatusOK, &cleared)
+	if cleared.Deleted != 1 {
+		t.Fatalf("expected scope=all to delete the remaining invite, got %d", cleared.Deleted)
+	}
 }
 
 func doJSON(t *testing.T, client *http.Client, method, url, bearer string, body any, wantStatus int, out any) {

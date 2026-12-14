@@ -12,10 +12,12 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/api"
 	"github.com/Doomtrain14/sanka/backend/internal/auth"
 	"github.com/Doomtrain14/sanka/backend/internal/bubbles"
+	"github.com/Doomtrain14/sanka/backend/internal/chat"
 	"github.com/Doomtrain14/sanka/backend/internal/config"
 	"github.com/Doomtrain14/sanka/backend/internal/db"
 	"github.com/Doomtrain14/sanka/backend/internal/devices"
 	"github.com/Doomtrain14/sanka/backend/internal/groups"
+	"github.com/Doomtrain14/sanka/backend/internal/inbox"
 	"github.com/Doomtrain14/sanka/backend/internal/locations"
 	"github.com/Doomtrain14/sanka/backend/internal/notify"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
@@ -74,7 +76,7 @@ func main() {
 
 	locSvc.StartRetentionWorker(ctx, cfg.LocationRetentionDays, cfg.RetentionSweepInterval)
 
-	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier)
+	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier, inbox.NewService(pool), chat.NewService(pool))
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Router(),

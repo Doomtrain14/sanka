@@ -23,7 +23,12 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -35,6 +40,8 @@ import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.admin.AdminScreen
 import com.sanka.app.ui.bubbles.BubblesScreen
 import com.sanka.app.ui.groups.GroupsScreen
+import com.sanka.app.ui.inbox.ChatConversation
+import com.sanka.app.ui.inbox.InboxScreen
 import com.sanka.app.ui.maphub.MapHubScreen
 import com.sanka.app.ui.onboarding.OnboardingScreen
 import com.sanka.app.ui.settings.SettingsScreen
@@ -49,6 +56,7 @@ fun SankaAppShell(
     onRequestStartTracking: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val inboxState by vm.inboxState.collectAsState()
     val darkTheme = when (state.themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -77,17 +85,20 @@ fun SankaAppShell(
     }
 
     val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
-    val destinations = remember(state.currentUser?.role) {
-        buildList {
-            add(FloatingNavItem(SankaTab.MAP, "Map", Icons.Rounded.Map, Icons.Outlined.Map))
-            add(FloatingNavItem(SankaTab.GROUPS, "Groups", Icons.Rounded.Groups, Icons.Outlined.Groups))
-            add(FloatingNavItem(SankaTab.BUBBLES, "Bubbles", Icons.Rounded.Radar, Icons.Outlined.Radar))
-            if (state.currentUser?.role == "admin") {
-                add(FloatingNavItem(SankaTab.ADMIN, "Admin", Icons.Rounded.AdminPanelSettings, Icons.Outlined.AdminPanelSettings))
-            }
-            add(FloatingNavItem(SankaTab.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings))
-        }
+    // The admin console lives in Settings so every account gets the same five tabs.
+    val destinations = remember {
+        listOf(
+            FloatingNavItem(SankaTab.MAP, "Map", Icons.Rounded.Map, Icons.Outlined.Map),
+            FloatingNavItem(SankaTab.GROUPS, "Groups", Icons.Rounded.Groups, Icons.Outlined.Groups),
+            FloatingNavItem(SankaTab.INBOX, "Inbox", Icons.Rounded.Forum, Icons.Outlined.Forum),
+            FloatingNavItem(SankaTab.BUBBLES, "Bubbles", Icons.Rounded.Radar, Icons.Outlined.Radar),
+            FloatingNavItem(SankaTab.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+        )
     }
+    val badges = mapOf(SankaTab.INBOX to inboxState.badgeCount)
+    val chatOverlayId = state.activeChatThreadId.takeUnless { isTablet && state.activeTab == SankaTab.INBOX }
+    var lastChatOverlayId by remember { mutableStateOf<String?>(null) }
+    if (chatOverlayId != null) lastChatOverlayId = chatOverlayId
     val navState = remember { FloatingNavState() }
     val navScroll = rememberFloatingNavScrollConnection(navState)
     LaunchedEffect(state.activeTab) { navState.minimized = false }
@@ -95,6 +106,8 @@ fun SankaAppShell(
     // Smooth directional slide + fade transition when switching tabs.
     // The map draws edge-to-edge under the status bar; other tabs sit below it.
     val contentBody: @Composable (Modifier) -> Unit = { mod ->
+      // Text outside a Surface would otherwise default to black, which is unreadable in dark mode.
+      CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         AnimatedContent(
             targetState = state.activeTab,
             modifier = mod,
@@ -118,12 +131,51 @@ fun SankaAppShell(
                     onRequestStartTracking = onRequestStartTracking
                 )
                 SankaTab.GROUPS -> Box(Modifier.fillMaxSize().statusBarsPadding()) { GroupsScreen(state = state, vm = vm) }
+                SankaTab.INBOX -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    InboxScreen(state = state, inbox = inboxState, vm = vm, isTablet = isTablet)
+                }
                 SankaTab.BUBBLES -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
                     BubblesScreen(state = state, vm = vm, isTablet = isTablet, darkTheme = darkTheme)
                 }
                 SankaTab.ADMIN -> Box(Modifier.fillMaxSize().statusBarsPadding()) { AdminScreen(state = state, vm = vm) }
                 SankaTab.SETTINGS -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
                     SettingsScreen(state = state, vm = vm, onRequestStartTracking = onRequestStartTracking)
+                }
+            }
+        }
+      }
+    }
+
+    // Pushed screens that slide over the tabs: a chat conversation and the admin console.
+    val overlays: @Composable () -> Unit = {
+        AnimatedVisibility(
+            visible = state.showAdminConsole && state.currentUser?.role == "admin",
+            enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
+            exit = slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180))
+        ) {
+            BackHandler { vm.openAdminConsole(false) }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+            ) {
+                CompositionLocalProvider(
+                    LocalBottomBarClearance provides WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp,
+                    LocalContentColor provides MaterialTheme.colorScheme.onBackground
+                ) {
+                    AdminScreen(state = state, vm = vm, onBack = { vm.openAdminConsole(false) })
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = chatOverlayId != null,
+            enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
+            exit = slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180))
+        ) {
+            lastChatOverlayId?.let { id ->
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                    ChatConversation(threadId = id, state = state, inbox = inboxState, vm = vm, onBack = { vm.closeChat() })
                 }
             }
         }
@@ -155,10 +207,17 @@ fun SankaAppShell(
                 Spacer(Modifier.weight(1f))
                 destinations.forEach { dest ->
                     val active = state.activeTab == dest.tab
+                    val badge = badges[dest.tab] ?: 0
                     NavigationRailItem(
                         selected = active,
                         onClick = { vm.selectTab(dest.tab) },
-                        icon = { Icon(if (active) dest.selectedIcon else dest.unselectedIcon, contentDescription = dest.label) },
+                        icon = {
+                            BadgedBox(badge = {
+                                if (badge > 0) Badge(containerColor = SankaColors.PhotoPinRed) { Text(if (badge > 99) "99+" else badge.toString()) }
+                            }) {
+                                Icon(if (active) dest.selectedIcon else dest.unselectedIcon, contentDescription = dest.label)
+                            }
+                        },
                         label = {
                             Text(
                                 dest.label,
@@ -184,6 +243,7 @@ fun SankaAppShell(
                 ) {
                     contentBody(Modifier.fillMaxSize())
                 }
+                overlays()
                 snackbar(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
             }
         }
@@ -212,6 +272,7 @@ fun SankaAppShell(
             ) {
                 SankaFloatingNavBar(
                     items = destinations,
+                    badges = badges,
                     activeTab = state.activeTab,
                     minimized = navState.minimized,
                     darkTheme = darkTheme,
@@ -226,6 +287,7 @@ fun SankaAppShell(
                         .padding(bottom = FloatingNavBarBottomMargin)
                 )
             }
+            overlays()
             snackbar(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
         }
     }

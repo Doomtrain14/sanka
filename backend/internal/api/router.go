@@ -14,8 +14,10 @@ import (
 
 	"github.com/Doomtrain14/sanka/backend/internal/auth"
 	"github.com/Doomtrain14/sanka/backend/internal/bubbles"
+	"github.com/Doomtrain14/sanka/backend/internal/chat"
 	"github.com/Doomtrain14/sanka/backend/internal/devices"
 	"github.com/Doomtrain14/sanka/backend/internal/groups"
+	"github.com/Doomtrain14/sanka/backend/internal/inbox"
 	"github.com/Doomtrain14/sanka/backend/internal/locations"
 	"github.com/Doomtrain14/sanka/backend/internal/notify"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
@@ -37,6 +39,8 @@ type Server struct {
 	devices   *devices.Service
 	hub       *realtime.Hub
 	notifier  *notify.Dispatcher
+	inbox     *inbox.Service
+	chat      *chat.Service
 }
 
 func NewServer(
@@ -48,6 +52,8 @@ func NewServer(
 	devSvc *devices.Service,
 	hub *realtime.Hub,
 	notifier *notify.Dispatcher,
+	inboxSvc *inbox.Service,
+	chatSvc *chat.Service,
 ) *Server {
 	return &Server{
 		auth:      authSvc,
@@ -58,6 +64,8 @@ func NewServer(
 		devices:   devSvc,
 		hub:       hub,
 		notifier:  notifier,
+		inbox:     inboxSvc,
+		chat:      chatSvc,
 	}
 }
 
@@ -133,6 +141,23 @@ func (s *Server) Router() http.Handler {
 			r.Put("/bubbles/{bubbleId}/subscription", s.handleUpsertBubbleSubscription)
 			r.Get("/bubbles/events", s.handleListBubbleEvents)
 
+			// Notification inbox (persisted so nothing is missed while offline)
+			r.Get("/notifications", s.handleListNotifications)
+			r.Post("/notifications/read", s.handleMarkNotificationsRead)
+			r.Delete("/notifications", s.handleClearNotifications)
+			r.Delete("/notifications/{notificationId}", s.handleDeleteNotification)
+
+			// Member-to-member direct chat
+			r.Get("/chats", s.handleListChats)
+			r.Post("/chats", s.handleOpenChat)
+			r.Get("/chats/contacts", s.handleListChatContacts)
+			r.Get("/chats/{threadId}", s.handleGetChat)
+			r.Get("/chats/{threadId}/messages", s.handleListChatMessages)
+			r.Post("/chats/{threadId}/messages", s.handleSendChatMessage)
+			r.Delete("/chats/{threadId}/messages/{messageId}", s.handleDeleteChatMessage)
+			r.Post("/chats/{threadId}/read", s.handleMarkChatRead)
+			r.Post("/chats/{threadId}/typing", s.handleChatTyping)
+
 			// Real-time WebSocket stream
 			r.Get("/ws", s.handleWS)
 
@@ -141,7 +166,9 @@ func (s *Server) Router() http.Handler {
 				r.Use(auth.RequireAdminMiddleware)
 				r.Post("/invites", s.handleAdminCreateInvite)
 				r.Get("/invites", s.handleAdminListInvites)
-				r.Delete("/invites/{inviteId}", s.handleAdminRevokeInvite)
+				r.Delete("/invites", s.handleAdminClearInvites)
+				r.Delete("/invites/{inviteId}", s.handleAdminDeleteInvite)
+				r.Post("/invites/{inviteId}/revoke", s.handleAdminRevokeInvite)
 				r.Get("/users", s.handleAdminListUsers)
 				r.Patch("/users/{userId}", s.handleAdminSetUserActive)
 			})
@@ -599,6 +626,41 @@ func (s *Server) handleAdminRevokeInvite(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
 }
 
+func (s *Server) handleAdminDeleteInvite(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "inviteId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid invite id")
+		return
+	}
+	if err := s.auth.DeleteInvite(r.Context(), id); err != nil {
+		if errors.Is(err, auth.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "invite not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to delete invite")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// handleAdminClearInvites deletes invite links in bulk: ?scope=inactive (default) or ?scope=all.
+func (s *Server) handleAdminClearInvites(w http.ResponseWriter, r *http.Request) {
+	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
+	if scope == "" {
+		scope = "inactive"
+	}
+	if scope != "inactive" && scope != "all" {
+		writeErr(w, http.StatusBadRequest, "scope must be 'inactive' or 'all'")
+		return
+	}
+	deleted, err := s.auth.ClearInvites(r.Context(), scope == "inactive")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to clear invites")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
+
 func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := s.auth.ListUsersAdmin(r.Context())
 	if err != nil {
@@ -770,6 +832,9 @@ func (s *Server) handleInviteGroupMember(w http.ResponseWriter, r *http.Request)
 		}
 		return
 	}
+	if inv.TargetUserID != uuid.Nil {
+		s.notifyGroupInvite(r.Context(), claims.UserID, inv)
+	}
 	writeJSON(w, http.StatusCreated, inv)
 }
 
@@ -811,6 +876,14 @@ func (s *Server) handleRespondGroupInvite(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, "failed to respond to invitation")
 		return
 	}
+	status := "declined"
+	if body.Accept {
+		status = "accepted"
+	}
+	_ = s.inbox.ResolveGroupInvite(r.Context(), claims.UserID, invID, status)
+	if body.Accept && detail != nil {
+		s.notifyMemberJoined(r.Context(), claims.UserID, detail)
+	}
 	if !body.Accept {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "declined"})
 		return
@@ -832,7 +905,7 @@ func (s *Server) handleJoinGroupByCode(w http.ResponseWriter, r *http.Request) {
 	if body.SharingEnabled != nil {
 		initialSharing = *body.SharingEnabled
 	}
-	detail, err := s.groups.JoinByCode(r.Context(), claims.UserID, body.JoinCode, initialSharing)
+	detail, joined, err := s.groups.JoinByCode(r.Context(), claims.UserID, body.JoinCode, initialSharing)
 	if err != nil {
 		var codeErr *groups.CodeError
 		if errors.As(err, &codeErr) {
@@ -845,6 +918,9 @@ func (s *Server) handleJoinGroupByCode(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErr(w, http.StatusInternalServerError, "failed to join group")
 		return
+	}
+	if joined {
+		s.notifyMemberJoined(r.Context(), claims.UserID, detail)
 	}
 	writeJSON(w, http.StatusOK, detail)
 }
@@ -886,6 +962,10 @@ func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
+	var before *groups.GroupDetail
+	if targetID != claims.UserID {
+		before, _ = s.groups.GetForMember(r.Context(), claims.UserID, gid)
+	}
 	if err := s.groups.RemoveMember(r.Context(), claims.UserID, gid, targetID); err != nil {
 		switch {
 		case errors.Is(err, groups.ErrNotFound):
@@ -896,6 +976,9 @@ func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request)
 			writeErr(w, http.StatusInternalServerError, "failed to remove member")
 		}
 		return
+	}
+	if before != nil {
+		s.notifyRemovedFromGroup(r.Context(), claims.UserID, targetID, before)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
 }
@@ -950,6 +1033,7 @@ func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
 				if al.EventType == "exit" {
 					verb = "left"
 				}
+				s.recordBubbleAlert(r.Context(), al.RecipientIDs, al.SubjectUserID, al.BubbleID, al.BubbleName, al.SubjectName, verb, al.EventType)
 				s.notifier.SendToUsers(r.Context(), al.RecipientIDs, notify.PushMessage{
 					Title: fmt.Sprintf("Sanka • %s", al.BubbleName),
 					Body:  fmt.Sprintf("%s %s %s", al.SubjectName, verb, al.BubbleName),

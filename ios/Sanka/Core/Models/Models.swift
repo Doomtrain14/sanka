@@ -461,3 +461,195 @@ struct DeleteHistoryResponse: Codable {
 struct APIErrorPayload: Codable {
     let error: String
 }
+
+struct ClearInvitesResponse: Codable {
+    let deleted: Int
+}
+
+// MARK: - Notification inbox
+
+struct NotificationActorDto: Codable, Hashable {
+    let userId: String
+    let displayName: String
+    let avatarColor: String
+    let avatarURL: String?
+
+    enum CodingKeys: String, CodingKey {
+        case userId = "user_id"
+        case displayName = "display_name"
+        case avatarColor = "avatar_color"
+        case avatarURL = "avatar_url"
+    }
+}
+
+extension NotificationActorDto {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        userId = try c.decode(String.self, forKey: .userId)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? ""
+        avatarColor = try c.decodeIfPresent(String.self, forKey: .avatarColor) ?? "#448AFF"
+        avatarURL = try c.decodeIfPresent(String.self, forKey: .avatarURL)
+    }
+}
+
+struct NotificationDto: Codable, Identifiable, Hashable {
+    let id: String
+    let type: String
+    let title: String
+    let body: String
+    var data: [String: String]
+    let actor: NotificationActorDto?
+    var read: Bool
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, type, title, body, data, actor, read
+        case createdAt = "created_at"
+    }
+}
+
+extension NotificationDto {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        type = try c.decode(String.self, forKey: .type)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        data = (try? c.decodeIfPresent([String: String].self, forKey: .data)) ?? [:]
+        actor = try c.decodeIfPresent(NotificationActorDto.self, forKey: .actor)
+        read = try c.decodeIfPresent(Bool.self, forKey: .read) ?? false
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+    }
+}
+
+struct NotificationsListResponse: Codable {
+    let notifications: [NotificationDto]
+    let unreadCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case notifications
+        case unreadCount = "unread_count"
+    }
+}
+
+struct UnreadCountResponse: Codable {
+    let unreadCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case unreadCount = "unread_count"
+    }
+}
+
+// MARK: - Member chat
+
+struct ChatPeerDto: Codable, Hashable, Identifiable {
+    let userId: String
+    let username: String
+    let displayName: String
+    let avatarColor: String
+    let avatarURL: String?
+
+    var id: String { userId }
+
+    enum CodingKeys: String, CodingKey {
+        case username
+        case userId = "user_id"
+        case displayName = "display_name"
+        case avatarColor = "avatar_color"
+        case avatarURL = "avatar_url"
+    }
+}
+
+extension ChatPeerDto {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        userId = try c.decode(String.self, forKey: .userId)
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? ""
+        avatarColor = try c.decodeIfPresent(String.self, forKey: .avatarColor) ?? "#448AFF"
+        avatarURL = try c.decodeIfPresent(String.self, forKey: .avatarURL)
+    }
+
+    var nameOrUsername: String { displayName.isEmpty ? username : displayName }
+}
+
+struct ChatMessageDto: Codable, Hashable, Identifiable {
+    let id: String
+    let threadId: String
+    let senderId: String
+    let body: String
+    let clientId: String?
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, body
+        case threadId = "thread_id"
+        case senderId = "sender_id"
+        case clientId = "client_id"
+        case createdAt = "created_at"
+    }
+}
+
+struct ChatThreadDto: Codable, Hashable, Identifiable {
+    let id: String
+    let peer: ChatPeerDto
+    var lastMessage: ChatMessageDto?
+    var unreadCount: Int
+    var peerLastReadAt: String?
+    var canSend: Bool
+    var updatedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, peer
+        case lastMessage = "last_message"
+        case unreadCount = "unread_count"
+        case peerLastReadAt = "peer_last_read_at"
+        case canSend = "can_send"
+        case updatedAt = "updated_at"
+    }
+}
+
+extension ChatThreadDto {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        peer = try c.decode(ChatPeerDto.self, forKey: .peer)
+        lastMessage = try c.decodeIfPresent(ChatMessageDto.self, forKey: .lastMessage)
+        unreadCount = try c.decodeIfPresent(Int.self, forKey: .unreadCount) ?? 0
+        peerLastReadAt = try c.decodeIfPresent(String.self, forKey: .peerLastReadAt)
+        canSend = try c.decodeIfPresent(Bool.self, forKey: .canSend) ?? true
+        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+    }
+}
+
+struct ChatThreadsResponse: Codable {
+    let threads: [ChatThreadDto]
+}
+
+struct ChatContactsResponse: Codable {
+    let contacts: [ChatPeerDto]
+}
+
+struct ChatMessagesResponse: Codable {
+    let messages: [ChatMessageDto]
+    let peerLastReadAt: String?
+    let canSend: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case messages
+        case peerLastReadAt = "peer_last_read_at"
+        case canSend = "can_send"
+    }
+}
+
+/// Payload of the `chat.message` realtime event.
+struct ChatMessageEvent: Codable {
+    let threadId: String
+    let message: ChatMessageDto
+    let sender: ChatPeerDto
+
+    enum CodingKeys: String, CodingKey {
+        case message, sender
+        case threadId = "thread_id"
+    }
+}

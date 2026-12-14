@@ -13,11 +13,13 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import com.sanka.app.SankaApplication
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.*
+import com.sanka.app.data.repo.InboxSignal
+import com.sanka.app.data.repo.InboxState
+import com.sanka.app.data.repo.SankaInbox
 import com.sanka.app.data.repo.apiMessage
 import com.sanka.app.ui.components.JOIN_CODE_MAX_USES
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
-import com.sanka.app.service.SankaNotifications
 import com.sanka.app.ui.theme.ThemeMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,15 +27,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
-enum class SankaTab { MAP, GROUPS, BUBBLES, ADMIN, SETTINGS }
+enum class SankaTab { MAP, GROUPS, INBOX, BUBBLES, ADMIN, SETTINGS }
+
+enum class InboxSegment { CHATS, ALERTS }
 
 data class CameraTarget(
     val latitude: Double,
@@ -102,7 +103,12 @@ data class SankaUiState(
     val adminInvites: List<AdminInviteDto> = emptyList(),
     val latestCreatedInvite: AdminInviteDto? = null,
     val adminUsers: List<AdminUserDto> = emptyList(),
-    val latestGroupJoinCode: String? = null
+    val latestGroupJoinCode: String? = null,
+
+    // Inbox & chat navigation (data lives in SankaInbox)
+    val inboxSegment: InboxSegment = InboxSegment.CHATS,
+    val activeChatThreadId: String? = null,
+    val showAdminConsole: Boolean = false
 ) {
     val allHistoryPoints: List<Pair<String, PathCoordinateDto>>
         get() = historyResponse?.segments.orEmpty().flatMap { seg ->
@@ -149,7 +155,8 @@ data class SankaUiState(
 class SankaViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as SankaApplication
     private val repo = app.repository
-    private val json = Json { ignoreUnknownKeys = true }
+    val inbox: SankaInbox = app.inbox
+    val inboxState: StateFlow<InboxState> = inbox.state
 
     private val _state = MutableStateFlow(
         SankaUiState(
@@ -172,6 +179,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             fetchOwnLocationOnce(centerCamera = true)
         }
         observeRealtimeEvents()
+        observeInbox()
         observeSessionExpiry()
         startLivePollFallback()
     }
@@ -182,6 +190,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 if (!_state.value.isAuthenticated) return@collect
                 LocationForegroundService.stop(app)
                 repo.endLocalSession()
+                inbox.reset()
                 _state.update {
                     SankaUiState(
                         serverUrl = repo.store.serverUrl,
@@ -310,22 +319,91 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         val gid = _state.value.selectedGroupId
                         if (gid != null) loadGroupLive(gid)
                     }
-                    "bubble.triggered" -> {
-                        runCatching {
-                            val obj = json.parseToJsonElement(ev.rawPayload).jsonObject
-                            val bubbleName = obj["bubble_name"]?.jsonPrimitive?.content ?: "Bubble"
-                            val subject = obj["subject_name"]?.jsonPrimitive?.content ?: "Friend"
-                            val eventType = obj["event_type"]?.jsonPrimitive?.content ?: "enter"
-                            val verb = if (eventType == "exit") "left" else "arrived at"
-                            val msg = "$subject $verb $bubbleName"
-                            SankaNotifications.showBubbleAlert(app, "Sanka • $bubbleName", msg, System.currentTimeMillis().toInt())
-                            _state.update { it.copy(bannerMessage = msg) }
-                        }
-                        loadBubbleEvents()
-                    }
                 }
             }
         }
+    }
+
+    /** Bubble alerts and system notifications are raised app-wide by [SankaInbox]; the UI only reacts. */
+    private fun observeInbox() {
+        viewModelScope.launch {
+            inbox.banners.collect { msg -> _state.update { it.copy(bannerMessage = msg) } }
+        }
+        viewModelScope.launch {
+            inbox.signals.collect { signal ->
+                if (!_state.value.isAuthenticated) return@collect
+                when (signal) {
+                    InboxSignal.GROUPS_CHANGED -> loadGroups()
+                    InboxSignal.GROUP_INVITES_CHANGED -> loadIncomingGroupInvites()
+                    InboxSignal.BUBBLE_EVENTS_CHANGED -> loadBubbleEvents()
+                }
+            }
+        }
+    }
+
+    // ---- Inbox & Chat ----
+    fun setInboxSegment(segment: InboxSegment) {
+        _state.update { it.copy(inboxSegment = segment) }
+        if (segment == InboxSegment.ALERTS) inbox.refreshNotifications() else inbox.refreshThreads()
+    }
+
+    fun openChat(threadId: String) {
+        _state.update { it.copy(activeChatThreadId = threadId) }
+    }
+
+    fun closeChat() {
+        _state.value.activeChatThreadId?.let { inbox.closeConversation(it) }
+        _state.update { it.copy(activeChatThreadId = null) }
+        inbox.refreshThreads()
+    }
+
+    /** Opens the conversation with a group mate (creating it on first use). */
+    fun openChatWith(userId: String) {
+        if (userId == _state.value.currentUser?.id) return
+        viewModelScope.launch {
+            inbox.openThreadWith(userId)
+                .onSuccess { t -> _state.update { it.copy(activeChatThreadId = t.id) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage("Couldn't open chat")) } }
+        }
+    }
+
+    /** Handles taps on Sanka system notifications. */
+    fun handleNotificationTap(openChatThreadId: String?, openInbox: Boolean) {
+        if (!_state.value.isAuthenticated) return
+        when {
+            !openChatThreadId.isNullOrBlank() -> {
+                _state.update { it.copy(activeTab = SankaTab.INBOX, inboxSegment = InboxSegment.CHATS, activeChatThreadId = openChatThreadId) }
+                inbox.refreshThreads()
+            }
+            openInbox -> {
+                _state.update { it.copy(activeTab = SankaTab.INBOX, inboxSegment = InboxSegment.ALERTS, activeChatThreadId = null) }
+                inbox.refreshNotifications()
+            }
+        }
+    }
+
+    fun respondInviteFromInbox(inviteId: String, accept: Boolean) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().respondGroupInvite(inviteId, RespondGroupInviteRequest(accept, true)) }
+                .onSuccess {
+                    inbox.resolveInviteNotification(inviteId, if (accept) "accepted" else "declined")
+                    loadIncomingGroupInvites()
+                    loadGroups()
+                    _state.update { it.copy(bannerMessage = if (accept) "Joined private group" else "Invitation declined") }
+                }
+                .onFailure { err ->
+                    val msg = err.apiMessage("Couldn't answer the invite")
+                    if (msg.contains("not found", ignoreCase = true) || msg.contains("expired", ignoreCase = true)) {
+                        inbox.resolveInviteNotification(inviteId, "expired")
+                    }
+                    _state.update { it.copy(errorMessage = msg) }
+                }
+        }
+    }
+
+    fun openAdminConsole(open: Boolean) {
+        _state.update { it.copy(showAdminConsole = open) }
+        if (open) loadAdminData()
     }
 
     fun handleDeepLink(rawUri: String?) {
@@ -363,12 +441,24 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: SankaTab) {
-        _state.update { it.copy(activeTab = tab) }
+        val closingChat = _state.value.activeChatThreadId.takeIf { tab != SankaTab.INBOX }
+        closingChat?.let { inbox.closeConversation(it) }
+        _state.update {
+            it.copy(
+                activeTab = tab,
+                showAdminConsole = false,
+                activeChatThreadId = if (closingChat != null) null else it.activeChatThreadId
+            )
+        }
         when (tab) {
             SankaTab.MAP -> _state.value.selectedGroupId?.let { loadGroupLive(it) }
             SankaTab.GROUPS -> {
                 loadGroups()
                 loadIncomingGroupInvites()
+            }
+            SankaTab.INBOX -> {
+                inbox.refreshThreads()
+                inbox.refreshNotifications()
             }
             SankaTab.BUBBLES -> {
                 loadBubbles()
@@ -478,6 +568,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         LocationForegroundService.stop(app)
         viewModelScope.launch {
             repo.logout()
+            inbox.reset()
             _state.update {
                 SankaUiState(
                     serverUrl = repo.store.serverUrl,
@@ -490,6 +581,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshAll() {
         refreshMe()
+        inbox.catchUp(postAlerts = false)
         loadGroups()
         loadIncomingGroupInvites()
         loadBubbles()
@@ -796,6 +888,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { repo.apiFor().respondGroupInvite(inviteId, RespondGroupInviteRequest(accept, sharingEnabled)) }
                 .onSuccess {
+                    inbox.resolveInviteNotification(inviteId, if (accept) "accepted" else "declined")
                     loadIncomingGroupInvites()
                     loadGroups()
                     _state.update { it.copy(bannerMessage = if (accept) "Joined private group" else "Invitation declined") }
@@ -1048,6 +1141,42 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     loadAdminData()
                     _state.update { it.copy(bannerMessage = "Invite link revoked") }
                 }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+        }
+    }
+
+    fun deleteAdminInvite(inviteId: String) {
+        val before = _state.value.adminInvites
+        _state.update { s -> s.copy(adminInvites = s.adminInvites.filterNot { it.id == inviteId }) }
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminDeleteInvite(inviteId) }
+                .onSuccess {
+                    _state.update { s ->
+                        s.copy(
+                            bannerMessage = "Invite deleted",
+                            latestCreatedInvite = s.latestCreatedInvite?.takeIf { it.id != inviteId }
+                        )
+                    }
+                }
+                .onFailure { err -> _state.update { it.copy(adminInvites = before, errorMessage = err.apiMessage("Couldn't delete invite")) } }
+        }
+    }
+
+    /** onlyInactive=true removes used, expired and revoked links; false removes every link. */
+    fun clearAdminInvites(onlyInactive: Boolean) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminClearInvites(if (onlyInactive) "inactive" else "all") }
+                .onSuccess { res ->
+                    val noun = if (res.deleted == 1) "invite" else "invites"
+                    _state.update { s ->
+                        s.copy(
+                            bannerMessage = if (res.deleted == 0) "Nothing to clear" else "Cleared ${res.deleted} $noun",
+                            latestCreatedInvite = if (onlyInactive) s.latestCreatedInvite else null
+                        )
+                    }
+                    loadAdminData()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage("Couldn't clear invites")) } }
         }
     }
 

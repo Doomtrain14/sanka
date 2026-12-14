@@ -1,7 +1,14 @@
 package com.sanka.app
 
 import com.sanka.app.data.local.AvatarImageCache
+import com.sanka.app.data.model.ChatMessageDto
 import com.sanka.app.data.repo.apiMessage
+import com.sanka.app.data.repo.chatDayLabel
+import com.sanka.app.data.repo.isSameChatCluster
+import com.sanka.app.data.repo.isSeenByPeer
+import com.sanka.app.data.repo.mergeChatMessages
+import com.sanka.app.data.repo.needsDaySeparator
+import com.sanka.app.data.repo.parseServerInstant
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import com.sanka.app.service.LocationForegroundService
@@ -25,6 +32,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.ZoneId
 
 class SankaLogicTest {
 
@@ -162,5 +170,38 @@ class SankaLogicTest {
         assertEquals("Your session expired. Please sign in again.", http401(true, "invalid or expired token").apiMessage())
         // Sign-in failures keep the server's explanation.
         assertEquals("Invalid username or password", http401(false, "invalid username or password").apiMessage())
+    }
+
+    private fun msg(id: String, at: String, sender: String = "a") =
+        ChatMessageDto(id = id, threadId = "t", senderId = sender, body = id, createdAt = at)
+
+    @Test
+    fun chatMessagesMergeChronologicallyDespiteTrimmedFractions() {
+        // Lexically "…05.1Z" sorts after "…05.12Z"; the merge must compare real instants.
+        val existing = listOf(msg("m2", "2026-12-14T10:00:05.12Z"))
+        val merged = mergeChatMessages(existing, listOf(msg("m1", "2026-12-14T10:00:05.1Z"), msg("m2", "2026-12-14T10:00:05.12Z")))
+        assertEquals(listOf("m1", "m2"), merged.map { it.id })
+        assertEquals(Instant.parse("2026-12-14T02:00:00Z"), parseServerInstant("2026-12-14T10:00:00+08:00"))
+    }
+
+    @Test
+    fun chatReceiptsClustersAndDaySeparators() {
+        val zone = ZoneId.of("UTC")
+        val a = msg("a", "2026-12-14T10:00:00Z")
+        val b = msg("b", "2026-12-14T10:03:00Z")
+        val c = msg("c", "2026-12-14T10:30:00Z")
+        val tomorrow = msg("d", "2026-12-15T08:00:00Z")
+        assertTrue(isSameChatCluster(a, b))
+        assertTrue(!isSameChatCluster(b, c))
+        assertTrue(!isSameChatCluster(a, msg("x", "2026-12-14T10:01:00Z", sender = "b")))
+        assertTrue(needsDaySeparator(null, a, zone))
+        assertTrue(!needsDaySeparator(a, c, zone))
+        assertTrue(needsDaySeparator(c, tomorrow, zone))
+        assertTrue(isSeenByPeer(b, "2026-12-14T10:03:00.000001Z"))
+        assertTrue(!isSeenByPeer(c, "2026-12-14T10:03:00Z"))
+        assertTrue(!isSeenByPeer(c, null))
+        val now = Instant.parse("2026-12-15T12:00:00Z")
+        assertEquals("Today", chatDayLabel(Instant.parse("2026-12-15T01:00:00Z"), now, zone))
+        assertEquals("Yesterday", chatDayLabel(Instant.parse("2026-12-14T23:00:00Z"), now, zone))
     }
 }

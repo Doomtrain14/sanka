@@ -94,4 +94,36 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(Int(badge.size.width), 72)
         XCTAssertEqual(Int(badge.size.height), 48)
     }
+
+    private func chatMessage(_ id: String, _ at: String, sender: String = "a") -> ChatMessageDto {
+        ChatMessageDto(id: id, threadId: "t", senderId: sender, body: id, clientId: nil, createdAt: at)
+    }
+
+    func testChatMessagesMergeChronologicallyDespiteTrimmedFractions() {
+        // Lexically "…05.1Z" sorts after "…05.12Z"; merge must compare real dates and drop duplicates.
+        let existing = [chatMessage("m2", "2026-12-14T10:00:05.12Z")]
+        let merged = ChatLogic.merge(existing, [chatMessage("m1", "2026-12-14T10:00:05.1Z"), chatMessage("m2", "2026-12-14T10:00:05.12Z")])
+        XCTAssertEqual(merged.map(\.id), ["m1", "m2"])
+    }
+
+    func testChatClustersReceiptsAndDayLabels() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let a = chatMessage("a", "2026-12-14T10:00:00Z")
+        let b = chatMessage("b", "2026-12-14T10:03:00Z")
+        let c = chatMessage("c", "2026-12-14T10:30:00Z")
+        let nextDay = chatMessage("d", "2026-12-15T08:00:00Z")
+        XCTAssertTrue(ChatLogic.sameCluster(a, b))
+        XCTAssertFalse(ChatLogic.sameCluster(b, c))
+        XCTAssertFalse(ChatLogic.sameCluster(a, chatMessage("x", "2026-12-14T10:01:00Z", sender: "b")))
+        XCTAssertTrue(ChatLogic.needsDaySeparator(nil, a, calendar: utc))
+        XCTAssertFalse(ChatLogic.needsDaySeparator(a, c, calendar: utc))
+        XCTAssertTrue(ChatLogic.needsDaySeparator(c, nextDay, calendar: utc))
+        XCTAssertTrue(ChatLogic.isSeen(b, peerLastReadAt: "2026-12-14T10:03:00.5Z"))
+        XCTAssertFalse(ChatLogic.isSeen(c, peerLastReadAt: "2026-12-14T10:03:00Z"))
+        XCTAssertFalse(ChatLogic.isSeen(c, peerLastReadAt: nil))
+        let now = ChatLogic.date("2026-12-15T12:00:00Z")!
+        XCTAssertEqual(ChatLogic.dayLabel(ChatLogic.date("2026-12-15T01:00:00Z")!, now: now, calendar: utc), "Today")
+        XCTAssertEqual(ChatLogic.dayLabel(ChatLogic.date("2026-12-14T23:00:00Z")!, now: now, calendar: utc), "Yesterday")
+    }
 }

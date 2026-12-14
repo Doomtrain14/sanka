@@ -60,9 +60,14 @@ paths:
       summary: Admin-only list of user creation links (no location data)
     post:
       summary: Admin-only generation of a new expiring user creation link
+    delete:
+      summary: Admin-only bulk delete of invite links (`?scope=inactive` for used, expired or revoked links (default), `?scope=all` for every link); returns `{"deleted": n}`
   /admin/invites/{id}:
     delete:
-      summary: Admin-only revoke an unused invite link
+      summary: Admin-only permanent delete of one invite link
+  /admin/invites/{id}/revoke:
+    post:
+      summary: Admin-only revoke an invite link while keeping it in the list
   /admin/users:
     get:
       summary: Admin-only list of user accounts (metadata only, zero location/device telemetry)
@@ -124,6 +129,42 @@ paths:
   /bubbles/events:
     get:
       summary: List recent bubble arrival/departure events visible to the authenticated user
+  /notifications:
+    get:
+      summary: Notification inbox, newest first (`limit`, `before`); returns `notifications` and `unread_count`
+    delete:
+      summary: Clear the inbox (`?scope=all` default, or `?scope=read`)
+  /notifications/read:
+    post:
+      summary: Mark notifications read (`{"ids": [...]}`, or empty to mark everything read)
+  /notifications/{id}:
+    delete:
+      summary: Delete one notification
+  /chats:
+    get:
+      summary: Direct conversations with unread counts, last message and peer read receipt
+    post:
+      summary: Open (or create) the conversation with a user who shares a group with you (`{"user_id": ...}`)
+  /chats/contacts:
+    get:
+      summary: People who share at least one group with you
+  /chats/{threadId}:
+    get:
+      summary: One conversation summary
+  /chats/{threadId}/messages:
+    get:
+      summary: Messages in chronological order (`limit`, `before` for older pages, `after` for catch-up)
+    post:
+      summary: Send a message (`body` up to 2000 characters, optional idempotent `client_id`)
+  /chats/{threadId}/messages/{messageId}:
+    delete:
+      summary: Delete one of your own messages
+  /chats/{threadId}/read:
+    post:
+      summary: Mark the conversation read (drives the peer's "Seen" receipt)
+  /chats/{threadId}/typing:
+    post:
+      summary: Broadcast a typing indicator (`{"typing": true|false}`) to the other participant
   /ws:
     get:
-      summary: Authenticated WebSocket stream (member.location, member.device, bubble.triggered, group.updated)
+      summary: Authenticated WebSocket stream (member.location, member.device, member.profile, bubble.triggered, notification.new, notification.state, chat.message, chat.read, chat.typing, chat.deleted)

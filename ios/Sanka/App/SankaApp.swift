@@ -1,8 +1,15 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 
 final class SankaAppDelegate: NSObject, UIApplicationDelegate {
     var onAPNsToken: ((String) -> Void)?
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Set before launch completes so a notification tap that started the app is routed too.
+        UNUserNotificationCenter.current().delegate = SankaNotificationManager.shared
+        return true
+    }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
@@ -17,7 +24,7 @@ struct SankaApp: App {
 
     var body: some Scene {
         WindowGroup {
-            SankaRootShell(vm: vm)
+            SankaRootShell(vm: vm, inbox: vm.inbox)
                 .font(.sanka(15))
                 .preferredColorScheme(vm.themeMode.colorScheme)
                 .tint(Color(hex: vm.accentColorHex))
@@ -35,16 +42,15 @@ struct SankaApp: App {
 
 struct SankaRootShell: View {
     @ObservedObject var vm: SankaViewModel
+    @ObservedObject var inbox: SankaInboxStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 
-    private var visibleTabs: [SankaTab] {
-        var tabs: [SankaTab] = [.map, .groups, .bubbles]
-        if vm.currentUser?.role == "admin" {
-            tabs.append(.admin)
-        }
-        tabs.append(.settings)
-        return tabs
+    // Five tabs for everyone (more would push iPhone into a "More" tab); the admin console opens from Settings.
+    private let visibleTabs: [SankaTab] = [.map, .groups, .inbox, .bubbles, .settings]
+
+    private func badgeCount(for tab: SankaTab) -> Int {
+        tab == .inbox ? inbox.badgeCount : 0
     }
 
     var body: some View {
@@ -60,6 +66,7 @@ struct SankaRootShell: View {
                         set: { if let t = $0 { selectTab(t) } }
                     )) { tab in
                         Label(tab.rawValue, systemImage: vm.activeTab == tab ? tab.symbol : tab.outlinedSymbol)
+                            .badge(badgeCount(for: tab))
                             .tag(tab)
                     }
                     .navigationTitle("Sanka")
@@ -86,6 +93,7 @@ struct SankaRootShell: View {
                         .tabItem {
                             Label(tab.rawValue, systemImage: vm.activeTab == tab ? tab.symbol : tab.outlinedSymbol)
                         }
+                        .badge(badgeCount(for: tab))
                         .tag(tab)
                     }
                 }
@@ -121,6 +129,21 @@ struct SankaRootShell: View {
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.85), value: vm.bannerMessage)
         .animation(.spring(response: 0.32, dampingFraction: 0.85), value: vm.errorMessage)
+        .sheet(isPresented: Binding(
+            get: { vm.showAdminConsole && vm.currentUser?.role == "admin" },
+            set: { vm.showAdminConsole = $0 }
+        )) {
+            NavigationStack {
+                AdminView(vm: vm)
+                    .navigationTitle("Admin Console")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { vm.showAdminConsole = false }
+                        }
+                    }
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && vm.isAuthenticated {
                 vm.resumeRealtime()
@@ -147,6 +170,9 @@ struct SankaRootShell: View {
             case .groups:
                 await vm.loadGroups()
                 await vm.loadIncomingGroupInvites()
+            case .inbox:
+                await inbox.refreshThreads()
+                await inbox.refreshNotifications()
             case .bubbles:
                 await vm.loadBubbles()
                 await vm.loadBubbleEvents()
@@ -168,6 +194,7 @@ struct SankaRootShell: View {
         switch tab {
         case .map: MapHubView(vm: vm, isTablet: isTablet)
         case .groups: GroupsView(vm: vm)
+        case .inbox: InboxView(vm: vm, inbox: inbox, isTablet: isTablet)
         case .bubbles: BubblesView(vm: vm, isTablet: isTablet)
         case .admin: AdminView(vm: vm)
         case .settings: SettingsView(vm: vm)

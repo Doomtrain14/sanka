@@ -96,6 +96,8 @@ type GroupInvite struct {
 	Status          string    `json:"status"`
 	ExpiresAt       time.Time `json:"expires_at"`
 	CreatedAt       time.Time `json:"created_at"`
+	// TargetUserID is set for direct (username) invites so the invitee can be notified.
+	TargetUserID uuid.UUID `json:"-"`
 }
 
 type Service struct {
@@ -347,6 +349,12 @@ func (s *Service) InviteMember(ctx context.Context, inviterID, groupID uuid.UUID
 		if err != nil {
 			return nil, err
 		}
+		inv.TargetUserID = targetID
+		_ = s.pool.QueryRow(ctx, `
+			SELECT g.name, g.icon, g.accent_color, u.display_name
+			FROM groups g, users u
+			WHERE g.id = $1 AND u.id = $2
+		`, groupID, inviterID).Scan(&inv.GroupName, &inv.GroupIcon, &inv.GroupColor, &inv.InvitedByName)
 		return &inv, nil
 	}
 
@@ -436,18 +444,19 @@ func (s *Service) RespondToInvite(ctx context.Context, userID, inviteID uuid.UUI
 	return s.GetForMember(ctx, userID, groupID)
 }
 
-func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string, initialSharing bool) (*GroupDetail, error) {
+// JoinByCode adds the user to the code's group. joined is false when the user
+// was already a member (re-entering a code never consumes a use).
+func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string, initialSharing bool) (*GroupDetail, bool, error) {
 	clean := NormalizeJoinCode(code)
 	if clean == "" {
-		return nil, ErrCodeNotFound
+		return nil, false, ErrCodeNotFound
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Re-entering a code for a group you already belong to succeeds without consuming a use.
 	var existingGroupID uuid.UUID
 	err = tx.QueryRow(ctx, `
 		SELECT gi.group_id
@@ -457,10 +466,11 @@ func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string,
 	`, clean, userID).Scan(&existingGroupID)
 	if err == nil {
 		_ = tx.Rollback(ctx)
-		return s.GetForMember(ctx, userID, existingGroupID)
+		detail, err := s.GetForMember(ctx, userID, existingGroupID)
+		return detail, false, err
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
+		return nil, false, err
 	}
 
 	var groupID uuid.UUID
@@ -475,10 +485,10 @@ func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string,
 		RETURNING group_id
 	`, clean).Scan(&groupID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, s.explainRejectedCode(ctx, tx, clean)
+		return nil, false, s.explainRejectedCode(ctx, tx, clean)
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -486,14 +496,14 @@ func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string,
 		VALUES ($1, $2, 'member', $3)
 		ON CONFLICT (group_id, user_id) DO NOTHING
 	`, groupID, userID, initialSharing); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return s.GetForMember(ctx, userID, groupID)
+	detail, err := s.GetForMember(ctx, userID, groupID)
+	return detail, true, err
 }
-
 func (s *Service) explainRejectedCode(ctx context.Context, tx pgx.Tx, code string) error {
 	var status string
 	var expiresAt time.Time

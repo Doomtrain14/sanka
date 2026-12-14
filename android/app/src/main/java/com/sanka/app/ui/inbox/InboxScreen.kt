@@ -1,0 +1,804 @@
+package com.sanka.app.ui.inbox
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sanka.app.data.local.AvatarImageCache
+import com.sanka.app.data.model.ChatPeerDto
+import com.sanka.app.data.model.ChatThreadDto
+import com.sanka.app.data.model.NotificationDto
+import com.sanka.app.data.repo.InboxState
+import com.sanka.app.data.repo.chatListTimestamp
+import com.sanka.app.ui.InboxSegment
+import com.sanka.app.ui.SankaTab
+import com.sanka.app.ui.SankaUiState
+import com.sanka.app.ui.SankaViewModel
+import com.sanka.app.ui.components.*
+import com.sanka.app.ui.navigation.LocalBottomBarClearance
+import com.sanka.app.ui.theme.SankaColors
+import kotlinx.coroutines.delay
+
+@Composable
+fun InboxScreen(
+    state: SankaUiState,
+    inbox: InboxState,
+    vm: SankaViewModel,
+    isTablet: Boolean
+) {
+    var showNewChat by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        vm.inbox.refreshThreads()
+        vm.inbox.refreshNotifications()
+    }
+
+    val openNewChat = {
+        vm.inbox.loadContacts()
+        showNewChat = true
+    }
+
+    val listPane: @Composable (Modifier) -> Unit = { mod ->
+        Column(
+            modifier = mod.padding(top = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            SankaRadarHeroCard(
+                title = "Inbox",
+                subtitle = "Private chats with your group mates, plus invites and alerts you might have missed",
+                icon = Icons.Rounded.Forum,
+                badgeText = if (inbox.badgeCount > 0) "${inbox.badgeCount} new" else null,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            InboxSegmentedControl(
+                selected = state.inboxSegment,
+                chatsBadge = inbox.unreadChats,
+                alertsBadge = inbox.unreadNotifications,
+                onSelect = { vm.setInboxSegment(it) },
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            AnimatedContent(
+                targetState = state.inboxSegment,
+                modifier = Modifier.weight(1f),
+                transitionSpec = {
+                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                    (slideInHorizontally(tween(240)) { it / 5 * dir } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(240)) { -it / 5 * dir } + fadeOut(tween(140)))
+                },
+                label = "inboxSegment"
+            ) { segment ->
+                when (segment) {
+                    InboxSegment.CHATS -> ChatsList(
+                        state = state,
+                        inbox = inbox,
+                        selectedThreadId = if (isTablet) state.activeChatThreadId else null,
+                        onOpen = { vm.openChat(it) },
+                        onNewChat = openNewChat
+                    )
+                    InboxSegment.ALERTS -> AlertsList(state = state, inbox = inbox, vm = vm)
+                }
+            }
+        }
+    }
+
+    if (isTablet) {
+        Row(Modifier.fillMaxSize()) {
+            listPane(Modifier.weight(0.44f).fillMaxHeight())
+            VerticalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
+            Box(Modifier.weight(0.56f).fillMaxHeight()) {
+                AnimatedContent(
+                    targetState = state.activeChatThreadId,
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
+                    label = "tabletChatPane"
+                ) { id ->
+                    if (id != null) {
+                        ChatConversation(threadId = id, state = state, inbox = inbox, vm = vm, onBack = null)
+                    } else {
+                        InboxEmptyState(
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            title = "Pick a conversation",
+                            message = "Choose a chat on the left or start a new one with someone from your groups.",
+                            actionLabel = "New chat",
+                            onAction = openNewChat,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        listPane(Modifier.fillMaxSize())
+    }
+
+    if (showNewChat) {
+        NewChatSheet(
+            contacts = inbox.contacts,
+            serverUrl = state.serverUrl,
+            onPick = { peer ->
+                showNewChat = false
+                vm.openChatWith(peer.userId)
+            },
+            onDismiss = { showNewChat = false }
+        )
+    }
+}
+
+@Composable
+private fun InboxSegmentedControl(
+    selected: InboxSegment,
+    chatsBadge: Int,
+    alertsBadge: Int,
+    onSelect: (InboxSegment) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier.fillMaxWidth().height(44.dp)
+    ) {
+        BoxWithConstraints(Modifier.padding(4.dp)) {
+            val segWidth = maxWidth / 2
+            val offset by animateDpAsState(
+                targetValue = if (selected == InboxSegment.CHATS) 0.dp else segWidth,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                label = "segIndicator"
+            )
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.offset(x = offset).width(segWidth).fillMaxHeight()
+            ) {}
+            Row(Modifier.fillMaxSize()) {
+                listOf(
+                    Triple(InboxSegment.CHATS, "Chats", chatsBadge),
+                    Triple(InboxSegment.ALERTS, "Alerts", alertsBadge)
+                ).forEach { (seg, label, badge) ->
+                    val active = seg == selected
+                    val tint by animateColorAsState(
+                        if (active) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        label = "segTint"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onSelect(seg) },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (seg == InboxSegment.CHATS) Icons.Rounded.ChatBubble else Icons.Rounded.Notifications,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(label, color = tint, style = MaterialTheme.typography.labelLarge)
+                        AnimatedVisibility(
+                            visible = badge > 0,
+                            enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                            exit = scaleOut() + fadeOut()
+                        ) {
+                            Row {
+                                Spacer(Modifier.width(6.dp))
+                                CountBadge(badge)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CountBadge(count: Int, color: Color = SankaColors.PhotoPinRed) {
+    Surface(shape = RoundedCornerShape(999.dp), color = color) {
+        Text(
+            if (count > 99) "99+" else count.toString(),
+            color = Color.White,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+        )
+    }
+}
+
+@Composable
+private fun ChatsList(
+    state: SankaUiState,
+    inbox: InboxState,
+    selectedThreadId: String?,
+    onOpen: (String) -> Unit,
+    onNewChat: () -> Unit
+) {
+    val threads = inbox.threads.filter { it.lastMessage != null }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (threads.isEmpty()) "Conversations" else "Conversations (${threads.size})",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
+            SankaPrimaryButton(text = "New chat", icon = Icons.Rounded.AddComment, onClick = onNewChat)
+        }
+        if (threads.isEmpty()) {
+            InboxEmptyState(
+                icon = Icons.Rounded.Forum,
+                title = if (inbox.loadingThreads && !inbox.loadedThreads) "Loading chats…" else "No conversations yet",
+                message = "Message anyone who shares a group with you. Chats stay private between the two of you.",
+                actionLabel = "Start a chat",
+                onAction = onNewChat,
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = LocalBottomBarClearance.current),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(threads, key = { it.id }) { t ->
+                    ChatThreadRow(
+                        thread = t,
+                        serverUrl = state.serverUrl,
+                        myId = state.currentUser?.id,
+                        typing = inbox.isPeerTyping(t.id),
+                        selected = t.id == selectedThreadId,
+                        onClick = { onOpen(t.id) },
+                        modifier = Modifier.animateItem()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatThreadRow(
+    thread: ChatThreadDto,
+    serverUrl: String,
+    myId: String?,
+    typing: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val unread = thread.unreadCount > 0
+    val last = thread.lastMessage
+    val preview = when {
+        typing -> "typing…"
+        last == null -> "Say hi 👋"
+        last.senderId == myId -> "You: ${last.body}"
+        else -> last.body
+    }
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) primary.copy(alpha = 0.10f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, if (selected) primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box {
+                MemberAvatar(
+                    displayName = thread.peer.displayName,
+                    colorHex = thread.peer.avatarColor,
+                    avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, thread.peer.avatarUrl),
+                    size = 46.dp
+                )
+                if (unread) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 3.dp, end = 3.dp)
+                            .size(13.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(SankaColors.PhotoPinRed)
+                    )
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        thread.peer.displayName.ifBlank { thread.peer.username },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        chatListTimestamp(last?.createdAt ?: thread.updatedAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (unread) primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        preview,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = when {
+                            typing -> primary
+                            unread -> MaterialTheme.colorScheme.onSurface
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = if (unread && !typing) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (unread) {
+                        Spacer(Modifier.width(8.dp))
+                        CountBadge(thread.unreadCount, primary)
+                    } else if (!thread.canSend) {
+                        Icon(Icons.Rounded.Lock, contentDescription = "Read only", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewModel) {
+    var showClearMenu by remember { mutableStateOf(false) }
+    var confirmClearAll by remember { mutableStateOf(false) }
+    // Alerts that were unread when the list opened stay highlighted after they're marked read.
+    val freshIds = remember { mutableStateListOf<String>() }
+    LaunchedEffect(inbox.notifications) {
+        inbox.notifications.filter { !it.read && it.id !in freshIds }.forEach { freshIds.add(it.id) }
+    }
+    LaunchedEffect(inbox.unreadNotifications, inbox.loadedNotifications) {
+        if (inbox.unreadNotifications > 0 && inbox.loadedNotifications) {
+            delay(1_400)
+            vm.inbox.markAllNotificationsRead()
+        }
+    }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Alerts", style = MaterialTheme.typography.titleMedium)
+                if (inbox.notifications.isNotEmpty()) {
+                    Text(
+                        "Swipe an alert left to remove it",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (inbox.notifications.isNotEmpty()) {
+                Box {
+                    TextButton(onClick = { showClearMenu = true }) {
+                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Clear")
+                    }
+                    DropdownMenu(expanded = showClearMenu, onDismissRequest = { showClearMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Clear read alerts") },
+                            leadingIcon = { Icon(Icons.Rounded.DoneAll, contentDescription = null) },
+                            onClick = {
+                                showClearMenu = false
+                                vm.inbox.clearNotifications(onlyRead = true) { vm.showError(it) }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Clear all", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                showClearMenu = false
+                                confirmClearAll = true
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (inbox.notifications.isEmpty()) {
+            InboxEmptyState(
+                icon = Icons.Rounded.NotificationsNone,
+                title = if (inbox.loadingNotifications && !inbox.loadedNotifications) "Loading alerts…" else "You're all caught up",
+                message = "Group invites, new members and bubble alerts show up here, even if you were offline.",
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = LocalBottomBarClearance.current),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(inbox.notifications, key = { it.id }) { n ->
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            if (value == SwipeToDismissBoxValue.EndToStart) {
+                                vm.inbox.deleteNotification(n.id) { vm.showError(it) }
+                                true
+                            } else false
+                        }
+                    )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        enableDismissFromStartToEnd = false,
+                        modifier = Modifier.animateItem(),
+                        backgroundContent = {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.error.copy(alpha = 0.16f))
+                                    .padding(horizontal = 20.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    ) {
+                        NotificationRow(
+                            n = n,
+                            serverUrl = state.serverUrl,
+                            highlighted = n.id in freshIds,
+                            onClick = {
+                                vm.inbox.markNotificationRead(n.id)
+                                when (n.type) {
+                                    "member_joined", "removed_from_group" -> vm.selectTab(SankaTab.GROUPS)
+                                    "bubble_alert" -> vm.selectTab(SankaTab.BUBBLES)
+                                }
+                            },
+                            onAccept = { n.data["invite_id"]?.let { vm.respondInviteFromInbox(it, accept = true) } },
+                            onDecline = { n.data["invite_id"]?.let { vm.respondInviteFromInbox(it, accept = false) } },
+                            onMessage = n.actor?.takeIf { n.type == "member_joined" }?.let { actor -> { vm.openChatWith(actor.userId) } }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            icon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Clear all alerts?") },
+            text = { Text("This removes every alert from your inbox. Unanswered group invites can still be answered from the Groups tab.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearAll = false
+                    vm.inbox.clearNotifications(onlyRead = false) { vm.showError(it) }
+                }) { Text("Clear all", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearAll = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+private data class AlertVisual(val icon: ImageVector, val color: Color)
+
+@Composable
+private fun alertVisual(n: NotificationDto): AlertVisual = when (n.type) {
+    "group_invite" -> AlertVisual(Icons.Rounded.GroupAdd, SankaColors.parseHex(n.data["group_color"] ?: "", MaterialTheme.colorScheme.primary))
+    "member_joined" -> AlertVisual(Icons.Rounded.PersonAdd, SankaColors.ActivityWalking)
+    "removed_from_group" -> AlertVisual(Icons.Rounded.PersonRemove, MaterialTheme.colorScheme.error)
+    "bubble_alert" -> AlertVisual(
+        if (n.data["event_type"] == "exit") Icons.AutoMirrored.Rounded.Logout else Icons.Rounded.Radar,
+        SankaColors.ActivityCycling
+    )
+    else -> AlertVisual(Icons.Rounded.Notifications, MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun NotificationRow(
+    n: NotificationDto,
+    serverUrl: String,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onMessage: (() -> Unit)?
+) {
+    val visual = alertVisual(n)
+    val primary = MaterialTheme.colorScheme.primary
+    val inviteStatus = n.data["status"]
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        // Opaque so the swipe-to-delete background never shows through.
+        color = if (highlighted) primary.copy(alpha = 0.06f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, if (highlighted) primary.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                Box {
+                    val actor = n.actor
+                    if (actor != null) {
+                        MemberAvatar(
+                            displayName = actor.displayName,
+                            colorHex = actor.avatarColor,
+                            avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, actor.avatarUrl),
+                            size = 40.dp
+                        )
+                    } else {
+                        Box(
+                            Modifier.size(48.dp).padding(4.dp).clip(CircleShape).background(visual.color.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(visual.icon, contentDescription = null, tint = visual.color, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = visual.color,
+                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.align(Alignment.BottomEnd).size(20.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(visual.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            n.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            chatListTimestamp(n.createdAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!n.read) {
+                            Spacer(Modifier.width(6.dp))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(SankaColors.PhotoPinRed))
+                        }
+                    }
+                    Text(n.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (n.type == "group_invite") {
+                when (inviteStatus) {
+                    null, "", "pending" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        SankaSecondaryButton(text = "Decline", onClick = onDecline, modifier = Modifier.weight(1f))
+                        SankaPrimaryButton(text = "Accept & Share", icon = Icons.Rounded.Check, onClick = onAccept, modifier = Modifier.weight(1f))
+                    }
+                    else -> StatusChip(
+                        text = when (inviteStatus) {
+                            "accepted" -> "Joined"
+                            "declined" -> "Declined"
+                            else -> "No longer available"
+                        },
+                        color = if (inviteStatus == "accepted") SankaColors.ActivityWalking else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (onMessage != null) {
+                TextButton(onClick = onMessage, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Say hi")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusChip(text: String, color: Color) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = color.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.28f))
+    ) {
+        Text(text, color = color, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+    }
+}
+
+/** Friendly empty state with a gently floating icon. */
+@Composable
+fun InboxEmptyState(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    iconSize: Dp = 28.dp
+) {
+    val float = rememberInfiniteTransition(label = "emptyFloat")
+    val dy by float.animateFloat(
+        initialValue = -4f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
+        label = "emptyDy"
+    )
+    val primary = MaterialTheme.colorScheme.primary
+    Column(
+        modifier = modifier.padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .graphicsLayer { translationY = dy * density }
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(primary.copy(alpha = 0.10f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier.size(52.dp).clip(CircleShape).background(primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = primary, modifier = Modifier.size(iconSize))
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(14.dp))
+            SankaPrimaryButton(text = actionLabel, icon = Icons.Rounded.AddComment, onClick = onAction)
+        }
+        Spacer(Modifier.height(LocalBottomBarClearance.current / 2))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NewChatSheet(
+    contacts: List<ChatPeerDto>,
+    serverUrl: String,
+    onPick: (ChatPeerDto) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(contacts, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) contacts else contacts.filter {
+            it.displayName.lowercase().contains(q) || it.username.lowercase().contains(q)
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text("New chat", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "People who share a group with you",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+            if (contacts.size > 6) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search name or @username") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            if (contacts.isEmpty()) {
+                InboxEmptyState(
+                    icon = Icons.Rounded.Groups,
+                    title = "No group mates yet",
+                    message = "Create or join a group first, then you can message its members here.",
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(filtered, key = { it.userId }) { peer ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onPick(peer) }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            MemberAvatar(
+                                displayName = peer.displayName,
+                                colorHex = peer.avatarColor,
+                                avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, peer.avatarUrl),
+                                size = 40.dp
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(peer.displayName, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "@${peer.username}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

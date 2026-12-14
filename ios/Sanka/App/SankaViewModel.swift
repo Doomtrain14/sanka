@@ -1,11 +1,13 @@
 import CoreLocation
 import Foundation
 import SwiftUI
+import UIKit
 import UserNotifications
 
 enum SankaTab: String, CaseIterable, Identifiable {
     case map = "Map"
     case groups = "Groups"
+    case inbox = "Inbox"
     case bubbles = "Bubbles"
     case admin = "Admin"
     case settings = "Settings"
@@ -16,6 +18,7 @@ enum SankaTab: String, CaseIterable, Identifiable {
         switch self {
         case .map: return "map.fill"
         case .groups: return "person.3.fill"
+        case .inbox: return "bubble.left.and.bubble.right.fill"
         case .bubbles: return "dot.radiowaves.left.and.right"
         case .admin: return "shield.checkered"
         case .settings: return "gearshape.fill"
@@ -26,11 +29,19 @@ enum SankaTab: String, CaseIterable, Identifiable {
         switch self {
         case .map: return "map"
         case .groups: return "person.3"
+        case .inbox: return "bubble.left.and.bubble.right"
         case .bubbles: return "dot.radiowaves.left.and.right"
         case .admin: return "shield"
         case .settings: return "gearshape"
         }
     }
+}
+
+enum InboxSegment: String, CaseIterable, Identifiable {
+    case chats = "Chats"
+    case alerts = "Alerts"
+
+    var id: String { rawValue }
 }
 
 struct CameraTarget: Equatable {
@@ -105,6 +116,20 @@ final class SankaViewModel: ObservableObject {
     @Published var latestCreatedInvite: AdminInviteDto?
     @Published var adminUsers: [AdminUserDto] = []
     @Published var latestGroupJoinCode: String?
+    @Published var showAdminConsole = false
+
+    // Inbox & chat navigation (data lives in `inbox`)
+    @Published var inboxSegment: InboxSegment = .chats
+    @Published var activeChatThreadId: String?
+
+    lazy var inbox: SankaInboxStore = SankaInboxStore(
+        api: api,
+        currentUserId: { [weak self] in self?.currentUser?.id },
+        isSignedIn: { [weak self] in
+            guard let self else { return false }
+            return self.isAuthenticated && !(self.store.accessToken ?? "").isEmpty
+        }
+    )
 
     var allHistoryPoints: [(String, PathCoordinateDto)] {
         (historyResponse?.segments ?? []).flatMap { seg in
@@ -160,9 +185,27 @@ final class SankaViewModel: ObservableObject {
         self.trackingEnabled = store.trackingEnabled
         self.highPrecision = store.highPrecisionTracking
 
+        ws.tokenProvider = { [store] in store.accessToken }
         ws.onEvent = { [weak self] ev in
             Task { @MainActor in
                 self?.handleRealtimeEvent(ev)
+            }
+        }
+        ws.onConnectionChange = { [weak self] connected in
+            Task { @MainActor in
+                self?.inbox.connected = connected
+            }
+        }
+        ws.onAuthRejected = { [weak self] in
+            // Any authenticated call lets the API client rotate an expired access token.
+            await self?.refreshMe()
+        }
+        inbox.onGroupsChanged = { [weak self] in Task { await self?.loadGroups() } }
+        inbox.onGroupInvitesChanged = { [weak self] in Task { await self?.loadIncomingGroupInvites() } }
+        inbox.onBubbleEventsChanged = { [weak self] in Task { await self?.loadBubbleEvents() } }
+        SankaNotificationManager.shared.setRouteHandler { [weak self] route in
+            Task { @MainActor in
+                self?.handleNotificationRoute(route)
             }
         }
 
@@ -192,13 +235,15 @@ final class SankaViewModel: ObservableObject {
                     self.cameraTarget = CameraTarget(latitude: live.latitude, longitude: live.longitude, zoom: 15.2)
                 }
                 await self.enqueueAndFlushLocation(point)
+                if UIApplication.shared.applicationState != .active {
+                    self.inbox.backgroundPollIfDue()
+                }
             }
         }
 
         if isAuthenticated {
-            if let tok = store.accessToken {
-                ws.connect(baseURL: store.serverURL, accessToken: tok)
-            }
+            ws.connect(baseURL: store.serverURL)
+            SankaNotificationManager.shared.requestAuthorization()
             if trackingEnabled {
                 locationTracker.start(highPrecision: highPrecision)
             } else {
@@ -278,7 +323,7 @@ final class SankaViewModel: ObservableObject {
             postLocalBubbleNotification(title: "Sanka • \(bubbleName)", body: text)
             Task { await loadBubbleEvents() }
         default:
-            break
+            inbox.handle(ev)
         }
     }
 
@@ -386,17 +431,20 @@ final class SankaViewModel: ObservableObject {
         currentUser = pair.user
         isAuthenticated = true
         serverInitialized = true
-        ws.connect(baseURL: store.serverURL, accessToken: pair.accessToken)
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        ws.connect(baseURL: store.serverURL)
+        SankaNotificationManager.shared.requestAuthorization()
     }
 
     func pauseRealtime() {
+        inbox.isAppActive = false
         ws.disconnect()
     }
 
     func resumeRealtime() {
+        inbox.isAppActive = true
         guard isAuthenticated, let token = store.accessToken, !token.isEmpty else { return }
-        ws.connect(baseURL: store.serverURL, accessToken: token)
+        ws.connect(baseURL: store.serverURL)
+        inbox.catchUp(postAlerts: false)
     }
 
     func logout() async {
@@ -417,6 +465,9 @@ final class SankaViewModel: ObservableObject {
 
     private func clearLocalSession() {
         ws.disconnect()
+        inbox.reset()
+        activeChatThreadId = nil
+        showAdminConsole = false
         store.clearSession()
         isAuthenticated = false
         currentUser = nil
@@ -427,6 +478,7 @@ final class SankaViewModel: ObservableObject {
 
     func refreshAll() async {
         await refreshMe()
+        inbox.catchUp(postAlerts: false)
         await loadGroups()
         await loadIncomingGroupInvites()
         await loadBubbles()
@@ -635,6 +687,7 @@ final class SankaViewModel: ObservableObject {
         struct Req: Encodable { let accept: Bool; let sharing_enabled: Bool }
         do {
             try await api.requestVoid("POST", path: "/api/v1/group-invites/\(id)/respond", body: Req(accept: accept, sharing_enabled: sharingEnabled))
+            inbox.resolveInviteNotification(inviteId: id, status: accept ? "accepted" : "declined")
             await loadIncomingGroupInvites()
             await loadGroups()
             bannerMessage = accept ? "Joined private group" : "Invitation declined"
@@ -915,9 +968,98 @@ final class SankaViewModel: ObservableObject {
     }
 
     func revokeAdminInvite(_ id: String) async {
-        try? await api.requestVoid("DELETE", path: "/api/v1/admin/invites/\(id)")
-        await loadAdminData()
-        bannerMessage = "Invite link revoked"
+        do {
+            try await api.requestVoid("POST", path: "/api/v1/admin/invites/\(id)/revoke")
+            await loadAdminData()
+            bannerMessage = "Invite link revoked"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func deleteAdminInvite(_ id: String) async {
+        let before = adminInvites
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+            adminInvites.removeAll { $0.id == id }
+        }
+        do {
+            try await api.requestVoid("DELETE", path: "/api/v1/admin/invites/\(id)")
+            if latestCreatedInvite?.id == id { latestCreatedInvite = nil }
+            bannerMessage = "Invite deleted"
+        } catch {
+            adminInvites = before
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// onlyInactive removes used, expired and revoked links; otherwise every link is deleted.
+    func clearAdminInvites(onlyInactive: Bool) async {
+        do {
+            let res: ClearInvitesResponse = try await api.request("DELETE", path: "/api/v1/admin/invites?scope=\(onlyInactive ? "inactive" : "all")")
+            bannerMessage = res.deleted == 0 ? "Nothing to clear" : "Cleared \(res.deleted) invite\(res.deleted == 1 ? "" : "s")"
+            if !onlyInactive { latestCreatedInvite = nil }
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Inbox & Chat
+
+    func openChat(_ threadId: String) {
+        activeChatThreadId = threadId
+    }
+
+    func closeChat() {
+        if let id = activeChatThreadId { inbox.closeConversation(id) }
+        activeChatThreadId = nil
+        Task { await inbox.refreshThreads(quiet: true) }
+    }
+
+    /// Opens the conversation with a group mate (creating it on first use) in the Inbox tab.
+    func openChatWith(userId: String) async {
+        guard userId != currentUser?.id else { return }
+        do {
+            let t = try await inbox.openThread(with: userId)
+            inboxSegment = .chats
+            activeTab = .inbox
+            activeChatThreadId = t.id
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func handleNotificationRoute(_ route: SankaNotificationManager.Route) {
+        guard isAuthenticated else { return }
+        switch route {
+        case .chat(let threadId):
+            inboxSegment = .chats
+            activeTab = .inbox
+            activeChatThreadId = threadId
+            Task { await inbox.refreshThreads(quiet: true) }
+        case .inbox:
+            inboxSegment = .alerts
+            activeTab = .inbox
+            activeChatThreadId = nil
+            Task { await inbox.refreshNotifications() }
+        }
+    }
+
+    func respondInviteFromInbox(inviteId: String, accept: Bool) async {
+        struct Req: Encodable { let accept: Bool; let sharing_enabled: Bool }
+        do {
+            try await api.requestVoid("POST", path: "/api/v1/group-invites/\(inviteId)/respond", body: Req(accept: accept, sharing_enabled: true))
+            inbox.resolveInviteNotification(inviteId: inviteId, status: accept ? "accepted" : "declined")
+            await loadIncomingGroupInvites()
+            await loadGroups()
+            bannerMessage = accept ? "Joined private group" : "Invitation declined"
+        } catch {
+            let msg = error.localizedDescription
+            if msg.localizedCaseInsensitiveContains("not found") || msg.localizedCaseInsensitiveContains("expired") {
+                inbox.resolveInviteNotification(inviteId: inviteId, status: "expired")
+            }
+            errorMessage = msg
+        }
     }
 
     func setUserActive(id: String, active: Bool) async {

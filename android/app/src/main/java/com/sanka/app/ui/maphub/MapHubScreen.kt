@@ -292,7 +292,8 @@ private fun PhoneMapHub(
                     canOpenHistory = m.sharingVisible && state.selectedGroupId != null,
                     onLocate = { vm.focusOnMember(m) },
                     onHistory = { vm.openMemberHistory(m, 1) },
-                    onClose = { focusedMemberId = null }
+                    onClose = { focusedMemberId = null },
+                    onMessage = { vm.openChatWith(m.userId) }
                 )
             }
         }
@@ -334,7 +335,6 @@ private fun PhoneMapHub(
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, glassHairline(darkTheme)),
-            shadowElevation = 18.dp
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 SheetHandle(onClick = {
@@ -370,6 +370,7 @@ private fun PhoneMapHub(
                             listBottomPadding = clearance,
                             onFocus = focusMember,
                             onHistory = { m -> vm.openMemberHistory(m, 1) },
+                            onMessage = { m -> vm.openChatWith(m.userId) },
                             onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
                             onToggleExpand = {
                                 if (sheet.heightPx > peekPx + 1f) sheet.animateTo(peekPx) else sheet.animateTo(midPx)
@@ -436,7 +437,6 @@ private fun TabletMapHub(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
             border = BorderStroke(1.dp, glassHairline(darkTheme)),
-            shadowElevation = 16.dp
         ) {
             AnimatedContent(
                 targetState = state.historyMember,
@@ -474,6 +474,7 @@ private fun TabletMapHub(
                                 vm.focusOnMember(m)
                             },
                             onHistory = { m -> vm.openMemberHistory(m, 1) },
+                            onMessage = { m -> vm.openChatWith(m.userId) },
                             onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
                             onToggleExpand = null
                         )
@@ -521,10 +522,10 @@ private fun TabletMapHub(
 // ---------- Shared glass building blocks ----------
 
 private fun glassColor(darkTheme: Boolean): Color =
-    if (darkTheme) Color(0xFF21252B).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.93f)
+    if (darkTheme) Color(0xFF21252B).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f)
 
 private fun glassHairline(darkTheme: Boolean): Color =
-    if (darkTheme) Color.White.copy(alpha = 0.10f) else Color(0xFF0F131A).copy(alpha = 0.08f)
+    if (darkTheme) Color.White.copy(alpha = 0.16f) else Color(0xFF0F131A).copy(alpha = 0.14f)
 
 @Composable
 private fun SheetHandle(onClick: () -> Unit) {
@@ -560,7 +561,6 @@ private fun GlassCircleButton(
         shape = CircleShape,
         color = glassColor(darkTheme),
         border = BorderStroke(1.dp, glassHairline(darkTheme)),
-        shadowElevation = 10.dp
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -591,8 +591,7 @@ private fun GroupSwitcherPill(
             onClick = { if (state.groups.isEmpty()) vm.selectTab(SankaTab.GROUPS) else menuOpen = true },
             shape = RoundedCornerShape(24.dp),
             color = if (elevated) glassColor(darkTheme) else MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, glassHairline(darkTheme)),
-            shadowElevation = if (elevated) 10.dp else 0.dp
+            border = BorderStroke(1.dp, glassHairline(darkTheme))
         ) {
             Row(
                 modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
@@ -699,7 +698,6 @@ private fun LiveStatusPill(
         shape = CircleShape,
         color = if (ghost) SankaColors.GhostViolet else glassColor(darkTheme),
         border = BorderStroke(1.dp, glassHairline(darkTheme)),
-        shadowElevation = 10.dp
     ) {
         Row(
             modifier = Modifier.height(46.dp).padding(horizontal = 14.dp),
@@ -739,7 +737,6 @@ private fun MapControlRail(
         shape = RoundedCornerShape(18.dp),
         color = glassColor(darkTheme),
         border = BorderStroke(1.dp, glassHairline(darkTheme)),
-        shadowElevation = 10.dp
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             RailButton(
@@ -799,7 +796,6 @@ private fun ActivityLegend(darkTheme: Boolean) {
         shape = CircleShape,
         color = glassColor(darkTheme),
         border = BorderStroke(1.dp, glassHairline(darkTheme)),
-        shadowElevation = 6.dp
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -831,7 +827,8 @@ private fun FocusedMemberCard(
     canOpenHistory: Boolean,
     onLocate: () -> Unit,
     onHistory: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onMessage: (() -> Unit)? = null
 ) {
     val moving = member.location != null &&
         member.location.activityType != "stationary" &&
@@ -841,7 +838,6 @@ private fun FocusedMemberCard(
         shape = RoundedCornerShape(20.dp),
         color = glassColor(darkTheme),
         border = BorderStroke(1.dp, glassHairline(darkTheme)),
-        shadowElevation = 12.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -876,6 +872,19 @@ private fun FocusedMemberCard(
                     DeviceInfoChipsRow(member.device, member.location?.recordedAt)
                 }
             }
+            if (onMessage != null && !isSelf) {
+                Surface(
+                    onClick = onMessage,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.ChatBubble, contentDescription = "Message", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+                    }
+                }
+            }
             if (canOpenHistory) {
                 Surface(
                     onClick = onHistory,
@@ -904,7 +913,8 @@ private fun MembersSheetContent(
     onFocus: (GroupMemberLiveDto) -> Unit,
     onHistory: (GroupMemberLiveDto) -> Unit,
     onOpenGroups: () -> Unit,
-    onToggleExpand: (() -> Unit)?
+    onToggleExpand: (() -> Unit)?,
+    onMessage: ((GroupMemberLiveDto) -> Unit)? = null
 ) {
     val group = state.groups.firstOrNull { it.id == state.selectedGroupId }
     val members = state.displayMembers
@@ -992,7 +1002,8 @@ private fun MembersSheetContent(
                             serverUrl = state.serverUrl,
                             canOpenHistory = m.sharingVisible && state.selectedGroupId != null,
                             onFocus = { onFocus(m) },
-                            onHistory = { onHistory(m) }
+                            onHistory = { onHistory(m) },
+                            onMessage = onMessage?.let { cb -> { cb(m) } }
                         )
                     }
                 }
@@ -1113,7 +1124,8 @@ private fun MemberListRow(
     serverUrl: String,
     canOpenHistory: Boolean,
     onFocus: () -> Unit,
-    onHistory: () -> Unit
+    onHistory: () -> Unit,
+    onMessage: (() -> Unit)? = null
 ) {
     val loc = member.location
     val moving = loc != null && loc.activityType != "stationary" && loc.activityType != "unknown"
@@ -1153,6 +1165,24 @@ private fun MemberListRow(
                 }
                 if (member.sharingVisible) {
                     DeviceInfoChipsRow(member.device, loc?.recordedAt)
+                }
+            }
+            if (onMessage != null && !isSelf) {
+                Surface(
+                    onClick = onMessage,
+                    shape = RoundedCornerShape(11.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = "Message",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
             if (canOpenHistory) {

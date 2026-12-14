@@ -589,6 +589,23 @@ fun GroupsScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                if (!isSelf) {
+                                    IconButton(
+                                        onClick = {
+                                            manageTargetGroup = null
+                                            vm.clearManagingGroupDetail()
+                                            vm.openChatWith(member.userId)
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ChatBubbleOutline,
+                                            contentDescription = "Message ${member.displayName}",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 if (canEdit && !isSelf && member.role != "owner") {
                                     IconButton(
                                         onClick = { confirmRemoveMember = mGrp to member },

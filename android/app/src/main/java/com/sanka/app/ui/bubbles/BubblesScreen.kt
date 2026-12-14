@@ -409,7 +409,6 @@ private fun BubbleStudioView(
                 shape = CircleShape,
                 color = draftTint,
                 border = BorderStroke(2.5.dp, Color.White),
-                shadowElevation = 6.dp,
                 modifier = Modifier.align(Alignment.Center).size(36.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {

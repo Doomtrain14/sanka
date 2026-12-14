@@ -1,0 +1,494 @@
+import SwiftUI
+import UIKit
+
+private enum ChatRowItem: Identifiable {
+    case day(label: String, key: String)
+    case message(ChatMessageDto, mine: Bool, clusterTop: Bool, clusterBottom: Bool, receipt: String?)
+    case pending(PendingChatMessage, clusterTop: Bool)
+    case typing
+
+    var id: String {
+        switch self {
+        case .day(_, let key): return key
+        case .message(let m, _, _, _, _): return m.id
+        case .pending(let p, _): return "pending-\(p.clientId)"
+        case .typing: return "typing"
+        }
+    }
+}
+
+/// Conversation with a group mate. `embedded` is the iPad two-pane layout (own header, no nav bar).
+struct ChatView: View {
+    @ObservedObject var vm: SankaViewModel
+    @ObservedObject var inbox: SankaInboxStore
+    let threadId: String
+    let embedded: Bool
+
+    @State private var draft = ""
+    @FocusState private var composerFocused: Bool
+
+    private var myId: String? { vm.currentUser?.id }
+
+    var body: some View {
+        let thread = inbox.thread(threadId)
+        let conv = inbox.conversation(threadId)
+        let peer = thread?.peer
+        let typing = inbox.isPeerTyping(threadId)
+        let rows = buildRows(conv: conv, peerLastReadAt: conv.peerLastReadAt ?? thread?.peerLastReadAt, typing: typing)
+        let canSend = conv.canSend && (thread?.canSend ?? true)
+
+        VStack(spacing: 0) {
+            if embedded {
+                HStack(spacing: 10) {
+                    headerTitle(peer: peer, typing: typing)
+                    Spacer()
+                    Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(SankaColors.muted)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 58)
+                .background(SankaColors.bgSurface)
+                .overlay(alignment: .bottom) { Rectangle().fill(SankaColors.borderSubtle).frame(height: 1) }
+            }
+
+            if let err = conv.error {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(SankaColors.photoPinRed)
+                    Text(err).font(.sanka(13)).foregroundStyle(SankaColors.photoPinRed)
+                    Spacer()
+                    Button {
+                        inbox.clearConversationError(threadId)
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(SankaColors.muted)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(SankaColors.photoPinRed.opacity(0.10))
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            ZStack {
+                if conv.messages.isEmpty && conv.pending.isEmpty {
+                    if conv.loading && !conv.loadedOnce {
+                        ProgressView()
+                    } else {
+                        InboxEmptyState(
+                            symbol: "hand.wave",
+                            title: "Say hi to \(peer?.nameOrUsername ?? "your group mate")",
+                            message: "Messages are private between the two of you."
+                        )
+                    }
+                } else {
+                    messagesList(rows: rows, peer: peer, loadingOlder: conv.loadingOlder)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if canSend {
+                composer
+            } else {
+                HStack(spacing: 10) {
+                    Image(systemName: "lock.fill").foregroundStyle(SankaColors.muted)
+                    Text("You can't reply because you no longer share a group with \(peer?.nameOrUsername ?? "this person").")
+                        .font(.sanka(13.5))
+                        .foregroundStyle(SankaColors.muted)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(SankaColors.bgElevated)
+                .overlay(alignment: .top) { Rectangle().fill(SankaColors.borderSubtle).frame(height: 1) }
+            }
+        }
+        .background(SankaColors.bgCanvas.ignoresSafeArea())
+        .animation(.spring(response: 0.3, dampingFraction: 0.88), value: conv.error)
+        .modifier(ChatChrome(embedded: embedded, title: { headerTitle(peer: peer, typing: typing) }))
+        .onAppear {
+            Task { await inbox.openConversation(threadId) }
+        }
+        .onDisappear {
+            inbox.closeConversation(threadId)
+        }
+    }
+
+    // MARK: Header
+
+    @ViewBuilder
+    private func headerTitle(peer: ChatPeerDto?, typing: Bool) -> some View {
+        HStack(spacing: 6) {
+            if let peer {
+                MemberAvatarView(
+                    displayName: peer.nameOrUsername,
+                    colorHex: peer.avatarColor,
+                    avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: peer.avatarURL),
+                    size: 30
+                )
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(peer?.nameOrUsername ?? "Chat")
+                    .font(.sanka(15.5, weight: .semibold))
+                    .foregroundStyle(SankaColors.ink)
+                    .lineLimit(1)
+                Group {
+                    if typing {
+                        HStack(spacing: 5) {
+                            TypingDots(color: SankaColors.brandPrimary, size: 4.5)
+                            Text("typing…").foregroundStyle(SankaColors.brandPrimary)
+                        }
+                    } else if !inbox.connected {
+                        Text("Connecting…").foregroundStyle(SankaColors.muted)
+                    } else {
+                        Text(peer.map { "@\($0.username)" } ?? "").foregroundStyle(SankaColors.muted)
+                    }
+                }
+                .font(.sanka(11.5))
+                .transition(.opacity)
+            }
+            .animation(.easeInOut(duration: 0.2), value: typing)
+        }
+    }
+
+    // MARK: Messages
+
+    private func buildRows(conv: ChatConversation, peerLastReadAt: String?, typing: Bool) -> [ChatRowItem] {
+        var rows: [ChatRowItem] = []
+        let msgs = conv.messages
+        let myNewest = msgs.last(where: { $0.senderId == myId })
+        for (i, cur) in msgs.enumerated() {
+            let prev = i > 0 ? msgs[i - 1] : nil
+            let next = i + 1 < msgs.count ? msgs[i + 1] : nil
+            let daySep = ChatLogic.needsDaySeparator(prev, cur)
+            if daySep, let d = ChatLogic.date(cur.createdAt) {
+                rows.append(.day(label: ChatLogic.dayLabel(d), key: "day-\(cur.id)"))
+            }
+            let mine = cur.senderId == myId
+            let clusterTop = daySep || !ChatLogic.sameCluster(prev, cur)
+            var clusterBottom = next == nil
+            if let next { clusterBottom = ChatLogic.needsDaySeparator(cur, next) || !ChatLogic.sameCluster(cur, next) }
+            var receipt: String?
+            if mine && cur.id == myNewest?.id && conv.pending.isEmpty {
+                receipt = ChatLogic.isSeen(cur, peerLastReadAt: peerLastReadAt) ? "Seen" : "Sent"
+            }
+            rows.append(.message(cur, mine: mine, clusterTop: clusterTop, clusterBottom: clusterBottom || receipt != nil, receipt: receipt))
+        }
+        let lastMine = msgs.last?.senderId == myId
+        for (i, p) in conv.pending.enumerated() {
+            rows.append(.pending(p, clusterTop: i == 0 && !lastMine))
+        }
+        if typing { rows.append(.typing) }
+        return rows
+    }
+
+    private func messagesList(rows: [ChatRowItem], peer: ChatPeerDto?, loadingOlder: Bool) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if loadingOlder {
+                        ProgressView().padding(8)
+                    }
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        rowView(row, peer: peer)
+                            .id(row.id)
+                            .onAppear {
+                                if index == 0, rows.count > 12 { loadOlder(anchor: row.id, proxy: proxy) }
+                            }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: rows.last?.id) { _, newLast in
+                guard let newLast else { return }
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                    proxy.scrollTo(newLast, anchor: .bottom)
+                }
+            }
+            .onChange(of: composerFocused) { _, focused in
+                guard focused, let last = rows.last?.id else { return }
+                Task {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    withAnimation { proxy.scrollTo(last, anchor: .bottom) }
+                }
+            }
+        }
+    }
+
+    private func loadOlder(anchor: String, proxy: ScrollViewProxy) {
+        Task {
+            let before = inbox.conversation(threadId).messages.count
+            await inbox.loadOlder(threadId)
+            if inbox.conversation(threadId).messages.count > before {
+                proxy.scrollTo(anchor, anchor: .top)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rowView(_ row: ChatRowItem, peer: ChatPeerDto?) -> some View {
+        switch row {
+        case .day(let label, _):
+            Text(label)
+                .font(.sanka(11.5, weight: .medium))
+                .foregroundStyle(SankaColors.muted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(SankaColors.bgElevated, in: Capsule())
+                .overlay(Capsule().stroke(SankaColors.borderSubtle, lineWidth: 1))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+        case .message(let msg, let mine, let clusterTop, let clusterBottom, let receipt):
+            MessageBubbleRow(
+                message: msg,
+                mine: mine,
+                clusterTop: clusterTop,
+                clusterBottom: clusterBottom,
+                receipt: receipt,
+                peer: peer,
+                serverURL: vm.serverURL,
+                onDelete: {
+                    Task {
+                        if let err = await inbox.deleteMessage(threadId, messageId: msg.id) { vm.errorMessage = err }
+                    }
+                }
+            )
+            .transition(.asymmetric(
+                insertion: .scale(scale: 0.86, anchor: mine ? .bottomTrailing : .bottomLeading).combined(with: .opacity),
+                removal: .opacity
+            ))
+        case .pending(let p, let clusterTop):
+            PendingBubbleRow(
+                pending: p,
+                clusterTop: clusterTop,
+                onRetry: { inbox.retry(threadId, clientId: p.clientId) },
+                onDiscard: { inbox.discardPending(threadId, clientId: p.clientId) }
+            )
+            .transition(.scale(scale: 0.86, anchor: .bottomTrailing).combined(with: .opacity))
+        case .typing:
+            HStack(alignment: .bottom, spacing: 4) {
+                if let peer {
+                    MemberAvatarView(
+                        displayName: peer.nameOrUsername,
+                        colorHex: peer.avatarColor,
+                        avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: peer.avatarURL),
+                        size: 24
+                    )
+                }
+                TypingDots(color: SankaColors.muted)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(bubbleShape(mine: false, top: true, bottom: true).fill(SankaColors.bgSurface))
+                    .overlay(bubbleShape(mine: false, top: true, bottom: true).stroke(SankaColors.borderSubtle, lineWidth: 1))
+                Spacer()
+            }
+            .padding(.top, 8)
+            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomLeading)))
+        }
+    }
+
+    // MARK: Composer
+
+    private var composer: some View {
+        let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(alignment: .bottom, spacing: 8) {
+            TextField("Message", text: $draft, axis: .vertical)
+                .lineLimit(1...5)
+                .font(.sanka(15.5))
+                .focused($composerFocused)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
+                .onChange(of: draft) { _, value in
+                    if value.count > 2000 { draft = String(value.prefix(2000)) }
+                    inbox.setTyping(threadId, typing: !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            Button {
+                SankaHaptics.tap()
+                let text = draft
+                draft = ""
+                inbox.send(threadId, text: text)
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(canSend ? .white : SankaColors.muted)
+                    .frame(width: 40, height: 40)
+                    .background(canSend ? SankaColors.brandPrimary : SankaColors.bgElevated, in: Circle())
+                    .overlay(Circle().stroke(canSend ? .clear : SankaColors.borderSubtle, lineWidth: 1))
+            }
+            .disabled(!canSend)
+            .scaleEffect(canSend ? 1 : 0.9)
+            .animation(.spring(response: 0.28, dampingFraction: 0.7), value: canSend)
+            .accessibilityLabel("Send")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(SankaColors.bgSurface)
+        .overlay(alignment: .top) { Rectangle().fill(SankaColors.borderSubtle).frame(height: 1) }
+    }
+}
+
+/// Pushed (iPhone) chats use the navigation bar and hide the tab bar; embedded (iPad) ones don't.
+private struct ChatChrome<Title: View>: ViewModifier {
+    let embedded: Bool
+    @ViewBuilder let title: () -> Title
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if embedded {
+            content
+        } else {
+            content
+                .toolbar(.visible, for: .navigationBar)
+                .toolbar(.hidden, for: .tabBar)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .principal) { title() }
+                }
+        }
+    }
+}
+
+private func bubbleShape(mine: Bool, top: Bool, bottom: Bool) -> UnevenRoundedRectangle {
+    let big: CGFloat = 18
+    let small: CGFloat = 5
+    let sideTop = top ? big : small
+    // The newest bubble of a cluster gets the tightest corner, like a speech-bubble tail.
+    let sideBottom: CGFloat = bottom ? 4 : small
+    if mine {
+        return UnevenRoundedRectangle(topLeadingRadius: big, bottomLeadingRadius: big, bottomTrailingRadius: sideBottom, topTrailingRadius: sideTop, style: .continuous)
+    }
+    return UnevenRoundedRectangle(topLeadingRadius: sideTop, bottomLeadingRadius: sideBottom, bottomTrailingRadius: big, topTrailingRadius: big, style: .continuous)
+}
+
+private struct MessageBubbleRow: View {
+    let message: ChatMessageDto
+    let mine: Bool
+    let clusterTop: Bool
+    let clusterBottom: Bool
+    let receipt: String?
+    let peer: ChatPeerDto?
+    let serverURL: String
+    let onDelete: () -> Void
+
+    var body: some View {
+        let shape = bubbleShape(mine: mine, top: clusterTop, bottom: clusterBottom)
+        VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+            HStack(alignment: .bottom, spacing: 4) {
+                if mine { Spacer(minLength: 48) }
+                if !mine {
+                    if clusterBottom, let peer {
+                        MemberAvatarView(
+                            displayName: peer.nameOrUsername,
+                            colorHex: peer.avatarColor,
+                            avatarURL: AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: peer.avatarURL),
+                            size: 24
+                        )
+                    } else {
+                        Color.clear.frame(width: 32, height: 1)
+                    }
+                }
+                Text(message.body)
+                    .font(.sanka(15.5))
+                    .foregroundStyle(mine ? .white : SankaColors.ink)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .background(shape.fill(mine ? SankaColors.brandPrimary : SankaColors.bgSurface))
+                    .overlay(shape.stroke(mine ? .clear : SankaColors.borderSubtle, lineWidth: 1))
+                    .contentShape(.contextMenuPreview, shape)
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = message.body
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                        if mine {
+                            Button(role: .destructive, action: onDelete) {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
+                if !mine { Spacer(minLength: 48) }
+            }
+            if clusterBottom {
+                HStack(spacing: 3) {
+                    Text(ChatLogic.clockTime(message.createdAt))
+                    if let receipt {
+                        Text("·")
+                        Image(systemName: receipt == "Seen" ? "checkmark.circle.fill" : "checkmark")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(receipt)
+                    }
+                }
+                .font(.sanka(11))
+                .foregroundStyle(receipt == "Seen" ? SankaColors.brandPrimary : SankaColors.muted)
+                .padding(.leading, mine ? 0 : 36)
+                .padding(.trailing, 4)
+                .animation(.easeInOut(duration: 0.25), value: receipt)
+            }
+        }
+        .padding(.top, clusterTop ? 8 : 2)
+        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+    }
+}
+
+private struct PendingBubbleRow: View {
+    let pending: PendingChatMessage
+    let clusterTop: Bool
+    let onRetry: () -> Void
+    let onDiscard: () -> Void
+
+    var body: some View {
+        let shape = bubbleShape(mine: true, top: clusterTop, bottom: true)
+        VStack(alignment: .trailing, spacing: 3) {
+            HStack {
+                Spacer(minLength: 48)
+                Text(pending.body)
+                    .font(.sanka(15.5))
+                    .foregroundStyle(pending.failed ? SankaColors.ink : .white)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .background(shape.fill(pending.failed ? SankaColors.photoPinRed.opacity(0.14) : SankaColors.brandPrimary.opacity(0.62)))
+                    .overlay(shape.stroke(pending.failed ? SankaColors.photoPinRed.opacity(0.5) : .clear, lineWidth: 1))
+                    .onTapGesture { if pending.failed { onRetry() } }
+                    .contextMenu {
+                        Button(action: onRetry) { Label("Retry", systemImage: "arrow.clockwise") }
+                        Button(role: .destructive, action: onDiscard) { Label("Discard", systemImage: "xmark") }
+                    }
+            }
+            HStack(spacing: 4) {
+                Image(systemName: pending.failed ? "exclamationmark.circle.fill" : "clock")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(pending.failed ? "Not sent · Tap to retry" : "Sending…")
+            }
+            .font(.sanka(11))
+            .foregroundStyle(pending.failed ? SankaColors.photoPinRed : SankaColors.muted)
+            .padding(.trailing, 4)
+        }
+        .padding(.top, clusterTop ? 8 : 2)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// Three bouncing dots.
+struct TypingDots: View {
+    var color: Color
+    var size: CGFloat = 7
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: size * 0.55) {
+                ForEach(0..<3, id: \.self) { i in
+                    let phase = (t * 1.1 - Double(i) * 0.16).truncatingRemainder(dividingBy: 1.0)
+                    let lift = phase < 0.5 ? phase * 2 : (1 - phase) * 2
+                    Circle()
+                        .fill(color)
+                        .frame(width: size, height: size)
+                        .offset(y: -lift * size * 0.6)
+                        .opacity(0.45 + 0.55 * lift)
+                }
+            }
+        }
+    }
+}

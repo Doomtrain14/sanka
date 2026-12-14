@@ -412,3 +412,131 @@ data class StatusResponse(val status: String = "ok")
 
 @Serializable
 data class DeleteHistoryResponse(@SerialName("deleted_points") val deletedPoints: Long = 0)
+
+@Serializable
+data class ClearInvitesResponse(val deleted: Int = 0)
+
+// Notification inbox
+@Serializable
+data class NotificationActorDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("avatar_color") val avatarColor: String = "#448AFF",
+    @SerialName("avatar_url") val avatarUrl: String? = null
+)
+
+@Serializable
+data class NotificationDto(
+    val id: String,
+    val type: String,
+    val title: String = "",
+    val body: String = "",
+    val data: Map<String, String> = emptyMap(),
+    val actor: NotificationActorDto? = null,
+    val read: Boolean = false,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class NotificationsListResponse(
+    val notifications: List<NotificationDto> = emptyList(),
+    @SerialName("unread_count") val unreadCount: Int = 0
+)
+
+@Serializable
+data class MarkNotificationsReadRequest(val ids: List<String> = emptyList())
+
+@Serializable
+data class UnreadCountResponse(
+    @SerialName("unread_count") val unreadCount: Int = 0,
+    val deleted: Int = 0
+)
+
+// Member-to-member chat
+@Serializable
+data class ChatPeerDto(
+    @SerialName("user_id") val userId: String,
+    val username: String = "",
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("avatar_color") val avatarColor: String = "#448AFF",
+    @SerialName("avatar_url") val avatarUrl: String? = null
+)
+
+@Serializable
+data class ChatMessageDto(
+    val id: String,
+    @SerialName("thread_id") val threadId: String,
+    @SerialName("sender_id") val senderId: String,
+    val body: String,
+    @SerialName("client_id") val clientId: String? = null,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class ChatThreadDto(
+    val id: String,
+    val peer: ChatPeerDto,
+    @SerialName("last_message") val lastMessage: ChatMessageDto? = null,
+    @SerialName("unread_count") val unreadCount: Int = 0,
+    @SerialName("peer_last_read_at") val peerLastReadAt: String? = null,
+    @SerialName("can_send") val canSend: Boolean = true,
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class ChatThreadsResponse(
+    val threads: List<ChatThreadDto> = emptyList(),
+    @SerialName("unread_total") val unreadTotal: Int = 0
+)
+
+@Serializable
+data class ChatContactsResponse(val contacts: List<ChatPeerDto> = emptyList())
+
+@Serializable
+data class ChatMessagesResponse(
+    val messages: List<ChatMessageDto> = emptyList(),
+    @SerialName("peer_last_read_at") val peerLastReadAt: String? = null,
+    @SerialName("can_send") val canSend: Boolean = true
+)
+
+@Serializable
+data class OpenChatRequest(@SerialName("user_id") val userId: String)
+
+@Serializable
+data class SendChatMessageRequest(
+    val body: String,
+    @SerialName("client_id") val clientId: String
+)
+
+@Serializable
+data class ChatTypingRequest(val typing: Boolean)
+
+@Serializable
+data class ChatReadResponse(@SerialName("read_at") val readAt: String = "")
+
+@Serializable
+data class ChatMessageEvent(
+    @SerialName("thread_id") val threadId: String,
+    val message: ChatMessageDto,
+    val sender: ChatPeerDto
+)
+
+@Serializable
+data class ChatReadEvent(
+    @SerialName("thread_id") val threadId: String,
+    @SerialName("user_id") val userId: String,
+    @SerialName("read_at") val readAt: String = ""
+)
+
+@Serializable
+data class ChatTypingEvent(
+    @SerialName("thread_id") val threadId: String,
+    @SerialName("user_id") val userId: String,
+    val typing: Boolean = true
+)
+
+@Serializable
+data class ChatDeletedEvent(
+    @SerialName("thread_id") val threadId: String,
+    @SerialName("message_id") val messageId: String
+)

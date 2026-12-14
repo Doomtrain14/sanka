@@ -11,8 +11,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
+import com.sanka.app.service.SankaNotifications
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.navigation.SankaAppShell
 import com.sanka.app.ui.theme.SankaTheme
@@ -31,15 +34,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         vm.handleDeepLink(intent?.dataString)
-
+        handleNotificationIntent(intent)
         setContent {
             val state by vm.state.collectAsState()
             val windowSize = calculateWindowSizeClass(this)
+
+            LaunchedEffect(state.isAuthenticated) {
+                if (state.isAuthenticated) requestNotificationPermissionOnce()
+            }
 
             SankaTheme(themeMode = state.themeMode, accentColorHex = state.accentColorHex) {
                 SankaAppShell(
@@ -55,6 +66,28 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         vm.handleDeepLink(intent.dataString)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        intent ?: return
+        val threadId = intent.getStringExtra(SankaNotifications.EXTRA_OPEN_CHAT)
+        val openInbox = intent.getBooleanExtra(SankaNotifications.EXTRA_OPEN_INBOX, false)
+        if (threadId != null || openInbox) {
+            vm.handleNotificationTap(threadId, openInbox)
+            intent.removeExtra(SankaNotifications.EXTRA_OPEN_CHAT)
+            intent.removeExtra(SankaNotifications.EXTRA_OPEN_INBOX)
+        }
+    }
+
+    /** Chats and invites need notification permission even when location sharing is off. */
+    private fun requestNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("sanka_session_prefs", MODE_PRIVATE)
+        if (prefs.getBoolean("asked_notification_permission", false)) return
+        prefs.edit().putBoolean("asked_notification_permission", true).apply()
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun requestLocationPermissionsAndStart() {

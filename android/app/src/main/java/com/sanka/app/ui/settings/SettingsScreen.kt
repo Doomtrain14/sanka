@@ -133,6 +133,37 @@ fun SettingsScreen(
                 }
             }
 
+            if (user.role == "admin") {
+                item {
+                    val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
+                    SankaCard(onClick = { vm.openAdminConsole(true) }) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Admin Console", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    if (activeLinks > 0) "User creation links & accounts • $activeLinks active link(s)" else "User creation links & accounts",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
             // Global Ghost Mode & Timed Pause
             item {
                 SankaCard {

@@ -468,6 +468,25 @@ struct GroupsView: View {
                                                 .foregroundStyle(SankaColors.muted)
                                         }
                                         Spacer()
+                                        if !isSelf {
+                                            Button {
+                                                SankaHaptics.tap()
+                                                let target = member.userId
+                                                manageGroup = nil
+                                                Task {
+                                                    try? await Task.sleep(nanoseconds: 350_000_000)
+                                                    await vm.openChatWith(userId: target)
+                                                }
+                                            } label: {
+                                                Image(systemName: "bubble.left.fill")
+                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .foregroundStyle(SankaColors.brandPrimary)
+                                                    .frame(width: 34, height: 34)
+                                                    .background(SankaColors.brandPrimary.opacity(0.12), in: Circle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel("Message \(member.displayName)")
+                                        }
                                         if canEdit && !isSelf && member.role != "owner" {
                                             Button {
                                                 SankaHaptics.tap()

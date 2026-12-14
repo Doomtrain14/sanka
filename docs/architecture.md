@@ -11,7 +11,7 @@ Sanka is composed of four tightly integrated parts:
 ## Zero-Trust Admin Privacy Model
 
 Admin privileges in Sanka are strictly scoped to **identity and server lifecycle**:
-- Creating, listing, and revoking **user creation links** (`user_invites`).
+- Creating, listing, revoking, and deleting **user creation links** (`user_invites`), including bulk clearing of used, expired, or revoked links.
 - Listing accounts (ID, username, display name, role, active state) and disabling/re-enabling accounts.
 
 Admins have **zero special privileges** for location, path history, bubbles, or device telemetry:
@@ -35,3 +35,10 @@ Admins have **zero special privileges** for location, path history, bubbles, or 
   - Spatial hysteresis buffer (`max(15m, accuracy_m)` outside the bubble radius required to confirm an exit after entry).
   - Per-bubble configurable cooldown (`cooldown_sec`, default 120s) tracked in `bubble_states`.
 - Confirmed transitions write a `bubble_events` record, emit live WebSocket events, and dispatch APNs (iOS) / FCM (Android) push notifications.
+
+## Notification Inbox & Member Chat
+
+- `notifications` stores a per-user inbox (group invites, members joining, removals, bubble alerts) so nothing is lost while a device is offline; each user keeps at most 300 entries. New entries stream live as `notification.new` and are pushed via APNs/FCM when configured.
+- Direct chat is only possible between active users who currently share at least one private group (`chat_threads` holds one thread per user pair; `chat_messages` holds the messages; `chat_reads` holds each participant's read watermark for unread counts and "Seen" receipts). Admins get no access to other people's conversations.
+- Sends are idempotent through a client-generated `client_id`, so retries after flaky connections never duplicate messages. Live events: `chat.message`, `chat.read`, `chat.typing`, `chat.deleted`.
+- Apps catch up over REST after every reconnect, de-duplicate alerts by id, and suppress alerts for the conversation currently on screen. Android keeps the realtime connection in the process kept alive by the location service; iOS releases the socket in the background and polls the inbox when background location updates wake the app.

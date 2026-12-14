@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sanka.app.ui.SankaTab
+import com.sanka.app.ui.theme.SankaColors
 
 /** Shared state for the floating tab bar so screens (e.g. the map sheet) can minimize/restore it. */
 class FloatingNavState {
@@ -112,6 +113,7 @@ fun rememberFloatingNavScrollConnection(state: FloatingNavState): NestedScrollCo
 fun SankaFloatingNavBar(
     items: List<FloatingNavItem>,
     activeTab: SankaTab,
+    badges: Map<SankaTab, Int> = emptyMap(),
     minimized: Boolean,
     darkTheme: Boolean,
     onSelect: (SankaTab) -> Unit,
@@ -121,8 +123,9 @@ fun SankaFloatingNavBar(
     val haptics = LocalHapticFeedback.current
     val primary = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val glass = if (darkTheme) Color(0xFF21252B).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.94f)
-    val hairline = if (darkTheme) Color.White.copy(alpha = 0.10f) else Color(0xFF0F131A).copy(alpha = 0.08f)
+    // Crisp iOS-style chrome: near-opaque glass with a visible hairline instead of a drop shadow.
+    val glass = if (darkTheme) Color(0xFF21252B).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.97f)
+    val hairline = if (darkTheme) Color.White.copy(alpha = 0.16f) else Color(0xFF0F131A).copy(alpha = 0.14f)
     val activeIndex = items.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)
     val activeItem = items.getOrNull(activeIndex)
 
@@ -147,18 +150,31 @@ fun SankaFloatingNavBar(
                 },
                 shape = CircleShape,
                 color = glass,
-                border = BorderStroke(1.dp, hairline),
-                shadowElevation = 14.dp
+                border = BorderStroke(1.dp, hairline)
             ) {
                 Row(
                     modifier = Modifier.height(50.dp).padding(start = 7.dp, end = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier.size(36.dp).clip(CircleShape).background(primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(activeItem.selectedIcon, contentDescription = activeItem.label, tint = Color.White, modifier = Modifier.size(19.dp))
+                    Box {
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(activeItem.selectedIcon, contentDescription = activeItem.label, tint = Color.White, modifier = Modifier.size(19.dp))
+                        }
+                        if (badges.values.any { it > 0 }) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(glass)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(SankaColors.PhotoPinRed)
+                            )
+                        }
                     }
                     Spacer(Modifier.width(9.dp))
                     Text(activeItem.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
@@ -172,7 +188,6 @@ fun SankaFloatingNavBar(
                 shape = RoundedCornerShape(30.dp),
                 color = glass,
                 border = BorderStroke(1.dp, hairline),
-                shadowElevation = 16.dp,
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
             ) {
                 BoxWithConstraints(modifier = Modifier.height(FloatingNavBarHeight).padding(horizontal = 6.dp)) {
@@ -215,12 +230,42 @@ fun SankaFloatingNavBar(
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Icon(
-                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                    contentDescription = item.label,
-                                    tint = tint,
-                                    modifier = Modifier.size(23.dp).scale(iconScale)
-                                )
+                                val badge = badges[item.tab] ?: 0
+                                Box {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = item.label,
+                                        tint = tint,
+                                        modifier = Modifier.size(23.dp).scale(iconScale)
+                                    )
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = badge > 0,
+                                        enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                                        exit = fadeOut(tween(150)),
+                                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-5).dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(glass)
+                                                .padding(1.5.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(SankaColors.PhotoPinRed)
+                                                .widthIn(min = 16.dp)
+                                                .height(16.dp)
+                                                .padding(horizontal = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                if (badge > 99) "99+" else badge.toString(),
+                                                color = Color.White,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                lineHeight = 10.sp
+                                            )
+                                        }
+                                    }
+                                }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = item.label,
