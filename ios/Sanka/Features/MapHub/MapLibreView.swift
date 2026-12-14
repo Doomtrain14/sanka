@@ -38,6 +38,8 @@ private extension UIColor {
 }
 
 enum PhotoPinRenderer {
+    static let pinCoralRedHex = "#EA4335"
+
     static func renderPin(
         avatar: UIImage?,
         displayName: String,
@@ -45,7 +47,8 @@ enum PhotoPinRenderer {
         activityColorHex: String,
         isSelf: Bool = false
     ) -> UIImage {
-        let size = CGSize(width: 82, height: 94)
+        // Exact logo pin ratio: outerR = 23.0, spanY = 23.0 * 1.52 = 35.0 (matches logo's 1.529 ratio 1:1!)
+        let size = CGSize(width: 82, height: 86)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3.0
         format.opaque = false
@@ -54,13 +57,13 @@ enum PhotoPinRenderer {
         return renderer.image { ctx in
             let cg = ctx.cgContext
             let cx: CGFloat = size.width / 2.0
-            let cy: CGFloat = 47.0
-            let haloR: CGFloat = 26.0
-            let outerR: CGFloat = 22.0
-            let innerWhiteR: CGFloat = 19.2
-            let photoR: CGFloat = 16.8
-            let tipY: CGFloat = 89.0
+            let cy: CGFloat = 45.0
+            let outerR: CGFloat = 23.0
+            let innerWhiteR: CGFloat = 18.8
+            let photoR: CGFloat = 16.5
+            let tipY: CGFloat = cy + outerR * 1.52 // 80.0 — exact logo silhouette, never long/pointy!
 
+            let pinRed = UIColor(hexString: pinCoralRedHex)
             let activityColor = UIColor(hexString: activityColorHex)
             let avatarColor = UIColor(hexString: avatarColorHex)
 
@@ -74,41 +77,35 @@ enum PhotoPinRenderer {
             let labelSize = shortLabel.size(withAttributes: labelAttrs)
             let pillW = max(30.0, min(size.width - 6.0, labelSize.width + 12.0))
             let pillH: CGFloat = 15.5
-            let pillRect = CGRect(x: cx - pillW / 2.0, y: 3.5, width: pillW, height: pillH)
+            let pillRect = CGRect(x: cx - pillW / 2.0, y: 2.5, width: pillW, height: pillH)
 
-            let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillH / 2.0)
-            (isSelf ? UIColor(hexString: "#0D9488").withAlphaComponent(0.94) : UIColor(hexString: "#0F172A").withAlphaComponent(0.92)).setFill()
+            let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: 7.5)
+            (isSelf ? pinRed.withAlphaComponent(0.95) : UIColor(hexString: "#21252B").withAlphaComponent(0.94)).setFill()
             pillPath.fill()
-            (isSelf ? UIColor(hexString: "#99F6E4").withAlphaComponent(0.75) : UIColor.white.withAlphaComponent(0.42)).setStroke()
+            UIColor.white.withAlphaComponent(isSelf ? 0.55 : 0.35).setStroke()
             pillPath.lineWidth = 1.0
             pillPath.stroke()
 
             let labelOrigin = CGPoint(x: pillRect.midX - labelSize.width / 2.0, y: pillRect.midY - labelSize.height / 2.0)
             shortLabel.draw(at: labelOrigin, withAttributes: labelAttrs)
 
-            // 2. Ambient activity-colored halo behind head
+            // 2. Soft ground shadow under pin tip
             cg.saveGState()
-            cg.setFillColor(activityColor.withAlphaComponent(0.24).cgColor)
-            cg.fillEllipse(in: CGRect(x: cx - haloR, y: cy - haloR, width: haloR * 2, height: haloR * 2))
+            cg.setFillColor(pinRed.withAlphaComponent(0.28).cgColor)
+            cg.fillEllipse(in: CGRect(x: cx - 10, y: tipY - 2.0, width: 20, height: 5.5))
             cg.restoreGState()
 
-            // 3. Soft ground shadow under pin tip
-            cg.saveGState()
-            cg.setFillColor(UIColor.black.withAlphaComponent(0.24).cgColor)
-            cg.fillEllipse(in: CGRect(x: cx - 10, y: tipY - 2.5, width: 20, height: 5.5))
-            cg.restoreGState()
-
-            // 4. Icon-matched smooth C1-continuous teardrop pin silhouette with gently rounded tip
+            // 3. Exact logo-proportioned Coral-Red (#EA4335) pin body
             let outerPath = makeIconPinPath(cx: cx, cy: cy, radius: outerR, tipY: tipY)
-            activityColor.setFill()
+            pinRed.setFill()
             outerPath.fill()
 
-            // 5. Crisp white inner shell following the exact same smooth rounded pin curve
-            let whitePath = makeIconPinPath(cx: cx, cy: cy, radius: innerWhiteR, tipY: tipY - 4.0)
+            // 4. Crisp white circular ring framing the photo inside the red pin head
+            let whiteRing = UIBezierPath(ovalIn: CGRect(x: cx - innerWhiteR, y: cy - innerWhiteR, width: innerWhiteR * 2, height: innerWhiteR * 2))
             UIColor.white.setFill()
-            whitePath.fill()
+            whiteRing.fill()
 
-            // 6. Circular-clipped profile photo OR initials fallback
+            // 5. Circular-clipped profile photo OR initials fallback
             let photoRect = CGRect(x: cx - photoR, y: cy - photoR, width: photoR * 2, height: photoR * 2)
             cg.saveGState()
             UIBezierPath(ovalIn: photoRect).addClip()
@@ -135,7 +132,7 @@ enum PhotoPinRenderer {
                     .joined()
                 let text = initials.isEmpty ? "?" : initials
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 13.5, weight: .bold),
+                    .font: UIFont.systemFont(ofSize: 13.0, weight: .bold),
                     .foregroundColor: UIColor.white
                 ]
                 let textSize = text.size(withAttributes: attrs)
@@ -143,19 +140,28 @@ enum PhotoPinRenderer {
                 text.draw(at: textPoint, withAttributes: attrs)
             }
             cg.restoreGState()
+
+            // 6. Small subtle live activity dot on bottom-right rim of the pin head
+            let dotR: CGFloat = 4.2
+            let dotCenter = CGPoint(x: cx + outerR * 0.68, y: cy + outerR * 0.56)
+            let dotBg = UIBezierPath(ovalIn: CGRect(x: dotCenter.x - dotR - 1.5, y: dotCenter.y - dotR - 1.5, width: (dotR + 1.5) * 2, height: (dotR + 1.5) * 2))
+            UIColor.white.setFill()
+            dotBg.fill()
+            let dotFill = UIBezierPath(ovalIn: CGRect(x: dotCenter.x - dotR, y: dotCenter.y - dotR, width: dotR * 2, height: dotR * 2))
+            activityColor.setFill()
+            dotFill.fill()
         }
     }
 
-    /// Builds the exact same C1-continuous rounded-tip pin silhouette as the Sanka app icon.
+    /// Exact 1:1 Bezier geometry of the Sanka app icon pin (r=242, tip span=370 -> 1.52x).
     private static func makeIconPinPath(cx: CGFloat, cy: CGFloat, radius r: CGFloat, tipY: CGFloat) -> UIBezierPath {
         let k = 0.55228475 * r
         let topY = cy - r
         let spanY = tipY - cy
-        let tipHalfW = max(1.8, r * 0.095)
-        let tipShoulderY = tipY - max(1.4, r * 0.06)
+        let tipHalfW = max(1.6, r * 0.055)
+        let tipShoulderY = tipY - max(1.2, r * 0.045)
 
         let path = UIBezierPath()
-        // Start at top center
         path.move(to: CGPoint(x: cx, y: topY))
         // Top -> Left quarter circle
         path.addCurve(
@@ -163,22 +169,22 @@ enum PhotoPinRenderer {
             controlPoint1: CGPoint(x: cx - k, y: topY),
             controlPoint2: CGPoint(x: cx - r, y: cy - k)
         )
-        // Left -> Rounded tip shoulder (vertical tangent at left for smooth C1 join)
+        // Left -> Rounded tip shoulder (exact logo Bezier proportions: 0.41*spanY, 0.82*spanY)
         path.addCurve(
             to: CGPoint(x: cx - tipHalfW, y: tipShoulderY),
-            controlPoint1: CGPoint(x: cx - r, y: cy + spanY * 0.42),
-            controlPoint2: CGPoint(x: cx - r * 0.44, y: cy + spanY * 0.80)
+            controlPoint1: CGPoint(x: cx - r, y: cy + spanY * 0.41),
+            controlPoint2: CGPoint(x: cx - r * 0.39, y: cy + spanY * 0.82)
         )
-        // Gently rounded bottom tip (matching app icon)
+        // Smooth rounded tip
         path.addQuadCurve(
             to: CGPoint(x: cx + tipHalfW, y: tipShoulderY),
-            controlPoint: CGPoint(x: cx, y: tipY + 0.8)
+            controlPoint: CGPoint(x: cx, y: tipY + 0.6)
         )
-        // Rounded tip shoulder -> Right
+        // Tip shoulder -> Right
         path.addCurve(
             to: CGPoint(x: cx + r, y: cy),
-            controlPoint1: CGPoint(x: cx + r * 0.44, y: cy + spanY * 0.80),
-            controlPoint2: CGPoint(x: cx + r, y: cy + spanY * 0.42)
+            controlPoint1: CGPoint(x: cx + r * 0.39, y: cy + spanY * 0.82),
+            controlPoint2: CGPoint(x: cx + r, y: cy + spanY * 0.41)
         )
         // Right -> Top quarter circle
         path.addCurve(
@@ -485,9 +491,9 @@ struct MapLibreView: UIViewRepresentable {
         if style.layer(withIdentifier: "sanka-members-anchor") == nil,
            let src = style.source(withIdentifier: "sanka-members-src") {
             let anchor = MLNCircleStyleLayer(identifier: "sanka-members-anchor", source: src)
-            anchor.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#2DD4BF"))
-            anchor.circleRadius = NSExpression(forConstantValue: 5.5)
-            anchor.circleOpacity = NSExpression(forConstantValue: 0.45)
+            anchor.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#EA4335"))
+            anchor.circleRadius = NSExpression(forConstantValue: 5.0)
+            anchor.circleOpacity = NSExpression(forConstantValue: 0.42)
             anchor.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
             anchor.circleStrokeWidth = NSExpression(forConstantValue: 1.5)
             style.addLayer(anchor)

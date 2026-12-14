@@ -62,6 +62,7 @@ data class SankaUiState(
     val isAuthenticated: Boolean = false,
     val currentUser: UserDto? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accentColorHex: String = "#448AFF",
     val activeTab: SankaTab = SankaTab.MAP,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -151,6 +152,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             isAuthenticated = !repo.store.accessToken.isNullOrBlank() && repo.store.loadUser() != null,
             currentUser = repo.store.loadUser(),
             themeMode = repo.store.themeMode,
+            accentColorHex = repo.store.accentColorHex,
             trackingEnabled = repo.store.trackingEnabled,
             highPrecision = repo.store.highPrecisionTracking
         )
@@ -322,6 +324,11 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: ThemeMode) {
         repo.store.themeMode = mode
         _state.update { it.copy(themeMode = mode) }
+    }
+
+    fun setAccentColor(hex: String) {
+        repo.store.accentColorHex = hex
+        _state.update { it.copy(accentColorHex = hex) }
     }
 
     fun checkServer(rawUrl: String) {

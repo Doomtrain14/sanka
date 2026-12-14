@@ -302,9 +302,9 @@ private fun setupLayers(style: Style) {
     if (style.getLayer("sanka-members-anchor") == null) {
         style.addLayer(
             CircleLayer("sanka-members-anchor", SRC_MEMBERS).withProperties(
-                PropertyFactory.circleColor(Expression.get("activity_color")),
-                PropertyFactory.circleRadius(6.0f),
-                PropertyFactory.circleOpacity(0.45f),
+                PropertyFactory.circleColor("#EA4335"),
+                PropertyFactory.circleRadius(5.5f),
+                PropertyFactory.circleOpacity(0.42f),
                 PropertyFactory.circleStrokeColor("#FFFFFF"),
                 PropertyFactory.circleStrokeWidth(1.5f)
             )

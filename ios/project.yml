@@ -65,6 +65,8 @@ targets:
           - CFBundleURLName: com.sanka.app.deeplink
             CFBundleURLSchemes:
               - sanka
+        UIAppFonts:
+          - outfit_variable.ttf
 
   SankaTests:
     type: bundle.unit-test

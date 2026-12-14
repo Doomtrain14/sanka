@@ -3,6 +3,8 @@ package com.sanka.app.ui.settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.sanka.app.BuildConfig
@@ -21,6 +24,8 @@ import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
+import com.sanka.app.ui.theme.SANKA_ACCENT_PRESETS
+import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.theme.ThemeMode
 
 @Composable
@@ -198,7 +203,7 @@ fun SettingsScreen(
             }
         }
 
-        // Appearance Theme
+        // Appearance Theme & 8 Piks Accent Presets
         item {
             SankaCard {
                 Text("Appearance", style = MaterialTheme.typography.titleMedium)
@@ -211,6 +216,31 @@ fun SettingsScreen(
                             label = { Text(label) },
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Accent Color", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SANKA_ACCENT_PRESETS.forEach { preset ->
+                        val selected = state.accentColorHex.equals(preset.hex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(SankaColors.parseHex(preset.hex))
+                                .border(if (selected) 2.5.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                .clickable { vm.setAccentColor(preset.hex) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(Icons.Rounded.Check, contentDescription = preset.name, tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
                 }
             }

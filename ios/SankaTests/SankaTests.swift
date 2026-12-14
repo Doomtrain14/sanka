@@ -37,7 +37,7 @@ final class SankaTests: XCTestCase {
 
         let pin = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Alex Cruz", avatarColorHex: "#0D9488", activityColorHex: "#10B981", isSelf: true)
         XCTAssertEqual(Int(pin.size.width), 82)
-        XCTAssertEqual(Int(pin.size.height), 94)
+        XCTAssertEqual(Int(pin.size.height), 86)
 
         XCTAssertEqual(SankaFormatting.shortDeviceModel("Samsung SM-S928B"), "SM-S928B")
         XCTAssertEqual(SankaFormatting.shortDeviceModel("Google Pixel 9"), "Pixel 9")

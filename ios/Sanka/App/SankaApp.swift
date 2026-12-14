@@ -18,7 +18,9 @@ struct SankaApp: App {
     var body: some Scene {
         WindowGroup {
             SankaRootShell(vm: vm)
+                .font(.sanka(15))
                 .preferredColorScheme(vm.themeMode.colorScheme)
+                .tint(Color(hex: vm.accentColorHex))
                 .onOpenURL { url in
                     vm.handleDeepLink(url)
                 }
@@ -63,7 +65,7 @@ struct SankaRootShell: View {
                 } detail: {
                     tabContent(isTablet: true)
                 }
-                .tint(SankaColors.brandPrimary)
+                .tint(Color(hex: vm.accentColorHex))
             } else {
                 // iPhone Adaptive TabView
                 TabView(selection: Binding(
@@ -78,7 +80,7 @@ struct SankaRootShell: View {
                             .tag(tab)
                     }
                 }
-                .tint(SankaColors.brandPrimary)
+                .tint(Color(hex: vm.accentColorHex))
             }
 
             if let msg = vm.errorMessage ?? vm.bannerMessage {
@@ -112,6 +114,7 @@ struct SankaRootShell: View {
     }
 
     private func selectTab(_ tab: SankaTab) {
+        SankaHaptics.tick()
         vm.activeTab = tab
         Task {
             switch tab {

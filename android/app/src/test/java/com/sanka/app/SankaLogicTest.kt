@@ -46,7 +46,7 @@ class SankaLogicTest {
     fun semanticActivityHexMatchesDesignSystem() {
         assertEquals("#10B981", SankaColors.activityHex("walking"))
         assertEquals("#6366F1", SankaColors.activityHex("driving"))
-        assertEquals("#64748B", SankaColors.activityHex("stationary"))
+        assertEquals("#7F848E", SankaColors.activityHex("stationary"))
     }
 
     @Test

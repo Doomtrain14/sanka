@@ -123,9 +123,9 @@ fun SankaPrimaryButton(
         onClick = onClick,
         enabled = enabled && !loading,
         interactionSource = interaction,
-        modifier = modifier.height(48.dp).scale(scale),
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = modifier.height(44.dp).scale(scale),
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -173,11 +173,14 @@ fun SankaSecondaryButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interaction,
-        modifier = modifier.height(48.dp).scale(scale),
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = modifier.height(44.dp).scale(scale),
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = tint)
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = tint
+        )
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -195,25 +198,17 @@ fun SankaSecondaryButton(
 @Composable
 fun SankaCard(
     modifier: Modifier = Modifier,
-    padding: Dp = 16.dp,
+    padding: Dp = 14.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
         modifier = modifier.fillMaxWidth().animateContentSize(
             animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
         ),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 4.dp,
-        border = BorderStroke(
-            width = 1.dp,
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.22f),
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                )
-            )
-        )
+        shadowElevation = 3.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(modifier = Modifier.padding(padding), content = content)
     }
@@ -238,10 +233,10 @@ fun FloatingMapActionButton(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        modifier = Modifier.size(44.dp).scale(scale),
-        shape = RoundedCornerShape(14.dp),
-        color = if (active) activeTint else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        modifier = Modifier.size(42.dp).scale(scale),
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) activeTint else MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         shadowElevation = 5.dp
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -306,48 +301,47 @@ fun SankaRadarHeroCard(
         label = "heroOrbit"
     )
 
+    val accent = MaterialTheme.colorScheme.primary
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF0D9488), Color(0xFF155E75), Color(0xFF312E81))
+                    colors = listOf(accent, Color(0xFF2962CC), Color(0xFF283593))
                 )
             )
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
-            val cx = size.width - 54.dp.toPx()
-            val cy = size.height * 0.52f
-            val r1 = 36.dp.toPx() * ringWave
-            val r2 = 64.dp.toPx() * (0.9f + (ringWave - 0.75f) * 0.35f)
-            val r3 = 96.dp.toPx()
+            val cx = size.width - 42.dp.toPx()
+            val cy = size.height * 0.50f
+            val r1 = 28.dp.toPx() * ringWave
+            val r2 = 52.dp.toPx() * (0.9f + (ringWave - 0.75f) * 0.35f)
 
-            drawCircle(color = Color(0x285EEAD4), radius = r1, center = Offset(cx, cy))
-            drawCircle(color = Color(0x5299F6E4), radius = r1, center = Offset(cx, cy), style = Stroke(width = 1.5.dp.toPx()))
-            drawCircle(color = Color(0x365EEAD4), radius = r2, center = Offset(cx, cy), style = Stroke(width = 1.2.dp.toPx()))
-            drawCircle(color = Color(0x22818CF8), radius = r3, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
+            drawCircle(color = Color.White.copy(alpha = 0.12f), radius = r1, center = Offset(cx, cy))
+            drawCircle(color = Color.White.copy(alpha = 0.28f), radius = r1, center = Offset(cx, cy), style = Stroke(width = 1.2.dp.toPx()))
+            drawCircle(color = Color.White.copy(alpha = 0.20f), radius = r2, center = Offset(cx, cy), style = Stroke(width = 1.0.dp.toPx()))
 
             val rad = Math.toRadians(orbitAngle.toDouble())
             val bx = cx + (r2 * cos(rad)).toFloat()
             val by = cy + (r2 * sin(rad)).toFloat()
-            drawCircle(color = Color(0x555EEAD4), radius = 8.dp.toPx(), center = Offset(bx, by))
-            drawCircle(color = Color(0xFF5EEAD4), radius = 4.dp.toPx(), center = Offset(bx, by))
+            drawCircle(color = Color.White, radius = 5.dp.toPx(), center = Offset(bx, by))
+            drawCircle(color = SankaColors.PhotoPinRed, radius = 3.5.dp.toPx(), center = Offset(bx, by))
         }
 
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = Color.White.copy(alpha = 0.18f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
-                modifier = Modifier.size(44.dp)
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

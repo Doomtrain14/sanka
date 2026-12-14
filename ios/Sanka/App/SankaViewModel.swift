@@ -62,6 +62,7 @@ final class SankaViewModel: ObservableObject {
     @Published var isAuthenticated: Bool
     @Published var currentUser: UserDto?
     @Published var themeMode: SankaThemeMode
+    @Published var accentColorHex: String
     @Published var activeTab: SankaTab = .map
     @Published var isLoading: Bool = false
     @Published var errorMessage: String?
@@ -142,6 +143,8 @@ final class SankaViewModel: ObservableObject {
         self.currentUser = savedUser
         self.isAuthenticated = (store.accessToken != nil) && (savedUser != nil)
         self.themeMode = store.themeMode
+        self.accentColorHex = store.accentColorHex
+        SankaColors.activeAccentHex = store.accentColorHex
         self.trackingEnabled = store.trackingEnabled
         self.highPrecision = store.highPrecisionTracking
 
@@ -244,6 +247,12 @@ final class SankaViewModel: ObservableObject {
     func setTheme(_ mode: SankaThemeMode) {
         store.themeMode = mode
         themeMode = mode
+    }
+
+    func setAccentColor(_ hex: String) {
+        store.accentColorHex = hex
+        accentColorHex = hex
+        SankaColors.activeAccentHex = hex
     }
 
     func checkServer(_ rawURL: String) async {

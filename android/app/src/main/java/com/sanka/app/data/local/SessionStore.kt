@@ -38,6 +38,10 @@ class SessionStore(context: Context) {
             .getOrDefault(ThemeMode.SYSTEM)
         set(value) = prefs.edit().putString("theme_mode", value.name).apply()
 
+    var accentColorHex: String
+        get() = prefs.getString("accent_color_hex", "#448AFF") ?: "#448AFF"
+        set(value) = prefs.edit().putString("accent_color_hex", value).apply()
+
     val deviceId: String
         get() {
             val existing = prefs.getString("device_id", null)

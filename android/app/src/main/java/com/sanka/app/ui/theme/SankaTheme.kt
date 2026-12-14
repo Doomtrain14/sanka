@@ -9,32 +9,52 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sanka.app.R
+
+data class SankaAccentPreset(val name: String, val hex: String)
+
+/** Exact 8 accent presets matching Piks UI. */
+val SANKA_ACCENT_PRESETS: List<SankaAccentPreset> = listOf(
+    SankaAccentPreset("Blue", "#448AFF"),
+    SankaAccentPreset("Indigo", "#5C6BC0"),
+    SankaAccentPreset("Violet", "#7C3AED"),
+    SankaAccentPreset("Cyan", "#0891B2"),
+    SankaAccentPreset("Emerald", "#10B981"),
+    SankaAccentPreset("Amber", "#F59E0B"),
+    SankaAccentPreset("Coral", "#F43F5E"),
+    SankaAccentPreset("Red", "#EA4335"),
+)
 
 object SankaColors {
     // Brand
-    val TealPrimaryLight = Color(0xFF0D9488)
-    val TealPrimaryDark = Color(0xFF2DD4BF)
-    val IndigoSecondaryLight = Color(0xFF4F46E5)
-    val IndigoSecondaryDark = Color(0xFF818CF8)
+    val DefaultAccent = Color(0xFF448AFF)
+    val IndigoSecondary = Color(0xFF5C6BC0)
+    val PhotoPinRed = Color(0xFFEA4335)
 
-    // Surfaces (Fiord-harmonized layered twilight slate in dark mode — never pitch-black or flat)
-    val CanvasLight = Color(0xFFF1F5FA)
+    // Exact Piks Palette: Gallery Daylight (Light)
+    val CanvasLight = Color(0xFFF6F7F9)
     val SurfaceLight = Color(0xFFFFFFFF)
-    val ElevatedLight = Color(0xFFE9EFF6)
-    val BorderLight = Color(0xFFDADFE8)
-    val TextPrimaryLight = Color(0xFF0F172A)
-    val TextSecondaryLight = Color(0xFF475569)
+    val ElevatedLight = Color(0xFFEEF0F5)
+    val BorderLight = Color(0xFF0F131A).copy(alpha = 0.10f)
+    val TextPrimaryLight = Color(0xFF0F131A)
+    val TextSecondaryLight = Color(0xFF525B6B)
 
-    val CanvasDark = Color(0xFF192337)
-    val SurfaceDark = Color(0xFF24324D)
-    val ElevatedDark = Color(0xFF304162)
-    val BorderDark = Color(0xFF42567A)
-    val TextPrimaryDark = Color(0xFFF8FAFC)
-    val TextSecondaryDark = Color(0xFFCBD5E1)
+    // Exact Piks Palette: One Dark Pro (Dark)
+    val CanvasDark = Color(0xFF282C34)
+    val SurfaceDark = Color(0xFF2C313A)
+    val ChromeDark = Color(0xFF21252B)
+    val ElevatedDark = Color(0xFF323842)
+    val BorderDark = Color(0xFFABB2BF).copy(alpha = 0.20f)
+    val TextPrimaryDark = Color(0xFFDCDFE4)
+    val TextSecondaryDark = Color(0xFFABB2BF)
 
     // Semantic Activity Colors (Map Polylines, Timeline & Avatar Badges)
     val ActivityWalking = Color(0xFF10B981)
@@ -42,14 +62,14 @@ object SankaColors {
     val ActivityCycling = Color(0xFF06B6D4)
     val ActivityDriving = Color(0xFF6366F1)
     val ActivityTransit = Color(0xFF8B5CF6)
-    val ActivityStationary = Color(0xFF64748B)
+    val ActivityStationary = Color(0xFF7F848E)
 
     // Semantic Device / Battery Colors
     val BatteryHigh = Color(0xFF10B981)
     val BatteryMedium = Color(0xFFF59E0B)
-    val BatteryLow = Color(0xFFF43F5E)
-    val ChargingBlue = Color(0xFF38BDF8)
-    val GhostViolet = Color(0xFF8B5CF6)
+    val BatteryLow = Color(0xFFE06C75)
+    val ChargingBlue = Color(0xFF448AFF)
+    val GhostViolet = Color(0xFF7C3AED)
 
     fun activityColor(activityType: String): Color = when (activityType.lowercase()) {
         "walking" -> ActivityWalking
@@ -66,7 +86,7 @@ object SankaColors {
         "cycling" -> "#06B6D4"
         "driving" -> "#6366F1"
         "transit" -> "#8B5CF6"
-        else -> "#64748B"
+        else -> "#7F848E"
     }
 
     fun batteryColor(level: Int): Color = when {
@@ -76,7 +96,7 @@ object SankaColors {
         else -> BatteryHigh
     }
 
-    fun parseHex(hex: String, fallback: Color = TealPrimaryLight): Color {
+    fun parseHex(hex: String, fallback: Color = DefaultAccent): Color {
         return try {
             val clean = hex.removePrefix("#")
             val parsed = clean.toLong(16)
@@ -91,61 +111,31 @@ object SankaColors {
     }
 }
 
-private val LightScheme = lightColorScheme(
-    primary = SankaColors.TealPrimaryLight,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFCCFBF1),
-    onPrimaryContainer = Color(0xFF115E59),
-    secondary = SankaColors.IndigoSecondaryLight,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE0E7FF),
-    onSecondaryContainer = Color(0xFF312E81),
-    background = SankaColors.CanvasLight,
-    onBackground = SankaColors.TextPrimaryLight,
-    surface = SankaColors.SurfaceLight,
-    onSurface = SankaColors.TextPrimaryLight,
-    surfaceVariant = SankaColors.ElevatedLight,
-    onSurfaceVariant = SankaColors.TextSecondaryLight,
-    outline = SankaColors.BorderLight,
-    error = SankaColors.BatteryLow,
-    onError = Color.White
-)
-
-private val DarkScheme = darkColorScheme(
-    primary = SankaColors.TealPrimaryDark,
-    onPrimary = Color(0xFF042F2E),
-    primaryContainer = Color(0xFF134E4A),
-    onPrimaryContainer = Color(0xFF99F6E4),
-    secondary = SankaColors.IndigoSecondaryDark,
-    onSecondary = Color(0xFF1E1B4B),
-    secondaryContainer = Color(0xFF312E81),
-    onSecondaryContainer = Color(0xFFE0E7FF),
-    background = SankaColors.CanvasDark,
-    onBackground = SankaColors.TextPrimaryDark,
-    surface = SankaColors.SurfaceDark,
-    onSurface = SankaColors.TextPrimaryDark,
-    surfaceVariant = SankaColors.ElevatedDark,
-    onSurfaceVariant = SankaColors.TextSecondaryDark,
-    outline = SankaColors.BorderDark,
-    error = Color(0xFFFB7185),
-    onError = Color(0xFF4C0519)
+@OptIn(ExperimentalTextApi::class)
+val OutfitFontFamily = FontFamily(
+    Font(resId = R.font.outfit_variable, weight = FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+    Font(resId = R.font.outfit_variable, weight = FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+    Font(resId = R.font.outfit_variable, weight = FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+    Font(resId = R.font.outfit_variable, weight = FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
 )
 
 private val SankaTypography = Typography(
-    headlineMedium = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
-    titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
-    titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
-    bodyMedium = TextStyle(fontSize = 13.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
-    labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
-    labelSmall = TextStyle(fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
+    headlineMedium = TextStyle(fontFamily = OutfitFontFamily, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+    titleLarge = TextStyle(fontFamily = OutfitFontFamily, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp),
+    titleMedium = TextStyle(fontFamily = OutfitFontFamily, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+    bodyLarge = TextStyle(fontFamily = OutfitFontFamily, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
+    bodyMedium = TextStyle(fontFamily = OutfitFontFamily, fontSize = 13.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
+    labelLarge = TextStyle(fontFamily = OutfitFontFamily, fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+    labelSmall = TextStyle(fontFamily = OutfitFontFamily, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
 )
 
+// Exact Piks crisp radii
 private val SankaShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(26.dp)
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(8.dp),
+    large = RoundedCornerShape(10.dp),
+    extraLarge = RoundedCornerShape(14.dp)
 )
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
@@ -153,6 +143,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 @Composable
 fun SankaTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    accentColorHex: String = "#448AFF",
     content: @Composable () -> Unit
 ) {
     val useDark = when (themeMode) {
@@ -160,8 +151,48 @@ fun SankaTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+    val accent = SankaColors.parseHex(accentColorHex, SankaColors.DefaultAccent)
+
+    val scheme = if (useDark) {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = Color.White,
+            primaryContainer = accent.copy(alpha = 0.20f),
+            onPrimaryContainer = Color(0xFFBFDBFE),
+            secondary = SankaColors.IndigoSecondary,
+            onSecondary = Color.White,
+            background = SankaColors.CanvasDark,
+            onBackground = SankaColors.TextPrimaryDark,
+            surface = SankaColors.SurfaceDark,
+            onSurface = SankaColors.TextPrimaryDark,
+            surfaceVariant = SankaColors.ElevatedDark,
+            onSurfaceVariant = SankaColors.TextSecondaryDark,
+            outline = SankaColors.BorderDark,
+            error = Color(0xFFE06C75),
+            onError = Color.White
+        )
+    } else {
+        lightColorScheme(
+            primary = accent,
+            onPrimary = Color.White,
+            primaryContainer = accent.copy(alpha = 0.14f),
+            onPrimaryContainer = accent,
+            secondary = SankaColors.IndigoSecondary,
+            onSecondary = Color.White,
+            background = SankaColors.CanvasLight,
+            onBackground = SankaColors.TextPrimaryLight,
+            surface = SankaColors.SurfaceLight,
+            onSurface = SankaColors.TextPrimaryLight,
+            surfaceVariant = SankaColors.ElevatedLight,
+            onSurfaceVariant = SankaColors.TextSecondaryLight,
+            outline = SankaColors.BorderLight,
+            error = Color(0xFFE11D48),
+            onError = Color.White
+        )
+    }
+
     MaterialTheme(
-        colorScheme = if (useDark) DarkScheme else LightScheme,
+        colorScheme = scheme,
         typography = SankaTypography,
         shapes = SankaShapes,
         content = content

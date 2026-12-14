@@ -49,13 +49,27 @@ def draw_pin_polygon(tx, ty) -> list[tuple[float, float]]:
     return pts
 
 
+def make_vertical_gradient(size: int, top_rgb, mid_rgb, bot_rgb) -> Image.Image:
+    grid = 256
+    img = Image.new("RGBA", (grid, grid))
+    px = img.load()
+    for y in range(grid):
+        t = y / float(grid - 1)
+        if t < 0.55:
+            lt = t / 0.55
+            c = tuple(int(round(top_rgb[i] + (mid_rgb[i] - top_rgb[i]) * lt)) for i in range(3))
+        else:
+            lt = (t - 0.55) / 0.45
+            c = tuple(int(round(mid_rgb[i] + (bot_rgb[i] - mid_rgb[i]) * lt)) for i in range(3))
+        for x in range(grid):
+            px[x, y] = (*c, 255)
+    return img.resize((size, size), Image.Resampling.BICUBIC)
+
+
 def render_icon(variant: str = "transparent", size: int = 1024, inset_scale: float = 0.94) -> Image.Image:
     """
-    Variants:
-    - "transparent": Pure transparent background (master PNG, Web, Android foreground)
-    - "light_plate": Clean OS-native pure white (#FFFFFF) surface for iOS Light AppIcon (iOS fills alpha with black on light icons)
-    - "dark_transparent": Transparent RGBA with brighter Google-style tones so iOS 18+ renders its native Dark glass backdrop
-    - "tinted_transparent": Transparent monochrome grayscale so iOS 18+ renders its native Tinted backdrop
+    Original Coral-Red (#EA4335) Sanka pin with Piks-Blue (#448AFF) live beacon and subtle radar arcs.
+    No custom backdrop — OS supplies the icon background.
     """
     s = SUPERSAMPLE
     scale = (s / 1024.0) * inset_scale
@@ -76,106 +90,76 @@ def render_icon(variant: str = "transparent", size: int = 1024, inset_scale: flo
         base = Image.new("RGBA", (s, s), (0, 0, 0, 0))
 
     if variant == "dark_transparent":
-        c_red = (242, 92, 79, 255)
-        c_blue = (90, 155, 255, 255)
-        c_yellow = (252, 201, 52, 255)
-        c_green = (70, 194, 102, 255)
-        ring1 = (102, 157, 246, 95)
-        ring2 = (91, 185, 116, 100)
-        beacon1 = (90, 155, 255, 255)
-        beacon2 = (252, 201, 52, 255)
-        anchor = (70, 194, 102, 85)
-        core = (90, 155, 255, 255)
+        pin_grad = make_vertical_gradient(s, (255, 107, 94), (234, 67, 53), (218, 52, 38))
+        ring1 = (105, 162, 255, 86)
+        ring2 = (255, 107, 94, 72)
+        beacon1 = (105, 162, 255, 255)
+        beacon2 = (251, 191, 36, 255)
+        anchor = (234, 67, 53, 72)
+        core = (105, 162, 255, 255)
     elif variant == "tinted_transparent":
-        c_red = (235, 238, 244, 255)
-        c_blue = (255, 255, 255, 255)
-        c_yellow = (210, 215, 224, 255)
-        c_green = (225, 230, 238, 255)
+        pin_grad = make_vertical_gradient(s, (255, 255, 255), (235, 238, 244), (212, 218, 228))
         ring1 = (255, 255, 255, 85)
-        ring2 = (255, 255, 255, 115)
+        ring2 = (255, 255, 255, 110)
         beacon1 = (255, 255, 255, 255)
         beacon2 = (230, 234, 240, 255)
-        anchor = (255, 255, 255, 75)
+        anchor = (255, 255, 255, 72)
         core = (255, 255, 255, 255)
-    else:  # Google 4-color light / transparent
-        c_red = (234, 67, 53, 255)     # #EA4335
-        c_blue = (66, 133, 244, 255)   # #4285F4
-        c_yellow = (251, 188, 5, 255)  # #FBBC05
-        c_green = (52, 168, 83, 255)   # #34A853
-        ring1 = (66, 133, 244, 64)
-        ring2 = (52, 168, 83, 72)
-        beacon1 = (66, 133, 244, 255)
-        beacon2 = (251, 188, 5, 255)
-        anchor = (52, 168, 83, 62)
-        core = (66, 133, 244, 255)
+    else:  # Original Sanka Coral-Red (#EA4335) + Piks Blue (#448AFF)
+        pin_grad = make_vertical_gradient(s, (242, 92, 80), (234, 67, 53), (209, 52, 38))
+        ring1 = (68, 138, 255, 58)
+        ring2 = (234, 67, 53, 48)
+        beacon1 = (68, 138, 255, 255)
+        beacon2 = (245, 158, 11, 255)
+        anchor = (234, 67, 53, 52)
+        core = (68, 138, 255, 255)
 
-    # 1. Subtle radar rings & orbiting friend beacons
+    # 1. Subtle concentric radar arcs & orbiting friend beacons
     overlay = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
     rcx, rcy = tx(512), ty(524)
-    for r_val, stroke_c, w_val in [(376, ring1, 14), (278, ring2, 12)]:
+    for r_val, stroke_c, w_val in [(378, ring1, 14), (282, ring2, 12)]:
         r = tr(r_val)
         odraw.ellipse((rcx - r, rcy - r, rcx + r, rcy + r), outline=stroke_c, width=max(2, int(round(tr(w_val)))))
 
-    # Orbiting beacon dots
-    b1x, b1y = tx(778), ty(258)
-    odraw.ellipse((b1x - tr(30), b1y - tr(30), b1x + tr(30), b1y + tr(30)), fill=(beacon1[0], beacon1[1], beacon1[2], 52))
+    b1x, b1y = tx(780), ty(256)
+    odraw.ellipse((b1x - tr(32), b1y - tr(32), b1x + tr(32), b1y + tr(32)), fill=(beacon1[0], beacon1[1], beacon1[2], 50))
     odraw.ellipse((b1x - tr(18), b1y - tr(18), b1x + tr(18), b1y + tr(18)), fill=beacon1)
 
-    b2x, b2y = tx(222), ty(672)
-    odraw.ellipse((b2x - tr(24), b2y - tr(24), b2x + tr(24), b2y + tr(24)), fill=(beacon2[0], beacon2[1], beacon2[2], 58))
-    odraw.ellipse((b2x - tr(14), b2y - tr(14), b2x + tr(14), b2y + tr(14)), fill=beacon2)
+    b2x, b2y = tx(220), ty(676)
+    odraw.ellipse((b2x - tr(24), b2y - tr(24), b2x + tr(24), b2y + tr(24)), fill=(beacon2[0], beacon2[1], beacon2[2], 54))
+    odraw.ellipse((b2x - tr(13), b2y - tr(13), b2x + tr(13), b2y + tr(13)), fill=beacon2)
 
-    # Soft ground anchor pulse
     ax, ay = tx(512), ty(828)
-    odraw.ellipse((ax - tr(90), ay - tr(24), ax + tr(90), ay + tr(24)), fill=anchor)
-    odraw.ellipse((ax - tr(44), ay - tr(12), ax + tr(44), ay + tr(12)), fill=(beacon1[0], beacon1[1], beacon1[2], 82))
+    odraw.ellipse((ax - tr(90), ay - tr(23), ax + tr(90), ay + tr(23)), fill=anchor)
+    odraw.ellipse((ax - tr(44), ay - tr(11), ax + tr(44), ay + tr(11)), fill=(anchor[0], anchor[1], anchor[2], 82))
 
     base = Image.alpha_composite(base, overlay)
 
-    # 2. Build 4-color Google-style segmented pin artwork clipped to smooth pin + hollow center cutout
+    # 2. Smooth Coral-Red (#EA4335) pin with spotless hollow center cutout
     pin_pts = draw_pin_polygon(tx, ty)
+    pcx, pcy = tx(512), ty(426)
+    r_cut = tr(108)
 
-    # Subtle contact shadow (cut out hollow center so cutout stays 100% pure & crisp)
     if variant in ("light_plate", "transparent"):
         shadow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
         sdraw = ImageDraw.Draw(shadow)
-        sdraw.polygon([(x, y + tr(16)) for (x, y) in pin_pts], fill=(15, 23, 42, 42))
+        sdraw.polygon([(x, y + tr(16)) for (x, y) in pin_pts], fill=(209, 52, 38, 42))
         shadow = shadow.filter(ImageFilter.GaussianBlur(radius=tr(20)))
-        # Erase shadow inside the pin's hollow center cutout
         hole_mask = Image.new("L", (s, s), 255)
-        hdraw = ImageDraw.Draw(hole_mask)
-        pcx, pcy = tx(512), ty(426)
-        r_cut = tr(104)
-        hdraw.ellipse((pcx - r_cut, pcy - r_cut, pcx + r_cut, pcy + r_cut), fill=0)
+        ImageDraw.Draw(hole_mask).ellipse((pcx - r_cut, pcy - r_cut, pcx + r_cut, pcy + r_cut), fill=0)
         shadow_clean = Image.new("RGBA", (s, s), (0, 0, 0, 0))
         shadow_clean.paste(shadow, (0, 0), hole_mask)
         base = Image.alpha_composite(base, shadow_clean)
 
-    # Color segments canvas
-    color_canvas = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    cdraw = ImageDraw.Draw(color_canvas)
-    # Red top-left
-    cdraw.polygon([(0, 0), (tx(512), 0), (tx(512), ty(426)), (tx(220), ty(540)), (0, ty(460))], fill=c_red)
-    # Blue top-right
-    cdraw.polygon([(tx(512), 0), (s, 0), (s, ty(520)), (tx(512), ty(426))], fill=c_blue)
-    # Yellow bottom-left
-    cdraw.polygon([(0, ty(440)), (tx(512), ty(426)), (tx(512), s), (0, s)], fill=c_yellow)
-    # Green bottom-right
-    cdraw.polygon([(tx(512), ty(426)), (s, ty(490)), (s, s), (tx(512), s)], fill=c_green)
-
-    # Pin silhouette mask with hollow circular cutout (radius 104)
     pin_mask = Image.new("L", (s, s), 0)
     mdraw = ImageDraw.Draw(pin_mask)
     mdraw.polygon(pin_pts, fill=255)
-    pcx, pcy = tx(512), ty(426)
-    r_cut = tr(104)
     mdraw.ellipse((pcx - r_cut, pcy - r_cut, pcx + r_cut, pcy + r_cut), fill=0)
 
     pin_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    pin_layer.paste(color_canvas, (0, 0), pin_mask)
+    pin_layer.paste(pin_grad, (0, 0), pin_mask)
 
-    # Vibrant center beacon dot inside hollow cutout
     pdraw = ImageDraw.Draw(pin_layer)
     r_core = tr(46)
     pdraw.ellipse((pcx - r_core, pcy - r_core, pcx + r_core, pcy + r_core), fill=core)

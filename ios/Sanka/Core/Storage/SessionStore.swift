@@ -25,6 +25,11 @@ final class SessionStore {
         set { defaults.set(newValue.rawValue, forKey: "sanka_theme_mode") }
     }
 
+    var accentColorHex: String {
+        get { defaults.string(forKey: "sanka_accent_hex") ?? "#448AFF" }
+        set { defaults.set(newValue, forKey: "sanka_accent_hex") }
+    }
+
     var deviceID: String {
         if let existing = defaults.string(forKey: "sanka_device_id"), !existing.isEmpty {
             return existing

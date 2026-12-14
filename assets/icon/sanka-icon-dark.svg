@@ -1,26 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <clipPath id="pinClipD">
-      <path d="M512 184 C378.3 184 270 292.3 270 426 C270 578 418 730 499 796 C506.5 802.2 517.5 802.2 525 796 C606 730 754 578 754 426 C754 292.3 645.7 184 512 184 Z"/>
-    </clipPath>
+    <linearGradient id="sankaCoralDark" x1="30%" y1="0%" x2="75%" y2="100%">
+      <stop offset="0%" stop-color="#FF6B5E"/>
+      <stop offset="55%" stop-color="#EA4335"/>
+      <stop offset="100%" stop-color="#DC382A"/>
+    </linearGradient>
     <mask id="pinCutoutD">
       <rect width="1024" height="1024" fill="#FFFFFF"/>
-      <circle cx="512" cy="426" r="104" fill="#000000"/>
+      <circle cx="512" cy="426" r="108" fill="#000000"/>
     </mask>
   </defs>
 
   <!-- Transparent dark-optimized artwork so OS renders its native dark glass background -->
-  <circle cx="512" cy="524" r="376" fill="none" stroke="#669DF6" stroke-opacity="0.34" stroke-width="14"/>
-  <circle cx="512" cy="524" r="278" fill="none" stroke="#5BB974" stroke-opacity="0.36" stroke-width="12"/>
-  <circle cx="778" cy="258" r="18" fill="#669DF6"/>
-  <circle cx="222" cy="672" r="14" fill="#FCC934"/>
-  <ellipse cx="512" cy="828" rx="88" ry="24" fill="#5BB974" fill-opacity="0.32"/>
+  <circle cx="512" cy="524" r="378" fill="none" stroke="#69A2FF" stroke-opacity="0.32" stroke-width="14"/>
+  <circle cx="512" cy="524" r="282" fill="none" stroke="#FF6B5E" stroke-opacity="0.26" stroke-width="12"/>
+  <circle cx="780" cy="256" r="18" fill="#69A2FF"/>
+  <circle cx="220" cy="676" r="13" fill="#FBBF24"/>
+  <ellipse cx="512" cy="828" rx="88" ry="22" fill="#EA4335" fill-opacity="0.28"/>
 
-  <g clip-path="url(#pinClipD)" mask="url(#pinCutoutD)">
-    <polygon points="0,0 512,0 512,426 240,560 0,460" fill="#F25C4F"/>
-    <polygon points="512,0 1024,0 1024,520 512,426" fill="#5A9BFF"/>
-    <polygon points="0,440 512,426 512,900 0,900" fill="#FCC934"/>
-    <polygon points="512,426 1024,490 1024,900 512,900" fill="#46C266"/>
-  </g>
-  <circle cx="512" cy="426" r="46" fill="#5A9BFF"/>
+  <path mask="url(#pinCutoutD)" d="M512 184 C378.3 184 270 292.3 270 426 C270 578 418 730 499 796 C506.5 802.2 517.5 802.2 525 796 C606 730 754 578 754 426 C754 292.3 645.7 184 512 184 Z" fill="url(#sankaCoralDark)"/>
+  <circle cx="512" cy="426" r="46" fill="#69A2FF"/>
 </svg>

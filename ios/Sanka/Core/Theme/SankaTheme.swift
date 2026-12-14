@@ -18,30 +18,82 @@ enum SankaThemeMode: String, CaseIterable, Identifiable {
     }
 }
 
-enum SankaColors {
-    static let brandPrimary = Color(hex: "#0D9488")
-    static let brandSecondary = Color(hex: "#4F46E5")
+struct SankaAccentPreset: Identifiable, Equatable {
+    let name: String
+    let hex: String
+    var id: String { hex }
+}
 
-    // Adaptive Fiord-harmonized layered surfaces (rich twilight dark mode — never pitch-black or flat)
+/// Exact 8 accent presets matching Piks UI.
+let SANKA_ACCENT_PRESETS: [SankaAccentPreset] = [
+    SankaAccentPreset(name: "Blue", hex: "#448AFF"),
+    SankaAccentPreset(name: "Indigo", hex: "#5C6BC0"),
+    SankaAccentPreset(name: "Violet", hex: "#7C3AED"),
+    SankaAccentPreset(name: "Cyan", hex: "#0891B2"),
+    SankaAccentPreset(name: "Emerald", hex: "#10B981"),
+    SankaAccentPreset(name: "Amber", hex: "#F59E0B"),
+    SankaAccentPreset(name: "Coral", hex: "#F43F5E"),
+    SankaAccentPreset(name: "Red", hex: "#EA4335"),
+]
+
+enum SankaHaptics {
+    @MainActor static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    @MainActor static func tick() { UISelectionFeedbackGenerator().selectionChanged() }
+}
+
+extension Font {
+    static func sanka(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        Font.custom("Outfit", size: size).weight(weight)
+    }
+}
+
+enum SankaColors {
+    static var activeAccentHex: String = "#448AFF"
+
+    static var brandPrimary: Color { Color(hex: activeAccentHex) }
+    static let brandSecondary = Color(hex: "#5C6BC0")
+    static let photoPinRed = Color(hex: "#EA4335")
+
+    // Exact Piks Palette: Gallery Daylight (Light) & One Dark Pro (Dark)
     static let bgCanvas = Color(uiColor: UIColor { tc in
         tc.userInterfaceStyle == .dark
-            ? UIColor(red: 0.098, green: 0.137, blue: 0.216, alpha: 1.0) // #192337 Fiord twilight slate
-            : UIColor(red: 0.945, green: 0.961, blue: 0.980, alpha: 1.0) // #F1F5FA crisp cool canvas
+            ? UIColor(red: 0x28 / 255.0, green: 0x2C / 255.0, blue: 0x34 / 255.0, alpha: 1.0) // #282C34 One Dark Pro canvas
+            : UIColor(red: 0xF6 / 255.0, green: 0xF7 / 255.0, blue: 0xF9 / 255.0, alpha: 1.0) // #F6F7F9 Gallery Daylight
     })
     static let bgSurface = Color(uiColor: UIColor { tc in
         tc.userInterfaceStyle == .dark
-            ? UIColor(red: 0.141, green: 0.196, blue: 0.302, alpha: 1.0) // #24324D elevated twilight card
+            ? UIColor(red: 0x2C / 255.0, green: 0x31 / 255.0, blue: 0x3A / 255.0, alpha: 1.0) // #2C313A raised One Dark Pro card
+            : UIColor.white
+    })
+    static let bgChrome = Color(uiColor: UIColor { tc in
+        tc.userInterfaceStyle == .dark
+            ? UIColor(red: 0x21 / 255.0, green: 0x25 / 255.0, blue: 0x2B / 255.0, alpha: 1.0) // #21252B One Dark Pro chrome
             : UIColor.white
     })
     static let bgElevated = Color(uiColor: UIColor { tc in
         tc.userInterfaceStyle == .dark
-            ? UIColor(red: 0.188, green: 0.255, blue: 0.384, alpha: 1.0) // #304162 interactive pill/control
-            : UIColor(red: 0.914, green: 0.937, blue: 0.965, alpha: 1.0) // #E9EFF6
+            ? UIColor(red: 0x32 / 255.0, green: 0x38 / 255.0, blue: 0x42 / 255.0, alpha: 1.0) // #323842 One Dark Pro subtle control
+            : UIColor(red: 0xEE / 255.0, green: 0xF0 / 255.0, blue: 0xF5 / 255.0, alpha: 1.0) // #EEF0F5
+    })
+    static let ink = Color(uiColor: UIColor { tc in
+        tc.userInterfaceStyle == .dark
+            ? UIColor(red: 0xDC / 255.0, green: 0xDF / 255.0, blue: 0xE4 / 255.0, alpha: 1.0) // #DCDFE4
+            : UIColor(red: 0x0F / 255.0, green: 0x13 / 255.0, blue: 0x1A / 255.0, alpha: 1.0) // #0F131A
+    })
+    static let muted = Color(uiColor: UIColor { tc in
+        tc.userInterfaceStyle == .dark
+            ? UIColor(red: 0xAB / 255.0, green: 0xB2 / 255.0, blue: 0xBF / 255.0, alpha: 1.0) // #ABB2BF
+            : UIColor(red: 0x52 / 255.0, green: 0x5B / 255.0, blue: 0x6B / 255.0, alpha: 1.0) // #525B6B
     })
     static let borderSubtle = Color(uiColor: UIColor { tc in
         tc.userInterfaceStyle == .dark
-            ? UIColor(red: 0.286, green: 0.376, blue: 0.541, alpha: 0.55) // subtle luminous slate edge
-            : UIColor(red: 0.855, green: 0.890, blue: 0.933, alpha: 1.0)
+            ? UIColor(red: 0xAB / 255.0, green: 0xB2 / 255.0, blue: 0xBF / 255.0, alpha: 0.16)
+            : UIColor(red: 0x0F / 255.0, green: 0x13 / 255.0, blue: 0x1A / 255.0, alpha: 0.09)
+    })
+    static let borderStrong = Color(uiColor: UIColor { tc in
+        tc.userInterfaceStyle == .dark
+            ? UIColor(red: 0xAB / 255.0, green: 0xB2 / 255.0, blue: 0xBF / 255.0, alpha: 0.26)
+            : UIColor(red: 0x0F / 255.0, green: 0x13 / 255.0, blue: 0x1A / 255.0, alpha: 0.15)
     })
 
     static let activityWalking = Color(hex: "#10B981")
@@ -127,51 +179,51 @@ extension Color {
 }
 
 struct SankaPrimaryButtonStyle: ButtonStyle {
-    var tint: Color = SankaColors.brandPrimary
+    var tint: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
+        let resolved = tint ?? SankaColors.brandPrimary
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(.sanka(14, weight: .semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .frame(height: 48)
+            .frame(height: 44)
             .padding(.horizontal, 14)
             .background(
                 LinearGradient(
-                    colors: [tint.opacity(1.0), tint.opacity(0.84)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+                    colors: [resolved, resolved.opacity(0.88)],
+                    startPoint: .top,
+                    endPoint: .bottom
                 ),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(.white.opacity(0.22), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(.white.opacity(0.18), lineWidth: 1)
             )
-            .shadow(color: tint.opacity(configuration.isPressed ? 0.14 : 0.32), radius: configuration.isPressed ? 3 : 8, y: configuration.isPressed ? 1 : 4)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: configuration.isPressed)
+            .shadow(color: resolved.opacity(configuration.isPressed ? 0.12 : 0.28), radius: configuration.isPressed ? 2 : 6, y: configuration.isPressed ? 1 : 3)
+            .scaleEffect(configuration.isPressed ? 0.975 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.80), value: configuration.isPressed)
     }
 }
 
 struct SankaSecondaryButtonStyle: ButtonStyle {
-    var tint: Color = .primary
+    var tint: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(tint)
+            .font(.sanka(14, weight: .semibold))
+            .foregroundStyle(tint ?? SankaColors.ink)
             .frame(maxWidth: .infinity)
-            .frame(height: 48)
+            .frame(height: 44)
             .padding(.horizontal, 14)
-            .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(SankaColors.borderSubtle, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(SankaColors.borderStrong, lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.10), radius: 4, y: 2)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.975 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.80), value: configuration.isPressed)
     }
 }
 
@@ -180,7 +232,7 @@ struct SankaCard<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var colorScheme
 
-    init(padding: CGFloat = 16, @ViewBuilder content: () -> Content) {
+    init(padding: CGFloat = 14, @ViewBuilder content: () -> Content) {
         self.padding = padding
         self.content = content()
     }
@@ -192,21 +244,21 @@ struct SankaCard<Content: View>: View {
         .padding(padding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(SankaColors.bgSurface)
                 .shadow(
-                    color: colorScheme == .dark ? .black.opacity(0.30) : Color(hex: "#0F172A").opacity(0.08),
-                    radius: colorScheme == .dark ? 12 : 10,
-                    y: 4
+                    color: colorScheme == .dark ? .black.opacity(0.24) : Color(hex: "#0F131A").opacity(0.06),
+                    radius: colorScheme == .dark ? 8 : 6,
+                    y: 2
                 )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(
                     LinearGradient(
                         colors: [
-                            colorScheme == .dark ? .white.opacity(0.18) : .white.opacity(0.9),
-                            SankaColors.borderSubtle.opacity(0.6)
+                            colorScheme == .dark ? .white.opacity(0.14) : SankaColors.borderSubtle,
+                            SankaColors.borderSubtle
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -223,21 +275,23 @@ struct FloatingMapButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            SankaHaptics.tap()
+            action()
+        } label: {
             Image(systemName: systemName)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(active ? .white : .primary)
-                .frame(width: 44, height: 44)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(active ? .white : SankaColors.ink)
+                .frame(width: 42, height: 42)
                 .background(
-                    active ? AnyShapeStyle(LinearGradient(colors: [SankaColors.brandPrimary, Color(hex: "#0F766E")], startPoint: .topLeading, endPoint: .bottomTrailing))
-                           : AnyShapeStyle(SankaColors.bgSurface.opacity(0.94)),
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    active ? AnyShapeStyle(SankaColors.brandPrimary) : AnyShapeStyle(SankaColors.bgSurface.opacity(0.95)),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(active ? .white.opacity(0.25) : SankaColors.borderSubtle, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(active ? .white.opacity(0.22) : SankaColors.borderStrong, lineWidth: 1)
                 )
-                .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
+                .shadow(color: .black.opacity(0.20), radius: 6, y: 3)
         }
     }
 }
@@ -354,78 +408,77 @@ struct SankaRadarHeroCard: View {
     @State private var orbit = false
 
     var body: some View {
-        // Content defines intrinsic compact height; animated radar canvas lives in .background
-        // so Groups, Bubbles, Admin, and Map all render the exact same compact size.
-        HStack(spacing: 14) {
+        // Piks-styled crisp compact banner (identical height in Admin, Groups, Bubbles, and Map)
+        HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.title3.weight(.semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.30), lineWidth: 1))
+                .frame(width: 40, height: 40)
+                .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white.opacity(0.28), lineWidth: 1))
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    Text(title).font(.headline.bold()).foregroundStyle(.white)
+                    Text(title).font(.sanka(16, weight: .bold)).foregroundStyle(.white)
                     if let badge, !badge.isEmpty {
                         Text(badge)
-                            .font(.caption2.weight(.semibold))
+                            .font(.sanka(11, weight: .semibold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(.white.opacity(0.22), in: Capsule())
+                            .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                 }
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.sanka(12.5))
                     .foregroundStyle(.white.opacity(0.88))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
                 LinearGradient(
-                    colors: [Color(hex: "#0D9488"), Color(hex: "#1A607D"), Color(hex: "#3730A3")],
+                    colors: [SankaColors.brandPrimary, Color(hex: "#2962CC"), Color(hex: "#283593")],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
 
                 GeometryReader { geo in
-                    let cx = geo.size.width - 42
+                    let cx = geo.size.width - 38
                     let cy = geo.size.height * 0.50
                     ZStack {
                         Circle()
-                            .fill(Color(hex: "#5EEAD4").opacity(0.16))
-                            .frame(width: 64, height: 64)
+                            .fill(.white.opacity(0.12))
+                            .frame(width: 56, height: 56)
                             .scaleEffect(pulse ? 1.18 : 0.86)
                         Circle()
-                            .stroke(Color(hex: "#99F6E4").opacity(0.38), lineWidth: 1.3)
-                            .frame(width: 64, height: 64)
+                            .stroke(.white.opacity(0.28), lineWidth: 1.2)
+                            .frame(width: 56, height: 56)
                             .scaleEffect(pulse ? 1.18 : 0.86)
                         Circle()
-                            .stroke(Color(hex: "#5EEAD4").opacity(0.28), lineWidth: 1.1)
-                            .frame(width: 112, height: 112)
+                            .stroke(.white.opacity(0.20), lineWidth: 1.0)
+                            .frame(width: 100, height: 100)
                         Circle()
-                            .fill(Color(hex: "#5EEAD4"))
+                            .fill(Color(hex: "#EA4335"))
                             .frame(width: 7, height: 7)
-                            .shadow(color: Color(hex: "#5EEAD4"), radius: 4)
-                            .offset(x: 56)
+                            .overlay(Circle().stroke(.white, lineWidth: 1.2))
+                            .offset(x: 50)
                             .rotationEffect(.degrees(orbit ? 360 : 0))
                     }
                     .position(x: cx, y: cy)
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(.white.opacity(0.22), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(.white.opacity(0.18), lineWidth: 1)
         )
-        .shadow(color: Color(hex: "#0D9488").opacity(0.24), radius: 10, y: 5)
+        .shadow(color: SankaColors.brandPrimary.opacity(0.22), radius: 8, y: 3)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { pulse = true }

@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
             val state by vm.state.collectAsState()
             val windowSize = calculateWindowSizeClass(this)
 
-            SankaTheme(themeMode = state.themeMode) {
+            SankaTheme(themeMode = state.themeMode, accentColorHex = state.accentColorHex) {
                 SankaAppShell(
                     state = state,
                     vm = vm,

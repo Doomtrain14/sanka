@@ -5,11 +5,11 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Renders crisp high-DPI teardrop PhotoPin markers for MapLibre's icon-only SymbolLayer.
- * Includes a floating name pill above the circular avatar, an activity-colored outer ring,
- * a white inner frame, and a bottom pointer tip anchored pixel-perfectly to the GPS coordinate.
+ * Renders crisp high-DPI Coral-Red (#EA4335) PhotoPin markers matching the exact
+ * 1.52x rounded teardrop proportions of the Sanka app logo (never long/pointy).
  */
 object PhotoPinRenderer {
+    private const val PIN_CORAL_RED = 0xFFEA4335.toInt()
 
     fun drawPhotoPinBitmap(
         avatar: Bitmap?,
@@ -19,22 +19,21 @@ object PhotoPinRenderer {
         isSelf: Boolean = false
     ): Bitmap {
         val width = 200
-        val height = 228
+        val height = 212
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
         val cx = width / 2f
-        val cy = 116f
-        val haloR = 64f
+        val cy = 114f
         val outerR = 54f
-        val innerWhiteR = 47f
-        val photoR = 41f
-        val tipY = 216f
+        val innerWhiteR = 44f
+        val photoR = 39f
+        val tipY = cy + outerR * 1.52f // 196.0 — exact logo ratio (1.529), never elongated!
 
-        val activityColor = parseColorSafe(activityColorHex, 0xFF0D9488.toInt())
-        val avatarColor = parseColorSafe(avatarColorHex, 0xFF0D9488.toInt())
+        val activityColor = parseColorSafe(activityColorHex, 0xFF448AFF.toInt())
+        val avatarColor = parseColorSafe(avatarColorHex, 0xFF448AFF.toInt())
 
-        // 1. Sleek floating name pill above the PhotoPin (zero external MapLibre font dependency)
+        // 1. Sleek floating name pill above the PhotoPin
         val rawLabel = if (isSelf) "You" else displayName.trim().ifBlank { "Friend" }
         val shortLabel = if (rawLabel.length > 13) rawLabel.take(12) + "…" else rawLabel
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -46,66 +45,58 @@ object PhotoPinRenderer {
         val textW = labelPaint.measureText(shortLabel)
         val pillW = max(72f, min(width - 12f, textW + 28f))
         val pillH = 36f
-        val pillTop = 10f
+        val pillTop = 8f
         val pillRect = RectF(cx - pillW / 2f, pillTop, cx + pillW / 2f, pillTop + pillH)
 
         val pillShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(85, 11, 17, 32)
+            color = Color.argb(80, 15, 19, 26)
             maskFilter = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL)
         }
         canvas.drawRoundRect(
             RectF(pillRect.left, pillRect.top + 3f, pillRect.right, pillRect.bottom + 3f),
-            18f, 18f, pillShadowPaint
+            16f, 16f, pillShadowPaint
         )
 
         val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isSelf) 0xEE0D9488.toInt() else 0xEE0F172A.toInt()
+            color = if (isSelf) 0xF2EA4335.toInt() else 0xF021252B.toInt()
             style = Paint.Style.FILL
         }
-        canvas.drawRoundRect(pillRect, 18f, 18f, pillBgPaint)
+        canvas.drawRoundRect(pillRect, 16f, 16f, pillBgPaint)
 
         val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isSelf) Color.argb(180, 153, 246, 228) else Color.argb(110, 255, 255, 255)
+            color = Color.argb(if (isSelf) 150 else 100, 255, 255, 255)
             style = Paint.Style.STROKE
             strokeWidth = 2.2f
         }
-        canvas.drawRoundRect(pillRect, 18f, 18f, pillBorderPaint)
+        canvas.drawRoundRect(pillRect, 16f, 16f, pillBorderPaint)
 
         val lfm = labelPaint.fontMetrics
         val labelBaseline = pillRect.centerY() - (lfm.ascent + lfm.descent) / 2f
         canvas.drawText(shortLabel, cx, labelBaseline, labelPaint)
 
-        // 2. Soft activity-colored ambient halo behind the head
-        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(64, Color.red(activityColor), Color.green(activityColor), Color.blue(activityColor))
-            maskFilter = BlurMaskFilter(10f, BlurMaskFilter.Blur.NORMAL)
-        }
-        canvas.drawCircle(cx, cy, haloR, haloPaint)
-
-        // 3. Soft ground anchor shadow under pin tip
+        // 2. Soft coral-red ground shadow right under pin tip
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(75, 11, 17, 32)
+            color = Color.argb(72, 234, 67, 53)
             maskFilter = BlurMaskFilter(7f, BlurMaskFilter.Blur.NORMAL)
         }
-        canvas.drawOval(RectF(cx - 24f, tipY - 6f, cx + 24f, tipY + 8f), shadowPaint)
+        canvas.drawOval(RectF(cx - 24f, tipY - 5f, cx + 24f, tipY + 8f), shadowPaint)
 
-        // 4. Icon-matched smooth C1-continuous teardrop pin silhouette with gently rounded tip
+        // 3. Exact logo-proportioned Coral-Red (#EA4335) teardrop pin body
         val pinPath = makeIconPinPath(cx, cy, outerR, tipY)
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = activityColor
+            color = PIN_CORAL_RED
             style = Paint.Style.FILL
         }
         canvas.drawPath(pinPath, bodyPaint)
 
-        // 5. Crisp white inner shell following the exact same smooth rounded pin curve
+        // 4. Crisp white circular ring framing the photo inside the red pin head
         val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.FILL
         }
-        val innerPath = makeIconPinPath(cx, cy, innerWhiteR, tipY - 10f)
-        canvas.drawPath(innerPath, whitePaint)
+        canvas.drawCircle(cx, cy, innerWhiteR, whitePaint)
 
-        // 6. Circular-clipped profile photo OR bold initials
+        // 5. Circular-clipped profile photo OR bold initials
         val photoRect = RectF(cx - photoR, cy - photoR, cx + photoR, cy + photoR)
         val saveCount = canvas.save()
         val clipPath = Path().apply { addCircle(cx, cy, photoR, Path.Direction.CW) }
@@ -131,7 +122,7 @@ object PhotoPinRenderer {
 
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 33f
+                textSize = 31f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
@@ -141,30 +132,31 @@ object PhotoPinRenderer {
         }
         canvas.restoreToCount(saveCount)
 
+        // 6. Small subtle live activity dot on bottom-right rim of the pin head
+        val dotR = 10f
+        val dotCx = cx + outerR * 0.68f
+        val dotCy = cy + outerR * 0.56f
+        canvas.drawCircle(dotCx, dotCy, dotR + 3.5f, whitePaint)
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = activityColor }
+        canvas.drawCircle(dotCx, dotCy, dotR, dotPaint)
+
         return bmp
     }
 
-    /**
-     * Builds the exact same C1-continuous rounded-tip teardrop silhouette as the Sanka app icon.
-     */
+    /** Exact 1:1 Bezier geometry of the Sanka app logo pin (r=242, tip span=370 -> 1.52x). */
     private fun makeIconPinPath(cx: Float, cy: Float, r: Float, tipY: Float): Path {
         val k = 0.55228475f * r
         val topY = cy - r
         val spanY = tipY - cy
-        val tipHalfW = max(4.5f, r * 0.095f)
-        val tipShoulderY = tipY - max(3.5f, r * 0.06f)
+        val tipHalfW = max(3.6f, r * 0.055f)
+        val tipShoulderY = tipY - max(2.8f, r * 0.045f)
 
         return Path().apply {
             moveTo(cx, topY)
-            // Top -> Left quarter circle
             cubicTo(cx - k, topY, cx - r, cy - k, cx - r, cy)
-            // Left -> Rounded tip shoulder (vertical tangent at left for smooth C1 join)
-            cubicTo(cx - r, cy + spanY * 0.42f, cx - r * 0.44f, cy + spanY * 0.80f, cx - tipHalfW, tipShoulderY)
-            // Gently rounded bottom tip matching the app icon
-            quadTo(cx, tipY + 2f, cx + tipHalfW, tipShoulderY)
-            // Rounded tip shoulder -> Right
-            cubicTo(cx + r * 0.44f, cy + spanY * 0.80f, cx + r, cy + spanY * 0.42f, cx + r, cy)
-            // Right -> Top quarter circle
+            cubicTo(cx - r, cy + spanY * 0.41f, cx - r * 0.39f, cy + spanY * 0.82f, cx - tipHalfW, tipShoulderY)
+            quadTo(cx, tipY + 1.5f, cx + tipHalfW, tipShoulderY)
+            cubicTo(cx + r * 0.39f, cy + spanY * 0.82f, cx + r, cy + spanY * 0.41f, cx + r, cy)
             cubicTo(cx + r, cy - k, cx + k, topY, cx, topY)
             close()
         }
