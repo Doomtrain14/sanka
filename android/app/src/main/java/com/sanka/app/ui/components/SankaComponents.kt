@@ -717,10 +717,26 @@ fun extractInviteToken(raw: String): String {
     } else if (s.lowercase().startsWith("sanka://invite/")) {
         s = s.substring("sanka://invite/".length)
     }
-    val q = s.indexOfAny(charArrayOf('?', '#'))
+    val q = s.indexOfAny(charArrayOf('?', '#', ' ', '\n', '\r', '\t'))
     if (q >= 0) s = s.substring(0, q)
     return s.trim('/', ' ')
 }
+
+private val GROUP_CODE_PATTERN = Regex("GRP[^A-Z0-9]{0,3}([A-Z0-9]{4})[^A-Z0-9]{0,3}([A-Z0-9]{4})")
+
+/** Pulls a GRP-XXXX-XXXX join code out of typed input, a pasted share message, or a sanka://join link. */
+fun extractGroupJoinCode(raw: String): String? {
+    val upper = raw.uppercase()
+    GROUP_CODE_PATTERN.find(upper)?.let { return "GRP-${it.groupValues[1]}-${it.groupValues[2]}" }
+    val alnum = upper.filter { it in 'A'..'Z' || it in '0'..'9' }
+    return if (alnum.length == 8) "GRP-${alnum.take(4)}-${alnum.drop(4)}" else null
+}
+
+/** QR / link payload that opens Sanka and joins the group (scannable in-app or by the phone camera). */
+fun groupJoinDeepLink(code: String): String = "sanka://join/$code"
+
+/** Generated join codes work for a whole family/barkada instead of a single person. */
+const val JOIN_CODE_MAX_USES = 10
 
 private fun Char.isAsciiAlnum(): Boolean = this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
 
@@ -740,6 +756,13 @@ fun isLinkLikeCodeInput(raw: String, allowLinks: Boolean): Boolean {
 fun sanitizeCodeInput(input: TextFieldValue, allowLinks: Boolean): TextFieldValue {
     val raw = input.text
     if (isLinkLikeCodeInput(raw, allowLinks)) return input
+    // A pasted share message ("…using code: GRP-ABCD-2345") keeps just the code instead of the first 11 letters.
+    if (!allowLinks && raw.count { it.isAsciiAlnum() } > 11) {
+        extractGroupJoinCode(raw)?.let { code ->
+            val text = code.replace("-", "")
+            return TextFieldValue(text, TextRange(text.length))
+        }
+    }
     val cursor = input.selection.end.coerceIn(0, raw.length)
     val out = StringBuilder()
     var keptBeforeCursor = 0

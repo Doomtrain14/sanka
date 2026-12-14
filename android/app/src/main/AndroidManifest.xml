@@ -21,6 +21,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Sanka">
 
+        <!-- Pre-download the Google code scanner UI so the first group QR scan opens instantly -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

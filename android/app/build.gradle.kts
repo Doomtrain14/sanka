@@ -139,6 +139,9 @@ dependencies {
     // QR Code generation for Admin invite links & private group join codes
     implementation("com.google.zxing:core:3.5.3")
 
+    // In-app QR scanning to join groups (Google code scanner UI; no camera permission needed)
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+
     // Unit testing
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

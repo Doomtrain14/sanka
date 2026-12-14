@@ -3,11 +3,13 @@ package com.sanka.app
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.ui.components.CodeHyphenTransformation
+import com.sanka.app.ui.components.extractGroupJoinCode
 import com.sanka.app.ui.components.extractInviteToken
 import com.sanka.app.ui.components.formatAutoHyphenCode
 import com.sanka.app.ui.components.formatCompactRelativeTime
 import com.sanka.app.ui.components.formatDistance
 import com.sanka.app.ui.components.formatDuration
+import com.sanka.app.ui.components.groupJoinDeepLink
 import com.sanka.app.ui.components.sanitizeCodeInput
 import com.sanka.app.ui.components.shortenDeviceModel
 import com.sanka.app.ui.maphub.geodesicCirclePolygon
@@ -122,5 +124,18 @@ class SankaLogicTest {
         assertEquals("GRPABCD1234", sanitizeCodeInput(TextFieldValue("grp-abcd-1234", TextRange(13)), allowLinks = false).text)
         val link = "https://sanka.doomtrain.org/invite/Tok_123-abc"
         assertEquals(link, sanitizeCodeInput(TextFieldValue(link, TextRange(link.length)), allowLinks = true).text)
+
+        // Pasting the whole share message keeps the code, not the first 11 letters of the sentence.
+        val shared = "Join my private Sanka group 'Family' using code: GRP-ABCD-2345"
+        assertEquals("GRPABCD2345", sanitizeCodeInput(TextFieldValue(shared, TextRange(shared.length)), allowLinks = false).text)
+    }
+
+    @Test
+    fun groupJoinCodesAreExtractedFromScansLinksAndShareText() {
+        assertEquals("GRP-ABCD-2345", extractGroupJoinCode(groupJoinDeepLink("GRP-ABCD-2345")))
+        assertEquals("GRP-ABCD-2345", extractGroupJoinCode("Join my private Sanka group 'Family' using code: GRP-ABCD-2345"))
+        assertEquals("GRP-ABCD-2345", extractGroupJoinCode("abcd2345"))
+        assertNull(extractGroupJoinCode("https://example.com/some/other/qr"))
+        assertEquals("tok123", extractInviteToken("Create your account:\nhttps://sanka.doomtrain.org/invite/tok123\n\nOr enter code: SNK-AAAA-BBBB"))
     }
 }

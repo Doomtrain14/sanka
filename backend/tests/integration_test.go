@@ -271,6 +271,25 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/join-code", adminPair.AccessToken, map[string]any{
 		"join_code": famCode.JoinCode, "sharing_enabled": true,
 	}, http.StatusOK, nil)
+
+	// 12. Rejected codes explain why: pasted share text works, used-up and unknown codes get specific errors
+	var tripGroup groups.Group
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups", alicePair.AccessToken, map[string]any{
+		"name": "Trip", "icon": "car", "accent_color": "#4F46E5",
+	}, http.StatusCreated, &tripGroup)
+	var tripCode groups.GroupInvite
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/"+tripGroup.ID.String()+"/invites", alicePair.AccessToken, map[string]any{
+		"username": "", "ttl_hours": 24, "max_uses": 1,
+	}, http.StatusCreated, &tripCode)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/join-code", bobPair.AccessToken, map[string]any{
+		"join_code": "Join my private Sanka group 'Trip' using code: " + tripCode.JoinCode, "sharing_enabled": true,
+	}, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/join-code", adminPair.AccessToken, map[string]any{
+		"join_code": tripCode.JoinCode, "sharing_enabled": true,
+	}, http.StatusConflict, nil)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/join-code", adminPair.AccessToken, map[string]any{
+		"join_code": "GRP-ZZZZ-ZZZZ", "sharing_enabled": true,
+	}, http.StatusNotFound, nil)
 }
 
 func doJSON(t *testing.T, client *http.Client, method, url, bearer string, body any, wantStatus int, out any) {

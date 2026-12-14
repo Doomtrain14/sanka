@@ -830,6 +830,11 @@ func (s *Server) handleJoinGroupByCode(w http.ResponseWriter, r *http.Request) {
 	}
 	detail, err := s.groups.JoinByCode(r.Context(), claims.UserID, body.JoinCode, initialSharing)
 	if err != nil {
+		var codeErr *groups.CodeError
+		if errors.As(err, &codeErr) {
+			writeErr(w, codeErr.Status, codeErr.Message)
+			return
+		}
 		if errors.Is(err, groups.ErrInvalidCode) {
 			writeErr(w, http.StatusForbidden, err.Error())
 			return

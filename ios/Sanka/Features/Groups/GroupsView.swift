@@ -12,6 +12,8 @@ struct GroupsView: View {
     @State private var joinCodeInput = ""
     @State private var joinError: String?
     @State private var joining = false
+    @State private var showRowScanner = false
+    @State private var showSheetScanner = false
     @State private var inviteGroup: GroupDto?
     @State private var inviteUsername = ""
     @State private var manageGroup: GroupDto?
@@ -55,7 +57,7 @@ struct GroupsView: View {
                 Button {
                     showCreateSheet = true
                 } label: {
-                    Label("Create Group", systemImage: "person.badge.plus")
+                    Label("Create", systemImage: "person.badge.plus")
                 }
                 .buttonStyle(SankaPrimaryButtonStyle())
 
@@ -65,6 +67,20 @@ struct GroupsView: View {
                     Label("Join Code", systemImage: "key.fill")
                 }
                 .buttonStyle(SankaSecondaryButtonStyle())
+
+                Button {
+                    SankaHaptics.tap()
+                    showRowScanner = true
+                } label: {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                        .frame(width: 44, height: 44)
+                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(SankaColors.brandPrimary.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Scan group QR code")
             }
 
             ScrollView {
@@ -259,16 +275,28 @@ struct GroupsView: View {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }
 
-                    Button {
-                        if let pasted = UIPasteboard.general.string {
-                            joinCodeInput = SankaFormatting.formatAutoHyphenCode(pasted, allowLinks: false)
+                    HStack(spacing: 18) {
+                        Button {
+                            SankaHaptics.tap()
+                            showSheetScanner = true
+                        } label: {
+                            Label("Scan QR", systemImage: "qrcode.viewfinder")
+                                .font(.sanka(13, weight: .semibold))
                         }
-                    } label: {
-                        Label("Paste code", systemImage: "doc.on.clipboard")
-                            .font(.sanka(13, weight: .semibold))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(SankaColors.brandPrimary)
+
+                        Button {
+                            if let pasted = UIPasteboard.general.string {
+                                joinCodeInput = SankaFormatting.formatAutoHyphenCode(pasted, allowLinks: false)
+                            }
+                        } label: {
+                            Label("Paste", systemImage: "doc.on.clipboard")
+                                .font(.sanka(13, weight: .semibold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(SankaColors.brandPrimary)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(SankaColors.brandPrimary)
 
                     Button {
                         submitJoin()
@@ -296,6 +324,21 @@ struct GroupsView: View {
                 joinCodeInput = ""
                 joinError = nil
             }
+            .fullScreenCover(isPresented: $showSheetScanner) {
+                QRScannerSheet { raw in
+                    if let code = SankaFormatting.extractGroupJoinCode(raw) {
+                        joinCodeInput = code
+                        submitJoin()
+                    } else {
+                        joinError = "That QR code isn't a Sanka group code"
+                    }
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showRowScanner) {
+            QRScannerSheet { raw in
+                Task { await vm.joinGroupFromScan(raw) }
+            }
         }
         .sheet(item: $inviteGroup) { grp in
             NavigationStack {
@@ -312,8 +355,12 @@ struct GroupsView: View {
                     .buttonStyle(SankaPrimaryButtonStyle())
 
                     if let code = vm.latestGroupJoinCode {
-                        QrCodeView(content: code, size: 164)
+                        QrCodeView(content: SankaFormatting.groupJoinDeepLink(code), size: 164)
                         Text(code).font(.title3.monospaced().bold())
+                        Text("Scan in Sanka (Groups › QR) or with the iPhone camera · up to \(SankaFormatting.joinCodeMaxUses) people · 3 days")
+                            .font(.sanka(12))
+                            .foregroundStyle(SankaColors.muted)
+                            .multilineTextAlignment(.center)
                         HStack(spacing: 10) {
                             Button {
                                 UIPasteboard.general.string = code

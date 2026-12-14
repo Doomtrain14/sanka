@@ -32,6 +32,9 @@ import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
 import com.sanka.app.ui.theme.SankaColors
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 private val groupIcons = listOf("people", "family", "car", "work", "heart", "flight")
 private val groupPalette = listOf("#0D9488", "#4F46E5", "#10B981", "#F59E0B", "#E11D48", "#06B6D4")
@@ -63,20 +66,46 @@ fun GroupsScreen(
             badgeText = "${state.groups.size} groups"
         )
 
-        // Equal-width aligned action row
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Equal-width aligned action row + one-tap QR scan to join
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             SankaPrimaryButton(
-                text = "Create Group",
+                text = "Create",
                 icon = Icons.Rounded.GroupAdd,
                 onClick = { showCreateDialog = true },
                 modifier = Modifier.weight(1f)
             )
             SankaSecondaryButton(
-                text = "Join by Code",
+                text = "Join Code",
                 icon = Icons.Rounded.Key,
                 onClick = { showJoinDialog = true },
                 modifier = Modifier.weight(1f)
             )
+            Surface(
+                onClick = {
+                    launchGroupQrScanner(
+                        context = context,
+                        onScanned = { raw -> vm.joinGroupFromScan(raw) },
+                        onError = { msg -> vm.showError(msg) }
+                    )
+                },
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.QrCodeScanner,
+                        contentDescription = "Scan group QR code",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
         }
 
         LazyColumn(
@@ -315,20 +344,43 @@ fun GroupsScreen(
                         onDone = submitJoin,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    TextButton(
-                        onClick = {
-                            clipboard.getText()?.text?.let { pasted ->
-                                code = sanitizeCodeInput(
-                                    androidx.compose.ui.text.input.TextFieldValue(pasted),
-                                    allowLinks = false
-                                ).text
-                                joinError = null
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                launchGroupQrScanner(
+                                    context = context,
+                                    onScanned = { raw ->
+                                        val scanned = extractGroupJoinCode(raw)
+                                        if (scanned == null) {
+                                            joinError = "That QR code isn't a Sanka group code"
+                                        } else {
+                                            code = scanned.replace("-", "")
+                                            submitJoin()
+                                        }
+                                    },
+                                    onError = { msg -> joinError = msg }
+                                )
                             }
+                        ) {
+                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Scan QR")
                         }
-                    ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Paste code")
+                        TextButton(
+                            onClick = {
+                                clipboard.getText()?.text?.let { pasted ->
+                                    code = sanitizeCodeInput(
+                                        androidx.compose.ui.text.input.TextFieldValue(pasted),
+                                        allowLinks = false
+                                    ).text
+                                    joinError = null
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Paste")
+                        }
                     }
                 }
             },
@@ -368,8 +420,14 @@ fun GroupsScreen(
                     )
                     val code = state.latestGroupJoinCode
                     if (!code.isNullOrBlank()) {
-                        QrCodeImage(content = code, size = 156.dp)
+                        QrCodeImage(content = groupJoinDeepLink(code), size = 156.dp)
                         Text(code, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Scan in Sanka (Groups › QR) or with the phone camera · up to $JOIN_CODE_MAX_USES people · 3 days",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SankaSecondaryButton(
                                 text = "Copy",
@@ -654,4 +712,25 @@ fun GroupsScreen(
             }
         )
     }
+}
+
+/** Opens Google's code scanner (no camera permission needed) and returns the raw QR text. */
+private fun launchGroupQrScanner(
+    context: android.content.Context,
+    onScanned: (String) -> Unit,
+    onError: (String) -> Unit
+) {
+    val options = GmsBarcodeScannerOptions.Builder()
+        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+        .enableAutoZoom()
+        .build()
+    GmsBarcodeScanning.getClient(context, options)
+        .startScan()
+        .addOnSuccessListener { barcode ->
+            val value = barcode.rawValue
+            if (value.isNullOrBlank()) onError("Couldn't read that QR code") else onScanned(value)
+        }
+        .addOnFailureListener { e ->
+            onError(e.localizedMessage?.takeIf { it.isNotBlank() } ?: "QR scanner isn't available on this device")
+        }
 }

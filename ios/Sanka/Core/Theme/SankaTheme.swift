@@ -687,6 +687,11 @@ enum SankaFormatting {
         if allowLinks && stripped.count > 11 && !upper.hasPrefix("SNK") && !upper.hasPrefix("GRP") {
             return trimmed
         }
+        // A pasted share message ("…using code: GRP-ABCD-2345") keeps just the code, not the first 11 letters.
+        if !allowLinks && upper.filter({ $0.isASCII && ($0.isLetter || $0.isNumber) }).count > 11,
+           let code = extractGroupJoinCode(trimmed) {
+            return code
+        }
         let alnum = Array(upper.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(11))
         var out = ""
         for (i, ch) in alnum.enumerated() {
@@ -694,6 +699,28 @@ enum SankaFormatting {
             out.append(ch)
         }
         return out
+    }
+
+    /// Generated join codes work for a whole family/barkada instead of a single person.
+    static let joinCodeMaxUses = 10
+
+    /// QR / link payload that opens Sanka and joins the group (scannable in-app or by the phone camera).
+    static func groupJoinDeepLink(_ code: String) -> String {
+        "sanka://join/\(code)"
+    }
+
+    /// Pulls a GRP-XXXX-XXXX join code out of typed input, a pasted share message, or a sanka://join link.
+    static func extractGroupJoinCode(_ raw: String) -> String? {
+        let upper = raw.uppercased()
+        if let regex = try? NSRegularExpression(pattern: "GRP[^A-Z0-9]{0,3}([A-Z0-9]{4})[^A-Z0-9]{0,3}([A-Z0-9]{4})"),
+           let match = regex.firstMatch(in: upper, range: NSRange(upper.startIndex..., in: upper)),
+           let first = Range(match.range(at: 1), in: upper),
+           let second = Range(match.range(at: 2), in: upper) {
+            return "GRP-\(upper[first])-\(upper[second])"
+        }
+        let alnum = upper.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        guard alnum.count == 8 else { return nil }
+        return "GRP-\(alnum.prefix(4))-\(alnum.suffix(4))"
     }
 
     /// Formats like `formatAutoHyphenCode` and returns the UTF-16 caret offset that sits right after
@@ -723,7 +750,7 @@ enum SankaFormatting {
         } else if s.lowercased().hasPrefix("sanka://invite/") {
             s = String(s.dropFirst("sanka://invite/".count))
         }
-        if let cut = s.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+        if let cut = s.firstIndex(where: { $0 == "?" || $0 == "#" || $0.isWhitespace }) {
             s = String(s[..<cut])
         }
         return s.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))

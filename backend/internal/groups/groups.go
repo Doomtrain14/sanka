@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -20,6 +21,42 @@ var (
 	ErrAlreadyIn    = errors.New("user is already a member of this group")
 	ErrInvalidCode  = errors.New("join code is invalid or expired")
 )
+
+// CodeError explains exactly why a join code was rejected; errors.Is(err, ErrInvalidCode) still matches.
+type CodeError struct {
+	Status  int
+	Message string
+}
+
+func (e *CodeError) Error() string        { return e.Message }
+func (e *CodeError) Is(target error) bool { return target == ErrInvalidCode }
+
+var (
+	ErrCodeNotFound = &CodeError{Status: 404, Message: "That join code doesn't exist. Check it for typos or ask the group owner for a new one."}
+	ErrCodeExpired  = &CodeError{Status: 410, Message: "This join code has expired. Ask the group owner for a new one."}
+	ErrCodeUsedUp   = &CodeError{Status: 409, Message: "This join code has already been used up. Ask the group owner for a new one."}
+	ErrCodeRevoked  = &CodeError{Status: 410, Message: "This join code was cancelled by the group owner."}
+)
+
+var joinCodePattern = regexp.MustCompile(`GRP[^A-Z0-9]{0,3}([A-Z0-9]{4})[^A-Z0-9]{0,3}([A-Z0-9]{4})`)
+
+// NormalizeJoinCode pulls a GRP-XXXX-XXXX code out of typed input, pasted share text, or a sanka://join link.
+func NormalizeJoinCode(raw string) string {
+	upper := strings.ToUpper(strings.TrimSpace(raw))
+	if m := joinCodePattern.FindStringSubmatch(upper); m != nil {
+		return fmt.Sprintf("GRP-%s-%s", m[1], m[2])
+	}
+	alnum := strings.Map(func(r rune) rune {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return -1
+	}, upper)
+	if len(alnum) == 8 {
+		return fmt.Sprintf("GRP-%s-%s", alnum[:4], alnum[4:])
+	}
+	return upper
+}
 
 type Group struct {
 	ID             uuid.UUID `json:"id"`
@@ -400,21 +437,9 @@ func (s *Service) RespondToInvite(ctx context.Context, userID, inviteID uuid.UUI
 }
 
 func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string, initialSharing bool) (*GroupDetail, error) {
-	clean := strings.ToUpper(strings.TrimSpace(code))
-	alnum := strings.Map(func(r rune) rune {
-		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			return r
-		}
-		return -1
-	}, clean)
-	switch {
-	case len(alnum) == 11 && strings.HasPrefix(alnum, "GRP"):
-		clean = fmt.Sprintf("GRP-%s-%s", alnum[3:7], alnum[7:11])
-	case len(alnum) == 8:
-		clean = fmt.Sprintf("GRP-%s-%s", alnum[:4], alnum[4:])
-	}
+	clean := NormalizeJoinCode(code)
 	if clean == "" {
-		return nil, ErrInvalidCode
+		return nil, ErrCodeNotFound
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -450,7 +475,7 @@ func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string,
 		RETURNING group_id
 	`, clean).Scan(&groupID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrInvalidCode
+		return nil, s.explainRejectedCode(ctx, tx, clean)
 	}
 	if err != nil {
 		return nil, err
@@ -467,6 +492,29 @@ func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string,
 		return nil, err
 	}
 	return s.GetForMember(ctx, userID, groupID)
+}
+
+func (s *Service) explainRejectedCode(ctx context.Context, tx pgx.Tx, code string) error {
+	var status string
+	var expiresAt time.Time
+	var useCount, maxUses int
+	err := tx.QueryRow(ctx, `
+		SELECT status, expires_at, use_count, max_uses FROM group_invites WHERE join_code = $1
+	`, code).Scan(&status, &expiresAt, &useCount, &maxUses)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrCodeNotFound
+	case err != nil:
+		return err
+	case status == "revoked":
+		return ErrCodeRevoked
+	case useCount >= maxUses || status == "accepted":
+		return ErrCodeUsedUp
+	case !expiresAt.After(time.Now()):
+		return ErrCodeExpired
+	default:
+		return ErrInvalidCode
+	}
 }
 
 func (s *Service) RemoveMember(ctx context.Context, actorID, groupID, targetUserID uuid.UUID) error {

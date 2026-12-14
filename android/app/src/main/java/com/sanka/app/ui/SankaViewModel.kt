@@ -14,6 +14,7 @@ import com.sanka.app.SankaApplication
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.*
 import com.sanka.app.data.repo.apiMessage
+import com.sanka.app.ui.components.JOIN_CODE_MAX_USES
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.service.SankaNotifications
@@ -310,6 +311,15 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun handleDeepLink(rawUri: String?) {
         if (rawUri.isNullOrBlank()) return
         val parsed = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return
+        if (parsed.scheme == "sanka" && parsed.host == "join") {
+            if (_state.value.isAuthenticated) {
+                _state.update { it.copy(activeTab = SankaTab.GROUPS) }
+                joinGroupFromScan(rawUri)
+            } else {
+                _state.update { it.copy(bannerMessage = "Sign in first, then scan the group QR code again") }
+            }
+            return
+        }
         val token = com.sanka.app.ui.components.extractInviteToken(rawUri)
         val serverParam = parsed.getQueryParameter("server")
             ?: if (parsed.scheme == "http" || parsed.scheme == "https") {
@@ -326,6 +336,10 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearMessages() {
         _state.update { it.copy(errorMessage = null, bannerMessage = null) }
+    }
+
+    fun showError(message: String) {
+        _state.update { it.copy(errorMessage = message) }
     }
 
     fun selectTab(tab: SankaTab) {
@@ -652,7 +666,16 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun inviteToGroup(groupId: String, username: String) {
         viewModelScope.launch {
-            runCatching { repo.apiFor().inviteGroupMember(groupId, InviteGroupMemberRequest(username = username.trim())) }
+            runCatching {
+                repo.apiFor().inviteGroupMember(
+                    groupId,
+                    InviteGroupMemberRequest(
+                        username = username.trim(),
+                        ttlHours = 72,
+                        maxUses = if (username.isBlank()) JOIN_CODE_MAX_USES else 1
+                    )
+                )
+            }
                 .onSuccess { inv ->
                     if (inv.joinCode.isNotBlank()) {
                         _state.update { it.copy(latestGroupJoinCode = inv.joinCode, bannerMessage = "Private join code ready") }
@@ -775,6 +798,18 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     onResult(null)
                 }
                 .onFailure { err -> onResult(err.apiMessage("Could not join group")) }
+        }
+    }
+
+    /** Joins from a scanned QR / opened link; accepts sanka://join links, share text, or a bare code. */
+    fun joinGroupFromScan(raw: String) {
+        val code = com.sanka.app.ui.components.extractGroupJoinCode(raw)
+        if (code == null) {
+            _state.update { it.copy(errorMessage = "That QR code isn't a Sanka group code") }
+            return
+        }
+        joinGroupByCode(code, sharingEnabled = true) { err ->
+            if (err != null) _state.update { it.copy(errorMessage = err) }
         }
     }
 

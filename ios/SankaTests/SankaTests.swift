@@ -81,6 +81,15 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(backspace.text, "GRP")
         XCTAssertEqual(backspace.caret, 3)
 
+        // Scanned QR links, pasted share messages, and bare codes all resolve to the same join code
+        let share = "Join my private Sanka group 'Family' using code: GRP-ABCD-2345"
+        XCTAssertEqual(SankaFormatting.extractGroupJoinCode(SankaFormatting.groupJoinDeepLink("GRP-ABCD-2345")), "GRP-ABCD-2345")
+        XCTAssertEqual(SankaFormatting.extractGroupJoinCode(share), "GRP-ABCD-2345")
+        XCTAssertEqual(SankaFormatting.extractGroupJoinCode("abcd2345"), "GRP-ABCD-2345")
+        XCTAssertNil(SankaFormatting.extractGroupJoinCode("https://example.com/other/qr"))
+        XCTAssertEqual(SankaFormatting.formatAutoHyphenCode(share, allowLinks: false), "GRP-ABCD-2345")
+        XCTAssertEqual(SankaFormatting.extractInviteToken("Create your account:\nhttps://sanka.doomtrain.org/invite/tok99\n\nOr enter code: SNK-AAAA-BBBB"), "tok99")
+
         let badge = PhotoPinRenderer.renderBubbleBadge(iconName: "home", name: "Home", colorHex: "#448AFF")
         XCTAssertEqual(Int(badge.size.width), 72)
         XCTAssertEqual(Int(badge.size.height), 48)

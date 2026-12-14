@@ -221,6 +221,15 @@ final class SankaViewModel: ObservableObject {
     }
 
     func handleDeepLink(_ url: URL) {
+        if url.scheme == "sanka" && url.host == "join" {
+            if isAuthenticated {
+                activeTab = .groups
+                Task { await joinGroupFromScan(url.absoluteString) }
+            } else {
+                bannerMessage = "Sign in first, then scan the group QR code again"
+            }
+            return
+        }
         let token = SankaFormatting.extractInviteToken(url.absoluteString)
         if !token.isEmpty {
             pendingInviteToken = token
@@ -579,7 +588,14 @@ final class SankaViewModel: ObservableObject {
     func inviteToGroup(groupId: String, username: String) async {
         struct Req: Encodable { let username: String; let ttl_hours: Int; let max_uses: Int }
         do {
-            let inv: GroupInviteDto = try await api.request("POST", path: "/api/v1/groups/\(groupId)/invites", body: Req(username: username, ttl_hours: 72, max_uses: 1))
+            let inv: GroupInviteDto = try await api.request(
+                "POST", path: "/api/v1/groups/\(groupId)/invites",
+                body: Req(
+                    username: username,
+                    ttl_hours: 72,
+                    max_uses: username.trimmingCharacters(in: .whitespaces).isEmpty ? SankaFormatting.joinCodeMaxUses : 1
+                )
+            )
             if let code = inv.joinCode, !code.isEmpty {
                 latestGroupJoinCode = code
                 bannerMessage = "Private join code generated"
@@ -623,6 +639,17 @@ final class SankaViewModel: ObservableObject {
             return nil
         } catch {
             return error.localizedDescription
+        }
+    }
+
+    /// Joins from a scanned QR / opened link; accepts sanka://join links, share text, or a bare code.
+    func joinGroupFromScan(_ raw: String) async {
+        guard let code = SankaFormatting.extractGroupJoinCode(raw) else {
+            errorMessage = "That QR code isn't a Sanka group code"
+            return
+        }
+        if let err = await joinGroupByCode(code) {
+            errorMessage = err
         }
     }
 
