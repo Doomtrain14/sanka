@@ -609,14 +609,20 @@ final class SankaViewModel: ObservableObject {
         }
     }
 
-    func joinGroupByCode(_ code: String) async {
+    /// Returns nil on success, otherwise the server's error message for inline display.
+    func joinGroupByCode(_ code: String) async -> String? {
         struct Req: Encodable { let join_code: String; let sharing_enabled: Bool }
         do {
-            try await api.requestVoid("POST", path: "/api/v1/groups/join-code", body: Req(join_code: code, sharing_enabled: true))
+            let joined: GroupDetailDto = try await api.request(
+                "POST", path: "/api/v1/groups/join-code",
+                body: Req(join_code: code, sharing_enabled: true)
+            )
+            selectedGroupId = joined.id
             await loadGroups()
-            bannerMessage = "Joined private group"
+            bannerMessage = "Joined \(joined.name)"
+            return nil
         } catch {
-            errorMessage = error.localizedDescription
+            return error.localizedDescription
         }
     }
 

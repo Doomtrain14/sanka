@@ -10,6 +10,8 @@ struct GroupsView: View {
     @State private var newGroupIcon = "people"
     @State private var newGroupColor = "#0D9488"
     @State private var joinCodeInput = ""
+    @State private var joinError: String?
+    @State private var joining = false
     @State private var inviteGroup: GroupDto?
     @State private var inviteUsername = ""
     @State private var manageGroup: GroupDto?
@@ -22,6 +24,23 @@ struct GroupsView: View {
 
     private let groupIcons = ["people", "family", "car", "work", "heart", "flight"]
     private let groupColors = ["#0D9488", "#4F46E5", "#10B981", "#F59E0B", "#E11D48", "#06B6D4"]
+
+    private func submitJoin() {
+        let code = joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard code.filter({ $0.isLetter || $0.isNumber }).count >= 8, !joining else { return }
+        joining = true
+        joinError = nil
+        Task {
+            let err = await vm.joinGroupByCode(code)
+            joining = false
+            if let err {
+                SankaHaptics.tap()
+                joinError = err
+            } else {
+                showJoinSheet = false
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -212,33 +231,71 @@ struct GroupsView: View {
         }
         .sheet(isPresented: $showJoinSheet) {
             NavigationStack {
-                VStack(spacing: 16) {
-                    TextField("Private Join Code (GRP-XXXX-XXXX)", text: Binding(
-                        get: { joinCodeInput },
-                        set: { joinCodeInput = SankaFormatting.formatAutoHyphenCode($0, allowLinks: false) }
-                    ))
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .padding(12)
-                        .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(SankaColors.borderStrong, lineWidth: 1))
-                    Button("Join Group") {
-                        let code = joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !code.isEmpty else { return }
-                        Task {
-                            await vm.joinGroupByCode(code)
-                            joinCodeInput = ""
-                            showJoinSheet = false
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Enter the code shared by a group owner. Hyphens are added for you.")
+                        .font(.sanka(13))
+                        .foregroundStyle(SankaColors.muted)
+
+                    SankaCodeField(
+                        text: $joinCodeInput,
+                        placeholder: "GRP-XXXX-XXXX",
+                        allowLinks: false,
+                        onSubmit: { submitJoin() }
+                    )
+                    .frame(height: 24)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(joinError == nil ? SankaColors.borderStrong : Color(hex: "#EA4335"), lineWidth: joinError == nil ? 1 : 1.5)
+                    )
+                    .onChange(of: joinCodeInput) { _, _ in joinError = nil }
+
+                    if let joinError {
+                        Label(joinError, systemImage: "exclamationmark.circle.fill")
+                            .font(.sanka(12.5, weight: .medium))
+                            .foregroundStyle(Color(hex: "#EA4335"))
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
+                    Button {
+                        if let pasted = UIPasteboard.general.string {
+                            joinCodeInput = SankaFormatting.formatAutoHyphenCode(pasted, allowLinks: false)
+                        }
+                    } label: {
+                        Label("Paste code", systemImage: "doc.on.clipboard")
+                            .font(.sanka(13, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(SankaColors.brandPrimary)
+
+                    Button {
+                        submitJoin()
+                    } label: {
+                        if joining {
+                            ProgressView().tint(.white)
+                        } else {
+                            Label("Join Group", systemImage: "person.badge.plus")
                         }
                     }
                     .buttonStyle(SankaPrimaryButtonStyle())
+                    .disabled(joinCodeInput.filter { $0.isLetter || $0.isNumber }.count < 8 || joining)
+                    .opacity(joinCodeInput.filter { $0.isLetter || $0.isNumber }.count < 8 ? 0.55 : 1)
+
                     Spacer()
                 }
                 .padding(20)
+                .animation(.easeOut(duration: 0.2), value: joinError)
                 .navigationTitle("Join Private Group")
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showJoinSheet = false } } }
             }
             .presentationDetents([.medium])
+            .onDisappear {
+                joinCodeInput = ""
+                joinError = nil
+            }
         }
         .sheet(item: $inviteGroup) { grp in
             NavigationStack {

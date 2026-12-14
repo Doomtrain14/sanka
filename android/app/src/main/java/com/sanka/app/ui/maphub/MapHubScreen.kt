@@ -3,21 +3,28 @@ package com.sanka.app.ui.maphub
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -25,14 +32,117 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.GroupMemberLiveDto
+import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
 import com.sanka.app.ui.history.PathHistoryPanel
+import com.sanka.app.ui.navigation.LocalBottomBarClearance
+import com.sanka.app.ui.navigation.LocalFloatingNav
 import com.sanka.app.ui.theme.SankaColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Height of the collapsed sheet content (handle + header + avatar strip), excluding tab bar clearance. */
+private val PeekContentHeight = 170.dp
+
+/**
+ * Draggable map bottom sheet with three detents. Drags on the handle/header/strip resize it directly,
+ * and the member list hands vertical scrolls to the sheet first (expand) or after reaching the top (collapse).
+ */
+private class MapSheetController(private val scope: CoroutineScope, initialPx: Float) {
+    var heightPx by mutableFloatStateOf(initialPx)
+    /** Where the sheet is heading; camera moves use this so targets land in the final visible area. */
+    var targetPx: Float = initialPx
+        private set
+    var anchors: List<Float> = listOf(initialPx)
+    private var job: Job? = null
+
+    val minPx: Float get() = anchors.first()
+    val maxPx: Float get() = anchors.last()
+    private val isSettled: Boolean get() = anchors.any { abs(it - heightPx) < 1f }
+
+    fun dragBy(deltaY: Float) {
+        job?.cancel()
+        heightPx = (heightPx - deltaY).coerceIn(minPx, maxPx)
+        targetPx = heightPx
+    }
+
+    fun animateTo(target: Float) {
+        job?.cancel()
+        targetPx = target
+        job = scope.launch {
+            animate(
+                initialValue = heightPx,
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+            ) { value, _ -> heightPx = value }
+        }
+    }
+
+    fun settle(velocityY: Float) {
+        val cur = heightPx
+        val target = when {
+            velocityY < -900f -> anchors.firstOrNull { it > cur + 1f } ?: maxPx
+            velocityY > 900f -> anchors.lastOrNull { it < cur - 1f } ?: minPx
+            else -> anchors.minByOrNull { abs(it - cur) } ?: minPx
+        }
+        animateTo(target)
+    }
+
+    val nestedScroll = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (source != NestedScrollSource.UserInput) return Offset.Zero
+            if (available.y < 0f && heightPx < maxPx) {
+                val before = heightPx
+                dragBy(available.y)
+                return Offset(0f, -(heightPx - before))
+            }
+            return Offset.Zero
+        }
+
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (source != NestedScrollSource.UserInput) return Offset.Zero
+            if (available.y > 0f && heightPx > minPx) {
+                val before = heightPx
+                dragBy(available.y)
+                return Offset(0f, before - heightPx)
+            }
+            return Offset.Zero
+        }
+
+        override suspend fun onPreFling(available: Velocity): Velocity {
+            if (!isSettled) {
+                settle(available.y)
+                return available
+            }
+            return Velocity.Zero
+        }
+    }
+}
 
 @Composable
 fun MapHubScreen(
@@ -42,409 +152,1023 @@ fun MapHubScreen(
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit
 ) {
-    val scrubberCoord = state.allHistoryPoints.getOrNull(state.scrubberIndex)?.second
-
     if (isTablet) {
-        // Adaptive Tablet Dual-Pane Layout: expands smoothly to 420dp when Path History is open
-        val sidebarWidth by animateDpAsState(
-            targetValue = if (state.historyMember != null) 420.dp else 360.dp,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-            label = "tabletPanelWidth"
-        )
-        Row(modifier = Modifier.fillMaxSize()) {
-            Surface(
-                modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
-                color = MaterialTheme.colorScheme.background,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                AnimatedContent(
-                    targetState = state.historyMember,
-                    transitionSpec = {
-                        (slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 4 } + fadeIn(tween(220))) togetherWith
-                            (slideOutVertically(tween(180)) { it / 6 } + fadeOut(tween(150)))
-                    },
-                    label = "tabletHistoryAnim"
-                ) { histMember ->
-                    if (histMember != null) {
-                        PathHistoryPanel(
-                            serverUrl = state.serverUrl,
-                            member = histMember,
-                            selectedDays = state.historyDays,
-                            history = state.historyResponse,
-                            scrubberIndex = state.scrubberIndex,
-                            allPoints = state.allHistoryPoints,
-                            onChangeDays = { vm.openMemberHistory(histMember, it) },
-                            onScrub = { vm.setScrubberIndex(it) },
-                            onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
-                            onClose = { vm.closeMemberHistory() }
-                        )
-                    } else {
-                        FriendsPanelContent(
-                            state = state,
-                            onSelectGroup = { vm.selectGroup(it) },
-                            onFocusMember = { vm.focusOnMember(it) },
-                            onOpenHistory = { vm.openMemberHistory(it, 1) },
-                            onOpenGroups = { vm.selectTab(com.sanka.app.ui.SankaTab.GROUPS) }
-                        )
-                    }
-                }
-            }
-
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                MapCanvasWithControls(
-                    state = state,
-                    vm = vm,
-                    scrubberCoord = scrubberCoord,
-                    darkTheme = darkTheme,
-                    onRequestStartTracking = onRequestStartTracking
-                )
-            }
-        }
+        TabletMapHub(state, vm, darkTheme, onRequestStartTracking)
     } else {
-        // Phone Adaptive Layout: Smoothly animates Path History sheet up to 72% height for roomy activities list
-        var panelExpanded by remember { mutableStateOf(false) }
-        val targetMapWeight = when {
-            state.historyMember != null -> 0.28f
-            panelExpanded -> 0.42f
-            else -> 0.58f
-        }
-        val mapWeight by animateFloatAsState(
-            targetValue = targetMapWeight,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
-            label = "phoneMapWeight"
-        )
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.weight(mapWeight).fillMaxWidth()) {
-                MapCanvasWithControls(
-                    state = state,
-                    vm = vm,
-                    scrubberCoord = scrubberCoord,
-                    darkTheme = darkTheme,
-                    onRequestStartTracking = onRequestStartTracking
-                )
-            }
-
-            Surface(
-                modifier = Modifier.weight(1f - mapWeight).fillMaxWidth(),
-                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-                color = MaterialTheme.colorScheme.background,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                shadowElevation = 8.dp
-            ) {
-                AnimatedContent(
-                    targetState = state.historyMember,
-                    transitionSpec = {
-                        (slideInVertically(spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)) { it / 3 } + fadeIn(tween(240))) togetherWith
-                            (slideOutVertically(tween(180)) { it / 4 } + fadeOut(tween(150)))
-                    },
-                    label = "phoneHistoryAnim"
-                ) { histMember ->
-                    if (histMember != null) {
-                        PathHistoryPanel(
-                            serverUrl = state.serverUrl,
-                            member = histMember,
-                            selectedDays = state.historyDays,
-                            history = state.historyResponse,
-                            scrubberIndex = state.scrubberIndex,
-                            allPoints = state.allHistoryPoints,
-                            onChangeDays = { vm.openMemberHistory(histMember, it) },
-                            onScrub = { vm.setScrubberIndex(it) },
-                            onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
-                            onClose = { vm.closeMemberHistory() }
-                        )
-                    } else {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { panelExpanded = !panelExpanded }
-                                    .padding(top = 8.dp, bottom = 4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Surface(
-                                    modifier = Modifier.width(42.dp).height(4.dp),
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.outline
-                                ) {}
-                            }
-                            FriendsPanelContent(
-                                state = state,
-                                onSelectGroup = { vm.selectGroup(it) },
-                                onFocusMember = { vm.focusOnMember(it) },
-                                onOpenHistory = { vm.openMemberHistory(it, 1) },
-                                onOpenGroups = { vm.selectTab(com.sanka.app.ui.SankaTab.GROUPS) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        PhoneMapHub(state, vm, darkTheme, onRequestStartTracking)
     }
 }
 
 @Composable
-private fun BoxScope.MapCanvasWithControls(
+private fun PhoneMapHub(
     state: SankaUiState,
     vm: SankaViewModel,
-    scrubberCoord: com.sanka.app.data.model.PathCoordinateDto?,
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit
 ) {
+    val density = LocalDensity.current
+    val navState = LocalFloatingNav.current
+    val clearance = LocalBottomBarClearance.current
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val scope = rememberCoroutineScope()
+    var focusedMemberId by remember { mutableStateOf<String?>(null) }
     var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
+    var focusCardHeightPx by remember { mutableIntStateOf(0) }
+    val inHistory = state.historyMember != null
+    val scrubberCoord = state.allHistoryPoints.getOrNull(state.scrubberIndex)?.second
+    val focusedMember = state.displayMembers.firstOrNull { it.userId == focusedMemberId }
 
-    MapLibreMapView(
-        serverUrl = state.serverUrl,
-        currentUserId = state.currentUser?.id,
-        members = state.displayMembers,
-        bubbles = state.bubbles,
-        showBubbles = state.showBubblesOnMap,
-        historySegments = state.historyResponse?.segments.orEmpty(),
-        scrubberPoint = scrubberCoord,
-        bubbleDraft = null,
-        cameraTarget = state.cameraTarget,
-        darkTheme = darkTheme,
-        onCameraIdleCenter = { lat, lng -> mapCenter = lat to lng },
-        modifier = Modifier.fillMaxSize()
-    )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val totalPx = constraints.maxHeight.toFloat()
+        val topReservePx = with(density) { (statusTop + 70.dp).toPx() }
+        val peekPx = with(density) { (PeekContentHeight + clearance).toPx() }.coerceAtMost(totalPx * 0.6f)
+        val maxPx = (totalPx - topReservePx).coerceAtLeast(peekPx + 2f)
+        val midPx = (totalPx * if (inHistory) 0.62f else 0.50f).coerceIn(peekPx + 1f, maxPx - 1f)
+        val sheet = remember { MapSheetController(scope, peekPx) }
+        sheet.anchors = listOf(peekPx, midPx, maxPx)
+        val expandThresholdPx = peekPx + with(density) { 56.dp.toPx() }
+        val expanded by remember(expandThresholdPx) { derivedStateOf { sheet.heightPx > expandThresholdPx } }
 
-    // Top Status Pill (Ghost Mode / Animated Pulsing Live Sharing)
-    val sharingOff = state.currentUser?.globalSharingEnabled == false
-    Row(
-        modifier = Modifier.align(Alignment.TopStart).padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            onClick = {
-                if (!state.trackingEnabled) onRequestStartTracking() else vm.locateMe()
+        LaunchedEffect(peekPx, maxPx) {
+            if (sheet.heightPx < peekPx || sheet.heightPx > maxPx) sheet.animateTo(sheet.heightPx.coerceIn(peekPx, maxPx))
+        }
+        LaunchedEffect(inHistory) {
+            if (inHistory) {
+                focusedMemberId = null
+                sheet.animateTo(midPx)
+            } else if (sheet.heightPx > peekPx + 1f) {
+                sheet.animateTo(peekPx)
+            }
+        }
+        // Reddit-style: the floating tab bar minimizes while the sheet is pulled up over the map
+        LaunchedEffect(sheet) {
+            snapshotFlow { sheet.heightPx > (sheet.anchors.getOrNull(1) ?: Float.MAX_VALUE) - 32f }
+                .distinctUntilChanged()
+                .collect { navState.minimized = it }
+        }
+
+        val focusMember: (GroupMemberLiveDto) -> Unit = { m ->
+            focusedMemberId = m.userId
+            if (sheet.heightPx > peekPx + 1f) sheet.animateTo(peekPx)
+            vm.focusOnMember(m)
+        }
+
+        MapLibreMapView(
+            serverUrl = state.serverUrl,
+            currentUserId = state.currentUser?.id,
+            members = state.displayMembers,
+            bubbles = state.bubbles,
+            showBubbles = state.showBubblesOnMap,
+            historySegments = state.historyResponse?.segments.orEmpty(),
+            scrubberPoint = scrubberCoord,
+            bubbleDraft = null,
+            cameraTarget = state.cameraTarget,
+            darkTheme = darkTheme,
+            onCameraIdleCenter = { lat, lng -> mapCenter = lat to lng },
+            cameraInsets = { MapCameraInsets(top = topReservePx.toInt(), bottom = sheet.targetPx.toInt()) },
+            attributionMarginsPx = with(density) {
+                MapCameraInsets(left = 14.dp.roundToPx(), top = (statusTop + 66.dp).roundToPx())
             },
-            shape = RoundedCornerShape(999.dp),
-            color = if (sharingOff) SankaColors.GhostViolet else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-            shadowElevation = 5.dp
+            onMemberTap = { uid -> state.displayMembers.firstOrNull { it.userId == uid }?.let(focusMember) },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Top: group switcher + live sharing status
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = statusTop + 8.dp, start = 12.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (sharingOff) {
-                    Icon(
-                        imageVector = Icons.Rounded.VisibilityOff,
-                        contentDescription = null,
-                        tint = androidx.compose.ui.graphics.Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                } else if (state.trackingEnabled) {
-                    PulsingLiveDot(color = SankaColors.ActivityWalking, size = 8.dp)
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.MyLocation,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Text(
-                    text = if (sharingOff) "Ghost Mode" else if (state.trackingEnabled) "Sharing Live" else "Tap to Share",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (sharingOff) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
+            Box(modifier = Modifier.weight(1f)) {
+                GroupSwitcherPill(state = state, vm = vm, darkTheme = darkTheme)
+            }
+            Spacer(Modifier.width(8.dp))
+            LiveStatusPill(state = state, vm = vm, darkTheme = darkTheme, onRequestStartTracking = onRequestStartTracking)
+        }
+
+        MapControlRail(
+            state = state,
+            vm = vm,
+            darkTheme = darkTheme,
+            onAddBubble = { vm.startBubbleStudio(mapCenter.first, mapCenter.second) },
+            onRequestStartTracking = onRequestStartTracking,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = statusTop + 66.dp, end = 12.dp)
+        )
+
+        // Activity legend rides on top of the sheet while path history is open
+        AnimatedVisibility(
+            visible = inHistory,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset { IntOffset(0, -sheet.heightPx.roundToInt()) }
+                .padding(start = 12.dp, bottom = 12.dp)
+        ) {
+            ActivityLegend(darkTheme)
+        }
+
+        // Focused member quick card (tap a PhotoPin or avatar)
+        AnimatedVisibility(
+            visible = focusedMember != null && !expanded && !inHistory,
+            enter = fadeIn(tween(180)) + slideInVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { it / 2 },
+            exit = fadeOut(tween(140)) + slideOutVertically { it / 3 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .offset { IntOffset(0, -sheet.heightPx.roundToInt()) }
+                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                .onSizeChanged { focusCardHeightPx = it.height }
+        ) {
+            val m = focusedMember
+            if (m != null) {
+                FocusedMemberCard(
+                    member = m,
+                    isSelf = m.userId == state.currentUser?.id,
+                    serverUrl = state.serverUrl,
+                    darkTheme = darkTheme,
+                    canOpenHistory = m.sharingVisible && state.selectedGroupId != null,
+                    onLocate = { vm.focusOnMember(m) },
+                    onHistory = { vm.openMemberHistory(m, 1) },
+                    onClose = { focusedMemberId = null }
                 )
             }
         }
-    }
+        val cardVisible = focusedMember != null && !expanded && !inHistory
 
-    // Vertically Aligned Floating Map Controls (44dp uniform buttons, 10dp spacing)
-    Column(
-        modifier = Modifier.align(Alignment.TopEnd).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        FloatingMapActionButton(
+        // Locate-me button rides above the sheet (and the focused card when shown)
+        GlassCircleButton(
             icon = Icons.Rounded.MyLocation,
-            contentDescription = "Center on My PhotoPin",
+            contentDescription = "Center on me",
+            darkTheme = darkTheme,
             active = state.ownLocation != null,
-            onClick = {
-                if (!vm.locateMe()) onRequestStartTracking()
-            }
+            onClick = { if (!vm.locateMe()) onRequestStartTracking() },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset {
+                    val extra = if (cardVisible) focusCardHeightPx + 10.dp.roundToPx() else 0
+                    IntOffset(0, -(sheet.heightPx.roundToInt() + extra))
+                }
+                .padding(end = 12.dp, bottom = 12.dp)
         )
-        FloatingMapActionButton(
-            icon = if (state.trackingEnabled) Icons.Rounded.GpsFixed else Icons.Rounded.GpsOff,
-            contentDescription = "Toggle Live Tracking",
-            active = state.trackingEnabled,
-            onClick = {
-                if (state.trackingEnabled) vm.setTrackingEnabled(false) else onRequestStartTracking()
-            }
-        )
-        FloatingMapActionButton(
-            icon = Icons.Rounded.Radar,
-            contentDescription = "Toggle Bubble Spaces",
-            active = state.showBubblesOnMap,
-            onClick = { vm.toggleBubblesOnMap() }
-        )
-        FloatingMapActionButton(
-            icon = Icons.Rounded.AddLocationAlt,
-            contentDescription = "Create Bubble Here",
-            onClick = { vm.startBubbleStudio(mapCenter.first, mapCenter.second) }
-        )
-        FloatingMapActionButton(
-            icon = Icons.Rounded.Refresh,
-            contentDescription = "Refresh Group",
-            onClick = {
-                vm.fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
-                state.selectedGroupId?.let { vm.loadGroupLive(it) }
-            }
-        )
-    }
 
-    AnimatedVisibility(
-        visible = state.historyMember != null,
-        modifier = Modifier.align(Alignment.BottomStart).padding(14.dp)
-    ) {
+        // Draggable member sheet
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .layout { measurable, constraints ->
+                    val h = sheet.heightPx.coerceIn(sheet.minPx, sheet.maxPx).roundToInt()
+                        .coerceAtMost(constraints.maxHeight)
+                    val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+                    layout(placeable.width, h) { placeable.place(0, 0) }
+                }
+                .nestedScroll(sheet.nestedScroll)
+                .draggable(
+                    state = rememberDraggableState { delta -> sheet.dragBy(delta) },
+                    orientation = Orientation.Vertical,
+                    onDragStopped = { velocity -> sheet.settle(velocity) }
+                ),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, glassHairline(darkTheme)),
+            shadowElevation = 18.dp
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LegendDot("Walk", SankaColors.ActivityWalking)
-                LegendDot("Drive", SankaColors.ActivityDriving)
-                LegendDot("Cycle", SankaColors.ActivityCycling)
-                LegendDot("Stop", SankaColors.ActivityStationary)
+            Column(modifier = Modifier.fillMaxSize()) {
+                SheetHandle(onClick = {
+                    if (sheet.heightPx > peekPx + 1f) sheet.animateTo(peekPx) else sheet.animateTo(midPx)
+                })
+                AnimatedContent(
+                    targetState = state.historyMember,
+                    transitionSpec = {
+                        (slideInVertically(spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)) { it / 5 } + fadeIn(tween(220))) togetherWith
+                            fadeOut(tween(140))
+                    },
+                    label = "sheetHistorySwap"
+                ) { histMember ->
+                    if (histMember != null) {
+                        PathHistoryPanel(
+                            serverUrl = state.serverUrl,
+                            member = histMember,
+                            selectedDays = state.historyDays,
+                            history = state.historyResponse,
+                            scrubberIndex = state.scrubberIndex,
+                            allPoints = state.allHistoryPoints,
+                            onChangeDays = { vm.openMemberHistory(histMember, it) },
+                            onScrub = { vm.setScrubberIndex(it) },
+                            onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
+                            onClose = { vm.closeMemberHistory() },
+                            listBottomPadding = clearance
+                        )
+                    } else {
+                        MembersSheetContent(
+                            state = state,
+                            expanded = expanded,
+                            focusedMemberId = focusedMemberId,
+                            listBottomPadding = clearance,
+                            onFocus = focusMember,
+                            onHistory = { m -> vm.openMemberHistory(m, 1) },
+                            onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
+                            onToggleExpand = {
+                                if (sheet.heightPx > peekPx + 1f) sheet.animateTo(peekPx) else sheet.animateTo(midPx)
+                            }
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun LegendDot(label: String, color: androidx.compose.ui.graphics.Color) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Surface(modifier = Modifier.size(9.dp), shape = RoundedCornerShape(999.dp), color = color) {}
-        Text(label, style = MaterialTheme.typography.labelSmall)
+private fun TabletMapHub(
+    state: SankaUiState,
+    vm: SankaViewModel,
+    darkTheme: Boolean,
+    onRequestStartTracking: () -> Unit
+) {
+    val density = LocalDensity.current
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val clearance = LocalBottomBarClearance.current
+    var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
+    var focusedMemberId by remember { mutableStateOf<String?>(null) }
+    val scrubberCoord = state.allHistoryPoints.getOrNull(state.scrubberIndex)?.second
+    val panelWidth by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (state.historyMember != null) 420.dp else 372.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "tabletPanelWidth"
+    )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        MapLibreMapView(
+            serverUrl = state.serverUrl,
+            currentUserId = state.currentUser?.id,
+            members = state.displayMembers,
+            bubbles = state.bubbles,
+            showBubbles = state.showBubblesOnMap,
+            historySegments = state.historyResponse?.segments.orEmpty(),
+            scrubberPoint = scrubberCoord,
+            bubbleDraft = null,
+            cameraTarget = state.cameraTarget,
+            darkTheme = darkTheme,
+            onCameraIdleCenter = { lat, lng -> mapCenter = lat to lng },
+            cameraInsets = {
+                with(density) { MapCameraInsets(left = (panelWidth + 32.dp).roundToPx(), top = (statusTop + 24.dp).roundToPx()) }
+            },
+            attributionMarginsPx = with(density) {
+                MapCameraInsets(left = (panelWidth + 32.dp).roundToPx(), top = (statusTop + 16.dp).roundToPx())
+            },
+            onMemberTap = { uid ->
+                focusedMemberId = uid
+                state.displayMembers.firstOrNull { it.userId == uid }?.let { vm.focusOnMember(it) }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Floating glass side panel keeps the map edge-to-edge behind it
+        Surface(
+            modifier = Modifier
+                .padding(start = 16.dp, top = statusTop + 16.dp, bottom = clearance + 4.dp)
+                .width(panelWidth)
+                .fillMaxHeight(),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+            border = BorderStroke(1.dp, glassHairline(darkTheme)),
+            shadowElevation = 16.dp
+        ) {
+            AnimatedContent(
+                targetState = state.historyMember,
+                transitionSpec = {
+                    (slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 4 } + fadeIn(tween(220))) togetherWith
+                        (slideOutVertically(tween(180)) { it / 6 } + fadeOut(tween(150)))
+                },
+                label = "tabletHistoryAnim"
+            ) { histMember ->
+                if (histMember != null) {
+                    PathHistoryPanel(
+                        serverUrl = state.serverUrl,
+                        member = histMember,
+                        selectedDays = state.historyDays,
+                        history = state.historyResponse,
+                        scrubberIndex = state.scrubberIndex,
+                        allPoints = state.allHistoryPoints,
+                        onChangeDays = { vm.openMemberHistory(histMember, it) },
+                        onScrub = { vm.setScrubberIndex(it) },
+                        onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
+                        onClose = { vm.closeMemberHistory() }
+                    )
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
+                            GroupSwitcherPill(state = state, vm = vm, darkTheme = darkTheme, elevated = false)
+                        }
+                        MembersSheetContent(
+                            state = state,
+                            expanded = true,
+                            focusedMemberId = focusedMemberId,
+                            listBottomPadding = 16.dp,
+                            onFocus = { m ->
+                                focusedMemberId = m.userId
+                                vm.focusOnMember(m)
+                            },
+                            onHistory = { m -> vm.openMemberHistory(m, 1) },
+                            onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
+                            onToggleExpand = null
+                        )
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = statusTop + 16.dp, end = 16.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LiveStatusPill(state = state, vm = vm, darkTheme = darkTheme, onRequestStartTracking = onRequestStartTracking)
+            MapControlRail(
+                state = state,
+                vm = vm,
+                darkTheme = darkTheme,
+                onAddBubble = { vm.startBubbleStudio(mapCenter.first, mapCenter.second) },
+                onRequestStartTracking = onRequestStartTracking
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = clearance + 4.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AnimatedVisibility(visible = state.historyMember != null) { ActivityLegend(darkTheme) }
+            GlassCircleButton(
+                icon = Icons.Rounded.MyLocation,
+                contentDescription = "Center on me",
+                darkTheme = darkTheme,
+                active = state.ownLocation != null,
+                onClick = { if (!vm.locateMe()) onRequestStartTracking() }
+            )
+        }
+    }
+}
+
+// ---------- Shared glass building blocks ----------
+
+private fun glassColor(darkTheme: Boolean): Color =
+    if (darkTheme) Color(0xFF21252B).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.93f)
+
+private fun glassHairline(darkTheme: Boolean): Color =
+    if (darkTheme) Color.White.copy(alpha = 0.10f) else Color(0xFF0F131A).copy(alpha = 0.08f)
+
+@Composable
+private fun SheetHandle(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(top = 9.dp, bottom = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(5.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+        )
     }
 }
 
 @Composable
-private fun FriendsPanelContent(
-    state: SankaUiState,
-    onSelectGroup: (String) -> Unit,
-    onFocusMember: (GroupMemberLiveDto) -> Unit,
-    onOpenHistory: (GroupMemberLiveDto) -> Unit,
-    onOpenGroups: () -> Unit
+private fun GlassCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    darkTheme: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(48.dp),
+        shape = CircleShape,
+        color = glassColor(darkTheme),
+        border = BorderStroke(1.dp, glassHairline(darkTheme)),
+        shadowElevation = 10.dp
     ) {
-        // Group Selector Row
-        if (state.groups.isEmpty()) {
-            SankaRadarHeroCard(
-                title = "Welcome to Sanka",
-                subtitle = "Create a private group or join with a code to see friends' PhotoPins and live activity.",
-                icon = Icons.Rounded.Groups
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                contentDescription = contentDescription,
+                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp)
             )
-            SankaPrimaryButton(
-                text = "Create or Join Private Group",
-                icon = Icons.Rounded.GroupAdd,
-                onClick = onOpenGroups,
-                modifier = Modifier.fillMaxWidth()
-            )
-        } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.groups, key = { it.id }) { grp ->
-                    FilterChip(
-                        selected = grp.id == state.selectedGroupId,
-                        onClick = { onSelectGroup(grp.id) },
-                        label = { Text("${grp.name} (${grp.memberCount})") },
-                        leadingIcon = {
-                            Icon(groupIconVector(grp.icon), contentDescription = null, modifier = Modifier.size(15.dp))
+        }
+    }
+}
+
+@Composable
+private fun GroupSwitcherPill(
+    state: SankaUiState,
+    vm: SankaViewModel,
+    darkTheme: Boolean,
+    elevated: Boolean = true
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val group = state.groups.firstOrNull { it.id == state.selectedGroupId }
+    val members = state.displayMembers
+    val liveCount = members.count { it.sharingVisible && it.location != null }
+    val accent = group?.let { SankaColors.parseHex(it.accentColor) } ?: MaterialTheme.colorScheme.primary
+
+    Box {
+        Surface(
+            onClick = { if (state.groups.isEmpty()) vm.selectTab(SankaTab.GROUPS) else menuOpen = true },
+            shape = RoundedCornerShape(24.dp),
+            color = if (elevated) glassColor(darkTheme) else MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, glassHairline(darkTheme)),
+            shadowElevation = if (elevated) 10.dp else 0.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.size(34.dp).clip(CircleShape).background(accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (group != null) groupIconVector(group.icon) else Icons.Rounded.GroupAdd,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = group?.name ?: "Create or join a group",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (group != null) "$liveCount live · ${members.size} members" else "Private circles only",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (state.groups.isEmpty()) Icons.Rounded.ChevronRight else Icons.Rounded.UnfoldMore,
+                    contentDescription = "Switch group",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            state.groups.forEach { g ->
+                val selected = g.id == state.selectedGroupId
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(g.name, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                            Text(
+                                "${g.memberCount} members",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+                    },
+                    leadingIcon = {
+                        Icon(groupIconVector(g.icon), contentDescription = null, tint = SankaColors.parseHex(g.accentColor))
+                    },
+                    trailingIcon = {
+                        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    },
+                    onClick = {
+                        menuOpen = false
+                        vm.selectGroup(g.id)
+                    }
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Refresh locations") },
+                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    vm.fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
+                    state.selectedGroupId?.let { vm.loadGroupLive(it) }
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Manage groups") },
+                leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    vm.selectTab(SankaTab.GROUPS)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveStatusPill(
+    state: SankaUiState,
+    vm: SankaViewModel,
+    darkTheme: Boolean,
+    onRequestStartTracking: () -> Unit
+) {
+    val ghost = state.currentUser?.globalSharingEnabled == false
+    Surface(
+        onClick = { if (!state.trackingEnabled) onRequestStartTracking() else vm.locateMe() },
+        shape = CircleShape,
+        color = if (ghost) SankaColors.GhostViolet else glassColor(darkTheme),
+        border = BorderStroke(1.dp, glassHairline(darkTheme)),
+        shadowElevation = 10.dp
+    ) {
+        Row(
+            modifier = Modifier.height(46.dp).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            when {
+                ghost -> Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                state.trackingEnabled -> PulsingLiveDot(color = SankaColors.ActivityWalking, size = 8.dp)
+                else -> Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            }
+            Text(
+                text = when {
+                    ghost -> "Ghost"
+                    state.trackingEnabled -> "Live"
+                    else -> "Share"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = if (ghost) Color.White else MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun MapControlRail(
+    state: SankaUiState,
+    vm: SankaViewModel,
+    darkTheme: Boolean,
+    onAddBubble: () -> Unit,
+    onRequestStartTracking: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = glassColor(darkTheme),
+        border = BorderStroke(1.dp, glassHairline(darkTheme)),
+        shadowElevation = 10.dp
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            RailButton(
+                icon = Icons.Rounded.Radar,
+                contentDescription = "Show bubbles",
+                active = state.showBubblesOnMap,
+                onClick = { vm.toggleBubblesOnMap() }
+            )
+            HorizontalDivider(modifier = Modifier.width(26.dp), color = glassHairline(darkTheme))
+            RailButton(
+                icon = Icons.Rounded.AddLocationAlt,
+                contentDescription = "Create bubble here",
+                active = false,
+                onClick = onAddBubble
+            )
+            HorizontalDivider(modifier = Modifier.width(26.dp), color = glassHairline(darkTheme))
+            RailButton(
+                icon = if (state.trackingEnabled) Icons.Rounded.GpsFixed else Icons.Rounded.GpsOff,
+                contentDescription = "Toggle live tracking",
+                active = state.trackingEnabled,
+                onClick = { if (state.trackingEnabled) vm.setTrackingEnabled(false) else onRequestStartTracking() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RailButton(icon: ImageVector, contentDescription: String, active: Boolean, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    Box(
+        modifier = Modifier
+            .size(46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(if (active) primary.copy(alpha = 0.16f) else Color.Transparent),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = contentDescription,
+                tint = if (active) primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActivityLegend(darkTheme: Boolean) {
+    Surface(
+        shape = CircleShape,
+        color = glassColor(darkTheme),
+        border = BorderStroke(1.dp, glassHairline(darkTheme)),
+        shadowElevation = 6.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LegendDot("Walk", SankaColors.ActivityWalking)
+            LegendDot("Drive", SankaColors.ActivityDriving)
+            LegendDot("Cycle", SankaColors.ActivityCycling)
+            LegendDot("Stop", SankaColors.ActivityStationary)
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
+        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun FocusedMemberCard(
+    member: GroupMemberLiveDto,
+    isSelf: Boolean,
+    serverUrl: String,
+    darkTheme: Boolean,
+    canOpenHistory: Boolean,
+    onLocate: () -> Unit,
+    onHistory: () -> Unit,
+    onClose: () -> Unit
+) {
+    val moving = member.location != null &&
+        member.location.activityType != "stationary" &&
+        member.location.activityType != "unknown"
+    Surface(
+        onClick = onLocate,
+        shape = RoundedCornerShape(20.dp),
+        color = glassColor(darkTheme),
+        border = BorderStroke(1.dp, glassHairline(darkTheme)),
+        shadowElevation = 12.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MemberAvatar(
+                displayName = member.displayName,
+                colorHex = member.avatarColor,
+                avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
+                isMoving = moving,
+                size = 42.dp
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (isSelf) "${member.displayName} (You)" else member.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (member.sharingVisible && member.location != null) {
+                        ActivityBadge(member.location.activityType, member.location.speedMps)
+                    } else if (!member.sharingVisible) {
+                        Text("Paused", style = MaterialTheme.typography.labelSmall, color = SankaColors.GhostViolet)
+                    }
+                }
+                if (member.sharingVisible) {
+                    DeviceInfoChipsRow(member.device, member.location?.recordedAt)
+                }
+            }
+            if (canOpenHistory) {
+                Surface(
+                    onClick = onHistory,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Timeline, contentDescription = "Path history", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MembersSheetContent(
+    state: SankaUiState,
+    expanded: Boolean,
+    focusedMemberId: String?,
+    listBottomPadding: Dp,
+    onFocus: (GroupMemberLiveDto) -> Unit,
+    onHistory: (GroupMemberLiveDto) -> Unit,
+    onOpenGroups: () -> Unit,
+    onToggleExpand: (() -> Unit)?
+) {
+    val group = state.groups.firstOrNull { it.id == state.selectedGroupId }
+    val members = state.displayMembers
+    val liveCount = members.count { it.sharingVisible && it.location != null }
+    val canInvite = group != null && (group.myRole == "owner" || group.myRole == "admin")
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (group != null) "People in ${group.name}" else "Your people",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (group != null) "$liveCount of ${members.size} sharing live · tap to locate" else "Join a private group to see friends",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            if (onToggleExpand != null && state.groups.isNotEmpty()) {
+                IconButton(onClick = onToggleExpand, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = if (expanded) "Collapse" else "Expand"
                     )
                 }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            items(state.displayMembers, key = { it.userId }) { member ->
-                val isSelf = member.userId == state.currentUser?.id
-                val isMoving = member.location != null &&
-                    member.location.activityType != "stationary" &&
-                    member.location.activityType != "unknown"
+        if (state.groups.isEmpty()) {
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SankaPrimaryButton(
+                    text = "Create or Join a Private Group",
+                    icon = Icons.Rounded.GroupAdd,
+                    onClick = onOpenGroups,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            return
+        }
 
-                // Compact 1-row Member Card: tap avatar/row to locate on map; single sleek History button on right
-                SankaCard(
-                    padding = 10.dp,
-                    modifier = Modifier.clickable { onFocusMember(member) }
+        AnimatedContent(
+            targetState = expanded,
+            transitionSpec = { fadeIn(tween(200)) + scaleIn(initialScale = 0.98f) togetherWith fadeOut(tween(120)) + scaleOut(targetScale = 0.98f) },
+            label = "stripListSwap"
+        ) { showList ->
+            if (!showList) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        Box(modifier = Modifier.clickable { onFocusMember(member) }) {
-                            MemberAvatar(
-                                displayName = member.displayName,
-                                colorHex = member.avatarColor,
-                                avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, member.avatarUrl),
-                                isMoving = isMoving,
-                                size = 38.dp
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = if (isSelf) "${member.displayName} (You)" else member.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (member.sharingVisible && member.location != null) {
-                                    ActivityBadge(member.location.activityType, member.location.speedMps)
-                                } else if (!member.sharingVisible) {
-                                    Text(
-                                        "Paused",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SankaColors.GhostViolet
-                                    )
-                                }
-                            }
+                    items(members, key = { it.userId }) { m ->
+                        MemberStripChip(
+                            member = m,
+                            isSelf = m.userId == state.currentUser?.id,
+                            focused = m.userId == focusedMemberId,
+                            serverUrl = state.serverUrl,
+                            onClick = { onFocus(m) }
+                        )
+                    }
+                    if (canInvite) {
+                        item(key = "invite") { InviteStripChip(onClick = onOpenGroups) }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = listBottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(members, key = { it.userId }) { m ->
+                        MemberListRow(
+                            member = m,
+                            isSelf = m.userId == state.currentUser?.id,
+                            focused = m.userId == focusedMemberId,
+                            serverUrl = state.serverUrl,
+                            canOpenHistory = m.sharingVisible && state.selectedGroupId != null,
+                            onFocus = { onFocus(m) },
+                            onHistory = { onHistory(m) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
-                            if (member.sharingVisible) {
-                                DeviceInfoChipsRow(member.device, member.location?.recordedAt)
-                            }
-                        }
+@Composable
+private fun MemberStripChip(
+    member: GroupMemberLiveDto,
+    isSelf: Boolean,
+    focused: Boolean,
+    serverUrl: String,
+    onClick: () -> Unit
+) {
+    val loc = member.location
+    val moving = loc != null && loc.activityType != "stationary" && loc.activityType != "unknown"
+    val dotColor = when {
+        !member.sharingVisible -> SankaColors.GhostViolet
+        loc == null -> SankaColors.ActivityStationary
+        else -> SankaColors.activityColor(loc.activityType)
+    }
+    val battery = member.device?.batteryLevel ?: -1
+    val meta = buildString {
+        if (!member.sharingVisible) {
+            append("Paused")
+        } else {
+            if (battery >= 0) append("$battery%")
+            val ago = formatCompactRelativeTime(loc?.recordedAt)
+            if (ago.isNotBlank()) {
+                if (isNotEmpty()) append(" · ")
+                append(ago)
+            }
+        }
+    }
+    Column(
+        modifier = Modifier
+            .width(72.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .border(if (focused) 2.5.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
+            )
+            MemberAvatar(
+                displayName = member.displayName,
+                colorHex = member.avatarColor,
+                avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
+                isMoving = moving,
+                size = 48.dp
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 4.dp, bottom = 4.dp)
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+        }
+        Text(
+            text = if (isSelf) "You" else member.displayName.substringBefore(' '),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = meta.ifBlank { " " },
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
 
-                        if (member.sharingVisible && state.selectedGroupId != null) {
-                            Surface(
-                                onClick = { onOpenHistory(member) },
-                                shape = RoundedCornerShape(9.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Timeline,
-                                        contentDescription = "Path History",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
+@Composable
+private fun InviteStripChip(onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(72.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(modifier = Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                    .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+            }
+        }
+        Text("Invite", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+        Text(" ", fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun MemberListRow(
+    member: GroupMemberLiveDto,
+    isSelf: Boolean,
+    focused: Boolean,
+    serverUrl: String,
+    canOpenHistory: Boolean,
+    onFocus: () -> Unit,
+    onHistory: () -> Unit
+) {
+    val loc = member.location
+    val moving = loc != null && loc.activityType != "stationary" && loc.activityType != "unknown"
+    Surface(
+        onClick = onFocus,
+        shape = RoundedCornerShape(16.dp),
+        color = if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = if (focused) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MemberAvatar(
+                displayName = member.displayName,
+                colorHex = member.avatarColor,
+                avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
+                isMoving = moving,
+                size = 40.dp
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (isSelf) "${member.displayName} (You)" else member.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (member.sharingVisible && loc != null) {
+                        ActivityBadge(loc.activityType, loc.speedMps)
+                    } else if (!member.sharingVisible) {
+                        Text("Paused", style = MaterialTheme.typography.labelSmall, color = SankaColors.GhostViolet)
+                    }
+                }
+                if (member.sharingVisible) {
+                    DeviceInfoChipsRow(member.device, loc?.recordedAt)
+                }
+            }
+            if (canOpenHistory) {
+                Surface(
+                    onClick = onHistory,
+                    shape = RoundedCornerShape(11.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Timeline,
+                            contentDescription = "Path history",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
                 }
             }

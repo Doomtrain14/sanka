@@ -1,5 +1,6 @@
 package com.sanka.app.ui.settings
 
+import com.sanka.app.ui.navigation.LocalBottomBarClearance
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,7 +49,8 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalBottomBarClearance.current),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {

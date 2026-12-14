@@ -13,6 +13,7 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import com.sanka.app.SankaApplication
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.*
+import com.sanka.app.data.repo.apiMessage
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.service.SankaNotifications
@@ -377,7 +378,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onFailure { err ->
                 _state.update {
-                    it.copy(isLoading = false, errorMessage = "Cannot reach server: ${err.localizedMessage ?: "Network error"}")
+                    it.copy(isLoading = false, errorMessage = "Cannot reach server: ${err.apiMessage("Network error")}")
                 }
             }
         }
@@ -397,7 +398,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 refreshAll()
             }.onFailure { err ->
-                _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Admin setup failed") }
+                _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Admin setup failed")) }
             }
         }
     }
@@ -417,7 +418,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 refreshAll()
             }.onFailure { err ->
-                _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Invite registration failed") }
+                _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Invite registration failed")) }
             }
         }
     }
@@ -434,7 +435,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(isLoading = false, isAuthenticated = true, currentUser = pair.user) }
                 refreshAll()
             }.onFailure { err ->
-                _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Invalid credentials") }
+                _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Invalid credentials")) }
             }
         }
     }
@@ -497,7 +498,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _state.value.selectedGroupId?.let { loadGroupLive(it) }
             }.onFailure { err ->
-                _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Failed to upload photo") }
+                _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Failed to upload photo")) }
             }
         }
     }
@@ -518,7 +519,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     _state.value.selectedGroupId?.let { loadGroupLive(it) }
                 }
                 .onFailure { err ->
-                    _state.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Failed to remove photo") }
+                    _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Failed to remove photo")) }
                 }
         }
     }
@@ -563,7 +564,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _state.update { it.copy(currentUser = updated, bannerMessage = msg) }
             }.onFailure { err ->
-                _state.update { it.copy(errorMessage = err.localizedMessage) }
+                _state.update { it.copy(errorMessage = err.apiMessage()) }
             }
         }
     }
@@ -575,7 +576,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { res ->
                     _state.update { it.copy(bannerMessage = "Cleared ${res.deletedPoints} recorded location points") }
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -632,7 +633,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { it.copy(bannerMessage = "Private group '${created.name}' created", selectedGroupId = created.id) }
                     loadGroups()
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -645,7 +646,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(bannerMessage = if (enabled) "Sharing enabled for group" else "Sharing paused for group")
                     }
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -659,7 +660,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         _state.update { it.copy(bannerMessage = "Invitation sent to @$username") }
                     }
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -675,7 +676,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { repo.apiFor().getGroupDetail(groupId) }
                 .onSuccess { detail -> _state.update { it.copy(managingGroupDetail = detail) } }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -686,7 +687,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { detail ->
                 _state.update { it.copy(managingGroupDetail = detail, bannerMessage = "Group updated") }
                 loadGroups()
-            }.onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+            }.onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -698,7 +699,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     loadGroupDetail(groupId)
                     loadGroups()
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -718,7 +719,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     loadGroups()
                     onComplete()
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -737,7 +738,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     loadGroups()
                     onComplete()
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -756,18 +757,24 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     loadGroups()
                     _state.update { it.copy(bannerMessage = if (accept) "Joined private group" else "Invitation declined") }
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
-    fun joinGroupByCode(code: String, sharingEnabled: Boolean) {
+    fun joinGroupByCode(code: String, sharingEnabled: Boolean, onResult: (String?) -> Unit = {}) {
         viewModelScope.launch {
             runCatching { repo.apiFor().joinGroupByCode(JoinGroupCodeRequest(code.trim(), sharingEnabled)) }
-                .onSuccess {
+                .onSuccess { joined ->
+                    _state.update {
+                        it.copy(
+                            selectedGroupId = joined.id,
+                            bannerMessage = "Joined ${joined.name.ifBlank { "private group" }}"
+                        )
+                    }
                     loadGroups()
-                    _state.update { it.copy(bannerMessage = "Joined private group") }
+                    onResult(null)
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> onResult(err.apiMessage("Could not join group")) }
         }
     }
 
@@ -791,7 +798,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure { err ->
-                _state.update { it.copy(errorMessage = err.localizedMessage ?: "Unable to load path history") }
+                _state.update { it.copy(errorMessage = err.apiMessage("Unable to load path history")) }
             }
         }
     }
@@ -818,6 +825,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleBubblesOnMap() {
         _state.update { it.copy(showBubblesOnMap = !it.showBubblesOnMap) }
     }
+
 
     fun loadBubbles() {
         viewModelScope.launch {
@@ -928,7 +936,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 loadBubbles()
             }.onFailure { err ->
-                _state.update { it.copy(errorMessage = err.localizedMessage ?: "Failed to save bubble") }
+                _state.update { it.copy(errorMessage = err.apiMessage("Failed to save bubble")) }
             }
         }
     }
@@ -940,7 +948,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     loadBubbles()
                     _state.update { it.copy(bannerMessage = "Bubble deleted") }
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -974,7 +982,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { it.copy(latestCreatedInvite = inv, bannerMessage = "User creation link generated") }
                     loadAdminData()
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 
@@ -992,7 +1000,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { repo.apiFor().adminSetUserActive(userId, SetUserActiveRequest(isActive)) }
                 .onSuccess { loadAdminData() }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.localizedMessage) } }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 }

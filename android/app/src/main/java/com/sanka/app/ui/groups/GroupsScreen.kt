@@ -1,5 +1,6 @@
 package com.sanka.app.ui.groups
 
+import com.sanka.app.ui.navigation.LocalBottomBarClearance
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,7 +53,7 @@ fun GroupsScreen(
     var confirmRemoveMember by remember { mutableStateOf<Pair<GroupDto, GroupMemberDto>?>(null) }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SankaRadarHeroCard(
@@ -80,6 +81,7 @@ fun GroupsScreen(
 
         LazyColumn(
             modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = LocalBottomBarClearance.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Pending incoming invitations requiring explicit user consent
@@ -278,29 +280,64 @@ fun GroupsScreen(
 
     if (showJoinDialog) {
         var code by remember { mutableStateOf("") }
+        var joinError by remember { mutableStateOf<String?>(null) }
+        var joining by remember { mutableStateOf(false) }
+        val submitJoin = {
+            if (code.length >= 8 && !joining) {
+                joining = true
+                joinError = null
+                vm.joinGroupByCode(code, sharingEnabled = true) { err ->
+                    joining = false
+                    if (err == null) showJoinDialog = false else joinError = err
+                }
+            }
+        }
         AlertDialog(
             onDismissRequest = { showJoinDialog = false },
             title = { Text("Join Private Group") },
             text = {
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = formatAutoHyphenCode(it, allowLinks = false) },
-                    label = { Text("Private Join Code") },
-                    placeholder = { Text("GRP-XXXX-XXXX") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Enter the code shared by a group owner. Hyphens are added for you.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    SankaCodeField(
+                        value = code,
+                        onValueChange = {
+                            code = it
+                            joinError = null
+                        },
+                        label = "Private Join Code",
+                        placeholder = "GRP-XXXX-XXXX",
+                        allowLinks = false,
+                        errorText = joinError,
+                        onDone = submitJoin,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        onClick = {
+                            clipboard.getText()?.text?.let { pasted ->
+                                code = sanitizeCodeInput(
+                                    androidx.compose.ui.text.input.TextFieldValue(pasted),
+                                    allowLinks = false
+                                ).text
+                                joinError = null
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Paste code")
+                    }
+                }
             },
             confirmButton = {
                 SankaPrimaryButton(
                     text = "Join",
-                    onClick = {
-                        if (code.isNotBlank()) {
-                            vm.joinGroupByCode(code, sharingEnabled = true)
-                            showJoinDialog = false
-                        }
-                    }
+                    loading = joining,
+                    enabled = code.length >= 8,
+                    onClick = submitJoin
                 )
             },
             dismissButton = {

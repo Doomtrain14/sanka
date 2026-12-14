@@ -90,6 +90,7 @@ struct SankaRootShell: View {
                     }
                 }
                 .tint(accent)
+                .sankaTabBarMinimizeOnScroll()
             }
 
             if let msg = vm.errorMessage ?? vm.bannerMessage {

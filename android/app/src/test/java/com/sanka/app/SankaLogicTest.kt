@@ -2,14 +2,19 @@ package com.sanka.app
 
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.service.LocationForegroundService
+import com.sanka.app.ui.components.CodeHyphenTransformation
 import com.sanka.app.ui.components.extractInviteToken
 import com.sanka.app.ui.components.formatAutoHyphenCode
 import com.sanka.app.ui.components.formatCompactRelativeTime
 import com.sanka.app.ui.components.formatDistance
 import com.sanka.app.ui.components.formatDuration
+import com.sanka.app.ui.components.sanitizeCodeInput
 import com.sanka.app.ui.components.shortenDeviceModel
 import com.sanka.app.ui.maphub.geodesicCirclePolygon
 import com.sanka.app.ui.theme.SankaColors
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -83,5 +88,39 @@ class SankaLogicTest {
         )
         assertEquals("tok123", extractInviteToken("https://sanka.doomtrain.org/invite/tok123?foo=1"))
         assertEquals("tok123", extractInviteToken("sanka://invite/tok123?server=https://sanka.doomtrain.org"))
+    }
+
+    @Test
+    fun codeFieldKeepsCursorAfterTypedCharacterWhenHyphenAppears() {
+        val transform = CodeHyphenTransformation(allowLinks = false)
+
+        // Typing "GRP" then "1" must leave the cursor after the 1 (it used to land at GRP-|1).
+        val typed = sanitizeCodeInput(TextFieldValue("grp1", TextRange(4)), allowLinks = false)
+        assertEquals("GRP1", typed.text)
+        assertEquals(4, typed.selection.end)
+        val shown = transform.filter(AnnotatedString(typed.text))
+        assertEquals("GRP-1", shown.text.text)
+        assertEquals(5, shown.offsetMapping.originalToTransformed(typed.selection.end))
+
+        // Continued typing appends in order instead of scrambling the code.
+        var v = typed
+        "2345678".forEach { ch ->
+            v = sanitizeCodeInput(TextFieldValue(v.text + ch, TextRange(v.text.length + 1)), allowLinks = false)
+        }
+        assertEquals("GRP12345678", v.text)
+        assertEquals("GRP-1234-5678", transform.filter(AnnotatedString(v.text)).text.text)
+
+        // Offset mapping round-trips for every cursor position and length.
+        for (len in 0..11) {
+            val mapping = transform.filter(AnnotatedString("A".repeat(len))).offsetMapping
+            for (o in 0..len) {
+                assertEquals(o, mapping.transformedToOriginal(mapping.originalToTransformed(o)))
+            }
+        }
+
+        // Pasted hyphenated codes are normalized; invite links stay verbatim when allowed.
+        assertEquals("GRPABCD1234", sanitizeCodeInput(TextFieldValue("grp-abcd-1234", TextRange(13)), allowLinks = false).text)
+        val link = "https://sanka.doomtrain.org/invite/Tok_123-abc"
+        assertEquals(link, sanitizeCodeInput(TextFieldValue(link, TextRange(link.length)), allowLinks = true).text)
     }
 }

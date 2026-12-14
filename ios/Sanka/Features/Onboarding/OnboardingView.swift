@@ -83,10 +83,11 @@ struct OnboardingView: View {
                             }
 
                             if useInviteTab {
-                                styledField("Invite Code or Link (SNK-XXXX-XXXX)", text: Binding(
-                                    get: { inviteToken },
-                                    set: { inviteToken = SankaFormatting.formatAutoHyphenCode($0, allowLinks: true) }
-                                ))
+                                SankaCodeField(text: $inviteToken, placeholder: "SNK-XXXX-XXXX or paste link", allowLinks: true)
+                                    .frame(height: 22)
+                                    .padding(12)
+                                    .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
                                 styledField("Display Name", text: $displayName)
                             }
                             styledField("Username", text: $username)

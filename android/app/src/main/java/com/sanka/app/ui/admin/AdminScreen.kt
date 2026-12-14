@@ -1,5 +1,6 @@
 package com.sanka.app.ui.admin
 
+import com.sanka.app.ui.navigation.LocalBottomBarClearance
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,7 +33,8 @@ fun AdminScreen(
     var ttlHours by remember { mutableIntStateOf(72) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalBottomBarClearance.current),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {

@@ -1,12 +1,14 @@
 package com.sanka.app.ui.maphub
 
 import android.graphics.Color
+import android.view.Gravity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -21,6 +23,7 @@ import com.sanka.app.data.model.PathCoordinateDto
 import com.sanka.app.ui.BubbleDraft
 import com.sanka.app.ui.CameraTarget
 import com.sanka.app.ui.theme.SankaColors
+import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
@@ -56,6 +59,9 @@ private const val SRC_STOPS = "sanka-stops-src"
 private const val SRC_SCRUBBER = "sanka-scrubber-src"
 private const val SRC_MEMBERS = "sanka-members-src"
 
+/** Screen-space insets (px) covered by floating UI, so camera moves center targets in the visible map area. */
+data class MapCameraInsets(val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0)
+
 @Composable
 fun MapLibreMapView(
     serverUrl: String = "",
@@ -69,11 +75,16 @@ fun MapLibreMapView(
     cameraTarget: CameraTarget?,
     darkTheme: Boolean = isSystemInDarkTheme(),
     onCameraIdleCenter: ((Double, Double) -> Unit)? = null,
+    cameraInsets: () -> MapCameraInsets = { MapCameraInsets() },
+    attributionMarginsPx: MapCameraInsets? = null,
+    onMemberTap: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val mapView = remember { MapView(context) }
+    val latestInsets = rememberUpdatedState(cameraInsets)
+    val latestMemberTap = rememberUpdatedState(onMemberTap)
     val mapRef = remember { mutableStateOf<MapLibreMap?>(null) }
     val styleReady = remember { mutableStateOf(false) }
     val registeredPins = remember { mutableSetOf<String>() }
@@ -190,10 +201,20 @@ fun MapLibreMapView(
     LaunchedEffect(cameraTarget?.seq, mapRef.value) {
         val target = cameraTarget ?: return@LaunchedEffect
         val map = mapRef.value ?: return@LaunchedEffect
-        map.easeCamera(
-            CameraUpdateFactory.newLatLngZoom(LatLng(target.latitude, target.longitude), target.zoom),
-            550
-        )
+        val insets = latestInsets.value()
+        val position = CameraPosition.Builder()
+            .target(LatLng(target.latitude, target.longitude))
+            .zoom(target.zoom)
+            .padding(insets.left.toDouble(), insets.top.toDouble(), insets.right.toDouble(), insets.bottom.toDouble())
+            .build()
+        map.easeCamera(CameraUpdateFactory.newCameraPosition(position), 550)
+    }
+
+    LaunchedEffect(attributionMarginsPx, mapRef.value) {
+        val map = mapRef.value ?: return@LaunchedEffect
+        val m = attributionMarginsPx ?: return@LaunchedEffect
+        map.uiSettings.attributionGravity = Gravity.TOP or Gravity.START
+        map.uiSettings.setAttributionMargins(m.left, m.top, m.right, m.bottom)
     }
 
     AndroidView(
@@ -206,6 +227,18 @@ fun MapLibreMapView(
                     val center = map.cameraPosition.target
                     if (center != null) {
                         onCameraIdleCenter?.invoke(center.latitude, center.longitude)
+                    }
+                }
+                map.addOnMapClickListener { latLng ->
+                    val onTap = latestMemberTap.value ?: return@addOnMapClickListener false
+                    val screenPt = map.projection.toScreenLocation(latLng)
+                    val hit = map.queryRenderedFeatures(screenPt, "sanka-members-photopin")
+                        .firstNotNullOfOrNull { f -> f.getStringProperty("user_id") }
+                    if (hit != null) {
+                        onTap(hit)
+                        true
+                    } else {
+                        false
                     }
                 }
                 mapRef.value = map
@@ -427,6 +460,7 @@ private fun updateGeoJson(
         val pinIcon = pinKeys[m.userId] ?: return@mapNotNull null
         Feature.fromGeometry(Point.fromLngLat(loc.longitude, loc.latitude)).apply {
             addStringProperty("pin_icon", pinIcon)
+            addStringProperty("user_id", m.userId)
             addStringProperty("activity_color", SankaColors.activityHex(loc.activityType))
         }
     }

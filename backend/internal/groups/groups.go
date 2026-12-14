@@ -401,9 +401,17 @@ func (s *Service) RespondToInvite(ctx context.Context, userID, inviteID uuid.UUI
 
 func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string, initialSharing bool) (*GroupDetail, error) {
 	clean := strings.ToUpper(strings.TrimSpace(code))
-	alnum := strings.ReplaceAll(clean, "-", "")
-	if len(alnum) == 11 && strings.HasPrefix(alnum, "GRP") {
+	alnum := strings.Map(func(r rune) rune {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return -1
+	}, clean)
+	switch {
+	case len(alnum) == 11 && strings.HasPrefix(alnum, "GRP"):
 		clean = fmt.Sprintf("GRP-%s-%s", alnum[3:7], alnum[7:11])
+	case len(alnum) == 8:
+		clean = fmt.Sprintf("GRP-%s-%s", alnum[:4], alnum[4:])
 	}
 	if clean == "" {
 		return nil, ErrInvalidCode
@@ -413,6 +421,22 @@ func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string,
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Re-entering a code for a group you already belong to succeeds without consuming a use.
+	var existingGroupID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT gi.group_id
+		FROM group_invites gi
+		JOIN group_members gm ON gm.group_id = gi.group_id AND gm.user_id = $2
+		WHERE gi.join_code = $1
+	`, clean, userID).Scan(&existingGroupID)
+	if err == nil {
+		_ = tx.Rollback(ctx)
+		return s.GetForMember(ctx, userID, existingGroupID)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
 
 	var groupID uuid.UUID
 	err = tx.QueryRow(ctx, `

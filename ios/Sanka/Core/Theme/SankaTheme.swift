@@ -645,7 +645,7 @@ enum SankaFormatting {
     static func compactRelativeTime(_ iso: String?) -> String {
         guard let date = parseISO(iso) else { return "" }
         let secs = max(0, Int(Date().timeIntervalSince(date)))
-        if secs < 45 { return "Now" }
+        if secs < 60 { return "Now" }
         if secs < 3600 { return "\(secs / 60)m" }
         if secs < 86400 { return "\(secs / 3600)h" }
         return "\(secs / 86400)d"
@@ -687,13 +687,33 @@ enum SankaFormatting {
         if allowLinks && stripped.count > 11 && !upper.hasPrefix("SNK") && !upper.hasPrefix("GRP") {
             return trimmed
         }
-        let alnum = Array(upper.filter { $0.isLetter || $0.isNumber }.prefix(11))
+        let alnum = Array(upper.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(11))
         var out = ""
         for (i, ch) in alnum.enumerated() {
             if i == 3 || i == 7 { out.append("-") }
             out.append(ch)
         }
         return out
+    }
+
+    /// Formats like `formatAutoHyphenCode` and returns the UTF-16 caret offset that sits right after
+    /// the same number of letters/digits that preceded the caret in the raw input.
+    static func formatCodeKeepingCaret(_ raw: String, caret: Int, allowLinks: Bool = true) -> (text: String, caret: Int) {
+        let formatted = formatAutoHyphenCode(raw, allowLinks: allowLinks)
+        let nsRaw = raw as NSString
+        let safeCaret = max(0, min(caret, nsRaw.length))
+        let significant = nsRaw.substring(to: safeCaret).filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.count
+        if significant == 0 { return (formatted, 0) }
+        var seen = 0
+        for (offset, unit) in formatted.utf16.enumerated() {
+            guard unit < 128, let scalar = UnicodeScalar(unit) else { continue }
+            let ch = Character(scalar)
+            if ch.isLetter || ch.isNumber {
+                seen += 1
+                if seen == significant { return (formatted, offset + 1) }
+            }
+        }
+        return (formatted, (formatted as NSString).length)
     }
 
     static func extractInviteToken(_ raw: String) -> String {
@@ -707,5 +727,34 @@ enum SankaFormatting {
             s = String(s[..<cut])
         }
         return s.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+    }
+}
+
+extension View {
+    /// Native Liquid Glass on iOS 26+, frosted material with a hairline and soft shadow before that.
+    @ViewBuilder
+    func sankaGlass<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            if interactive {
+                self.glassEffect(.regular.interactive(), in: shape)
+            } else {
+                self.glassEffect(.regular, in: shape)
+            }
+        } else {
+            self
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(SankaColors.borderSubtle, lineWidth: 1))
+                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        }
+    }
+
+    /// Reddit-style floating tab bar: minimizes while scrolling down, restores on scroll up (iOS 26+).
+    @ViewBuilder
+    func sankaTabBarMinimizeOnScroll() -> some View {
+        if #available(iOS 26.0, *) {
+            self.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
     }
 }

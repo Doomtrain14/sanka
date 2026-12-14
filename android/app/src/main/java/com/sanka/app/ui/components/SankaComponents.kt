@@ -62,12 +62,16 @@ import androidx.compose.material.icons.rounded.SignalWifiOff
 import androidx.compose.material.icons.rounded.SportsBasketball
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.Work
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -87,7 +91,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -630,7 +643,7 @@ fun formatCompactRelativeTime(iso: String?): String {
         val then = Instant.parse(iso)
         val secs = Duration.between(then, Instant.now()).seconds.coerceAtLeast(0)
         when {
-            secs < 45 -> "Now"
+            secs < 60 -> "Now"
             secs < 3600 -> "${secs / 60}m"
             secs < 86400 -> "${secs / 3600}h"
             else -> "${secs / 86400}d"
@@ -707,6 +720,109 @@ fun extractInviteToken(raw: String): String {
     val q = s.indexOfAny(charArrayOf('?', '#'))
     if (q >= 0) s = s.substring(0, q)
     return s.trim('/', ' ')
+}
+
+private fun Char.isAsciiAlnum(): Boolean = this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
+
+/** True when the field holds a pasted link / opaque invite token that must be kept verbatim. */
+fun isLinkLikeCodeInput(raw: String, allowLinks: Boolean): Boolean {
+    if (!allowLinks) return false
+    val trimmed = raw.trim()
+    if (trimmed.contains("://") || trimmed.contains("/invite/")) return true
+    val alnum = trimmed.filter { it.isAsciiAlnum() }.uppercase()
+    return alnum.length > 11 && !alnum.startsWith("SNK") && !alnum.startsWith("GRP")
+}
+
+/**
+ * Normalizes typed codes to at most 11 uppercase ASCII letters/digits (hyphens are drawn by
+ * [CodeHyphenTransformation]) and keeps the cursor right after the last character the user typed.
+ */
+fun sanitizeCodeInput(input: TextFieldValue, allowLinks: Boolean): TextFieldValue {
+    val raw = input.text
+    if (isLinkLikeCodeInput(raw, allowLinks)) return input
+    val cursor = input.selection.end.coerceIn(0, raw.length)
+    val out = StringBuilder()
+    var keptBeforeCursor = 0
+    raw.forEachIndexed { i, ch ->
+        if (ch.isAsciiAlnum() && out.length < 11) {
+            out.append(ch.uppercaseChar())
+            if (i < cursor) keptBeforeCursor = out.length
+        }
+    }
+    val text = out.toString()
+    if (text == raw) return input
+    return TextFieldValue(text, TextRange(keptBeforeCursor.coerceAtMost(text.length)))
+}
+
+/** Draws XXX-XXXX-XXXX hyphens without inserting them into the edited text, so the cursor never jumps. */
+class CodeHyphenTransformation(private val allowLinks: Boolean) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        if (isLinkLikeCodeInput(raw, allowLinks) || raw.any { !it.isAsciiAlnum() }) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+        val len = raw.length
+        val out = buildString {
+            raw.forEachIndexed { i, c ->
+                if (i == 3 || i == 7) append('-')
+                append(c)
+            }
+        }
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int =
+                offset + (if (offset > 3) 1 else 0) + (if (offset > 7) 1 else 0)
+
+            override fun transformedToOriginal(offset: Int): Int {
+                var o = offset
+                if (len > 7 && offset > 8) o -= 1
+                if (len > 3 && offset > 3) o -= 1
+                return o.coerceIn(0, len)
+            }
+        }
+        return TransformedText(AnnotatedString(out), mapping)
+    }
+}
+
+@Composable
+fun SankaCodeField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    allowLinks: Boolean,
+    modifier: Modifier = Modifier,
+    errorText: String? = null,
+    onDone: (() -> Unit)? = null
+) {
+    var fieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    LaunchedEffect(value) {
+        if (value != fieldValue.text) fieldValue = TextFieldValue(value, TextRange(value.length))
+    }
+    val transformation = remember(allowLinks) { CodeHyphenTransformation(allowLinks) }
+    OutlinedTextField(
+        value = fieldValue,
+        onValueChange = { incoming ->
+            val sanitized = sanitizeCodeInput(incoming, allowLinks)
+            fieldValue = sanitized
+            if (sanitized.text != value) onValueChange(sanitized.text)
+        },
+        label = { Text(label) },
+        placeholder = { Text(placeholder) },
+        singleLine = true,
+        isError = errorText != null,
+        supportingText = errorText?.let { msg -> { Text(msg) } },
+        visualTransformation = transformation,
+        textStyle = LocalTextStyle.current.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Ascii,
+            imeAction = if (onDone != null) ImeAction.Done else ImeAction.Default
+        ),
+        keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier
+    )
 }
 
 @Composable

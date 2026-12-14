@@ -1,5 +1,6 @@
 package com.sanka.app.ui.bubbles
 
+import com.sanka.app.ui.navigation.LocalBottomBarClearance
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -53,7 +54,7 @@ fun BubblesScreen(
     var showEventsTab by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SankaRadarHeroCard(
@@ -102,6 +103,7 @@ fun BubblesScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = LocalBottomBarClearance.current),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(state.bubbles, key = { it.id }) { b ->
@@ -168,6 +170,7 @@ fun BubblesScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = LocalBottomBarClearance.current),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(state.bubbleEvents, key = { it.id }) { ev ->
@@ -211,7 +214,8 @@ private fun BubbleStudioView(
     val isEditing = draft.editingBubbleId != null
     val formContent: @Composable () -> Unit = {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + LocalBottomBarClearance.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(

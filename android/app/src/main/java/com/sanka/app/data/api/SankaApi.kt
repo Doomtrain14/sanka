@@ -89,7 +89,7 @@ interface SankaApi {
     suspend fun respondGroupInvite(@Path("inviteId") inviteId: String, @Body body: RespondGroupInviteRequest): StatusResponse
 
     @POST("api/v1/groups/join-code")
-    suspend fun joinGroupByCode(@Body body: JoinGroupCodeRequest): StatusResponse
+    suspend fun joinGroupByCode(@Body body: JoinGroupCodeRequest): GroupDetailDto
 
     @PATCH("api/v1/groups/{groupId}/my-settings")
     suspend fun updateMyGroupSharing(@Path("groupId") groupId: String, @Body body: UpdateGroupSharingRequest): StatusResponse

@@ -23,6 +23,23 @@ enum SankaGeoMath {
         }
         return ring
     }
+
+    /// Map center that places (latitude, longitude) in the middle of the area left uncovered by `insets`
+    /// at the given zoom (Web Mercator with MapLibre's 512-point world tiles).
+    static func centerShowing(latitude: Double, longitude: Double, zoom: Double, insets: UIEdgeInsets) -> CLLocationCoordinate2D {
+        let dx = Double(insets.right - insets.left) / 2.0
+        let dy = Double(insets.bottom - insets.top) / 2.0
+        if abs(dx) < 0.5 && abs(dy) < 0.5 {
+            return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        }
+        let worldSize = 512.0 * pow(2.0, zoom)
+        let clampedLat = max(-85.05, min(85.05, latitude)) * .pi / 180.0
+        let x = (longitude + 180.0) / 360.0 * worldSize + dx
+        let y = (0.5 - log(tan(.pi / 4.0 + clampedLat / 2.0)) / (2.0 * .pi)) * worldSize + dy
+        let lng = x / worldSize * 360.0 - 180.0
+        let lat = (2.0 * atan(exp((0.5 - y / worldSize) * 2.0 * .pi)) - .pi / 2.0) * 180.0 / .pi
+        return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    }
 }
 
 private extension UIColor {
@@ -269,6 +286,10 @@ struct MapLibreView: UIViewRepresentable {
     let cameraTarget: CameraTarget?
     let isDark: Bool
     var onCameraIdleCenter: ((Double, Double) -> Void)? = nil
+    /// Screen areas covered by floating UI; camera moves center targets inside the remaining visible map.
+    var cameraInsets: UIEdgeInsets = .zero
+    var attributionMargins: CGPoint? = nil
+    var onMemberTap: ((String) -> Void)? = nil
 
     private static let lightStyleURL = URL(string: "https://tiles.openfreemap.org/styles/liberty")!
     private static let darkStyleURL = URL(string: "https://tiles.openfreemap.org/styles/fiord")!
@@ -282,13 +303,24 @@ struct MapLibreView: UIViewRepresentable {
         mapView.delegate = context.coordinator
         mapView.compassView.isHidden = true
         mapView.logoView.isHidden = true
+        if let margins = attributionMargins {
+            mapView.attributionButtonPosition = .topLeft
+            mapView.attributionButtonMargins = margins
+        }
         mapView.setCenter(CLLocationCoordinate2D(latitude: 14.5995, longitude: 120.9842), zoomLevel: 12, animated: false)
         context.coordinator.lastDark = isDark
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleMapTap(_:)))
+        for recognizer in mapView.gestureRecognizers ?? [] where recognizer is UITapGestureRecognizer {
+            tap.require(toFail: recognizer)
+        }
+        mapView.addGestureRecognizer(tap)
         return mapView
     }
 
     func updateUIView(_ mapView: MLNMapView, context: Context) {
         context.coordinator.onCameraIdleCenter = onCameraIdleCenter
+        context.coordinator.onMemberTap = onMemberTap
 
         if context.coordinator.lastDark != isDark {
             context.coordinator.lastDark = isDark
@@ -306,11 +338,13 @@ struct MapLibreView: UIViewRepresentable {
 
         if let target = cameraTarget, context.coordinator.lastCameraSeq != target.seq {
             context.coordinator.lastCameraSeq = target.seq
-            mapView.setCenter(
-                CLLocationCoordinate2D(latitude: target.latitude, longitude: target.longitude),
-                zoomLevel: target.zoom,
-                animated: true
+            let center = SankaGeoMath.centerShowing(
+                latitude: target.latitude,
+                longitude: target.longitude,
+                zoom: target.zoom,
+                insets: cameraInsets
             )
+            mapView.setCenter(center, zoomLevel: target.zoom, animated: true)
         }
     }
 
@@ -419,7 +453,7 @@ struct MapLibreView: UIViewRepresentable {
 
             let pt = MLNPointFeature()
             pt.coordinate = CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)
-            pt.attributes = ["pin_icon": pinId]
+            pt.attributes = ["pin_icon": pinId, "user_id": m.userId]
             memberPts.append(pt)
         }
         (style.source(withIdentifier: "sanka-members-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: memberPts)
@@ -459,7 +493,7 @@ struct MapLibreView: UIViewRepresentable {
                             }
                             let pt = MLNPointFeature()
                             pt.coordinate = CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)
-                            pt.attributes = ["pin_icon": pinId]
+                            pt.attributes = ["pin_icon": pinId, "user_id": m.userId]
                             refreshed.append(pt)
                         }
                         (style.source(withIdentifier: "sanka-members-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: refreshed)
@@ -601,9 +635,23 @@ struct MapLibreView: UIViewRepresentable {
         var registeredPins: Set<String> = []
         var pendingUpdate: ((MLNStyle) -> Void)?
         var onCameraIdleCenter: ((Double, Double) -> Void)?
+        var onMemberTap: ((String) -> Void)?
 
         init(onCameraIdleCenter: ((Double, Double) -> Void)?) {
             self.onCameraIdleCenter = onCameraIdleCenter
+        }
+
+        @objc func handleMapTap(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended,
+                  let mapView = gesture.view as? MLNMapView,
+                  let onMemberTap else { return }
+            let point = gesture.location(in: mapView)
+            let hit = mapView.visibleFeatures(at: point, styleLayerIdentifiers: ["sanka-members-photopin"])
+                .compactMap { $0.attribute(forKey: "user_id") as? String }
+                .first
+            if let hit {
+                onMemberTap(hit)
+            }
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {

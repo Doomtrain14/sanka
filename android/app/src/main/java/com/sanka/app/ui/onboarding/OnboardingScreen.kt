@@ -183,13 +183,12 @@ fun OnboardingScreen(
                                     }
 
                                     if (useInviteTab) {
-                                        OutlinedTextField(
+                                        com.sanka.app.ui.components.SankaCodeField(
                                             value = inviteToken,
-                                            onValueChange = { inviteToken = com.sanka.app.ui.components.formatAutoHyphenCode(it, allowLinks = true) },
-                                            label = { Text("Invite Code or Link") },
-                                            placeholder = { Text("SNK-XXXX-XXXX or paste link") },
-                                            singleLine = true,
-                                            shape = RoundedCornerShape(10.dp),
+                                            onValueChange = { inviteToken = it },
+                                            label = "Invite Code or Link",
+                                            placeholder = "SNK-XXXX-XXXX or paste link",
+                                            allowLinks = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                         OutlinedTextField(

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,6 +251,26 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		"sharing_enabled": false,
 	}, http.StatusOK, nil)
 	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/members/"+alicePair.User.ID.String()+"/history", bobPair.AccessToken, nil, http.StatusForbidden, nil)
+
+	// 11. Join codes: bare lowercase 8-char codes work and re-entering a code as an existing member never burns a use
+	var famGroup groups.Group
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups", alicePair.AccessToken, map[string]any{
+		"name": "Family", "icon": "family", "accent_color": "#0D9488",
+	}, http.StatusCreated, &famGroup)
+	var famCode groups.GroupInvite
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/"+famGroup.ID.String()+"/invites", alicePair.AccessToken, map[string]any{
+		"username": "", "ttl_hours": 24, "max_uses": 2,
+	}, http.StatusCreated, &famCode)
+	bareCode := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(famCode.JoinCode, "GRP-"), "-", ""))
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/join-code", bobPair.AccessToken, map[string]any{
+		"join_code": bareCode, "sharing_enabled": true,
+	}, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/join-code", bobPair.AccessToken, map[string]any{
+		"join_code": famCode.JoinCode, "sharing_enabled": true,
+	}, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/join-code", adminPair.AccessToken, map[string]any{
+		"join_code": famCode.JoinCode, "sharing_enabled": true,
+	}, http.StatusOK, nil)
 }
 
 func doJSON(t *testing.T, client *http.Client, method, url, bearer string, body any, wantStatus int, out any) {

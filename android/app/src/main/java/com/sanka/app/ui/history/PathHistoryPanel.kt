@@ -42,7 +42,8 @@ fun PathHistoryPanel(
     onScrub: (Int) -> Unit,
     onFocusSegment: (ActivitySegmentDto) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listBottomPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     Column(
         modifier = modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -180,6 +181,7 @@ fun PathHistoryPanel(
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = listBottomPadding),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(history.segments.reversed()) { seg ->

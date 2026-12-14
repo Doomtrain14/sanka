@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Authenticator
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -22,9 +24,27 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.Route
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+/** Turns Retrofit/network failures into the server's human-readable `{"error": "..."}` message. */
+fun Throwable.apiMessage(fallback: String = "Something went wrong"): String {
+    if (this is HttpException) {
+        val body = runCatching { response()?.errorBody()?.string() }.getOrNull()
+        val parsed = body?.let {
+            runCatching {
+                Json.parseToJsonElement(it).jsonObject["error"]?.jsonPrimitive?.content
+            }.getOrNull()
+        }
+        if (!parsed.isNullOrBlank()) return parsed.replaceFirstChar { c -> c.uppercase() }
+        return "$fallback (HTTP ${code()})"
+    }
+    if (this is IOException) return "Can't reach the Sanka server. Check your connection."
+    return localizedMessage?.takeIf { it.isNotBlank() } ?: fallback
+}
 
 class SankaRepository(context: Context) {
     private val appContext = context.applicationContext
