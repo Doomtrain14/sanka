@@ -41,5 +41,15 @@ final class SankaTests: XCTestCase {
 
         XCTAssertEqual(SankaFormatting.shortDeviceModel("Samsung SM-S928B"), "SM-S928B")
         XCTAssertEqual(SankaFormatting.shortDeviceModel("Google Pixel 9"), "Pixel 9")
+
+        // Auto-hyphen code formatting & invite link token extraction
+        XCTAssertEqual(SankaFormatting.formatAutoHyphenCode("snkabcd1234"), "SNK-ABCD-1234")
+        XCTAssertEqual(SankaFormatting.formatAutoHyphenCode("grp9876wxyz", allowLinks: false), "GRP-9876-WXYZ")
+        XCTAssertEqual(SankaFormatting.extractInviteToken("https://sanka.doomtrain.org/invite/tok99?x=1"), "tok99")
+        XCTAssertEqual(SankaFormatting.extractInviteToken("sanka://invite/tok99?server=https://sanka.doomtrain.org"), "tok99")
+
+        let badge = PhotoPinRenderer.renderBubbleBadge(iconName: "home", name: "Home", colorHex: "#448AFF")
+        XCTAssertEqual(Int(badge.size.width), 72)
+        XCTAssertEqual(Int(badge.size.height), 48)
     }
 }

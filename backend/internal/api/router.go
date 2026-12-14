@@ -432,14 +432,43 @@ func (s *Server) handleUpdateGlobalSharing(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, user)
 }
 
+// DeviceStatusInput tolerates empty/omitted client-side user_id and updated_at fields.
+type DeviceStatusInput struct {
+	DeviceID           string `json:"device_id"`
+	DeviceModel        string `json:"device_model"`
+	OSName             string `json:"os_name"`
+	OSVersion          string `json:"os_version"`
+	AppVersion         string `json:"app_version"`
+	BatteryLevel       int    `json:"battery_level"`
+	IsCharging         bool   `json:"is_charging"`
+	LowPowerMode       bool   `json:"low_power_mode"`
+	NetworkType        string `json:"network_type"`
+	LocationPermission string `json:"location_permission"`
+}
+
+func (in DeviceStatusInput) ToStatus() devices.DeviceStatus {
+	return devices.DeviceStatus{
+		DeviceID:           in.DeviceID,
+		DeviceModel:        in.DeviceModel,
+		OSName:             in.OSName,
+		OSVersion:          in.OSVersion,
+		AppVersion:         in.AppVersion,
+		BatteryLevel:       in.BatteryLevel,
+		IsCharging:         in.IsCharging,
+		LowPowerMode:       in.LowPowerMode,
+		NetworkType:        in.NetworkType,
+		LocationPermission: in.LocationPermission,
+	}
+}
+
 func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
-	var body devices.DeviceStatus
+	var body DeviceStatusInput
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid device payload")
 		return
 	}
-	saved, err := s.devices.UpsertDeviceStatus(r.Context(), claims.UserID, body)
+	saved, err := s.devices.UpsertDeviceStatus(r.Context(), claims.UserID, body.ToStatus())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed to save device status")
 		return
@@ -842,7 +871,7 @@ func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var body struct {
 		Points []locations.PointInput `json:"points"`
-		Device *devices.DeviceStatus  `json:"device"`
+		Device *DeviceStatusInput     `json:"device"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid location batch payload")
@@ -851,7 +880,7 @@ func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
 
 	var savedDevice *devices.DeviceStatus
 	if body.Device != nil {
-		if d, err := s.devices.UpsertDeviceStatus(r.Context(), claims.UserID, *body.Device); err == nil {
+		if d, err := s.devices.UpsertDeviceStatus(r.Context(), claims.UserID, body.Device.ToStatus()); err == nil {
 			savedDevice = d
 		}
 	}

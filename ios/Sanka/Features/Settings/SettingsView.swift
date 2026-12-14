@@ -142,28 +142,32 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
 
                     Text("Accent Color").font(.sanka(12.5, weight: .semibold)).foregroundStyle(SankaColors.muted)
-                    HStack(spacing: 10) {
-                        ForEach(SANKA_ACCENT_PRESETS) { preset in
-                            let selected = vm.accentColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
-                            Button {
-                                SankaHaptics.tick()
-                                vm.setAccentColor(preset.hex)
-                            } label: {
-                                Circle()
-                                    .fill(Color(hex: preset.hex))
-                                    .frame(width: 28, height: 28)
-                                    .overlay(
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .opacity(selected ? 1 : 0)
-                                    )
-                                    .overlay(
-                                        Circle().stroke(SankaColors.ink, lineWidth: selected ? 2 : 0)
-                                            .padding(-3)
-                                    )
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(SANKA_ACCENT_PRESETS) { preset in
+                                let selected = vm.accentColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                                Button {
+                                    SankaHaptics.tick()
+                                    vm.setAccentColor(preset.hex)
+                                } label: {
+                                    Circle()
+                                        .fill(Color(hex: preset.hex))
+                                        .frame(width: 28, height: 28)
+                                        .overlay(
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .opacity(selected ? 1 : 0)
+                                        )
+                                        .overlay(
+                                            Circle().stroke(SankaColors.ink, lineWidth: selected ? 2 : 0)
+                                                .padding(-3)
+                                        )
+                                }
                             }
                         }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 4)
                     }
                 }
 

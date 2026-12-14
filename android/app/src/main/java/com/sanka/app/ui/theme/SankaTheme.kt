@@ -21,16 +21,21 @@ import com.sanka.app.R
 
 data class SankaAccentPreset(val name: String, val hex: String)
 
-/** Exact 8 accent presets matching Piks UI. */
+/** Expanded single-line scrollable accent palette. */
 val SANKA_ACCENT_PRESETS: List<SankaAccentPreset> = listOf(
     SankaAccentPreset("Blue", "#448AFF"),
-    SankaAccentPreset("Indigo", "#5C6BC0"),
-    SankaAccentPreset("Violet", "#7C3AED"),
+    SankaAccentPreset("Sky", "#0EA5E9"),
     SankaAccentPreset("Cyan", "#0891B2"),
+    SankaAccentPreset("Teal", "#0D9488"),
     SankaAccentPreset("Emerald", "#10B981"),
+    SankaAccentPreset("Lime", "#65A30D"),
     SankaAccentPreset("Amber", "#F59E0B"),
+    SankaAccentPreset("Orange", "#F97316"),
     SankaAccentPreset("Coral", "#F43F5E"),
     SankaAccentPreset("Red", "#EA4335"),
+    SankaAccentPreset("Pink", "#EC4899"),
+    SankaAccentPreset("Violet", "#7C3AED"),
+    SankaAccentPreset("Indigo", "#5C6BC0"),
 )
 
 object SankaColors {

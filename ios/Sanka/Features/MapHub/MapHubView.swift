@@ -219,69 +219,75 @@ struct MapHubView: View {
                 }
 
                 ScrollView {
-                    LazyVStack(spacing: 10) {
+                    LazyVStack(spacing: 7) {
                         ForEach(vm.displayMembers) { member in
                             let isSelf = member.userId == vm.currentUser?.id
                             let moving = member.location != nil &&
                                 member.location?.activityType != "stationary" &&
                                 member.location?.activityType != "unknown"
-                            SankaCard(padding: 14) {
-                                HStack(spacing: 10) {
+                            // Compact 1-row Member Card: tap avatar/card to locate; single sleek History button on right
+                            SankaCard(padding: 10) {
+                                HStack(spacing: 9) {
                                     MemberAvatarView(
                                         displayName: member.displayName,
                                         colorHex: member.avatarColor,
                                         avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL),
-                                        isMoving: moving
+                                        isMoving: moving,
+                                        size: 38
                                     )
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        HStack {
+                                    .contentShape(Circle())
+                                    .onTapGesture {
+                                        SankaHaptics.tap()
+                                        vm.focusOnMember(member)
+                                    }
+
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 6) {
                                             Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
-                                                .font(.headline)
+                                                .font(.sanka(14.5, weight: .semibold))
                                                 .lineLimit(1)
-                                            Spacer()
                                             if member.sharingVisible, let loc = member.location {
                                                 ActivityBadgeView(activityType: loc.activityType, speedMPS: loc.speedMPS)
                                             } else if !member.sharingVisible {
                                                 Text("Paused")
-                                                    .font(.caption2.weight(.semibold))
+                                                    .font(.sanka(11, weight: .semibold))
                                                     .foregroundStyle(SankaColors.ghostViolet)
                                             }
+                                            Spacer(minLength: 0)
                                         }
                                         if member.sharingVisible {
                                             DeviceInfoChipsView(device: member.device, lastSeenISO: member.location?.recordedAt)
                                         }
                                     }
-                                }
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        SankaHaptics.tap()
+                                        vm.focusOnMember(member)
+                                    }
 
-                                if member.sharingVisible && (member.location != nil || vm.selectedGroupId != nil) {
-                                    HStack(spacing: 8) {
+                                    if member.sharingVisible && vm.selectedGroupId != nil {
                                         Button {
-                                            vm.focusOnMember(member)
-                                        } label: {
-                                            Label("Locate", systemImage: "location.fill")
-                                        }
-                                        .buttonStyle(SankaSecondaryButtonStyle())
-                                        .disabled(member.location == nil)
-
-                                        if vm.selectedGroupId != nil {
-                                            Button {
-                                                SankaHaptics.tap()
-                                                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
-                                                    vm.historyMember = member
-                                                }
-                                                Task { await vm.openMemberHistory(member, days: 1) }
-                                            } label: {
-                                                Label("Path History", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill")
+                                            SankaHaptics.tap()
+                                            withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                                vm.historyMember = member
                                             }
-                                            .buttonStyle(SankaPrimaryButtonStyle())
+                                            Task { await vm.openMemberHistory(member, days: 1) }
+                                        } label: {
+                                            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath.fill")
+                                                .font(.system(size: 15, weight: .semibold))
+                                                .foregroundStyle(SankaColors.brandPrimary)
+                                                .frame(width: 36, height: 36)
+                                                .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(SankaColors.brandPrimary.opacity(0.30), lineWidth: 1))
                                         }
+                                        .buttonStyle(.plain)
                                     }
                                 }
                             }
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
                 }
             }
     }

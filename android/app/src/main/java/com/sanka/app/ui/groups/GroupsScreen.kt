@@ -265,11 +265,11 @@ fun GroupsScreen(
             text = {
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { code = it },
+                    onValueChange = { code = formatAutoHyphenCode(it, allowLinks = false) },
                     label = { Text("Private Join Code") },
                     placeholder = { Text("GRP-XXXX-XXXX") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             },

@@ -169,4 +169,123 @@ object PhotoPinRenderer {
             fallback
         }
     }
+
+    /**
+     * Renders a crisp Bubble Map Space center badge with the bubble's icon (Home, Work, School,
+     * Cafe, Gym, Pin) and a compact name pill underneath — zero MapLibre glyph dependency.
+     */
+    fun drawBubbleBadgeBitmap(
+        iconName: String,
+        name: String,
+        colorHex: String
+    ): Bitmap {
+        val width = 180
+        val height = 114
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val cx = width / 2f
+        val cy = 38f
+        val r = 28f
+        val fillColor = parseColorSafe(colorHex, 0xFF448AFF.toInt())
+
+        // Soft shadow
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(68, 15, 19, 26)
+            maskFilter = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawCircle(cx, cy + 4f, r, shadow)
+
+        // Colored circular badge + crisp white rim
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
+        canvas.drawCircle(cx, cy, r, bgPaint)
+        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 4.5f
+        }
+        canvas.drawCircle(cx, cy, r - 1f, rimPaint)
+
+        // Crisp white vector glyph inside badge
+        val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 4.2f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val iconFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+
+        when (iconName.lowercase()) {
+            "home" -> {
+                val roof = Path().apply {
+                    moveTo(cx - 13f, cy - 1f)
+                    lineTo(cx, cy - 13f)
+                    lineTo(cx + 13f, cy - 1f)
+                }
+                canvas.drawPath(roof, iconPaint)
+                canvas.drawRect(cx - 9f, cy - 1f, cx + 9f, cy + 12f, iconFill)
+            }
+            "work" -> {
+                canvas.drawRoundRect(RectF(cx - 12f, cy - 5f, cx + 12f, cy + 11f), 3f, 3f, iconFill)
+                canvas.drawRoundRect(RectF(cx - 5f, cy - 11f, cx + 5f, cy - 4f), 2f, 2f, iconPaint)
+            }
+            "school" -> {
+                val cap = Path().apply {
+                    moveTo(cx, cy - 11f)
+                    lineTo(cx + 15f, cy - 3f)
+                    lineTo(cx, cy + 5f)
+                    lineTo(cx - 15f, cy - 3f)
+                    close()
+                }
+                canvas.drawPath(cap, iconFill)
+                canvas.drawLine(cx - 8f, cy + 5f, cx - 8f, cy + 11f, iconPaint)
+                canvas.drawLine(cx + 8f, cy + 5f, cx + 8f, cy + 11f, iconPaint)
+                canvas.drawLine(cx - 8f, cy + 11f, cx + 8f, cy + 11f, iconPaint)
+            }
+            "cafe" -> {
+                canvas.drawRoundRect(RectF(cx - 10f, cy - 6f, cx + 6f, cy + 10f), 3f, 3f, iconFill)
+                canvas.drawArc(RectF(cx + 3f, cy - 4f, cx + 13f, cy + 6f), -90f, 180f, false, iconPaint)
+                canvas.drawLine(cx - 12f, cy + 13f, cx + 10f, cy + 13f, iconPaint)
+            }
+            "gym" -> {
+                canvas.drawLine(cx - 11f, cy, cx + 11f, cy, iconPaint)
+                canvas.drawRoundRect(RectF(cx - 14f, cy - 8f, cx - 8f, cy + 8f), 2f, 2f, iconFill)
+                canvas.drawRoundRect(RectF(cx + 8f, cy - 8f, cx + 14f, cy + 8f), 2f, 2f, iconFill)
+            }
+            else -> { // pin / radar
+                val p = makeIconPinPath(cx, cy - 3f, 9.5f, cy + 13f)
+                canvas.drawPath(p, iconFill)
+                val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
+                canvas.drawCircle(cx, cy - 3f, 3.6f, dot)
+            }
+        }
+
+        // Compact frosted name pill below badge
+        val shortName = name.trim().let { if (it.length > 13) it.take(12) + "…" else it }.ifBlank { "Bubble" }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 20f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val tw = textPaint.measureText(shortName)
+        val pw = max(62f, min(width - 10f, tw + 22f))
+        val pillRect = RectF(cx - pw / 2f, 74f, cx + pw / 2f, 104f)
+        val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE621252B.toInt() }
+        canvas.drawRoundRect(pillRect, 12f, 12f, pillBg)
+        val pillStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(110, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+        }
+        canvas.drawRoundRect(pillRect, 12f, 12f, pillStroke)
+        val fm = textPaint.fontMetrics
+        canvas.drawText(shortName, cx, pillRect.centerY() - (fm.ascent + fm.descent) / 2f, textPaint)
+
+        return bmp
+    }
 }

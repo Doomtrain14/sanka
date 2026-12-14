@@ -401,6 +401,10 @@ func (s *Service) RespondToInvite(ctx context.Context, userID, inviteID uuid.UUI
 
 func (s *Service) JoinByCode(ctx context.Context, userID uuid.UUID, code string, initialSharing bool) (*GroupDetail, error) {
 	clean := strings.ToUpper(strings.TrimSpace(code))
+	alnum := strings.ReplaceAll(clean, "-", "")
+	if len(alnum) == 11 && strings.HasPrefix(alnum, "GRP") {
+		clean = fmt.Sprintf("GRP-%s-%s", alnum[3:7], alnum[7:11])
+	}
 	if clean == "" {
 		return nil, ErrInvalidCode
 	}

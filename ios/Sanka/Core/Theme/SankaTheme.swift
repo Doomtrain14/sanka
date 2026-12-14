@@ -24,16 +24,21 @@ struct SankaAccentPreset: Identifiable, Equatable {
     var id: String { hex }
 }
 
-/// Exact 8 accent presets matching Piks UI.
+/// Expanded single-line scrollable accent palette.
 let SANKA_ACCENT_PRESETS: [SankaAccentPreset] = [
     SankaAccentPreset(name: "Blue", hex: "#448AFF"),
-    SankaAccentPreset(name: "Indigo", hex: "#5C6BC0"),
-    SankaAccentPreset(name: "Violet", hex: "#7C3AED"),
+    SankaAccentPreset(name: "Sky", hex: "#0EA5E9"),
     SankaAccentPreset(name: "Cyan", hex: "#0891B2"),
+    SankaAccentPreset(name: "Teal", hex: "#0D9488"),
     SankaAccentPreset(name: "Emerald", hex: "#10B981"),
+    SankaAccentPreset(name: "Lime", hex: "#65A30D"),
     SankaAccentPreset(name: "Amber", hex: "#F59E0B"),
+    SankaAccentPreset(name: "Orange", hex: "#F97316"),
     SankaAccentPreset(name: "Coral", hex: "#F43F5E"),
     SankaAccentPreset(name: "Red", hex: "#EA4335"),
+    SankaAccentPreset(name: "Pink", hex: "#EC4899"),
+    SankaAccentPreset(name: "Violet", hex: "#7C3AED"),
+    SankaAccentPreset(name: "Indigo", hex: "#5C6BC0"),
 ]
 
 enum SankaHaptics {
@@ -672,5 +677,39 @@ enum SankaFormatting {
             return "\(mins / 60)h \(mins % 60)m"
         }
         return "\(mins) min"
+    }
+
+    /// Auto-inserts hyphens as the user types SNK-XXXX-XXXX or GRP-XXXX-XXXX,
+    /// while leaving pasted invite URLs or opaque link tokens intact.
+    static func formatAutoHyphenCode(_ raw: String, allowLinks: Bool = true) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if allowLinks && (trimmed.contains("://") || trimmed.contains("/invite/")) {
+            return trimmed
+        }
+        let stripped = trimmed.replacingOccurrences(of: "-", with: "")
+        let upper = stripped.uppercased()
+        if allowLinks && stripped.count > 11 && !upper.hasPrefix("SNK") && !upper.hasPrefix("GRP") {
+            return trimmed
+        }
+        let alnum = Array(upper.filter { $0.isLetter || $0.isNumber }.prefix(11))
+        var out = ""
+        for (i, ch) in alnum.enumerated() {
+            if i == 3 || i == 7 { out.append("-") }
+            out.append(ch)
+        }
+        return out
+    }
+
+    static func extractInviteToken(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = s.range(of: "/invite/") {
+            s = String(s[range.upperBound...])
+        } else if s.lowercased().hasPrefix("sanka://invite/") {
+            s = String(s.dropFirst("sanka://invite/".count))
+        }
+        if let cut = s.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+            s = String(s[..<cut])
+        }
+        return s.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
     }
 }

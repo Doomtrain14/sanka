@@ -180,7 +180,7 @@ data class UpdateGroupSharingRequest(@SerialName("sharing_enabled") val sharingE
 
 @Serializable
 data class DeviceStatus(
-    @SerialName("user_id") val userId: String = "",
+    @SerialName("user_id") val userId: String? = null,
     @SerialName("device_id") val deviceId: String = "",
     @SerialName("device_model") val deviceModel: String = "",
     @SerialName("os_name") val osName: String = "Android",
@@ -191,7 +191,7 @@ data class DeviceStatus(
     @SerialName("low_power_mode") val lowPowerMode: Boolean = false,
     @SerialName("network_type") val networkType: String = "unknown",
     @SerialName("location_permission") val locationPermission: String = "unknown",
-    @SerialName("updated_at") val updatedAt: String = ""
+    @SerialName("updated_at") val updatedAt: String? = null
 )
 
 @Serializable
@@ -329,6 +329,18 @@ data class CreateBubbleRequest(
     @SerialName("trigger_on_enter") val triggerOnEnter: Boolean = true,
     @SerialName("trigger_on_exit") val triggerOnExit: Boolean = true,
     @SerialName("cooldown_sec") val cooldownSec: Int = 120
+)
+
+@Serializable
+data class UpdateBubbleRequest(
+    val name: String,
+    val icon: String,
+    val color: String,
+    @SerialName("center_lat") val centerLat: Double,
+    @SerialName("center_lng") val centerLng: Double,
+    @SerialName("radius_m") val radiusM: Double,
+    @SerialName("trigger_on_enter") val triggerOnEnter: Boolean,
+    @SerialName("trigger_on_exit") val triggerOnExit: Boolean
 )
 
 @Serializable

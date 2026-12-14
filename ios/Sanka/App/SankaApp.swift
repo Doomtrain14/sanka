@@ -36,8 +36,7 @@ struct SankaApp: App {
 struct SankaRootShell: View {
     @ObservedObject var vm: SankaViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Namespace private var tabPillNamespace
-    @State private var tabDirection: CGFloat = 1
+    @Environment(\.scenePhase) private var scenePhase
 
     private var visibleTabs: [SankaTab] {
         var tabs: [SankaTab] = [.map, .groups, .bubbles]
@@ -54,7 +53,7 @@ struct SankaRootShell: View {
             if !vm.isAuthenticated {
                 OnboardingView(vm: vm)
             } else if horizontalSizeClass == .regular {
-                // iPad Adaptive NavigationSplitView shell with animated detail transitions
+                // iPad Adaptive NavigationSplitView shell
                 NavigationSplitView {
                     List(visibleTabs, selection: Binding(
                         get: { Optional(vm.activeTab) },
@@ -65,18 +64,28 @@ struct SankaRootShell: View {
                     }
                     .navigationTitle("Sanka")
                 } detail: {
-                    animatedTabViewport(isTablet: true)
+                    tabView(for: vm.activeTab, isTablet: true)
+                        .id(vm.activeTab)
+                        .transition(.opacity.combined(with: .scale(scale: 0.99)))
+                        .animation(.easeOut(duration: 0.22), value: vm.activeTab)
                 }
                 .tint(accent)
             } else {
-                // iPhone Adaptive Piks-style Bottom Tab Bar + Smooth Animated Tab Transitions
-                VStack(spacing: 0) {
-                    animatedTabViewport(isTablet: false)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    piksBottomTabBar(accent: accent)
+                // Native SwiftUI TabView (matches Piks' authentic iOS Liquid Glass / frosted translucent tab bar!)
+                TabView(selection: Binding(
+                    get: { vm.activeTab },
+                    set: { selectTab($0) }
+                )) {
+                    ForEach(visibleTabs) { tab in
+                        TabTransitionContainer(isActive: vm.activeTab == tab) {
+                            tabView(for: tab, isTablet: false)
+                        }
+                        .tabItem {
+                            Label(tab.rawValue, systemImage: vm.activeTab == tab ? tab.symbol : tab.outlinedSymbol)
+                        }
+                        .tag(tab)
+                    }
                 }
-                .background(SankaColors.bgCanvas.ignoresSafeArea())
                 .tint(accent)
             }
 
@@ -108,79 +117,22 @@ struct SankaRootShell: View {
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.85), value: vm.bannerMessage)
         .animation(.spring(response: 0.32, dampingFraction: 0.85), value: vm.errorMessage)
-    }
-
-    @ViewBuilder
-    private func animatedTabViewport(isTablet: Bool) -> some View {
-        ZStack {
-            tabView(for: vm.activeTab, isTablet: isTablet)
-                .id(vm.activeTab)
-                .transition(
-                    .asymmetric(
-                        insertion: .opacity.combined(with: .offset(x: tabDirection * 24)),
-                        removal: .opacity.combined(with: .offset(x: -tabDirection * 18))
-                    )
-                )
-        }
-        .animation(.spring(response: 0.30, dampingFraction: 0.88), value: vm.activeTab)
-    }
-
-    /// Exact Piks-style Bottom Tab Bar: 1pt top hairline, flat One Dark Pro / Daylight chrome,
-    /// sliding 14% accent pill indicator, filled vs outlined icons, and Outfit labels.
-    private func piksBottomTabBar(accent: Color) -> some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(SankaColors.borderSubtle)
-                .frame(height: 1)
-
-            HStack(spacing: 2) {
-                ForEach(visibleTabs) { tab in
-                    let active = vm.activeTab == tab
-                    Button {
-                        selectTab(tab)
-                    } label: {
-                        VStack(spacing: 3) {
-                            ZStack {
-                                if active {
-                                    Capsule()
-                                        .fill(accent.opacity(0.14))
-                                        .frame(width: 52, height: 30)
-                                        .matchedGeometryEffect(id: "piksActiveTabPill", in: tabPillNamespace)
-                                }
-                                Image(systemName: active ? tab.symbol : tab.outlinedSymbol)
-                                    .font(.system(size: 17, weight: active ? .semibold : .regular))
-                                    .foregroundStyle(active ? accent : SankaColors.muted)
-                                    .scaleEffect(active ? 1.04 : 1.0)
-                            }
-                            .frame(height: 30)
-
-                            Text(tab.rawValue)
-                                .font(.sanka(10.5, weight: active ? .semibold : .medium))
-                                .foregroundStyle(active ? accent : SankaColors.muted)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 7)
-                        .padding(.bottom, 4)
-                        .contentShape(Rectangle())
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && vm.isAuthenticated {
+                Task {
+                    await vm.pushDeviceStatus()
+                    if let gid = vm.selectedGroupId {
+                        await vm.loadGroupLive(gid)
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 6)
-            .background(SankaColors.bgChrome.ignoresSafeArea(edges: .bottom))
         }
     }
 
     private func selectTab(_ tab: SankaTab) {
         guard tab != vm.activeTab else { return }
-        let oldIdx = visibleTabs.firstIndex(of: vm.activeTab) ?? 0
-        let newIdx = visibleTabs.firstIndex(of: tab) ?? 0
-        tabDirection = newIdx >= oldIdx ? 1 : -1
         SankaHaptics.tick()
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-            vm.activeTab = tab
-        }
+        vm.activeTab = tab
         Task {
             switch tab {
             case .map:
@@ -213,5 +165,33 @@ struct SankaRootShell: View {
         case .admin: AdminView(vm: vm)
         case .settings: SettingsView(vm: vm)
         }
+    }
+}
+
+/// Gives native SwiftUI TabView a crisp spring fade+lift transition when switching tabs
+/// while preserving Apple's native Liquid Glass / frosted bottom tab bar.
+private struct TabTransitionContainer<Content: View>: View {
+    let isActive: Bool
+    @ViewBuilder let content: Content
+    @State private var appeared = false
+
+    var body: some View {
+        content
+            .opacity(appeared ? 1.0 : 0.0)
+            .offset(y: appeared ? 0 : 8)
+            .onAppear {
+                appeared = false
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                    appeared = true
+                }
+            }
+            .onChange(of: isActive) { _, active in
+                if active {
+                    appeared = false
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        appeared = true
+                    }
+                }
+            }
     }
 }

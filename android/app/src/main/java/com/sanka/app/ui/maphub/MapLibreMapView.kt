@@ -48,6 +48,7 @@ private const val STYLE_LIGHT = "https://tiles.openfreemap.org/styles/liberty"
 private const val STYLE_DARK = "https://tiles.openfreemap.org/styles/fiord"
 
 private const val SRC_BUBBLES = "sanka-bubbles-src"
+private const val SRC_BUBBLE_ICONS = "sanka-bubble-icons-src"
 private const val SRC_DRAFT_BUBBLE = "sanka-draft-bubble-src"
 private const val SRC_PATHS_WALK = "sanka-paths-walk-src"
 private const val SRC_PATHS_DRIVE = "sanka-paths-drive-src"
@@ -110,6 +111,18 @@ fun MapLibreMapView(
         val style = mapRef.value?.style ?: return@LaunchedEffect
         if (!styleReady.value || !style.isFullyLoaded) return@LaunchedEffect
 
+        // Register Bubble center icon badges for active bubbles
+        val bubbleIconKeys = mutableMapOf<String, String>()
+        if (showBubbles) {
+            bubbles.filter { it.isActive }.forEach { b ->
+                val bid = "sanka-bub-${b.id}-${b.icon}-${b.color}-${b.name.hashCode()}"
+                if (registeredPins.add(bid)) {
+                    style.addImage(bid, PhotoPinRenderer.drawBubbleBadgeBitmap(b.icon, b.name, b.color))
+                }
+                bubbleIconKeys[b.id] = bid
+            }
+        }
+
         // Pass 1: Immediately render using cached avatars or initials (zero latency!)
         val initialPinKeys = mutableMapOf<String, String>()
         val uncachedUrls = mutableListOf<Pair<GroupMemberLiveDto, String>>()
@@ -136,7 +149,7 @@ fun MapLibreMapView(
             }
             initialPinKeys[m.userId] = pinId
         }
-        updateGeoJson(style, members, initialPinKeys, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
+        updateGeoJson(style, members, initialPinKeys, bubbles, bubbleIconKeys, showBubbles, historySegments, scrubberPoint, bubbleDraft)
 
         // Pass 2: Fetch any uncached avatar photos and upgrade their PhotoPins seamlessly
         if (uncachedUrls.isNotEmpty()) {
@@ -168,7 +181,7 @@ fun MapLibreMapView(
                     }
                     upgradedPinKeys[m.userId] = pinId
                 }
-                updateGeoJson(style, members, upgradedPinKeys, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft)
+                updateGeoJson(style, members, upgradedPinKeys, bubbles, bubbleIconKeys, showBubbles, historySegments, scrubberPoint, bubbleDraft)
             }
         }
     }
@@ -203,7 +216,7 @@ fun MapLibreMapView(
 }
 
 private fun setupLayers(style: Style) {
-    listOf(SRC_BUBBLES, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_MEMBERS).forEach { id ->
+    listOf(SRC_BUBBLES, SRC_BUBBLE_ICONS, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_MEMBERS).forEach { id ->
         if (style.getSource(id) == null) {
             style.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
         }
@@ -221,6 +234,15 @@ private fun setupLayers(style: Style) {
                 PropertyFactory.lineColor(Expression.get("color")),
                 PropertyFactory.lineWidth(2.4f),
                 PropertyFactory.lineOpacity(0.85f)
+            )
+        )
+        style.addLayer(
+            SymbolLayer("sanka-bubbles-icons", SRC_BUBBLE_ICONS).withProperties(
+                PropertyFactory.iconImage(Expression.get("bubble_icon")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
+                PropertyFactory.iconSize(0.75f),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
             )
         )
     }
@@ -315,7 +337,7 @@ private fun setupLayers(style: Style) {
             SymbolLayer("sanka-members-photopin", SRC_MEMBERS).withProperties(
                 PropertyFactory.iconImage(Expression.get("pin_icon")),
                 PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
-                PropertyFactory.iconSize(0.45f),
+                PropertyFactory.iconSize(0.82f),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true)
             )
@@ -328,12 +350,13 @@ private fun updateGeoJson(
     members: List<GroupMemberLiveDto>,
     pinKeys: Map<String, String>,
     bubbles: List<BubbleDto>,
+    bubbleIconKeys: Map<String, String>,
     showBubbles: Boolean,
     historySegments: List<ActivitySegmentDto>,
     scrubberPoint: PathCoordinateDto?,
     bubbleDraft: BubbleDraft?
 ) {
-    // 1. Bubbles
+    // 1. Bubbles (polygons + center icon badges)
     val bubbleFeatures = if (showBubbles) {
         bubbles.filter { it.isActive }.map { b ->
             Feature.fromGeometry(geodesicCirclePolygon(b.centerLat, b.centerLng, b.radiusM)).apply {
@@ -343,6 +366,16 @@ private fun updateGeoJson(
         }
     } else emptyList()
     style.getSourceAs<GeoJsonSource>(SRC_BUBBLES)?.setGeoJson(FeatureCollection.fromFeatures(bubbleFeatures))
+
+    val bubbleIconFeatures = if (showBubbles) {
+        bubbles.filter { it.isActive }.mapNotNull { b ->
+            val key = bubbleIconKeys[b.id] ?: return@mapNotNull null
+            Feature.fromGeometry(Point.fromLngLat(b.centerLng, b.centerLat)).apply {
+                addStringProperty("bubble_icon", key)
+            }
+        }
+    } else emptyList()
+    style.getSourceAs<GeoJsonSource>(SRC_BUBBLE_ICONS)?.setGeoJson(FeatureCollection.fromFeatures(bubbleIconFeatures))
 
     // 2. Interactive draft bubble preview
     val draftFeatures = if (bubbleDraft != null && bubbleDraft.active) {

@@ -17,6 +17,7 @@ import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.service.SankaNotifications
 import com.sanka.app.ui.theme.ThemeMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,11 +42,12 @@ data class CameraTarget(
 
 data class BubbleDraft(
     val active: Boolean = false,
+    val editingBubbleId: String? = null,
     val name: String = "",
     val scope: String = "personal",
     val groupId: String? = null,
     val icon: String = "home",
-    val color: String = "#0D9488",
+    val color: String = "#448AFF",
     val centerLat: Double = 14.5995,
     val centerLng: Double = 120.9842,
     val radiusM: Double = 200.0,
@@ -167,6 +169,19 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             fetchOwnLocationOnce(centerCamera = true)
         }
         observeRealtimeEvents()
+        startLivePollFallback()
+    }
+
+    private fun startLivePollFallback() {
+        viewModelScope.launch {
+            while (true) {
+                delay(15_000L)
+                val s = _state.value
+                if (s.isAuthenticated && s.activeTab == SankaTab.MAP) {
+                    s.selectedGroupId?.let { loadGroupLive(it) }
+                }
+            }
+        }
     }
 
     private fun observeOwnLocation() {
@@ -292,11 +307,18 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun handleDeepLink(rawUri: String?) {
         if (rawUri.isNullOrBlank()) return
-        if (rawUri.startsWith("sanka://invite/")) {
-            val token = rawUri.removePrefix("sanka://invite/").trim()
-            if (token.isNotBlank()) {
-                _state.update { it.copy(pendingInviteToken = token) }
-            }
+        val parsed = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return
+        val token = com.sanka.app.ui.components.extractInviteToken(rawUri)
+        val serverParam = parsed.getQueryParameter("server")
+            ?: if (parsed.scheme == "http" || parsed.scheme == "https") {
+                "${parsed.scheme}://${parsed.authority}"
+            } else null
+
+        if (token.isNotBlank()) {
+            _state.update { it.copy(pendingInviteToken = token) }
+        }
+        if (!serverParam.isNullOrBlank() && !_state.value.isAuthenticated) {
+            checkServer(serverParam)
         }
     }
 
@@ -380,11 +402,12 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun registerWithInvite(token: String, username: String, displayName: String, password: String) {
+        val cleanToken = com.sanka.app.ui.components.extractInviteToken(token)
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
             runCatching {
                 repo.apiFor(_state.value.serverUrl).registerWithInvite(
-                    RegisterInviteRequest(token.trim(), username.trim(), displayName.trim(), password, repo.store.deviceId)
+                    RegisterInviteRequest(cleanToken, username.trim(), displayName.trim(), password, repo.store.deviceId)
                 )
             }.onSuccess { pair ->
                 repo.persistAuth(_state.value.serverUrl, pair)
@@ -745,11 +768,35 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 activeTab = SankaTab.BUBBLES,
                 bubbleDraft = BubbleDraft(
                     active = true,
+                    editingBubbleId = null,
                     centerLat = lat,
                     centerLng = lng,
                     groupId = it.selectedGroupId
                 ),
                 cameraTarget = CameraTarget(lat, lng, 15.0)
+            )
+        }
+    }
+
+    fun editBubble(bubble: BubbleDto) {
+        _state.update {
+            it.copy(
+                activeTab = SankaTab.BUBBLES,
+                bubbleDraft = BubbleDraft(
+                    active = true,
+                    editingBubbleId = bubble.id,
+                    name = bubble.name,
+                    scope = bubble.scope,
+                    groupId = bubble.groupId,
+                    icon = bubble.icon,
+                    color = bubble.color,
+                    centerLat = bubble.centerLat,
+                    centerLng = bubble.centerLng,
+                    radiusM = bubble.radiusM,
+                    triggerOnEnter = bubble.triggerOnEnter,
+                    triggerOnExit = bubble.triggerOnExit
+                ),
+                cameraTarget = CameraTarget(bubble.centerLat, bubble.centerLng, 15.2)
             )
         }
     }
@@ -765,31 +812,48 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
+            val editId = draft.editingBubbleId
             runCatching {
-                repo.apiFor().createBubble(
-                    CreateBubbleRequest(
-                        scope = draft.scope,
-                        groupId = if (draft.scope == "group") (draft.groupId ?: _state.value.selectedGroupId) else null,
-                        name = draft.name.trim(),
-                        icon = draft.icon,
-                        color = draft.color,
-                        centerLat = draft.centerLat,
-                        centerLng = draft.centerLng,
-                        radiusM = draft.radiusM,
-                        triggerOnEnter = draft.triggerOnEnter,
-                        triggerOnExit = draft.triggerOnExit
+                if (editId != null) {
+                    repo.apiFor().updateBubble(
+                        editId,
+                        UpdateBubbleRequest(
+                            name = draft.name.trim(),
+                            icon = draft.icon,
+                            color = draft.color,
+                            centerLat = draft.centerLat,
+                            centerLng = draft.centerLng,
+                            radiusM = draft.radiusM,
+                            triggerOnEnter = draft.triggerOnEnter,
+                            triggerOnExit = draft.triggerOnExit
+                        )
                     )
-                )
-            }.onSuccess { created ->
+                } else {
+                    repo.apiFor().createBubble(
+                        CreateBubbleRequest(
+                            scope = draft.scope,
+                            groupId = if (draft.scope == "group") (draft.groupId ?: _state.value.selectedGroupId) else null,
+                            name = draft.name.trim(),
+                            icon = draft.icon,
+                            color = draft.color,
+                            centerLat = draft.centerLat,
+                            centerLng = draft.centerLng,
+                            radiusM = draft.radiusM,
+                            triggerOnEnter = draft.triggerOnEnter,
+                            triggerOnExit = draft.triggerOnExit
+                        )
+                    )
+                }
+            }.onSuccess { saved ->
                 _state.update {
                     it.copy(
                         bubbleDraft = BubbleDraft(active = false),
-                        bannerMessage = "Bubble '${created.name}' created"
+                        bannerMessage = if (editId != null) "Bubble '${saved.name}' updated" else "Bubble '${saved.name}' created"
                     )
                 }
                 loadBubbles()
             }.onFailure { err ->
-                _state.update { it.copy(errorMessage = err.localizedMessage ?: "Failed to create bubble") }
+                _state.update { it.copy(errorMessage = err.localizedMessage ?: "Failed to save bubble") }
             }
         }
     }

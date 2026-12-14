@@ -83,7 +83,10 @@ struct OnboardingView: View {
                             }
 
                             if useInviteTab {
-                                styledField("Invite Code or Token (SNK-XXXX-XXXX)", text: $inviteToken)
+                                styledField("Invite Code or Link (SNK-XXXX-XXXX)", text: Binding(
+                                    get: { inviteToken },
+                                    set: { inviteToken = SankaFormatting.formatAutoHyphenCode($0, allowLinks: true) }
+                                ))
                                 styledField("Display Name", text: $displayName)
                             }
                             styledField("Username", text: $username)

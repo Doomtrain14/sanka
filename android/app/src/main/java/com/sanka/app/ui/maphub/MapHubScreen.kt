@@ -371,7 +371,7 @@ private fun FriendsPanelContent(
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             items(state.displayMembers, key = { it.userId }) { member ->
                 val isSelf = member.userId == state.currentUser?.id
@@ -379,34 +379,38 @@ private fun FriendsPanelContent(
                     member.location.activityType != "stationary" &&
                     member.location.activityType != "unknown"
 
+                // Compact 1-row Member Card: tap avatar/row to locate on map; single sleek History button on right
                 SankaCard(
-                    padding = 14.dp,
+                    padding = 10.dp,
                     modifier = Modifier.clickable { onFocusMember(member) }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        MemberAvatar(
-                            displayName = member.displayName,
-                            colorHex = member.avatarColor,
-                            avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, member.avatarUrl),
-                            isMoving = isMoving
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(modifier = Modifier.clickable { onFocusMember(member) }) {
+                            MemberAvatar(
+                                displayName = member.displayName,
+                                colorHex = member.avatarColor,
+                                avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, member.avatarUrl),
+                                isMoving = isMoving,
+                                size = 38.dp
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = if (isSelf) "${member.displayName} (You)" else member.displayName,
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                Spacer(Modifier.width(6.dp))
                                 if (member.sharingVisible && member.location != null) {
                                     ActivityBadge(member.location.activityType, member.location.speedMps)
                                 } else if (!member.sharingVisible) {
@@ -422,28 +426,23 @@ private fun FriendsPanelContent(
                                 DeviceInfoChipsRow(member.device, member.location?.recordedAt)
                             }
                         }
-                    }
 
-                    if (member.sharingVisible && (member.location != null || state.selectedGroupId != null)) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SankaSecondaryButton(
-                                text = "Locate",
-                                icon = Icons.Rounded.MyLocation,
-                                enabled = member.location != null,
-                                onClick = { onFocusMember(member) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (state.selectedGroupId != null) {
-                                SankaPrimaryButton(
-                                    text = "Path History",
-                                    icon = Icons.Rounded.Timeline,
-                                    onClick = { onOpenHistory(member) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                        if (member.sharingVisible && state.selectedGroupId != null) {
+                            Surface(
+                                onClick = { onOpenHistory(member) },
+                                shape = RoundedCornerShape(9.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Timeline,
+                                        contentDescription = "Path History",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }

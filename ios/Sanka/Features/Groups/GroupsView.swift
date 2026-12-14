@@ -191,10 +191,15 @@ struct GroupsView: View {
         .sheet(isPresented: $showJoinSheet) {
             NavigationStack {
                 VStack(spacing: 16) {
-                    TextField("Private Join Code (GRP-XXXX-XXXX)", text: $joinCodeInput)
+                    TextField("Private Join Code (GRP-XXXX-XXXX)", text: Binding(
+                        get: { joinCodeInput },
+                        set: { joinCodeInput = SankaFormatting.formatAutoHyphenCode($0, allowLinks: false) }
+                    ))
                         .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
                         .padding(12)
-                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                        .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(SankaColors.borderStrong, lineWidth: 1))
                     Button("Join Group") {
                         let code = joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !code.isEmpty else { return }

@@ -195,6 +195,66 @@ enum PhotoPinRenderer {
         path.close()
         return path
     }
+
+    /// Renders a crisp circular Bubble Map Space center icon badge (using native SF Symbols)
+    /// plus a compact name pill underneath — zero MapLibre glyph dependency.
+    static func renderBubbleBadge(iconName: String, name: String, colorHex: String) -> UIImage {
+        let size = CGSize(width: 72, height: 48)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3.0
+        format.opaque = false
+
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let cx: CGFloat = size.width / 2.0
+            let cy: CGFloat = 15.5
+            let r: CGFloat = 12.5
+            let fillColor = UIColor(hexString: colorHex)
+
+            // Soft shadow
+            cg.saveGState()
+            cg.setFillColor(UIColor.black.withAlphaComponent(0.24).cgColor)
+            cg.fillEllipse(in: CGRect(x: cx - r, y: cy - r + 1.5, width: r * 2, height: r * 2))
+            cg.restoreGState()
+
+            // Colored circle + white rim
+            let circleRect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
+            let circle = UIBezierPath(ovalIn: circleRect)
+            fillColor.setFill()
+            circle.fill()
+            UIColor.white.setStroke()
+            circle.lineWidth = 2.0
+            circle.stroke()
+
+            // Crisp white SF Symbol centered inside badge
+            let symName = SankaIconCatalog.bubbleSymbol(iconName)
+            let cfg = UIImage.SymbolConfiguration(pointSize: 11.5, weight: .bold)
+            if let sym = UIImage(systemName: symName, withConfiguration: cfg)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+                let sSize = sym.size
+                sym.draw(in: CGRect(x: cx - sSize.width / 2.0, y: cy - sSize.height / 2.0, width: sSize.width, height: sSize.height))
+            }
+
+            // Frosted name pill below badge
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let short = trimmed.isEmpty ? "Bubble" : (trimmed.count > 12 ? String(trimmed.prefix(11)) + "…" : trimmed)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 8.5, weight: .bold),
+                .foregroundColor: UIColor.white
+            ]
+            let tSize = short.size(withAttributes: attrs)
+            let pw = max(26.0, min(size.width - 4.0, tSize.width + 10.0))
+            let ph: CGFloat = 13.5
+            let pillRect = CGRect(x: cx - pw / 2.0, y: 31.5, width: pw, height: ph)
+            let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: 6.5)
+            UIColor(hexString: "#21252B").withAlphaComponent(0.90).setFill()
+            pillPath.fill()
+            UIColor.white.withAlphaComponent(0.40).setStroke()
+            pillPath.lineWidth = 0.8
+            pillPath.stroke()
+            short.draw(at: CGPoint(x: pillRect.midX - tSize.width / 2.0, y: pillRect.midY - tSize.height / 2.0), withAttributes: attrs)
+        }
+    }
 }
 
 struct MapLibreView: UIViewRepresentable {
@@ -257,17 +317,30 @@ struct MapLibreView: UIViewRepresentable {
     private func applyData(to style: MLNStyle, coordinator: Coordinator) {
         ensureLayers(style)
 
-        // 1. Bubbles
+        // 1. Bubbles (polygons + center icon badges)
         var bubbleShapes: [MLNPolygonFeature] = []
+        var bubbleIconPts: [MLNPointFeature] = []
         if showBubbles {
             for b in bubbles where b.isActive {
                 var coords = SankaGeoMath.geodesicCircleCoordinates(latDeg: b.centerLat, lngDeg: b.centerLng, radiusMeters: b.radiusM)
                 let poly = MLNPolygonFeature(coordinates: &coords, count: UInt(coords.count))
                 poly.attributes = ["name": b.name]
                 bubbleShapes.append(poly)
+
+                let badgeId = "sanka-bub-\(b.id)-\(b.icon)-\(b.color)-\(b.name.hashValue)"
+                if !coordinator.registeredPins.contains(badgeId) {
+                    let img = PhotoPinRenderer.renderBubbleBadge(iconName: b.icon, name: b.name, colorHex: b.color)
+                    style.setImage(img, forName: badgeId)
+                    coordinator.registeredPins.insert(badgeId)
+                }
+                let pt = MLNPointFeature()
+                pt.coordinate = CLLocationCoordinate2D(latitude: b.centerLat, longitude: b.centerLng)
+                pt.attributes = ["bubble_icon": badgeId]
+                bubbleIconPts.append(pt)
             }
         }
         (style.source(withIdentifier: "sanka-bubbles-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: bubbleShapes)
+        (style.source(withIdentifier: "sanka-bubble-icons-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: bubbleIconPts)
 
         // 2. Interactive draft bubble
         var draftShapes: [MLNPolygonFeature] = []
@@ -398,7 +471,7 @@ struct MapLibreView: UIViewRepresentable {
 
     private func ensureLayers(_ style: MLNStyle) {
         let sourceIDs = [
-            "sanka-bubbles-src", "sanka-draft-src",
+            "sanka-bubbles-src", "sanka-bubble-icons-src", "sanka-draft-src",
             "sanka-drive-src", "sanka-other-src", "sanka-walk-src",
             "sanka-stops-src", "sanka-scrubber-src", "sanka-members-src"
         ]
@@ -409,14 +482,24 @@ struct MapLibreView: UIViewRepresentable {
         if style.layer(withIdentifier: "sanka-bubbles-fill") == nil,
            let src = style.source(withIdentifier: "sanka-bubbles-src") {
             let fill = MLNFillStyleLayer(identifier: "sanka-bubbles-fill", source: src)
-            fill.fillColor = NSExpression(forConstantValue: UIColor(hexString: "#0D9488"))
+            fill.fillColor = NSExpression(forConstantValue: UIColor(hexString: "#448AFF"))
             fill.fillOpacity = NSExpression(forConstantValue: 0.16)
             style.addLayer(fill)
 
             let stroke = MLNLineStyleLayer(identifier: "sanka-bubbles-stroke", source: src)
-            stroke.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#0D9488"))
+            stroke.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#448AFF"))
             stroke.lineWidth = NSExpression(forConstantValue: 2.4)
             style.addLayer(stroke)
+        }
+
+        if style.layer(withIdentifier: "sanka-bubbles-icons") == nil,
+           let src = style.source(withIdentifier: "sanka-bubble-icons-src") {
+            let symbol = MLNSymbolStyleLayer(identifier: "sanka-bubbles-icons", source: src)
+            symbol.iconImageName = NSExpression(forKeyPath: "bubble_icon")
+            symbol.iconAnchor = NSExpression(forConstantValue: "center")
+            symbol.iconAllowsOverlap = NSExpression(forConstantValue: true)
+            symbol.iconIgnoresPlacement = NSExpression(forConstantValue: true)
+            style.addLayer(symbol)
         }
 
         if style.layer(withIdentifier: "sanka-draft-fill") == nil,

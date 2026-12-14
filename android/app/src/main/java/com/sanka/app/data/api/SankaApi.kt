@@ -113,6 +113,9 @@ interface SankaApi {
     @POST("api/v1/bubbles")
     suspend fun createBubble(@Body body: CreateBubbleRequest): BubbleDto
 
+    @PATCH("api/v1/bubbles/{bubbleId}")
+    suspend fun updateBubble(@Path("bubbleId") bubbleId: String, @Body body: UpdateBubbleRequest): BubbleDto
+
     @DELETE("api/v1/bubbles/{bubbleId}")
     suspend fun deleteBubble(@Path("bubbleId") bubbleId: String): StatusResponse
 

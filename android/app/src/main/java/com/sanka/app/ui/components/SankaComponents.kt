@@ -673,6 +673,42 @@ fun formatDuration(seconds: Long): String {
     }
 }
 
+/**
+ * Formats typed Sanka invite/join codes with automatic hyphens (SNK-XXXX-XXXX / GRP-XXXX-XXXX)
+ * while leaving pasted invite URLs or opaque link tokens intact.
+ */
+fun formatAutoHyphenCode(raw: String, allowLinks: Boolean = true): String {
+    val trimmed = raw.trim()
+    if (allowLinks && (trimmed.contains("://") || trimmed.contains("/invite/"))) {
+        return trimmed
+    }
+    // If pasted an opaque URL-safe token (mixed case or >11 alnum without SNK/GRP prefix), keep raw
+    val stripped = trimmed.replace("-", "")
+    if (allowLinks && stripped.length > 11 && !stripped.uppercase().startsWith("SNK") && !stripped.uppercase().startsWith("GRP")) {
+        return trimmed
+    }
+    val alnum = stripped.filter { it.isLetterOrDigit() }.uppercase().take(11)
+    return buildString {
+        for (i in alnum.indices) {
+            if (i == 3 || i == 7) append('-')
+            append(alnum[i])
+        }
+    }
+}
+
+fun extractInviteToken(raw: String): String {
+    var s = raw.trim()
+    val idx = s.indexOf("/invite/")
+    if (idx >= 0) {
+        s = s.substring(idx + "/invite/".length)
+    } else if (s.lowercase().startsWith("sanka://invite/")) {
+        s = s.substring("sanka://invite/".length)
+    }
+    val q = s.indexOfAny(charArrayOf('?', '#'))
+    if (q >= 0) s = s.substring(0, q)
+    return s.trim('/', ' ')
+}
+
 @Composable
 fun QrCodeImage(content: String, size: Dp = 180.dp) {
     val bitmap = remember(content) {

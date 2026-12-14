@@ -54,31 +54,45 @@ struct BubblesView: View {
                             } else {
                                 ForEach(vm.bubbles) { b in
                                     let tint = Color(hex: b.color)
-                                    SankaCard(padding: 14) {
-                                        HStack(spacing: 12) {
+                                    SankaCard(padding: 12) {
+                                        HStack(spacing: 10) {
                                             Image(systemName: SankaIconCatalog.bubbleSymbol(b.icon))
                                                 .foregroundStyle(tint)
-                                                .frame(width: 42, height: 42)
+                                                .frame(width: 40, height: 40)
                                                 .background(tint.opacity(0.14), in: Circle())
                                             VStack(alignment: .leading, spacing: 2) {
-                                                Text(b.name).font(.headline)
+                                                Text(b.name).font(.sanka(15, weight: .semibold))
                                                 Text("\(b.scope == "personal" ? "Personal Private" : "Shared Group") • \(Int(b.radiusM))m radius")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
+                                                    .font(.sanka(11.5))
+                                                    .foregroundStyle(SankaColors.muted)
                                             }
                                             Spacer()
                                             Button {
+                                                SankaHaptics.tap()
+                                                vm.editBubble(b)
+                                            } label: {
+                                                Image(systemName: "pencil.circle.fill")
+                                                    .font(.title3)
+                                                    .foregroundStyle(SankaColors.brandPrimary)
+                                            }
+                                            Button {
+                                                SankaHaptics.tap()
                                                 Task { await vm.toggleBubbleMute(b) }
                                             } label: {
                                                 Image(systemName: b.muted ? "bell.slash.fill" : "bell.badge.fill")
                                                     .foregroundStyle(b.muted ? .secondary : tint)
                                             }
                                             Button(role: .destructive) {
+                                                SankaHaptics.tap()
                                                 Task { await vm.deleteBubble(b.id) }
                                             } label: {
                                                 Image(systemName: "trash")
                                             }
                                         }
+                                    }
+                                    .onTapGesture {
+                                        SankaHaptics.tap()
+                                        vm.editBubble(b)
                                     }
                                 }
                             }
@@ -151,10 +165,11 @@ struct BubblesView: View {
         }
         .onAppear { studioPulse = true }
 
+        let isEditing = vm.bubbleDraft.editingBubbleId != nil
         let formPane = ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text("Place Bubble on Map").font(.title3.bold())
+                    Text(isEditing ? "Edit Bubble Space" : "Place Bubble on Map").font(.sanka(18, weight: .bold))
                     Spacer()
                     Button { vm.bubbleDraft.active = false } label: {
                         Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
@@ -206,11 +221,13 @@ struct BubblesView: View {
                     }
                 }
 
-                Picker("Scope", selection: $vm.bubbleDraft.scope) {
-                    Text("Personal Private").tag("personal")
-                    Text("Shared Group").tag("group")
+                if !isEditing {
+                    Picker("Scope", selection: $vm.bubbleDraft.scope) {
+                        Text("Personal Private").tag("personal")
+                        Text("Shared Group").tag("group")
+                    }
+                    .pickerStyle(.segmented)
                 }
-                .pickerStyle(.segmented)
 
                 HStack(spacing: 12) {
                     ForEach(palette, id: \.self) { hex in
@@ -233,7 +250,7 @@ struct BubblesView: View {
                     Button {
                         Task { await vm.saveBubbleDraft() }
                     } label: {
-                        Label("Save Bubble", systemImage: "checkmark")
+                        Label(isEditing ? "Save Changes" : "Save Bubble", systemImage: "checkmark")
                     }
                     .buttonStyle(SankaPrimaryButtonStyle())
                 }

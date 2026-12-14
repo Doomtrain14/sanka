@@ -106,16 +106,19 @@ fun BubblesScreen(
                 ) {
                     items(state.bubbles, key = { it.id }) { b ->
                         val tint = SankaColors.parseHex(b.color)
-                        SankaCard(padding = 14.dp) {
+                        SankaCard(
+                            padding = 12.dp,
+                            modifier = Modifier.clickable { vm.editBubble(b) }
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Surface(
                                     shape = CircleShape,
                                     color = tint.copy(alpha = 0.16f),
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(42.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(bubbleIconVector(b.icon), contentDescription = null, tint = tint)
@@ -127,6 +130,13 @@ fun BubblesScreen(
                                         "${if (b.scope == "personal") "Personal Private" else "Shared Group"} • ${b.radiusM.toInt()}m radius",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { vm.editBubble(b) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit bubble",
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
                                 IconButton(onClick = { vm.toggleBubbleMute(b) }) {
@@ -198,6 +208,7 @@ private fun BubbleStudioView(
     darkTheme: Boolean
 ) {
     val draft = state.bubbleDraft
+    val isEditing = draft.editingBubbleId != null
     val formContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -208,7 +219,7 @@ private fun BubbleStudioView(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Place Bubble on Map", style = MaterialTheme.typography.titleLarge)
+                Text(if (isEditing) "Edit Bubble Space" else "Place Bubble on Map", style = MaterialTheme.typography.titleLarge)
                 IconButton(onClick = { vm.updateBubbleDraft { it.copy(active = false) } }) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close studio")
                 }
@@ -278,21 +289,23 @@ private fun BubbleStudioView(
                 }
             }
 
-            // Personal Private vs Shared Group scope
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = draft.scope == "personal",
-                    onClick = { vm.updateBubbleDraft { it.copy(scope = "personal") } },
-                    label = { Text("Personal Private") },
-                    modifier = Modifier.weight(1f)
-                )
-                FilterChip(
-                    selected = draft.scope == "group",
-                    enabled = state.groups.isNotEmpty(),
-                    onClick = { vm.updateBubbleDraft { it.copy(scope = "group", groupId = state.selectedGroupId ?: state.groups.firstOrNull()?.id) } },
-                    label = { Text("Shared with Group") },
-                    modifier = Modifier.weight(1f)
-                )
+            // Personal Private vs Shared Group scope (shown when creating new bubble)
+            if (!isEditing) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = draft.scope == "personal",
+                        onClick = { vm.updateBubbleDraft { it.copy(scope = "personal") } },
+                        label = { Text("Personal Private") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = draft.scope == "group",
+                        enabled = state.groups.isNotEmpty(),
+                        onClick = { vm.updateBubbleDraft { it.copy(scope = "group", groupId = state.selectedGroupId ?: state.groups.firstOrNull()?.id) } },
+                        label = { Text("Shared with Group") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             // Bubble Color Swatches
@@ -337,7 +350,7 @@ private fun BubbleStudioView(
                     modifier = Modifier.weight(1f)
                 )
                 SankaPrimaryButton(
-                    text = "Save Bubble",
+                    text = if (isEditing) "Save Changes" else "Save Bubble",
                     icon = Icons.Rounded.Check,
                     onClick = { vm.saveBubbleDraft() },
                     modifier = Modifier.weight(1f)

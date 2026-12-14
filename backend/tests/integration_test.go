@@ -94,14 +94,32 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		"label": "Bob", "ttl_hours": 24, "max_uses": 1,
 	}, http.StatusCreated, &invBob)
 
-	// 5. Alice & Bob register via invite links
+	// 5. Alice & Bob register via full invite URL and unhyphenated short code (both must work cleanly)
 	var alicePair, bobPair auth.TokenPair
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/auth/register-invite", "", map[string]any{
-		"token": invAlice.Token, "username": "alice", "display_name": "Alice", "password": "Password123!", "device_id": "alice-ios",
+		"token": invAlice.InviteURL, "username": "alice", "display_name": "Alice", "password": "Password123!", "device_id": "alice-ios",
 	}, http.StatusCreated, &alicePair)
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/auth/register-invite", "", map[string]any{
 		"token": invBob.ShortCode, "username": "bob", "display_name": "Bob", "password": "Password123!", "device_id": "bob-android",
 	}, http.StatusCreated, &bobPair)
+
+	// Verify web invite page renders real sanka:// deep link (not #ZgotmplZ)
+	webResp, err := ts.Client().Get(ts.URL + "/invite/" + invAlice.Token)
+	if err != nil || webResp.StatusCode != http.StatusOK {
+		t.Fatalf("web invite page failed: err=%v", err)
+	}
+	var webBuf bytes.Buffer
+	_, _ = webBuf.ReadFrom(webResp.Body)
+	webResp.Body.Close()
+	if bytes.Contains(webBuf.Bytes(), []byte("ZgotmplZ")) || !bytes.Contains(webBuf.Bytes(), []byte("sanka://invite/")) {
+		t.Fatalf("web invite page deep link was sanitized or missing")
+	}
+
+	// Verify PUT /me/device accepts empty user_id & updated_at strings (Android client compatibility)
+	doJSON(t, ts.Client(), http.MethodPut, ts.URL+"/api/v1/me/device", bobPair.AccessToken, map[string]any{
+		"user_id": "", "updated_at": "", "device_id": "bob-android", "device_model": "Pixel 9",
+		"os_name": "Android", "os_version": "15", "battery_level": 76, "network_type": "wifi",
+	}, http.StatusOK, nil)
 
 	// Single-use invite reuse must fail
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/auth/register-invite", "", map[string]any{

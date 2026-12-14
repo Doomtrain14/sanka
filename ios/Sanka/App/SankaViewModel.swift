@@ -42,11 +42,12 @@ struct CameraTarget: Equatable {
 
 struct BubbleDraft: Equatable {
     var active: Bool = false
+    var editingBubbleId: String? = nil
     var name: String = ""
     var scope: String = "personal"
     var groupId: String? = nil
     var icon: String = "home"
-    var color: String = "#0D9488"
+    var color: String = "#448AFF"
     var centerLat: Double = 14.5995
     var centerLng: Double = 120.9842
     var radiusM: Double = 200.0
@@ -198,6 +199,17 @@ final class SankaViewModel: ObservableObject {
             }
             Task { await refreshAll() }
         }
+
+        // Gentle 15s live polling fallback so other members' battery/phone/network/status stay fresh
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard let self else { break }
+                if self.isAuthenticated && self.activeTab == .map, let gid = self.selectedGroupId {
+                    await self.loadGroupLive(gid)
+                }
+            }
+        }
     }
 
     func locateMe() {
@@ -208,12 +220,21 @@ final class SankaViewModel: ObservableObject {
     }
 
     func handleDeepLink(_ url: URL) {
-        guard url.scheme?.lowercased() == "sanka" else { return }
-        if url.host == "invite" {
-            let token = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            if !token.isEmpty {
-                pendingInviteToken = token
-            }
+        let token = SankaFormatting.extractInviteToken(url.absoluteString)
+        if !token.isEmpty {
+            pendingInviteToken = token
+        }
+        var serverFromLink: String? = nil
+        if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let q = comps.queryItems?.first(where: { $0.name == "server" })?.value,
+           !q.isEmpty {
+            serverFromLink = q
+        } else if (url.scheme == "http" || url.scheme == "https"), let host = url.host {
+            let portPart = url.port.map { ":\($0)" } ?? ""
+            serverFromLink = "\(url.scheme!)://\(host)\(portPart)"
+        }
+        if let serverFromLink, !isAuthenticated {
+            Task { await checkServer(serverFromLink) }
         }
     }
 
@@ -306,12 +327,13 @@ final class SankaViewModel: ObservableObject {
 
     func registerWithInvite(token: String, username: String, displayName: String, password: String) async {
         struct Req: Encodable { let token, username, display_name, password, device_id: String }
+        let cleanToken = SankaFormatting.extractInviteToken(token)
         isLoading = true
         errorMessage = nil
         do {
             let pair: TokenPairResponse = try await api.request(
                 "POST", path: "/api/v1/auth/register-invite",
-                body: Req(token: token, username: username, display_name: displayName, password: password, device_id: store.deviceID),
+                body: Req(token: cleanToken, username: username, display_name: displayName, password: password, device_id: store.deviceID),
                 authenticated: false
             )
             pendingInviteToken = ""
@@ -639,8 +661,27 @@ final class SankaViewModel: ObservableObject {
         let cLat = lat ?? fallback?.latitude ?? 14.5995
         let cLng = lng ?? fallback?.longitude ?? 120.9842
         activeTab = .bubbles
-        bubbleDraft = BubbleDraft(active: true, groupId: selectedGroupId, centerLat: cLat, centerLng: cLng)
+        bubbleDraft = BubbleDraft(active: true, editingBubbleId: nil, groupId: selectedGroupId, centerLat: cLat, centerLng: cLng)
         cameraTarget = CameraTarget(latitude: cLat, longitude: cLng, zoom: 15.0)
+    }
+
+    func editBubble(_ bubble: BubbleDto) {
+        activeTab = .bubbles
+        bubbleDraft = BubbleDraft(
+            active: true,
+            editingBubbleId: bubble.id,
+            name: bubble.name,
+            scope: bubble.scope,
+            groupId: bubble.groupId,
+            icon: bubble.icon,
+            color: bubble.color,
+            centerLat: bubble.centerLat,
+            centerLng: bubble.centerLng,
+            radiusM: bubble.radiusM,
+            triggerOnEnter: bubble.triggerOnEnter,
+            triggerOnExit: bubble.triggerOnExit
+        )
+        cameraTarget = CameraTarget(latitude: bubble.centerLat, longitude: bubble.centerLng, zoom: 15.2)
     }
 
     func saveBubbleDraft() async {
@@ -649,29 +690,52 @@ final class SankaViewModel: ObservableObject {
             errorMessage = "Please give your bubble a name"
             return
         }
-        struct Req: Encodable {
-            let scope: String; let group_id: String?; let name, icon, color: String
-            let center_lat, center_lng, radius_m: Double
-            let trigger_on_enter, trigger_on_exit: Bool
-        }
         do {
-            let created: BubbleDto = try await api.request(
-                "POST", path: "/api/v1/bubbles",
-                body: Req(
-                    scope: bubbleDraft.scope,
-                    group_id: bubbleDraft.scope == "group" ? (bubbleDraft.groupId ?? selectedGroupId) : nil,
-                    name: name,
-                    icon: bubbleDraft.icon,
-                    color: bubbleDraft.color,
-                    center_lat: bubbleDraft.centerLat,
-                    center_lng: bubbleDraft.centerLng,
-                    radius_m: bubbleDraft.radiusM,
-                    trigger_on_enter: bubbleDraft.triggerOnEnter,
-                    trigger_on_exit: bubbleDraft.triggerOnExit
+            if let editId = bubbleDraft.editingBubbleId {
+                struct PatchReq: Encodable {
+                    let name, icon, color: String
+                    let center_lat, center_lng, radius_m: Double
+                    let trigger_on_enter, trigger_on_exit: Bool
+                }
+                let updated: BubbleDto = try await api.request(
+                    "PATCH", path: "/api/v1/bubbles/\(editId)",
+                    body: PatchReq(
+                        name: name,
+                        icon: bubbleDraft.icon,
+                        color: bubbleDraft.color,
+                        center_lat: bubbleDraft.centerLat,
+                        center_lng: bubbleDraft.centerLng,
+                        radius_m: bubbleDraft.radiusM,
+                        trigger_on_enter: bubbleDraft.triggerOnEnter,
+                        trigger_on_exit: bubbleDraft.triggerOnExit
+                    )
                 )
-            )
-            bubbleDraft = BubbleDraft(active: false)
-            bannerMessage = "Bubble '\(created.name)' created"
+                bubbleDraft = BubbleDraft(active: false)
+                bannerMessage = "Bubble '\(updated.name)' updated"
+            } else {
+                struct CreateReq: Encodable {
+                    let scope: String; let group_id: String?; let name, icon, color: String
+                    let center_lat, center_lng, radius_m: Double
+                    let trigger_on_enter, trigger_on_exit: Bool
+                }
+                let created: BubbleDto = try await api.request(
+                    "POST", path: "/api/v1/bubbles",
+                    body: CreateReq(
+                        scope: bubbleDraft.scope,
+                        group_id: bubbleDraft.scope == "group" ? (bubbleDraft.groupId ?? selectedGroupId) : nil,
+                        name: name,
+                        icon: bubbleDraft.icon,
+                        color: bubbleDraft.color,
+                        center_lat: bubbleDraft.centerLat,
+                        center_lng: bubbleDraft.centerLng,
+                        radius_m: bubbleDraft.radiusM,
+                        trigger_on_enter: bubbleDraft.triggerOnEnter,
+                        trigger_on_exit: bubbleDraft.triggerOnExit
+                    )
+                )
+                bubbleDraft = BubbleDraft(active: false)
+                bannerMessage = "Bubble '\(created.name)' created"
+            }
             await loadBubbles()
         } catch {
             errorMessage = error.localizedDescription

@@ -358,13 +358,37 @@ func (s *Service) RevokeInvite(ctx context.Context, inviteID uuid.UUID) error {
 	return nil
 }
 
+// normalizeInviteInput accepts raw tokens, full invite URLs (https://.../invite/<tok> or sanka://invite/<tok>),
+// and hyphenated or unhyphenated short codes (SNK-XXXX-XXXX or SNKXXXXXXXX).
+func normalizeInviteInput(raw string) (token string, shortCode string) {
+	s := strings.TrimSpace(raw)
+	if idx := strings.Index(s, "/invite/"); idx >= 0 {
+		s = s[idx+len("/invite/"):]
+	} else if strings.HasPrefix(strings.ToLower(s), "sanka://invite/") {
+		s = s[len("sanka://invite/"):]
+	}
+	if q := strings.IndexAny(s, "?#"); q >= 0 {
+		s = s[:q]
+	}
+	s = strings.Trim(s, "/ ")
+	token = s
+
+	upper := strings.ToUpper(s)
+	alnum := strings.ReplaceAll(upper, "-", "")
+	if len(alnum) == 11 && strings.HasPrefix(alnum, "SNK") {
+		shortCode = fmt.Sprintf("SNK-%s-%s", alnum[3:7], alnum[7:11])
+	} else {
+		shortCode = upper
+	}
+	return token, shortCode
+}
+
 func (s *Service) PreviewInvite(ctx context.Context, tokenOrCode string) (*InvitePreview, error) {
-	key := strings.TrimSpace(tokenOrCode)
-	if key == "" {
+	token, shortCode := normalizeInviteInput(tokenOrCode)
+	if token == "" {
 		return &InvitePreview{Valid: false}, nil
 	}
-	tokenHash := HashOpaqueToken(key)
-	upperCode := strings.ToUpper(key)
+	tokenHash := HashOpaqueToken(token)
 
 	var label string
 	var maxUses, useCount int
@@ -374,7 +398,7 @@ func (s *Service) PreviewInvite(ctx context.Context, tokenOrCode string) (*Invit
 		SELECT label, max_uses, use_count, expires_at, revoked_at
 		FROM user_invites
 		WHERE token_hash = $1 OR short_code = $2
-	`, tokenHash, upperCode).Scan(&label, &maxUses, &useCount, &expiresAt, &revokedAt)
+	`, tokenHash, shortCode).Scan(&label, &maxUses, &useCount, &expiresAt, &revokedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &InvitePreview{Valid: false}, nil
 	}
@@ -401,8 +425,8 @@ func (s *Service) RegisterWithInvite(ctx context.Context, tokenOrCode, username,
 	if err != nil {
 		return nil, err
 	}
-	key := strings.TrimSpace(tokenOrCode)
-	if key == "" {
+	token, shortCode := normalizeInviteInput(tokenOrCode)
+	if token == "" {
 		return nil, ErrInvalidInvite
 	}
 
@@ -421,7 +445,7 @@ func (s *Service) RegisterWithInvite(ctx context.Context, tokenOrCode, username,
 		  AND expires_at > NOW()
 		  AND use_count < max_uses
 		RETURNING id
-	`, HashOpaqueToken(key), strings.ToUpper(key)).Scan(&inviteID)
+	`, HashOpaqueToken(token), shortCode).Scan(&inviteID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidInvite
 	}

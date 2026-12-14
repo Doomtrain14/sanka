@@ -2,6 +2,8 @@ package com.sanka.app
 
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.service.LocationForegroundService
+import com.sanka.app.ui.components.extractInviteToken
+import com.sanka.app.ui.components.formatAutoHyphenCode
 import com.sanka.app.ui.components.formatCompactRelativeTime
 import com.sanka.app.ui.components.formatDistance
 import com.sanka.app.ui.components.formatDuration
@@ -69,5 +71,17 @@ class SankaLogicTest {
         assertEquals("Pixel 9 Pro", shortenDeviceModel("Google Pixel 9 Pro"))
         assertEquals("Now", formatCompactRelativeTime(Instant.now().minusSeconds(10).toString()))
         assertEquals("5m", formatCompactRelativeTime(Instant.now().minusSeconds(310).toString()))
+    }
+
+    @Test
+    fun autoHyphenAndInviteLinkExtractionWorkCleanly() {
+        assertEquals("SNK-ABCD-1234", formatAutoHyphenCode("snkabcd1234"))
+        assertEquals("GRP-9876-WXYZ", formatAutoHyphenCode("grp9876wxyz", allowLinks = false))
+        assertEquals(
+            "https://sanka.doomtrain.org/invite/tok123",
+            formatAutoHyphenCode("https://sanka.doomtrain.org/invite/tok123", allowLinks = true)
+        )
+        assertEquals("tok123", extractInviteToken("https://sanka.doomtrain.org/invite/tok123?foo=1"))
+        assertEquals("tok123", extractInviteToken("sanka://invite/tok123?server=https://sanka.doomtrain.org"))
     }
 }
