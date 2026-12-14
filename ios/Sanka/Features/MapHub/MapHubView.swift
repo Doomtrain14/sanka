@@ -16,39 +16,45 @@ struct MapHubView: View {
     var body: some View {
         Group {
             if isTablet {
-                // iPad Adaptive Dual-Pane Layout: Persistent 360pt sidebar + full-bleed map
+                // iPad Adaptive Dual-Pane Layout: expands smoothly to 420pt when Path History is open
                 HStack(spacing: 0) {
                     panelBody
-                        .frame(width: 370)
+                        .frame(width: vm.historyMember != nil ? 420 : 360)
                         .background(SankaColors.bgCanvas)
                     Divider()
                     mapCanvas
                 }
+                .animation(.spring(response: 0.36, dampingFraction: 0.85), value: vm.historyMember?.userId)
             } else {
-                // iPhone Adaptive Layout: Full-bleed map + expandable bottom sheet
+                // iPhone Adaptive Layout: Path History glides smoothly up to 72% height so activities have generous room
                 GeometryReader { geo in
-                    let mapRatio: CGFloat = (sheetExpanded || vm.historyMember != nil) ? 0.44 : 0.58
+                    let mapRatio: CGFloat = vm.historyMember != nil ? 0.28 : (sheetExpanded ? 0.42 : 0.58)
                     VStack(spacing: 0) {
                         mapCanvas
                             .frame(height: geo.size.height * mapRatio)
                         VStack(spacing: 0) {
                             if vm.historyMember == nil {
                                 Capsule()
-                                    .fill(Color(.separator))
+                                    .fill(SankaColors.borderStrong)
                                     .frame(width: 42, height: 4)
                                     .padding(.top, 8)
                                     .padding(.bottom, 4)
                                     .frame(maxWidth: .infinity)
                                     .contentShape(Rectangle())
-                                    .onTapGesture { withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) { sheetExpanded.toggle() } }
+                                    .onTapGesture {
+                                        SankaHaptics.tap()
+                                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) { sheetExpanded.toggle() }
+                                    }
                             }
                             panelBody
                         }
                         .frame(maxHeight: .infinity)
                         .background(SankaColors.bgCanvas)
-                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .shadow(color: .black.opacity(0.24), radius: 14, y: -4)
                     }
+                    .animation(.spring(response: 0.36, dampingFraction: 0.84), value: vm.historyMember?.userId)
+                    .animation(.spring(response: 0.34, dampingFraction: 0.84), value: sheetExpanded)
                 }
             }
         }
@@ -157,9 +163,19 @@ struct MapHubView: View {
 
     @ViewBuilder
     private var panelBody: some View {
-        if let member = vm.historyMember {
-            PathHistoryView(member: member, vm: vm)
-        } else {
+        ZStack {
+            if let member = vm.historyMember {
+                PathHistoryView(member: member, vm: vm)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                friendsListBody
+                    .transition(.opacity)
+            }
+        }
+        .animation(.spring(response: 0.36, dampingFraction: 0.84), value: vm.historyMember?.userId)
+    }
+
+    private var friendsListBody: some View {
             VStack(alignment: .leading, spacing: 10) {
                 if vm.groups.isEmpty {
                     VStack(spacing: 10) {
@@ -249,6 +265,10 @@ struct MapHubView: View {
 
                                         if vm.selectedGroupId != nil {
                                             Button {
+                                                SankaHaptics.tap()
+                                                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                                    vm.historyMember = member
+                                                }
                                                 Task { await vm.openMemberHistory(member, days: 1) }
                                             } label: {
                                                 Label("Path History", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill")
@@ -264,6 +284,5 @@ struct MapHubView: View {
                     .padding(.bottom, 16)
                 }
             }
-        }
     }
 }

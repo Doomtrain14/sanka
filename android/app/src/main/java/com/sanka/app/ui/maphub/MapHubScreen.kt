@@ -1,6 +1,17 @@
 package com.sanka.app.ui.maphub
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -34,34 +45,48 @@ fun MapHubScreen(
     val scrubberCoord = state.allHistoryPoints.getOrNull(state.scrubberIndex)?.second
 
     if (isTablet) {
-        // Adaptive Tablet Dual-Pane Layout: Persistent 360dp side panel beside full-bleed MapLibre map
+        // Adaptive Tablet Dual-Pane Layout: expands smoothly to 420dp when Path History is open
+        val sidebarWidth by animateDpAsState(
+            targetValue = if (state.historyMember != null) 420.dp else 360.dp,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+            label = "tabletPanelWidth"
+        )
         Row(modifier = Modifier.fillMaxSize()) {
             Surface(
-                modifier = Modifier.width(370.dp).fillMaxHeight(),
+                modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
                 color = MaterialTheme.colorScheme.background,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                if (state.historyMember != null) {
-                    PathHistoryPanel(
-                        serverUrl = state.serverUrl,
-                        member = state.historyMember,
-                        selectedDays = state.historyDays,
-                        history = state.historyResponse,
-                        scrubberIndex = state.scrubberIndex,
-                        allPoints = state.allHistoryPoints,
-                        onChangeDays = { vm.openMemberHistory(state.historyMember, it) },
-                        onScrub = { vm.setScrubberIndex(it) },
-                        onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
-                        onClose = { vm.closeMemberHistory() }
-                    )
-                } else {
-                    FriendsPanelContent(
-                        state = state,
-                        onSelectGroup = { vm.selectGroup(it) },
-                        onFocusMember = { vm.focusOnMember(it) },
-                        onOpenHistory = { vm.openMemberHistory(it, 1) },
-                        onOpenGroups = { vm.selectTab(com.sanka.app.ui.SankaTab.GROUPS) }
-                    )
+                AnimatedContent(
+                    targetState = state.historyMember,
+                    transitionSpec = {
+                        (slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 4 } + fadeIn(tween(220))) togetherWith
+                            (slideOutVertically(tween(180)) { it / 6 } + fadeOut(tween(150)))
+                    },
+                    label = "tabletHistoryAnim"
+                ) { histMember ->
+                    if (histMember != null) {
+                        PathHistoryPanel(
+                            serverUrl = state.serverUrl,
+                            member = histMember,
+                            selectedDays = state.historyDays,
+                            history = state.historyResponse,
+                            scrubberIndex = state.scrubberIndex,
+                            allPoints = state.allHistoryPoints,
+                            onChangeDays = { vm.openMemberHistory(histMember, it) },
+                            onScrub = { vm.setScrubberIndex(it) },
+                            onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
+                            onClose = { vm.closeMemberHistory() }
+                        )
+                    } else {
+                        FriendsPanelContent(
+                            state = state,
+                            onSelectGroup = { vm.selectGroup(it) },
+                            onFocusMember = { vm.focusOnMember(it) },
+                            onOpenHistory = { vm.openMemberHistory(it, 1) },
+                            onOpenGroups = { vm.selectTab(com.sanka.app.ui.SankaTab.GROUPS) }
+                        )
+                    }
                 }
             }
 
@@ -76,11 +101,21 @@ fun MapHubScreen(
             }
         }
     } else {
-        // Phone Adaptive Layout: Full-bleed Map + cleanly aligned Bottom Panel (toggles peek/expanded)
+        // Phone Adaptive Layout: Smoothly animates Path History sheet up to 72% height for roomy activities list
         var panelExpanded by remember { mutableStateOf(false) }
+        val targetMapWeight = when {
+            state.historyMember != null -> 0.28f
+            panelExpanded -> 0.42f
+            else -> 0.58f
+        }
+        val mapWeight by animateFloatAsState(
+            targetValue = targetMapWeight,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+            label = "phoneMapWeight"
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.weight(if (panelExpanded || state.historyMember != null) 0.44f else 0.60f).fillMaxWidth()) {
+            Box(modifier = Modifier.weight(mapWeight).fillMaxWidth()) {
                 MapCanvasWithControls(
                     state = state,
                     vm = vm,
@@ -91,47 +126,56 @@ fun MapHubScreen(
             }
 
             Surface(
-                modifier = Modifier.weight(if (panelExpanded || state.historyMember != null) 0.56f else 0.40f).fillMaxWidth(),
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                modifier = Modifier.weight(1f - mapWeight).fillMaxWidth(),
+                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
                 color = MaterialTheme.colorScheme.background,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 shadowElevation = 8.dp
             ) {
-                if (state.historyMember != null) {
-                    PathHistoryPanel(
-                        serverUrl = state.serverUrl,
-                        member = state.historyMember,
-                        selectedDays = state.historyDays,
-                        history = state.historyResponse,
-                        scrubberIndex = state.scrubberIndex,
-                        allPoints = state.allHistoryPoints,
-                        onChangeDays = { vm.openMemberHistory(state.historyMember, it) },
-                        onScrub = { vm.setScrubberIndex(it) },
-                        onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
-                        onClose = { vm.closeMemberHistory() }
-                    )
-                } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { panelExpanded = !panelExpanded }
-                                .padding(top = 8.dp, bottom = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                modifier = Modifier.width(42.dp).height(4.dp),
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.outline
-                            ) {}
-                        }
-                        FriendsPanelContent(
-                            state = state,
-                            onSelectGroup = { vm.selectGroup(it) },
-                            onFocusMember = { vm.focusOnMember(it) },
-                            onOpenHistory = { vm.openMemberHistory(it, 1) },
-                            onOpenGroups = { vm.selectTab(com.sanka.app.ui.SankaTab.GROUPS) }
+                AnimatedContent(
+                    targetState = state.historyMember,
+                    transitionSpec = {
+                        (slideInVertically(spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)) { it / 3 } + fadeIn(tween(240))) togetherWith
+                            (slideOutVertically(tween(180)) { it / 4 } + fadeOut(tween(150)))
+                    },
+                    label = "phoneHistoryAnim"
+                ) { histMember ->
+                    if (histMember != null) {
+                        PathHistoryPanel(
+                            serverUrl = state.serverUrl,
+                            member = histMember,
+                            selectedDays = state.historyDays,
+                            history = state.historyResponse,
+                            scrubberIndex = state.scrubberIndex,
+                            allPoints = state.allHistoryPoints,
+                            onChangeDays = { vm.openMemberHistory(histMember, it) },
+                            onScrub = { vm.setScrubberIndex(it) },
+                            onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
+                            onClose = { vm.closeMemberHistory() }
                         )
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { panelExpanded = !panelExpanded }
+                                    .padding(top = 8.dp, bottom = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    modifier = Modifier.width(42.dp).height(4.dp),
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.outline
+                                ) {}
+                            }
+                            FriendsPanelContent(
+                                state = state,
+                                onSelectGroup = { vm.selectGroup(it) },
+                                onFocusMember = { vm.focusOnMember(it) },
+                                onOpenHistory = { vm.openMemberHistory(it, 1) },
+                                onOpenGroups = { vm.selectTab(com.sanka.app.ui.SankaTab.GROUPS) }
+                            )
+                        }
                     }
                 }
             }

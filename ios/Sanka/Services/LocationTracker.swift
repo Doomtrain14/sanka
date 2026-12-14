@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import UIKit
 
 final class LocationTracker: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
@@ -13,17 +14,33 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         super.init()
         manager.delegate = self
         manager.activityType = .other
-        manager.pausesLocationUpdatesAutomatically = false
+        // Allow iOS to cleanly suspend/replace the app when stationary (prevents Sideloadly/installd hang)
+        manager.pausesLocationUpdatesAutomatically = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWillTerminate),
+            name: UIApplication.willTerminateNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleWillTerminate() {
+        stop()
     }
 
     func start(highPrecision: Bool) {
         manager.desiredAccuracy = highPrecision ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
-        manager.distanceFilter = highPrecision ? 5 : 12
+        manager.distanceFilter = highPrecision ? 8 : 15
 
         if manager.authorizationStatus == .notDetermined {
             manager.requestAlwaysAuthorization()
         }
-        if Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") != nil {
+        if Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") != nil,
+           manager.authorizationStatus == .authorizedAlways {
             manager.allowsBackgroundLocationUpdates = true
         }
         motion.start()
@@ -32,6 +49,7 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
 
     func stop() {
         motion.stop()
+        manager.allowsBackgroundLocationUpdates = false
         manager.stopUpdatingLocation()
     }
 

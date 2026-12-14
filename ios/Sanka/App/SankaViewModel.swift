@@ -21,6 +21,16 @@ enum SankaTab: String, CaseIterable, Identifiable {
         case .settings: return "gearshape.fill"
         }
     }
+
+    var outlinedSymbol: String {
+        switch self {
+        case .map: return "map"
+        case .groups: return "person.3"
+        case .bubbles: return "dot.radiowaves.left.and.right"
+        case .admin: return "shield"
+        case .settings: return "gearshape"
+        }
+    }
 }
 
 struct CameraTarget: Equatable {

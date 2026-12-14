@@ -59,9 +59,9 @@ fun OnboardingScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Image(
-                        painter = painterResource(id = R.mipmap.ic_launcher),
+                        painter = painterResource(id = R.drawable.sanka_logo),
                         contentDescription = "Sanka Icon",
-                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp))
+                        modifier = Modifier.size(64.dp)
                     )
                     Column {
                         Text("Sanka", style = MaterialTheme.typography.headlineMedium)

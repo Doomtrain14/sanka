@@ -23,28 +23,23 @@ def cubic_bezier(p0, p1, p2, p3, steps=48):
 
 
 def draw_pin_polygon(tx, ty) -> list[tuple[float, float]]:
-    """Build a perfectly smooth C1-continuous rounded-tip location pin silhouette."""
-    r = 242.0
-    cy = 426.0
-    top_y = cy - r  # 184
+    """Build a bold, larger smooth C1-continuous rounded-tip location pin silhouette (y=112..904)."""
+    r = 282.0
+    cy = 394.0
+    top_y = cy - r  # 112
     k = 0.55228475 * r
 
     p_top = (tx(512), ty(top_y))
     p_left = (tx(512 - r), ty(cy))
     p_right = (tx(512 + r), ty(cy))
-    p_tip_l = (tx(499), ty(796))
-    p_tip_r = (tx(525), ty(796))
+    p_tip_l = (tx(496), ty(896))
+    p_tip_r = (tx(528), ty(896))
 
     pts = []
-    # Top -> Left quarter circle
     pts.extend(cubic_bezier(p_top, (tx(512 - k), ty(top_y)), (tx(512 - r), ty(cy - k)), p_left, 56))
-    # Left -> Rounded tip (vertical tangent at p_left for seamless C1 join)
-    pts.extend(cubic_bezier(p_left, (tx(512 - r), ty(578)), (tx(418), ty(730)), p_tip_l, 56)[1:])
-    # Smooth rounded bottom tip
-    pts.extend(cubic_bezier(p_tip_l, (tx(507), ty(803)), (tx(517), ty(803)), p_tip_r, 16)[1:])
-    # Tip -> Right
-    pts.extend(cubic_bezier(p_tip_r, (tx(606), ty(730)), (tx(512 + r), ty(578)), p_right, 56)[1:])
-    # Right -> Top quarter circle
+    pts.extend(cubic_bezier(p_left, (tx(512 - r), ty(582)), (tx(396), ty(796)), p_tip_l, 56)[1:])
+    pts.extend(cubic_bezier(p_tip_l, (tx(505), ty(906)), (tx(519), ty(906)), p_tip_r, 16)[1:])
+    pts.extend(cubic_bezier(p_tip_r, (tx(628), ty(796)), (tx(512 + r), ty(582)), p_right, 56)[1:])
     pts.extend(cubic_bezier(p_right, (tx(512 + r), ty(cy - k)), (tx(512 + k), ty(top_y)), p_top, 56)[1:])
     return pts
 
@@ -66,10 +61,28 @@ def make_vertical_gradient(size: int, top_rgb, mid_rgb, bot_rgb) -> Image.Image:
     return img.resize((size, size), Image.Resampling.BICUBIC)
 
 
+def draw_s_cutout_mask(s: int, tx, ty, tr) -> Image.Image:
+    """Carve two silky rounded stadium channels into the pin so the solid pin forms a bold letter 'S'."""
+    pin_pts = draw_pin_polygon(tx, ty)
+    mask = Image.new("L", (s, s), 0)
+    mdraw = ImageDraw.Draw(mask)
+    mdraw.polygon(pin_pts, fill=255)
+
+    # Seamless stadium/pill cutout for upper-right S gap (circle + matching-height rect -> zero jagged corners!)
+    ux, uy, ur = tx(512), ty(338), tr(72)
+    mdraw.rounded_rectangle((ux - ur, uy - ur, tx(880), uy + ur), radius=ur, fill=0)
+
+    # Seamless stadium/pill cutout for lower-left S gap
+    lx, ly, lr = tx(512), ty(568), tr(66)
+    mdraw.rounded_rectangle((tx(140), ly - lr, lx + lr, ly + lr), radius=lr, fill=0)
+
+    return mask
+
+
 def render_icon(variant: str = "transparent", size: int = 1024, inset_scale: float = 0.94) -> Image.Image:
     """
-    Original Coral-Red (#EA4335) Sanka pin with Piks-Blue (#448AFF) live beacon and subtle radar arcs.
-    No custom backdrop — OS supplies the icon background.
+    Original S-Pin icon: stylized letter 'S' forming the Coral-Red (#EA4335) map pin,
+    boldly larger than the subtle radar circles behind it. OS supplies the background.
     """
     s = SUPERSAMPLE
     scale = (s / 1024.0) * inset_scale
@@ -91,11 +104,11 @@ def render_icon(variant: str = "transparent", size: int = 1024, inset_scale: flo
 
     if variant == "dark_transparent":
         pin_grad = make_vertical_gradient(s, (255, 107, 94), (234, 67, 53), (218, 52, 38))
-        ring1 = (105, 162, 255, 86)
-        ring2 = (255, 107, 94, 72)
+        ring1 = (105, 162, 255, 92)
+        ring2 = (255, 107, 94, 76)
         beacon1 = (105, 162, 255, 255)
         beacon2 = (251, 191, 36, 255)
-        anchor = (234, 67, 53, 72)
+        anchor = (234, 67, 53, 76)
         core = (105, 162, 255, 255)
     elif variant == "tinted_transparent":
         pin_grad = make_vertical_gradient(s, (255, 255, 255), (235, 238, 244), (212, 218, 228))
@@ -105,64 +118,57 @@ def render_icon(variant: str = "transparent", size: int = 1024, inset_scale: flo
         beacon2 = (230, 234, 240, 255)
         anchor = (255, 255, 255, 72)
         core = (255, 255, 255, 255)
-    else:  # Original Sanka Coral-Red (#EA4335) + Piks Blue (#448AFF)
+    else:
         pin_grad = make_vertical_gradient(s, (242, 92, 80), (234, 67, 53), (209, 52, 38))
-        ring1 = (68, 138, 255, 58)
-        ring2 = (234, 67, 53, 48)
+        ring1 = (68, 138, 255, 66)
+        ring2 = (234, 67, 53, 52)
         beacon1 = (68, 138, 255, 255)
         beacon2 = (245, 158, 11, 255)
         anchor = (234, 67, 53, 52)
         core = (68, 138, 255, 255)
 
-    # 1. Subtle concentric radar arcs & orbiting friend beacons
+    # 1. Smaller concentric radar circles tucked BEHIND the larger S-Pin (pin breaks cleanly outside!)
     overlay = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     odraw = ImageDraw.Draw(overlay)
-    rcx, rcy = tx(512), ty(524)
-    for r_val, stroke_c, w_val in [(378, ring1, 14), (282, ring2, 12)]:
+    rcx, rcy = tx(512), ty(520)
+    for r_val, stroke_c, w_val in [(306, ring1, 14), (218, ring2, 12)]:
         r = tr(r_val)
         odraw.ellipse((rcx - r, rcy - r, rcx + r, rcy + r), outline=stroke_c, width=max(2, int(round(tr(w_val)))))
 
-    b1x, b1y = tx(780), ty(256)
-    odraw.ellipse((b1x - tr(32), b1y - tr(32), b1x + tr(32), b1y + tr(32)), fill=(beacon1[0], beacon1[1], beacon1[2], 50))
-    odraw.ellipse((b1x - tr(18), b1y - tr(18), b1x + tr(18), b1y + tr(18)), fill=beacon1)
+    # Orbiting friend beacons positioned cleanly clear of the S gaps
+    b1x, b1y = tx(808), ty(444)
+    odraw.ellipse((b1x - tr(28), b1y - tr(28), b1x + tr(28), b1y + tr(28)), fill=(beacon1[0], beacon1[1], beacon1[2], 52))
+    odraw.ellipse((b1x - tr(16), b1y - tr(16), b1x + tr(16), b1y + tr(16)), fill=beacon1)
 
-    b2x, b2y = tx(220), ty(676)
-    odraw.ellipse((b2x - tr(24), b2y - tr(24), b2x + tr(24), b2y + tr(24)), fill=(beacon2[0], beacon2[1], beacon2[2], 54))
-    odraw.ellipse((b2x - tr(13), b2y - tr(13), b2x + tr(13), b2y + tr(13)), fill=beacon2)
+    b2x, b2y = tx(232), ty(652)
+    odraw.ellipse((b2x - tr(22), b2y - tr(22), b2x + tr(22), b2y + tr(22)), fill=(beacon2[0], beacon2[1], beacon2[2], 54))
+    odraw.ellipse((b2x - tr(12), b2y - tr(12), b2x + tr(12), b2y + tr(12)), fill=beacon2)
 
-    ax, ay = tx(512), ty(828)
-    odraw.ellipse((ax - tr(90), ay - tr(23), ax + tr(90), ay + tr(23)), fill=anchor)
-    odraw.ellipse((ax - tr(44), ay - tr(11), ax + tr(44), ay + tr(11)), fill=(anchor[0], anchor[1], anchor[2], 82))
+    # Soft ground pulse under pin tip
+    ax, ay = tx(512), ty(922)
+    odraw.ellipse((ax - tr(96), ay - tr(22), ax + tr(96), ay + tr(22)), fill=anchor)
+    odraw.ellipse((ax - tr(46), ay - tr(10), ax + tr(46), ay + tr(10)), fill=(anchor[0], anchor[1], anchor[2], 85))
 
     base = Image.alpha_composite(base, overlay)
 
-    # 2. Smooth Coral-Red (#EA4335) pin with spotless hollow center cutout
-    pin_pts = draw_pin_polygon(tx, ty)
-    pcx, pcy = tx(512), ty(426)
-    r_cut = tr(108)
+    # 2. Bold Coral-Red S-Pin (larger than the circles behind it)
+    s_pin_mask = draw_s_cutout_mask(s, tx, ty, tr)
 
     if variant in ("light_plate", "transparent"):
-        shadow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-        sdraw = ImageDraw.Draw(shadow)
-        sdraw.polygon([(x, y + tr(16)) for (x, y) in pin_pts], fill=(209, 52, 38, 42))
-        shadow = shadow.filter(ImageFilter.GaussianBlur(radius=tr(20)))
-        hole_mask = Image.new("L", (s, s), 255)
-        ImageDraw.Draw(hole_mask).ellipse((pcx - r_cut, pcy - r_cut, pcx + r_cut, pcy + r_cut), fill=0)
-        shadow_clean = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-        shadow_clean.paste(shadow, (0, 0), hole_mask)
-        base = Image.alpha_composite(base, shadow_clean)
-
-    pin_mask = Image.new("L", (s, s), 0)
-    mdraw = ImageDraw.Draw(pin_mask)
-    mdraw.polygon(pin_pts, fill=255)
-    mdraw.ellipse((pcx - r_cut, pcy - r_cut, pcx + r_cut, pcy + r_cut), fill=0)
+        # Soft drop shadow matching the S-Pin silhouette without tinting the cutouts
+        shadow_raw = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        shadow_fill = Image.new("RGBA", (s, s), (209, 52, 38, 44))
+        shadow_raw.paste(shadow_fill, (0, int(round(tr(14)))), s_pin_mask)
+        shadow_raw = shadow_raw.filter(ImageFilter.GaussianBlur(radius=tr(18)))
+        base = Image.alpha_composite(base, shadow_raw)
 
     pin_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    pin_layer.paste(pin_grad, (0, 0), pin_mask)
+    pin_layer.paste(pin_grad, (0, 0), s_pin_mask)
 
+    # Live Piks-Blue beacon dot centered in the upper eye of the 'S'
     pdraw = ImageDraw.Draw(pin_layer)
-    r_core = tr(46)
-    pdraw.ellipse((pcx - r_core, pcy - r_core, pcx + r_core, pcy + r_core), fill=core)
+    ux, uy, r_core = tx(512), ty(338), tr(42)
+    pdraw.ellipse((ux - r_core, uy - r_core, ux + r_core, uy + r_core), fill=core)
 
     base = Image.alpha_composite(base, pin_layer)
     return base.resize((size, size), Image.Resampling.LANCZOS)
@@ -232,6 +238,13 @@ def main() -> None:
         resized = transparent_1024.resize((px, px), Image.Resampling.LANCZOS)
         resized.save(target / "ic_launcher.png", "PNG", optimize=True)
         resized.save(target / "ic_launcher_round.png", "PNG", optimize=True)
+
+    # 3b. Crash-proof transparent PNG logo for Compose OnboardingScreen (avoids adaptive-icon painterResource crash)
+    nodpi = android_res / "drawable-nodpi"
+    nodpi.mkdir(parents=True, exist_ok=True)
+    transparent_1024.resize((256, 256), Image.Resampling.LANCZOS).save(
+        nodpi / "sanka_logo.png", "PNG", optimize=True
+    )
 
     # 4. Web Invite Portal favicons & Apple Touch Icon
     light_ios_1024.resize((180, 180), Image.Resampling.LANCZOS).save(

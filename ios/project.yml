@@ -55,7 +55,6 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
           - location
-          - remote-notification
         NSLocationWhenInUseUsageDescription: Sanka uses your location to show where you are on your private group map and display your walking and driving paths.
         NSLocationAlwaysAndWhenInUseUsageDescription: Sanka uses background location to record your walking and driving paths and trigger Bubble Map Space arrival/departure alerts for groups you choose to share with.
         NSMotionUsageDescription: Sanka uses motion activity data to distinguish walking, running, cycling, driving, and stationary stops on your map paths.

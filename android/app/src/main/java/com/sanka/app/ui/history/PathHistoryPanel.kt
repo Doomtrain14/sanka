@@ -45,10 +45,10 @@ fun PathHistoryPanel(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Header with aligned avatar, name, device summary, and close button
+        // Compact header with avatar, name, date range & close button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -56,111 +56,119 @@ fun PathHistoryPanel(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 MemberAvatar(
                     displayName = member.displayName,
                     colorHex = member.avatarColor,
                     avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
-                    size = 40.dp
+                    size = 34.dp
                 )
                 Column {
-                    Text(member.displayName, style = MaterialTheme.typography.titleMedium)
+                    Text(member.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Text(
-                        "Walking & Driving Path History",
+                        "Path History",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close history")
+            // Compact inline range pills right beside close
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf(1 to "24h", 3 to "3d", 7 to "7d", 30 to "30d").forEach { (days, label) ->
+                    val sel = selectedDays == days
+                    Surface(
+                        onClick = { onChangeDays(days) },
+                        shape = RoundedCornerShape(7.dp),
+                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close history", modifier = Modifier.size(18.dp))
+                }
             }
         }
 
         DeviceInfoChipsRow(member.device, member.location?.recordedAt)
 
-        // Date Range Selector Pills (aligned equal-width row)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(1 to "24h", 3 to "3d", 7 to "7d", 30 to "30d").forEach { (days, label) ->
-                val selected = selectedDays == days
-                FilterChip(
-                    selected = selected,
-                    onClick = { onChangeDays(days) },
-                    label = { Text(label) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
         if (history == null) {
             Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                CircularProgressIndicator(modifier = Modifier.size(26.dp))
             }
             return
         }
 
-        // Color-coded Activity Distance Summary Row
+        // Slim single-row inline summary stats bar (compact to maximize space for activities below)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            SummaryStatPill(
+            CompactStatChip(
                 icon = Icons.AutoMirrored.Rounded.DirectionsWalk,
-                label = "Walked",
-                value = formatDistance(history.summary.walkingDistanceM),
+                label = formatDistance(history.summary.walkingDistanceM),
                 tint = SankaColors.ActivityWalking,
                 modifier = Modifier.weight(1f)
             )
-            SummaryStatPill(
+            CompactStatChip(
                 icon = Icons.Rounded.DirectionsCar,
-                label = "Drove",
-                value = formatDistance(history.summary.drivingDistanceM),
+                label = formatDistance(history.summary.drivingDistanceM),
                 tint = SankaColors.ActivityDriving,
                 modifier = Modifier.weight(1f)
             )
-            SummaryStatPill(
+            CompactStatChip(
                 icon = Icons.Rounded.Place,
-                label = "Stops",
-                value = "${history.summary.stopCount}",
+                label = "${history.summary.stopCount} stops",
                 tint = SankaColors.ActivityStationary,
                 modifier = Modifier.weight(1f)
             )
         }
 
-        // Interactive Timeline Scrubber
+        // Slim inline timeline scrubber
         if (allPoints.size >= 2) {
             val currentPair = allPoints[scrubberIndex.coerceIn(0, allPoints.lastIndex)]
             val currentTime = runCatching { timeFmt.format(Instant.parse(currentPair.second.recordedAt)) }.getOrDefault("")
-            SankaCard(padding = 12.dp) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Timeline Scrubber", style = MaterialTheme.typography.labelLarge)
-                    ActivityBadge(currentPair.first, currentPair.second.speedMps)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (currentTime.isNotBlank()) "$currentTime • ${scrubberIndex + 1}/${allPoints.size}" else "Timeline",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        ActivityBadge(currentPair.first, currentPair.second.speedMps)
+                    }
+                    Slider(
+                        value = scrubberIndex.toFloat(),
+                        onValueChange = { onScrub(it.toInt()) },
+                        valueRange = 0f..allPoints.lastIndex.toFloat(),
+                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                    )
                 }
-                Spacer(Modifier.height(4.dp))
-                Slider(
-                    value = scrubberIndex.toFloat(),
-                    onValueChange = { onScrub(it.toInt()) },
-                    valueRange = 0f..allPoints.lastIndex.toFloat(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = if (currentTime.isNotBlank()) "Point ${scrubberIndex + 1}/${allPoints.size} • $currentTime" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
 
-        // Tappable Trip & Stop Segment Cards
+        // Roomy Activities Timeline List
+        Text(
+            "Activities (${history.segments.size})",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         if (history.segments.isEmpty()) {
             SankaCard {
                 Text(
@@ -172,30 +180,30 @@ fun PathHistoryPanel(
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(history.segments.reversed()) { seg ->
                     val tint = SankaColors.activityColor(seg.activityType)
                     val startStr = runCatching { timeFmt.format(Instant.parse(seg.startedAt)) }.getOrDefault("")
                     val endStr = runCatching { timeFmt.format(Instant.parse(seg.endedAt)) }.getOrDefault("")
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier.fillMaxWidth().clickable { onFocusSegment(seg) }
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(9.dp),
                                 color = tint.copy(alpha = 0.14f),
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(activityIcon(seg.activityType), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                                    Icon(activityIcon(seg.activityType), contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
@@ -227,27 +235,26 @@ fun PathHistoryPanel(
 }
 
 @Composable
-private fun SummaryStatPill(
+private fun CompactStatChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    value: String,
     tint: Color,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = tint.copy(alpha = 0.11f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.25f))
+        shape = RoundedCornerShape(8.dp),
+        color = tint.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.24f))
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-            Text(value, style = MaterialTheme.typography.labelLarge, color = tint)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }

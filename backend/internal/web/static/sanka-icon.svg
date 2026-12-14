@@ -5,30 +5,24 @@
       <stop offset="55%" stop-color="#EA4335"/>
       <stop offset="100%" stop-color="#D13426"/>
     </linearGradient>
-    <mask id="pinCutout">
+    <mask id="sPinMask">
       <rect width="1024" height="1024" fill="#FFFFFF"/>
-      <circle cx="512" cy="426" r="108" fill="#000000"/>
+      <rect x="440" y="266" width="440" height="144" rx="72" fill="#000000"/>
+      <rect x="140" y="502" width="438" height="132" rx="66" fill="#000000"/>
     </mask>
   </defs>
 
-  <!-- No background rect: OS / host surface provides the background -->
-  <!-- Delicate radar/bubble arcs -->
-  <circle cx="512" cy="524" r="378" fill="none" stroke="#448AFF" stroke-opacity="0.22" stroke-width="14"/>
-  <circle cx="512" cy="524" r="282" fill="none" stroke="#EA4335" stroke-opacity="0.18" stroke-width="12"/>
+  <!-- Smaller concentric radar circles tucked behind the larger S-Pin -->
+  <circle cx="512" cy="520" r="306" fill="none" stroke="#448AFF" stroke-opacity="0.26" stroke-width="14"/>
+  <circle cx="512" cy="520" r="218" fill="none" stroke="#EA4335" stroke-opacity="0.20" stroke-width="12"/>
+  <circle cx="808" cy="444" r="28" fill="#448AFF" fill-opacity="0.20"/>
+  <circle cx="808" cy="444" r="16" fill="#448AFF"/>
+  <circle cx="232" cy="652" r="22" fill="#F59E0B" fill-opacity="0.22"/>
+  <circle cx="232" cy="652" r="12" fill="#F59E0B"/>
+  <ellipse cx="512" cy="922" rx="96" ry="22" fill="#EA4335" fill-opacity="0.20"/>
+  <ellipse cx="512" cy="922" rx="46" ry="10" fill="#EA4335" fill-opacity="0.34"/>
 
-  <!-- Orbiting friend beacons -->
-  <circle cx="780" cy="256" r="32" fill="#448AFF" fill-opacity="0.20"/>
-  <circle cx="780" cy="256" r="18" fill="#448AFF"/>
-  <circle cx="220" cy="676" r="24" fill="#F59E0B" fill-opacity="0.22"/>
-  <circle cx="220" cy="676" r="13" fill="#F59E0B"/>
-
-  <!-- Soft ground pulse under pin tip -->
-  <ellipse cx="512" cy="828" rx="90" ry="23" fill="#EA4335" fill-opacity="0.18"/>
-  <ellipse cx="512" cy="828" rx="44" ry="11" fill="#EA4335" fill-opacity="0.32"/>
-
-  <!-- Original smooth Coral-Red (#EA4335) Sanka Location Pin -->
-  <path mask="url(#pinCutout)" d="M512 184 C378.3 184 270 292.3 270 426 C270 578 418 730 499 796 C506.5 802.2 517.5 802.2 525 796 C606 730 754 578 754 426 C754 292.3 645.7 184 512 184 Z" fill="url(#sankaCoral)"/>
-
-  <!-- Live Piks-Blue center beacon inside hollow cutout -->
-  <circle cx="512" cy="426" r="46" fill="#448AFF"/>
+  <!-- Larger Coral-Red S-Pin (letter 'S' forming the Map Pin) -->
+  <path mask="url(#sPinMask)" d="M512 112 C356.3 112 230 238.3 230 394 C230 582 396 796 496 896 C505 906 519 906 528 896 C628 796 794 582 794 394 C794 238.3 667.7 112 512 112 Z" fill="url(#sankaCoral)"/>
+  <circle cx="512" cy="338" r="42" fill="#448AFF"/>
 </svg>

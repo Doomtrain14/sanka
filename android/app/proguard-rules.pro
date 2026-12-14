@@ -1,6 +1,8 @@
-# Keep Kotlinx Serialization, Retrofit, OkHttp, and MapLibre JNI bindings
--keepattributes *Annotation*, InnerClasses, Signature, Exceptions
+# Keep Kotlinx Serialization, Retrofit, OkHttp, ViewModel reflection, and MapLibre JNI bindings
+-keepattributes *Annotation*, InnerClasses, EnclosingMethod, Signature, Exceptions
 -dontnote kotlinx.serialization.AnnotationsKt
+-keep class com.sanka.app.data.api.** { *; }
+-keep class com.sanka.app.ui.SankaViewModel { *; }
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
 }
