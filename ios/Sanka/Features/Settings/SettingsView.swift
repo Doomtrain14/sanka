@@ -166,7 +166,7 @@ struct SettingsView: View {
             }
             .padding(16)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(SankaColors.bgCanvas.ignoresSafeArea())
         .alert("Delete All Location History?", isPresented: $confirmWipe) {
             Button("Cancel", role: .cancel) {}
             Button("Delete All", role: .destructive) {

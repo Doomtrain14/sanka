@@ -137,7 +137,7 @@ struct GroupsView: View {
             }
         }
         .padding(16)
-        .background(Color(.systemGroupedBackground))
+        .background(SankaColors.bgCanvas.ignoresSafeArea())
         .sheet(isPresented: $showCreateSheet) {
             NavigationStack {
                 VStack(spacing: 16) {

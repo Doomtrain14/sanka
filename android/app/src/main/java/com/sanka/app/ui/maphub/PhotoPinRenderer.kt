@@ -89,32 +89,20 @@ object PhotoPinRenderer {
         }
         canvas.drawOval(RectF(cx - 24f, tipY - 6f, cx + 24f, tipY + 8f), shadowPaint)
 
-        // 4. Teardrop pin body (activity-colored outer rim + pointer tail)
-        val pinPath = Path().apply {
-            addCircle(cx, cy, outerR, Path.Direction.CW)
-            moveTo(cx - 29f, cy + outerR - 14f)
-            quadTo(cx - 10f, tipY - 22f, cx, tipY)
-            quadTo(cx + 10f, tipY - 22f, cx + 29f, cy + outerR - 14f)
-            close()
-        }
+        // 4. Icon-matched smooth C1-continuous teardrop pin silhouette with gently rounded tip
+        val pinPath = makeIconPinPath(cx, cy, outerR, tipY)
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = activityColor
             style = Paint.Style.FILL
         }
         canvas.drawPath(pinPath, bodyPaint)
 
-        // 5. Crisp white inner shell + subtle tail highlight
+        // 5. Crisp white inner shell following the exact same smooth rounded pin curve
         val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.FILL
         }
-        val innerPath = Path().apply {
-            addCircle(cx, cy, innerWhiteR, Path.Direction.CW)
-            moveTo(cx - 18f, cy + innerWhiteR - 10f)
-            lineTo(cx, tipY - 12f)
-            lineTo(cx + 18f, cy + innerWhiteR - 10f)
-            close()
-        }
+        val innerPath = makeIconPinPath(cx, cy, innerWhiteR, tipY - 10f)
         canvas.drawPath(innerPath, whitePaint)
 
         // 6. Circular-clipped profile photo OR bold initials
@@ -154,6 +142,32 @@ object PhotoPinRenderer {
         canvas.restoreToCount(saveCount)
 
         return bmp
+    }
+
+    /**
+     * Builds the exact same C1-continuous rounded-tip teardrop silhouette as the Sanka app icon.
+     */
+    private fun makeIconPinPath(cx: Float, cy: Float, r: Float, tipY: Float): Path {
+        val k = 0.55228475f * r
+        val topY = cy - r
+        val spanY = tipY - cy
+        val tipHalfW = max(4.5f, r * 0.095f)
+        val tipShoulderY = tipY - max(3.5f, r * 0.06f)
+
+        return Path().apply {
+            moveTo(cx, topY)
+            // Top -> Left quarter circle
+            cubicTo(cx - k, topY, cx - r, cy - k, cx - r, cy)
+            // Left -> Rounded tip shoulder (vertical tangent at left for smooth C1 join)
+            cubicTo(cx - r, cy + spanY * 0.42f, cx - r * 0.44f, cy + spanY * 0.80f, cx - tipHalfW, tipShoulderY)
+            // Gently rounded bottom tip matching the app icon
+            quadTo(cx, tipY + 2f, cx + tipHalfW, tipShoulderY)
+            // Rounded tip shoulder -> Right
+            cubicTo(cx + r * 0.44f, cy + spanY * 0.80f, cx + r, cy + spanY * 0.42f, cx + r, cy)
+            // Right -> Top quarter circle
+            cubicTo(cx + r, cy - k, cx + k, topY, cx, topY)
+            close()
+        }
     }
 
     private fun parseColorSafe(hex: String, fallback: Int): Int {

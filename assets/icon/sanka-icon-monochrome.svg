@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <circle cx="512" cy="548" r="340" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="18"/>
-  <circle cx="512" cy="548" r="236" fill="none" stroke="#FFFFFF" stroke-opacity="0.60" stroke-width="16"/>
-  <circle cx="752" cy="308" r="24" fill="#FFFFFF"/>
-  <path fill-rule="evenodd" d="M512 208 C384 208 280 312 280 440 C280 590 468 720 498 740 C506.5 745.8 517.5 745.8 526 740 C556 720 744 590 744 440 C744 312 640 208 512 208 Z M512 346 C460.1 346 418 388.1 418 440 C418 491.9 460.1 534 512 534 C563.9 534 606 491.9 606 440 C606 388.1 563.9 346 512 346 Z" fill="#FFFFFF"/>
+  <circle cx="512" cy="524" r="360" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="16"/>
+  <circle cx="512" cy="524" r="264" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="14"/>
+  <circle cx="766" cy="270" r="22" fill="#FFFFFF"/>
+  <path fill-rule="evenodd" d="M512 192 C382 192 276 298 276 428 C276 576 420 724 499 788 C506.5 794 517.5 794 525 788 C604 724 748 576 748 428 C748 298 642 192 512 192 Z M512 328 C456.8 328 412 372.8 412 428 C412 483.2 456.8 528 512 528 C567.2 528 612 483.2 612 428 C612 372.8 567.2 328 512 328 Z" fill="#FFFFFF"/>
+  <circle cx="512" cy="428" r="44" fill="#FFFFFF"/>
 </svg>

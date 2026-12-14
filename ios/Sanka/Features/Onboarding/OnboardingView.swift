@@ -119,7 +119,7 @@ struct OnboardingView: View {
             .padding(24)
             .frame(maxWidth: .infinity)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(SankaColors.bgCanvas.ignoresSafeArea())
         .onAppear {
             serverInput = vm.serverURL.isEmpty ? "https://" : vm.serverURL
             if !vm.pendingInviteToken.isEmpty {

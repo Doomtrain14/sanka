@@ -113,7 +113,7 @@ struct BubblesView: View {
                 }
             }
             .padding(16)
-            .background(Color(.systemGroupedBackground))
+            .background(SankaColors.bgCanvas.ignoresSafeArea())
         }
     }
 
@@ -163,7 +163,8 @@ struct BubblesView: View {
 
                 TextField("Bubble Name (Home, Office…)", text: $vm.bubbleDraft.name)
                     .padding(12)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                    .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(SankaColors.borderSubtle, lineWidth: 1))
 
                 // Bubble Icon Picker
                 HStack(spacing: 8) {
@@ -239,7 +240,7 @@ struct BubblesView: View {
             }
             .padding(16)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(SankaColors.bgCanvas)
 
         return Group {
             if isTablet {

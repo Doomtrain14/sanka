@@ -98,28 +98,15 @@ enum PhotoPinRenderer {
             cg.fillEllipse(in: CGRect(x: cx - 10, y: tipY - 2.5, width: 20, height: 5.5))
             cg.restoreGState()
 
-            // 4. Teardrop outer activity-colored body
-            let outerPath = UIBezierPath()
-            outerPath.addArc(withCenter: CGPoint(x: cx, y: cy), radius: outerR, startAngle: 0, endAngle: .pi * 2, clockwise: true)
-            let tail = UIBezierPath()
-            tail.move(to: CGPoint(x: cx - 11.5, y: cy + outerR - 6))
-            tail.addQuadCurve(to: CGPoint(x: cx, y: tipY), controlPoint: CGPoint(x: cx - 4, y: tipY - 9))
-            tail.addQuadCurve(to: CGPoint(x: cx + 11.5, y: cy + outerR - 6), controlPoint: CGPoint(x: cx + 4, y: tipY - 9))
-            tail.close()
+            // 4. Icon-matched smooth C1-continuous teardrop pin silhouette with gently rounded tip
+            let outerPath = makeIconPinPath(cx: cx, cy: cy, radius: outerR, tipY: tipY)
             activityColor.setFill()
             outerPath.fill()
-            tail.fill()
 
-            // 5. Crisp white inner shell + pointer highlight
-            let whiteCircle = UIBezierPath(ovalIn: CGRect(x: cx - innerWhiteR, y: cy - innerWhiteR, width: innerWhiteR * 2, height: innerWhiteR * 2))
-            let whiteTail = UIBezierPath()
-            whiteTail.move(to: CGPoint(x: cx - 7, y: cy + innerWhiteR - 4))
-            whiteTail.addLine(to: CGPoint(x: cx, y: tipY - 5))
-            whiteTail.addLine(to: CGPoint(x: cx + 7, y: cy + innerWhiteR - 4))
-            whiteTail.close()
+            // 5. Crisp white inner shell following the exact same smooth rounded pin curve
+            let whitePath = makeIconPinPath(cx: cx, cy: cy, radius: innerWhiteR, tipY: tipY - 4.0)
             UIColor.white.setFill()
-            whiteCircle.fill()
-            whiteTail.fill()
+            whitePath.fill()
 
             // 6. Circular-clipped profile photo OR initials fallback
             let photoRect = CGRect(x: cx - photoR, y: cy - photoR, width: photoR * 2, height: photoR * 2)
@@ -157,6 +144,50 @@ enum PhotoPinRenderer {
             }
             cg.restoreGState()
         }
+    }
+
+    /// Builds the exact same C1-continuous rounded-tip pin silhouette as the Sanka app icon.
+    private static func makeIconPinPath(cx: CGFloat, cy: CGFloat, radius r: CGFloat, tipY: CGFloat) -> UIBezierPath {
+        let k = 0.55228475 * r
+        let topY = cy - r
+        let spanY = tipY - cy
+        let tipHalfW = max(1.8, r * 0.095)
+        let tipShoulderY = tipY - max(1.4, r * 0.06)
+
+        let path = UIBezierPath()
+        // Start at top center
+        path.move(to: CGPoint(x: cx, y: topY))
+        // Top -> Left quarter circle
+        path.addCurve(
+            to: CGPoint(x: cx - r, y: cy),
+            controlPoint1: CGPoint(x: cx - k, y: topY),
+            controlPoint2: CGPoint(x: cx - r, y: cy - k)
+        )
+        // Left -> Rounded tip shoulder (vertical tangent at left for smooth C1 join)
+        path.addCurve(
+            to: CGPoint(x: cx - tipHalfW, y: tipShoulderY),
+            controlPoint1: CGPoint(x: cx - r, y: cy + spanY * 0.42),
+            controlPoint2: CGPoint(x: cx - r * 0.44, y: cy + spanY * 0.80)
+        )
+        // Gently rounded bottom tip (matching app icon)
+        path.addQuadCurve(
+            to: CGPoint(x: cx + tipHalfW, y: tipShoulderY),
+            controlPoint: CGPoint(x: cx, y: tipY + 0.8)
+        )
+        // Rounded tip shoulder -> Right
+        path.addCurve(
+            to: CGPoint(x: cx + r, y: cy),
+            controlPoint1: CGPoint(x: cx + r * 0.44, y: cy + spanY * 0.80),
+            controlPoint2: CGPoint(x: cx + r, y: cy + spanY * 0.42)
+        )
+        // Right -> Top quarter circle
+        path.addCurve(
+            to: CGPoint(x: cx, y: topY),
+            controlPoint1: CGPoint(x: cx + r, y: cy - k),
+            controlPoint2: CGPoint(x: cx + k, y: topY)
+        )
+        path.close()
+        return path
     }
 }
 

@@ -20,7 +20,7 @@ struct MapHubView: View {
                 HStack(spacing: 0) {
                     panelBody
                         .frame(width: 370)
-                        .background(Color(.systemGroupedBackground))
+                        .background(SankaColors.bgCanvas)
                     Divider()
                     mapCanvas
                 }
@@ -45,8 +45,9 @@ struct MapHubView: View {
                             panelBody
                         }
                         .frame(maxHeight: .infinity)
-                        .background(Color(.systemGroupedBackground))
+                        .background(SankaColors.bgCanvas)
                         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .shadow(color: .black.opacity(0.24), radius: 14, y: -4)
                     }
                 }
             }
@@ -190,7 +191,8 @@ struct MapHubView: View {
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
-                                    .background(selected ? SankaColors.brandPrimary : Color(.secondarySystemGroupedBackground), in: Capsule())
+                                    .background(selected ? SankaColors.brandPrimary : SankaColors.bgSurface, in: Capsule())
+                                    .overlay(Capsule().stroke(selected ? Color.clear : SankaColors.borderSubtle, lineWidth: 1))
                                     .foregroundStyle(selected ? .white : .primary)
                                 }
                             }

@@ -124,7 +124,8 @@ struct PathHistoryView: View {
                                         }
                                     }
                                     .padding(12)
-                                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                                    .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 16))
+                                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(SankaColors.borderSubtle, lineWidth: 1))
                                 }
                             }
                         }

@@ -1,56 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0D9488"/>
-      <stop offset="52%" stop-color="#155E75"/>
-      <stop offset="100%" stop-color="#312E81"/>
-    </linearGradient>
-    <radialGradient id="radarGlow" cx="50%" cy="54%" r="44%">
-      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.42"/>
-      <stop offset="55%" stop-color="#2DD4BF" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="pinGrad" x1="50%" y1="0%" x2="50%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#E0F2FE"/>
-    </linearGradient>
-    <radialGradient id="pinCore" cx="50%" cy="45%" r="55%">
-      <stop offset="0%" stop-color="#5EEAD4"/>
-      <stop offset="100%" stop-color="#0D9488"/>
-    </radialGradient>
-    <filter id="pinShadow" x="-25%" y="-20%" width="150%" height="150%">
-      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0B1120" flood-opacity="0.38"/>
-    </filter>
+    <clipPath id="pinClip">
+      <path d="M512 184 C378.3 184 270 292.3 270 426 C270 578 418 730 499 796 C506.5 802.2 517.5 802.2 525 796 C606 730 754 578 754 426 C754 292.3 645.7 184 512 184 Z"/>
+    </clipPath>
+    <mask id="pinCutout">
+      <rect width="1024" height="1024" fill="#FFFFFF"/>
+      <circle cx="512" cy="426" r="104" fill="#000000"/>
+    </mask>
   </defs>
 
-  <!-- Full bleed gradient canvas (OS applies platform mask) -->
-  <rect width="1024" height="1024" fill="url(#bgGrad)"/>
+  <!-- No background rect: OS / host surface supplies the background -->
+  <circle cx="512" cy="524" r="376" fill="none" stroke="#4285F4" stroke-opacity="0.24" stroke-width="14"/>
+  <circle cx="512" cy="524" r="278" fill="none" stroke="#34A853" stroke-opacity="0.26" stroke-width="12"/>
+  <circle cx="778" cy="258" r="30" fill="#4285F4" fill-opacity="0.20"/>
+  <circle cx="778" cy="258" r="18" fill="#4285F4"/>
+  <circle cx="222" cy="672" r="24" fill="#FBBC05" fill-opacity="0.24"/>
+  <circle cx="222" cy="672" r="14" fill="#FBBC05"/>
+  <ellipse cx="512" cy="828" rx="90" ry="24" fill="#34A853" fill-opacity="0.22"/>
+  <ellipse cx="512" cy="828" rx="44" ry="12" fill="#4285F4" fill-opacity="0.34"/>
 
-  <!-- Ambient luminous radar aura -->
-  <circle cx="512" cy="548" r="430" fill="url(#radarGlow)"/>
-
-  <!-- Outer bubble geofence ring -->
-  <circle cx="512" cy="548" r="356" fill="#2DD4BF" fill-opacity="0.06" stroke="#5EEAD4" stroke-opacity="0.30" stroke-width="10"/>
-
-  <!-- Inner glowing bubble ring -->
-  <circle cx="512" cy="548" r="244" fill="#2DD4BF" fill-opacity="0.12" stroke="#99F6E4" stroke-opacity="0.52" stroke-width="10"/>
-
-  <!-- Orbiting friend beacon dot on outer bubble -->
-  <circle cx="764" cy="296" r="38" fill="#5EEAD4" fill-opacity="0.25"/>
-  <circle cx="764" cy="296" r="20" fill="#5EEAD4" stroke="#FFFFFF" stroke-width="6"/>
-
-  <!-- Secondary subtle friend beacon dot -->
-  <circle cx="242" cy="686" r="26" fill="#818CF8" fill-opacity="0.30"/>
-  <circle cx="242" cy="686" r="14" fill="#A5B4FC" stroke="#FFFFFF" stroke-width="5"/>
-
-  <!-- Ground anchor pulse under pin tip -->
-  <ellipse cx="512" cy="762" rx="88" ry="28" fill="#5EEAD4" fill-opacity="0.24"/>
-  <ellipse cx="512" cy="762" rx="44" ry="14" fill="#99F6E4" fill-opacity="0.48"/>
-
-  <!-- Minimalist Location Pin -->
-  <g filter="url(#pinShadow)">
-    <path d="M512 206 C398.2 206 306 298.2 306 412 C306 548 434 686 502 737 C508 742 516 742 522 737 C590 686 718 548 718 412 C718 298.2 625.8 206 512 206 Z" fill="url(#pinGrad)"/>
-    <circle cx="512" cy="412" r="86" fill="#0D9488"/>
-    <circle cx="512" cy="412" r="44" fill="#5EEAD4"/>
+  <g clip-path="url(#pinClip)" mask="url(#pinCutout)">
+    <polygon points="0,0 512,0 512,426 240,560 0,460" fill="#EA4335"/>
+    <polygon points="512,0 1024,0 1024,520 512,426" fill="#4285F4"/>
+    <polygon points="0,440 512,426 512,900 0,900" fill="#FBBC05"/>
+    <polygon points="512,426 1024,490 1024,900 512,900" fill="#34A853"/>
   </g>
+  <circle cx="512" cy="426" r="46" fill="#4285F4"/>
 </svg>

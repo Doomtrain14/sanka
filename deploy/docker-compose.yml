@@ -4,7 +4,7 @@ services:
       context: ..
       dockerfile: backend/Dockerfile
       args:
-        APP_VERSION: ${APP_VERSION:-0.1.7}
+        APP_VERSION: ${APP_VERSION:-0.1.8}
     restart: unless-stopped
     ports:
       - "${SANKA_BIND_HOST:-127.0.0.1}:${SANKA_PORT:-8090}:8080"

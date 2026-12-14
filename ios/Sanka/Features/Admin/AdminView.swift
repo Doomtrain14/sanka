@@ -121,6 +121,6 @@ struct AdminView: View {
             }
             .padding(16)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(SankaColors.bgCanvas.ignoresSafeArea())
     }
 }
