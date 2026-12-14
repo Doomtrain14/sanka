@@ -35,6 +35,19 @@ func TestSmoothingAbsorbsRedLightIntoDrive(t *testing.T) {
 	}
 }
 
+func TestSmoothingKeepsSparseButRealActivityChanges(t *testing.T) {
+	base := time.Now().UTC().Add(-time.Hour)
+	pts := []PointInput{
+		{Latitude: 14.5950, Longitude: 120.9842, AccuracyM: 8, SpeedMPS: 1.4, ActivityType: "walking", RecordedAt: base},
+		{Latitude: 14.5980, Longitude: 120.9842, AccuracyM: 8, SpeedMPS: 12, ActivityType: "driving", RecordedAt: base.Add(2 * time.Minute)},
+		{Latitude: 14.6015, Longitude: 120.9842, AccuracyM: 8, SpeedMPS: 1.2, ActivityType: "walking", RecordedAt: base.Add(4 * time.Minute)},
+	}
+	segs, _ := BuildActivitySegments(pts)
+	if len(segs) != 3 {
+		t.Fatalf("a 4 minute interruption is not noise; expected 3 segments, got %d", len(segs))
+	}
+}
+
 func TestTimelineGroupsJourneyBetweenStays(t *testing.T) {
 	base := time.Now().UTC().Add(-3 * time.Hour)
 	var pts []PointInput

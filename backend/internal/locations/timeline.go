@@ -84,7 +84,8 @@ func smoothRawSegments(raw [][]PointInput, maxGapSec float64) [][]PointInput {
 			if inner == "stationary" && isVehicleActivity(outer) {
 				limit = 240
 			}
-			if cur[len(cur)-1].RecordedAt.Sub(cur[0].RecordedAt).Seconds() > limit {
+			// The whole interruption must be brief, not just the points recorded during it.
+			if next[0].RecordedAt.Sub(prev[len(prev)-1].RecordedAt).Seconds() > limit {
 				continue
 			}
 			combined := make([]PointInput, 0, len(prev)+len(cur)+len(next))
