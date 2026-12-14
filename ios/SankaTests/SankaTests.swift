@@ -45,6 +45,37 @@ final class SankaTests: XCTestCase {
         XCTAssertNil(MemberPresence.bubbleContaining(latitude: 14.7, longitude: 121.0, bubbles: bubbles))
     }
 
+    func testTimelineLabelsPreferBubblesThenEstablishments() {
+        let home = BubbleDto(id: "b1", ownerUserId: "u", scope: "personal", groupId: nil, name: "Home", icon: "home", color: "#448AFF",
+                             centerLat: 14.6, centerLng: 121.0, radiusM: 120, triggerOnEnter: true, triggerOnExit: true,
+                             cooldownSec: 120, isActive: true, muted: false)
+        let place = PlaceDto(name: "Jollibee", kind: "fast_food", street: nil, area: "Loyola Heights", city: "Quezon City")
+        let atHome = TimelineLabels.placeLabel(place, latitude: 14.6003, longitude: 121.0, bubbles: [home])
+        XCTAssertEqual(atHome?.title, "Home")
+        XCTAssertTrue(atHome?.inBubble ?? false)
+
+        let away = TimelineLabels.placeLabel(place, latitude: 14.65, longitude: 121.0, bubbles: [home])
+        XCTAssertEqual(away?.title, "Jollibee")
+        XCTAssertEqual(away?.subtitle, "Loyola Heights, Quezon City")
+        XCTAssertEqual(TimelineLabels.placeLabel(nil, latitude: 14.7, longitude: 121.0, bubbles: [], fallbackName: "Makati")?.title, "Makati")
+        XCTAssertNil(TimelineLabels.placeLabel(PlaceDto(), latitude: 14.7, longitude: 121.0, bubbles: []))
+    }
+
+    func testJourneyTitlesReadFromAToB() {
+        let a = PlaceLabel(title: "Home"), b = PlaceLabel(title: "SM North EDSA")
+        XCTAssertEqual(TimelineLabels.journeyTitle(start: a, end: b, ongoing: false), "Home → SM North EDSA")
+        XCTAssertEqual(TimelineLabels.journeyTitle(start: a, end: b, ongoing: true), "Home → now near SM North EDSA")
+        XCTAssertEqual(TimelineLabels.journeyTitle(start: nil, end: nil, ongoing: false), "Journey")
+    }
+
+    func testCameraFitZoomsOutForLongerJourneys() {
+        let short = SankaGeoMath.cameraToFit([(14.60, 121.0), (14.605, 121.0)])
+        let long = SankaGeoMath.cameraToFit([(14.60, 121.0), (14.70, 121.0)])
+        XCTAssertEqual(short.latitude, 14.6025, accuracy: 1e-6)
+        XCTAssertGreaterThan(short.zoom, long.zoom)
+        XCTAssertEqual(SankaGeoMath.cameraToFit([(14.6, 121.0)]).zoom, 16, accuracy: 1e-9)
+    }
+
     func testShortPlaceNamePrefersNeighborhood() {
         XCTAssertEqual(MemberPresence.shortPlaceName(subLocality: "Diliman", locality: "Quezon City", subAdministrativeArea: nil, administrativeArea: "NCR"), "Diliman")
         XCTAssertEqual(MemberPresence.shortPlaceName(subLocality: " ", locality: "Makati", subAdministrativeArea: nil, administrativeArea: nil), "Makati")

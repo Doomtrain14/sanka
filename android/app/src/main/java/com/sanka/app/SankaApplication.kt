@@ -7,6 +7,7 @@ import com.sanka.app.data.repo.SankaInbox
 import com.sanka.app.data.repo.SankaRepository
 import com.sanka.app.service.CellularGeneration
 import com.sanka.app.service.SankaNotifications
+import com.sanka.app.service.TrackingGuard
 import org.maplibre.android.MapLibre
 
 class SankaApplication : Application() {
@@ -27,6 +28,9 @@ class SankaApplication : Application() {
         inbox.start()
         // Also covers process restarts by the location service, so chats keep arriving in the background.
         repository.connectRealtimeIfAuthenticated()
+        // The process can start without the service (killed in the background, alarm, receiver).
+        // Deferred so a launch from the home screen starts it from the visible activity instead.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ TrackingGuard.ensureRunning(this, "process start") }, 3_000L)
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {

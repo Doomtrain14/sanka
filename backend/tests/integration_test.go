@@ -248,6 +248,16 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	if len(histResp.Segments) < 2 {
 		t.Fatalf("expected walking & driving segments in history, got %d", len(histResp.Segments))
 	}
+	if len(histResp.Timeline) == 0 {
+		t.Fatalf("expected history grouped into a timeline of stays and journeys")
+	}
+	for _, e := range histResp.Timeline {
+		for _, idx := range e.Segments {
+			if idx < 0 || idx >= len(histResp.Segments) {
+				t.Fatalf("timeline entry points at missing segment %d", idx)
+			}
+		}
+	}
 
 	// 10. Per-group sharing pause immediately hides Alice's location & device info from Bob
 	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/my-settings", alicePair.AccessToken, map[string]any{

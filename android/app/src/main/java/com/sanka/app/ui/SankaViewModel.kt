@@ -21,6 +21,7 @@ import com.sanka.app.ui.components.JOIN_CODE_MAX_USES
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.ui.theme.ThemeMode
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -291,7 +292,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 if (last != null) applyLoc(last)
             }
             val cts = CancellationTokenSource()
-            fused.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
+            fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
                 .addOnSuccessListener { fresh ->
                     if (fresh != null) applyLoc(fresh)
                 }
@@ -937,6 +938,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openMemberHistory(member: GroupMemberLiveDto, days: Int = 1) {
         val gid = _state.value.selectedGroupId ?: return
+        placesRefreshJob?.cancel()
         _state.update { it.copy(historyMember = member, historyDays = days, scrubberIndex = 0) }
         viewModelScope.launch {
             val to = Instant.now()
@@ -952,13 +954,48 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         cameraTarget = firstPt?.let { p -> CameraTarget(p.latitude, p.longitude, 14.5) } ?: it.cameraTarget
                     )
                 }
+                if (hist.placesPending) refreshPendingPlaces(gid, member, days, from.toString(), to.toString())
             }.onFailure { err ->
                 _state.update { it.copy(errorMessage = err.apiMessage("Unable to load path history")) }
             }
         }
     }
 
+    private var placesRefreshJob: Job? = null
+
+    /** The server is still naming places: fetch the same window again a few times to fill them in. */
+    private fun refreshPendingPlaces(groupId: String, member: GroupMemberLiveDto, days: Int, from: String, to: String) {
+        placesRefreshJob?.cancel()
+        placesRefreshJob = viewModelScope.launch {
+            repeat(3) {
+                delay(6_000L)
+                val open = _state.value.let { it.historyMember?.userId == member.userId && it.historyDays == days }
+                if (!open) return@launch
+                val fresh = runCatching { repo.apiFor().getMemberHistory(groupId, member.userId, from, to) }.getOrNull()
+                    ?: return@repeat
+                _state.update {
+                    if (it.historyMember?.userId == member.userId && it.historyDays == days) it.copy(historyResponse = fresh) else it
+                }
+                if (!fresh.placesPending) return@launch
+            }
+        }
+    }
+
+    /** Frames a whole journey (or a stay) on the map. */
+    fun focusTimelineEntry(entry: TimelineEntryDto) {
+        val hist = _state.value.historyResponse ?: return
+        val points = buildList {
+            add(entry.startLat to entry.startLng)
+            add(entry.endLat to entry.endLng)
+            entry.segments.mapNotNull { hist.segments.getOrNull(it) }.forEach { seg ->
+                seg.points.forEach { add(it.latitude to it.longitude) }
+            }
+        }
+        _state.update { it.copy(cameraTarget = cameraToFit(points)) }
+    }
+
     fun closeMemberHistory() {
+        placesRefreshJob?.cancel()
         _state.update { it.copy(historyMember = null, historyResponse = null, scrubberIndex = 0) }
     }
 
@@ -1194,4 +1231,21 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
+}
+
+/** Camera centred on [points] and zoomed so their extent fits the visible part of the map. */
+internal fun cameraToFit(points: List<Pair<Double, Double>>): CameraTarget {
+    if (points.isEmpty()) return CameraTarget(0.0, 0.0, 2.0)
+    val minLat = points.minOf { it.first }
+    val maxLat = points.maxOf { it.first }
+    val minLng = points.minOf { it.second }
+    val maxLng = points.maxOf { it.second }
+    val lat = (minLat + maxLat) / 2
+    val lng = (minLng + maxLng) / 2
+    val cosLat = kotlin.math.cos(Math.toRadians(lat)).coerceAtLeast(0.01)
+    val spanM = maxOf((maxLat - minLat) * 111_320.0, (maxLng - minLng) * 111_320.0 * cosLat)
+    if (spanM < 60) return CameraTarget(lat, lng, 16.0)
+    // MapLibre: 512 dp per world at zoom 0; leave the span about 240 dp wide above the history sheet.
+    val zoom = kotlin.math.log2(40_075_016.0 * cosLat * 240.0 / (512.0 * spanM))
+    return CameraTarget(lat, lng, zoom.coerceIn(10.0, 16.5))
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/inbox"
 	"github.com/Doomtrain14/sanka/backend/internal/locations"
 	"github.com/Doomtrain14/sanka/backend/internal/notify"
+	"github.com/Doomtrain14/sanka/backend/internal/places"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
 	"github.com/Doomtrain14/sanka/backend/internal/realtime"
 	"github.com/Doomtrain14/sanka/backend/internal/version"
@@ -76,6 +77,15 @@ func main() {
 
 	locSvc.StartRetentionWorker(ctx, cfg.LocationRetentionDays, cfg.RetentionSweepInterval)
 
+	placeSvc := places.NewService(pool, places.Config{
+		Enabled:      cfg.GeocoderEnabled,
+		PhotonURL:    cfg.GeocoderPhotonURL,
+		NominatimURL: cfg.GeocoderNominatimURL,
+		UserAgent:    geocoderUserAgent(cfg.GeocoderUserAgent),
+	})
+	placeSvc.Start(ctx)
+	locSvc.SetPlaceResolver(placeSvc)
+
 	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier, inbox.NewService(pool), chat.NewService(pool))
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -96,4 +106,12 @@ func main() {
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutCtx)
+}
+
+// geocoderUserAgent identifies the app to public OpenStreetMap geocoders, as their usage policies require.
+func geocoderUserAgent(custom string) string {
+	if custom != "" {
+		return custom
+	}
+	return "Sanka/" + version.Version + " (self-hosted; https://github.com/Doomtrain14/sanka)"
 }

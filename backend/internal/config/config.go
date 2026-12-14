@@ -9,22 +9,26 @@ import (
 )
 
 type Config struct {
-	Port                      string
-	PublicBaseURL             string
-	DatabaseURL               string
-	RedisURL                  string
-	JWTSecret                 string
-	AccessTokenTTL            time.Duration
-	RefreshTokenTTL           time.Duration
-	LocationRetentionDays     int
-	RetentionSweepInterval    time.Duration
-	APNsTeamID                string
-	APNsKeyID                 string
-	APNsBundleID              string
-	APNsKeyFile               string
-	APNsProduction            bool
-	FCMProjectID              string
-	FCMCredentialsFile        string
+	Port                   string
+	PublicBaseURL          string
+	DatabaseURL            string
+	RedisURL               string
+	JWTSecret              string
+	AccessTokenTTL         time.Duration
+	RefreshTokenTTL        time.Duration
+	LocationRetentionDays  int
+	RetentionSweepInterval time.Duration
+	APNsTeamID             string
+	APNsKeyID              string
+	APNsBundleID           string
+	APNsKeyFile            string
+	APNsProduction         bool
+	FCMProjectID           string
+	FCMCredentialsFile     string
+	GeocoderEnabled        bool
+	GeocoderPhotonURL      string
+	GeocoderNominatimURL   string
+	GeocoderUserAgent      string
 }
 
 func Load() (*Config, error) {
@@ -45,6 +49,10 @@ func Load() (*Config, error) {
 		APNsProduction:         getEnvBool("APNS_PRODUCTION", true),
 		FCMProjectID:           getEnv("FCM_PROJECT_ID", ""),
 		FCMCredentialsFile:     getEnv("FCM_CREDENTIALS_FILE", ""),
+		GeocoderEnabled:        getEnvBool("GEOCODER_ENABLED", true),
+		GeocoderPhotonURL:      getEnv("GEOCODER_PHOTON_URL", "https://photon.komoot.io"),
+		GeocoderNominatimURL:   getEnv("GEOCODER_NOMINATIM_URL", "https://nominatim.openstreetmap.org"),
+		GeocoderUserAgent:      getEnv("GEOCODER_USER_AGENT", ""),
 	}
 
 	if len(cfg.JWTSecret) < 16 {

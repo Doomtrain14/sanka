@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Doomtrain14/sanka/backend/internal/devices"
+	"github.com/Doomtrain14/sanka/backend/internal/places"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -52,6 +53,7 @@ type ActivitySegment struct {
 	CenterLat    float64          `json:"center_lat"`
 	CenterLng    float64          `json:"center_lng"`
 	Points       []PathCoordinate `json:"points"`
+	Place        *places.Place    `json:"place,omitempty"`
 }
 
 type HistorySummary struct {
@@ -70,6 +72,9 @@ type MemberHistoryResponse struct {
 	To       time.Time         `json:"to"`
 	Summary  HistorySummary    `json:"summary"`
 	Segments []ActivitySegment `json:"segments"`
+	// Timeline groups Segments into stays and journeys (A → B); places may still be resolving.
+	Timeline      []TimelineEntry `json:"timeline"`
+	PlacesPending bool            `json:"places_pending,omitempty"`
 }
 
 type LiveLocation struct {
@@ -99,10 +104,16 @@ type GroupMemberLive struct {
 type Service struct {
 	pool    *pgxpool.Pool
 	privacy *privacy.Service
+	places  PlaceResolver
 }
 
 func NewService(pool *pgxpool.Pool, priv *privacy.Service) *Service {
 	return &Service{pool: pool, privacy: priv}
+}
+
+// SetPlaceResolver enables place names in member history (optional).
+func (s *Service) SetPlaceResolver(r PlaceResolver) {
+	s.places = r
 }
 
 func HaversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
@@ -264,8 +275,8 @@ func BuildActivitySegments(points []PointInput) ([]ActivitySegment, HistorySumma
 		return []ActivitySegment{}, summary
 	}
 
-	const maxGapSec = 600.0   // Split segments if >10 min signal gap
-	const stopMinSec = 180    // Stationary >= 3 min marks a stop pin
+	const maxGapSec = 600.0 // Split segments if >10 min signal gap
+	const stopMinSec = 180  // Stationary >= 3 min marks a stop pin
 
 	rawSegments := make([][]PointInput, 0)
 	current := []PointInput{points[0]}
@@ -276,12 +287,14 @@ func BuildActivitySegments(points []PointInput) ([]ActivitySegment, HistorySumma
 		gap := cur.RecordedAt.Sub(prev.RecordedAt).Seconds()
 		if cur.ActivityType != prev.ActivityType || gap > maxGapSec {
 			rawSegments = append(rawSegments, current)
+			rawSegments = smoothRawSegments(rawSegments, maxGapSec)
 			current = []PointInput{cur}
 		} else {
 			current = append(current, cur)
 		}
 	}
 	rawSegments = append(rawSegments, current)
+	rawSegments = smoothRawSegments(rawSegments, maxGapSec)
 
 	segments := make([]ActivitySegment, 0, len(rawSegments))
 	for _, grp := range rawSegments {
@@ -570,13 +583,16 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 	}
 
 	segments, summary := BuildActivitySegments(pts)
-	return &MemberHistoryResponse{
+	hist := &MemberHistoryResponse{
 		UserID:   subjectID,
 		From:     from,
 		To:       to,
 		Summary:  summary,
 		Segments: segments,
-	}, nil
+		Timeline: BuildTimeline(segments, time.Now().UTC()),
+	}
+	s.annotatePlaces(ctx, hist)
+	return hist, nil
 }
 
 func (s *Service) DeleteOwnHistory(ctx context.Context, userID uuid.UUID, before *time.Time) (int64, error) {

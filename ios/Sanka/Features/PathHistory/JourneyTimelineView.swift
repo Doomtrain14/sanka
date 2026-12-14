@@ -1,0 +1,349 @@
+import SwiftUI
+
+/// How a place reads in the timeline: a bubble name wins, then an establishment, then the area.
+struct PlaceLabel: Equatable {
+    let title: String
+    var subtitle: String? = nil
+    /// Icon name of the bubble the place falls in, if any.
+    var bubbleIcon: String? = nil
+    var kind: String? = nil
+
+    var inBubble: Bool { bubbleIcon != nil }
+}
+
+enum TimelineLabels {
+    static func placeLabel(_ place: PlaceDto?, latitude: Double, longitude: Double, bubbles: [BubbleDto], fallbackName: String? = nil) -> PlaceLabel? {
+        if let bubble = MemberPresence.bubbleContaining(latitude: latitude, longitude: longitude, bubbles: bubbles) {
+            return PlaceLabel(title: bubble.name, bubbleIcon: bubble.icon)
+        }
+        func clean(_ s: String?) -> String? {
+            guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+            return t
+        }
+        let name = clean(place?.name), area = clean(place?.area), city = clean(place?.city), street = clean(place?.street)
+        if let name {
+            var parts: [String] = []
+            if let first = area ?? street { parts.append(first) }
+            if let city, !parts.contains(city) { parts.append(city) }
+            return PlaceLabel(title: name, subtitle: parts.isEmpty ? nil : parts.joined(separator: ", "), kind: place?.kind)
+        }
+        if let area { return PlaceLabel(title: area, subtitle: city) }
+        if let street { return PlaceLabel(title: street, subtitle: city) }
+        if let city { return PlaceLabel(title: city) }
+        if let fallback = clean(fallbackName) { return PlaceLabel(title: fallback) }
+        return nil
+    }
+
+    /// "Home → SM North EDSA", "Home → now near Katipunan" while still travelling.
+    static func journeyTitle(start: PlaceLabel?, end: PlaceLabel?, ongoing: Bool) -> String {
+        let from = start?.title
+        let to = end?.title
+        if let from {
+            if ongoing {
+                if let to, to != from { return "\(from) → now near \(to)" }
+                return "Left \(from)"
+            }
+            if let to { return "\(from) → \(to)" }
+            return "From \(from)"
+        }
+        if let to { return "To \(to)" }
+        return ongoing ? "On the move" : "Journey"
+    }
+
+    /// SF Symbol for an OpenStreetMap place kind (amenity / shop value).
+    static func kindSymbol(_ kind: String?) -> String {
+        switch kind?.lowercased() {
+        case "cafe", "coffee", "tea": return "cup.and.saucer.fill"
+        case "restaurant", "fast_food", "food_court", "bar", "pub", "bakery", "ice_cream": return "fork.knife"
+        case "mall", "supermarket", "convenience", "department_store", "marketplace", "clothes", "hardware": return "bag.fill"
+        case "school", "university", "college", "kindergarten", "library": return "graduationcap.fill"
+        case "hospital", "clinic", "pharmacy", "doctors", "dentist", "chemist": return "cross.case.fill"
+        case "fuel", "charging_station": return "fuelpump.fill"
+        case "place_of_worship", "church", "cathedral", "chapel", "mosque": return "building.columns.fill"
+        case "bank", "townhall", "government", "courthouse": return "banknote.fill"
+        case "gym", "fitness_centre", "sports_centre", "stadium": return "dumbbell.fill"
+        case "park", "garden", "playground", "nature_reserve": return "leaf.fill"
+        case "station", "halt", "tram_stop": return "tram.fill"
+        case "aerodrome", "terminal": return "airplane"
+        case "hotel", "hostel", "guest_house", "motel": return "bed.double.fill"
+        case "office", "company", "coworking", "commercial": return "briefcase.fill"
+        default: return "mappin.circle.fill"
+        }
+    }
+}
+
+/// Newest-first list of stays and journeys ("Home → Office" with its walks, drives and stops).
+struct JourneyTimelineView: View {
+    let history: MemberHistoryResponse
+    let bubbles: [BubbleDto]
+    let onFocusEntry: (TimelineEntryDto) -> Void
+    let onFocusSegment: (ActivitySegmentDto) -> Void
+
+    @State private var toggled: Set<String> = []
+    @ObservedObject private var places = PlaceNameCache.shared
+
+    private var timeline: [TimelineEntryDto] { history.timeline ?? [] }
+
+    private struct Row: Identifiable {
+        let id: String
+        var dayTitle: String? = nil
+        var index: Int? = nil
+    }
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEE, MMM d"
+        return f
+    }()
+
+    private func dayTitle(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        return Self.dayFormatter.string(from: date)
+    }
+
+    private var rows: [Row] {
+        let cal = Calendar.current
+        let days = timeline.compactMap { SankaFormatting.parseISO($0.endedAt).map { cal.startOfDay(for: $0) } }
+        let multiDay = Set(days).count > 1 || days.first.map { !cal.isDateInToday($0) } == true
+        var out: [Row] = []
+        var lastDay: Date?
+        for i in timeline.indices.reversed() {
+            let e = timeline[i]
+            if multiDay, let end = SankaFormatting.parseISO(e.endedAt) {
+                let day = cal.startOfDay(for: end)
+                if day != lastDay {
+                    out.append(Row(id: "day-\(day.timeIntervalSince1970)", dayTitle: dayTitle(day)))
+                    lastDay = day
+                }
+            }
+            out.append(Row(id: e.id, index: i))
+        }
+        return out
+    }
+
+    var body: some View {
+        // The two most recent journeys start open; the rest open on tap.
+        let defaultOpen = Set(timeline.indices.reversed().filter { timeline[$0].isJourney }.prefix(2))
+        LazyVStack(spacing: 7) {
+            ForEach(rows) { row in
+                if let title = row.dayTitle {
+                    Text(title)
+                        .font(.sanka(12.5, weight: .semibold))
+                        .foregroundStyle(SankaColors.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                        .padding(.leading, 4)
+                } else if let i = row.index {
+                    let e = timeline[i]
+                    if e.isJourney {
+                        journeyCard(e, open: defaultOpen.contains(i) != toggled.contains(e.id))
+                    } else {
+                        stayCard(e)
+                    }
+                }
+            }
+        }
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: toggled)
+    }
+
+    /// Bubbles first, then the server's place, then the phone's own geocoder as a last resort.
+    private func label(_ place: PlaceDto?, _ lat: Double, _ lng: Double) -> PlaceLabel? {
+        var fallback: String?
+        if MemberPresence.bubbleContaining(latitude: lat, longitude: lng, bubbles: bubbles) == nil, place?.isEmpty ?? true {
+            fallback = places.name(latitude: lat, longitude: lng)
+        }
+        return TimelineLabels.placeLabel(place, latitude: lat, longitude: lng, bubbles: bubbles, fallbackName: fallback)
+    }
+
+    private func symbol(for label: PlaceLabel?) -> String {
+        if let icon = label?.bubbleIcon { return SankaIconCatalog.bubbleSymbol(icon) }
+        return TimelineLabels.kindSymbol(label?.kind)
+    }
+
+    private func journeyCard(_ e: TimelineEntryDto, open: Bool) -> some View {
+        let start = label(e.startPlace, e.startLat, e.startLng)
+        let end = label(e.endPlace, e.endLat, e.endLng)
+        let tint = SankaColors.activityColor(e.primaryActivity)
+        let segs = e.segments.compactMap { history.segments.indices.contains($0) ? history.segments[$0] : nil }
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: SankaColors.activitySymbol(e.primaryActivity))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 40, height: 40)
+                    .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        if let icon = start?.bubbleIcon {
+                            Image(systemName: SankaIconCatalog.bubbleSymbol(icon))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(SankaColors.brandPrimary)
+                        }
+                        Text(TimelineLabels.journeyTitle(start: start, end: end, ongoing: e.isOngoing))
+                            .font(.sanka(14.5, weight: .semibold))
+                            .foregroundStyle(SankaColors.ink)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Text("\(SankaFormatting.shortTimeString(e.startedAt)) – \(e.isOngoing ? "now" : SankaFormatting.shortTimeString(e.endedAt)) · \(SankaFormatting.duration(e.durationSec)) · \(SankaFormatting.distance(e.distanceM))")
+                        .font(.sanka(11.5))
+                        .foregroundStyle(SankaColors.muted)
+                        .lineLimit(1)
+                    if e.activities.count > 1 || e.isOngoing {
+                        HStack(spacing: 5) {
+                            if e.isOngoing {
+                                Circle().fill(SankaColors.activityWalking).frame(width: 7, height: 7)
+                                Text("In progress")
+                                    .font(.sanka(11, weight: .semibold))
+                                    .foregroundStyle(SankaColors.activityWalking)
+                            }
+                            ForEach(e.activities, id: \.self) { act in
+                                Image(systemName: SankaColors.activitySymbol(act))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(SankaColors.activityColor(act))
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                Spacer(minLength: 4)
+                if !segs.isEmpty {
+                    Button {
+                        SankaHaptics.tick()
+                        if toggled.contains(e.id) { toggled.remove(e.id) } else { toggled.insert(e.id) }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(SankaColors.muted)
+                            .rotationEffect(.degrees(open ? 180 : 0))
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(open ? "Hide activities" : "Show activities")
+                }
+            }
+            .padding(12)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                SankaHaptics.tap()
+                onFocusEntry(e)
+            }
+
+            if open {
+                VStack(spacing: 0) {
+                    ForEach(Array(segs.enumerated()), id: \.offset) { i, seg in
+                        segmentRow(seg, first: i == 0, last: i == segs.count - 1)
+                    }
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 10)
+                .padding(.bottom, 10)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .background(SankaColors.bgSurface, in: shape)
+        .overlay(shape.stroke(e.isOngoing ? tint.opacity(0.55) : SankaColors.borderSubtle, lineWidth: 1))
+        .clipShape(shape)
+    }
+
+    private func segmentRow(_ seg: ActivitySegmentDto, first: Bool, last: Bool) -> some View {
+        let stopped = seg.isStop || seg.activityType == "stationary"
+        let tint = stopped ? SankaColors.activityStationary : SankaColors.activityColor(seg.activityType)
+        let vehicle = ["driving", "transit", "cycling"].contains(seg.activityType)
+        let place = (!vehicle || stopped) ? label(seg.place, seg.centerLat, seg.centerLng) : nil
+        let speed = (!stopped && vehicle && seg.avgSpeedMPS > 0.5) ? " · \(Int(seg.avgSpeedMPS * 3.6)) km/h" : ""
+        let title = stopped
+            ? "Stopped · \(SankaFormatting.duration(seg.durationSec))"
+            : "\(SankaColors.activityLabel(seg.activityType)) · \(SankaFormatting.distance(seg.distanceM))\(speed)"
+
+        return Button {
+            SankaHaptics.tap()
+            onFocusSegment(seg)
+        } label: {
+            HStack(spacing: 8) {
+                ZStack {
+                    VStack(spacing: 0) {
+                        Rectangle().fill(first ? Color.clear : SankaColors.borderStrong).frame(width: 2)
+                        Rectangle().fill(last ? Color.clear : SankaColors.borderStrong).frame(width: 2)
+                    }
+                    .frame(maxHeight: .infinity)
+                    Image(systemName: stopped ? "pause.fill" : SankaColors.activitySymbol(seg.activityType))
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(tint)
+                        .frame(width: 24, height: 24)
+                        .background(tint.opacity(0.18), in: Circle())
+                        .background(SankaColors.bgSurface, in: Circle())
+                }
+                .frame(width: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.sanka(13.5, weight: .semibold))
+                        .foregroundStyle(SankaColors.ink)
+                        .lineLimit(1)
+                    if let place {
+                        HStack(spacing: 4) {
+                            Image(systemName: symbol(for: place))
+                                .font(.system(size: 10, weight: .semibold))
+                            Text((stopped ? "at " : "near ") + place.title + (place.subtitle.map { " · \($0)" } ?? ""))
+                                .font(.sanka(11.5))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(place.inBubble ? SankaColors.brandPrimary : SankaColors.muted)
+                    }
+                }
+                .padding(.vertical, 7)
+                Spacer(minLength: 4)
+                Text(SankaFormatting.shortTimeString(seg.startedAt))
+                    .font(.sanka(11))
+                    .foregroundStyle(SankaColors.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func stayCard(_ e: TimelineEntryDto) -> some View {
+        let place = label(e.startPlace, e.startLat, e.startLng)
+        let tint = place?.inBubble == true ? SankaColors.brandPrimary : SankaColors.activityStationary
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button {
+            SankaHaptics.tap()
+            onFocusEntry(e)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol(for: place))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 40, height: 40)
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.map { "At \($0.title)" } ?? "Stayed in one place")
+                        .font(.sanka(14.5, weight: .semibold))
+                        .foregroundStyle(place?.inBubble == true ? SankaColors.brandPrimary : SankaColors.ink)
+                        .lineLimit(1)
+                    if let sub = place?.subtitle {
+                        Text(sub)
+                            .font(.sanka(11.5))
+                            .foregroundStyle(SankaColors.muted)
+                            .lineLimit(1)
+                    }
+                    Text("\(SankaFormatting.shortTimeString(e.startedAt)) – \(SankaFormatting.shortTimeString(e.endedAt)) · \(SankaFormatting.duration(e.durationSec))")
+                        .font(.sanka(11.5))
+                        .foregroundStyle(SankaColors.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(SankaColors.bgSurface, in: shape)
+            .overlay(shape.stroke(SankaColors.borderSubtle, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+    }
+}

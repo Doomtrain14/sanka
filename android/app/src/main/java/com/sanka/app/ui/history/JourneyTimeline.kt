@@ -1,0 +1,407 @@
+package com.sanka.app.ui.history
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.sanka.app.data.model.ActivitySegmentDto
+import com.sanka.app.data.model.BubbleDto
+import com.sanka.app.data.model.MemberHistoryResponse
+import com.sanka.app.data.model.PlaceDto
+import com.sanka.app.data.model.TimelineEntryDto
+import com.sanka.app.ui.components.activityIcon
+import com.sanka.app.ui.components.activityLabel
+import com.sanka.app.ui.components.bubbleIconVector
+import com.sanka.app.ui.components.formatDistance
+import com.sanka.app.ui.components.formatDuration
+import com.sanka.app.ui.maphub.PlaceNameCache
+import com.sanka.app.ui.maphub.bubbleContaining
+import com.sanka.app.ui.theme.SankaColors
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val clockFmt = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
+private val dayFmt = DateTimeFormatter.ofPattern("EEE, MMM d")
+
+private fun clock(iso: String): String = runCatching { clockFmt.format(Instant.parse(iso)) }.getOrDefault("")
+
+private fun localDay(iso: String): LocalDate? =
+    runCatching { Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull()
+
+private fun dayTitle(day: LocalDate): String {
+    val today = LocalDate.now()
+    return when (day) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> day.format(dayFmt)
+    }
+}
+
+private fun isVehicle(activity: String) = activity == "driving" || activity == "transit" || activity == "cycling"
+
+/**
+ * Names a coordinate: bubbles first, then the server's establishment/area, and as a last resort
+ * (server geocoding off or still pending) the phone's own geocoder.
+ */
+@Composable
+private fun rememberPlaceLabel(place: PlaceDto?, lat: Double, lng: Double, bubbles: List<BubbleDto>): PlaceLabel? {
+    val needsFallback = bubbleContaining(lat, lng, bubbles) == null &&
+        place?.let { it.name.isNullOrBlank() && it.area.isNullOrBlank() && it.street.isNullOrBlank() && it.city.isNullOrBlank() } != false
+    val context = LocalContext.current
+    val fallback by produceState(if (needsFallback) PlaceNameCache.cached(lat, lng) else null, needsFallback, lat, lng) {
+        if (needsFallback) value = PlaceNameCache.lookup(context, lat, lng)
+    }
+    return placeLabel(place, lat, lng, bubbles, fallback)
+}
+
+private sealed interface TimelineRow {
+    data class Day(val title: String) : TimelineRow
+    data class Entry(val index: Int, val entry: TimelineEntryDto) : TimelineRow
+}
+
+/** Newest-first list of stays and journeys ("Home → Office" with its walks, drives and stops). */
+@Composable
+fun JourneyTimeline(
+    history: MemberHistoryResponse,
+    bubbles: List<BubbleDto>,
+    onFocusEntry: (TimelineEntryDto) -> Unit,
+    onFocusSegment: (ActivitySegmentDto) -> Unit,
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 0.dp
+) {
+    val rows = remember(history) {
+        val out = mutableListOf<TimelineRow>()
+        val multiDay = history.timeline.mapNotNull { localDay(it.startedAt) }.distinct().size > 1 ||
+            history.timeline.firstOrNull()?.let { localDay(it.startedAt) != LocalDate.now() } == true
+        var lastDay: LocalDate? = null
+        history.timeline.indices.reversed().forEach { i ->
+            val e = history.timeline[i]
+            val day = localDay(e.endedAt)
+            if (multiDay && day != null && day != lastDay) {
+                out += TimelineRow.Day(dayTitle(day))
+                lastDay = day
+            }
+            out += TimelineRow.Entry(i, e)
+        }
+        out
+    }
+    // The two most recent journeys start open; the rest open on tap.
+    val defaultOpen = remember(history) {
+        history.timeline.indices.reversed().filter { history.timeline[it].isJourney }.take(2).toSet()
+    }
+    var toggled by remember(history.userId, history.from) { mutableStateOf(setOf<String>()) }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        items(rows, key = { row ->
+            when (row) {
+                is TimelineRow.Day -> "day-${row.title}"
+                is TimelineRow.Entry -> "entry-${row.entry.startedAt}-${row.entry.kind}"
+            }
+        }) { row ->
+            when (row) {
+                is TimelineRow.Day -> Text(
+                    row.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp).animateItem()
+                )
+                is TimelineRow.Entry -> {
+                    val e = row.entry
+                    if (e.isJourney) {
+                        val key = e.startedAt
+                        val open = (row.index in defaultOpen) != (key in toggled)
+                        JourneyCard(
+                            entry = e,
+                            segments = e.segments.mapNotNull { history.segments.getOrNull(it) },
+                            bubbles = bubbles,
+                            expanded = open,
+                            onToggle = { toggled = if (key in toggled) toggled - key else toggled + key },
+                            onFocus = { onFocusEntry(e) },
+                            onFocusSegment = onFocusSegment,
+                            modifier = Modifier.animateItem()
+                        )
+                    } else {
+                        StayCard(e, bubbles, onFocus = { onFocusEntry(e) }, modifier = Modifier.animateItem())
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JourneyCard(
+    entry: TimelineEntryDto,
+    segments: List<ActivitySegmentDto>,
+    bubbles: List<BubbleDto>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onFocus: () -> Unit,
+    onFocusSegment: (ActivitySegmentDto) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val start = rememberPlaceLabel(entry.startPlace, entry.startLat, entry.startLng, bubbles)
+    val end = rememberPlaceLabel(entry.endPlace, entry.endLat, entry.endLng, bubbles)
+    val tint = SankaColors.activityColor(entry.primaryActivity)
+    val chevron by animateFloatAsState(if (expanded) 180f else 0f, label = "chevron")
+
+    Surface(
+        onClick = onFocus,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (entry.ongoing) tint.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(40.dp).background(tint.copy(alpha = 0.15f), RoundedCornerShape(11.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(activityIcon(entry.primaryActivity), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        start?.bubble?.let {
+                            Icon(bubbleIconVector(it.icon), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            journeyTitle(start, end, entry.ongoing),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        "${clock(entry.startedAt)} – ${if (entry.ongoing) "now" else clock(entry.endedAt)} · " +
+                            "${formatDuration(entry.durationSec)} · ${formatDistance(entry.distanceM)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    if (entry.activities.size > 1 || entry.ongoing) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(top = 3.dp)
+                        ) {
+                            if (entry.ongoing) {
+                                Box(Modifier.size(7.dp).background(SankaColors.ActivityWalking, CircleShape))
+                                Text("In progress", style = MaterialTheme.typography.labelSmall, color = SankaColors.ActivityWalking, fontWeight = FontWeight.SemiBold)
+                            }
+                            entry.activities.forEach {
+                                Icon(activityIcon(it), contentDescription = activityLabel(it), tint = SankaColors.activityColor(it), modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+                if (segments.isNotEmpty()) {
+                    IconButton(onClick = onToggle) {
+                        Icon(
+                            Icons.Rounded.ExpandMore,
+                            contentDescription = if (expanded) "Hide activities" else "Show activities",
+                            modifier = Modifier.rotate(chevron)
+                        )
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(Modifier.padding(start = 12.dp, end = 10.dp, bottom = 10.dp)) {
+                    segments.forEachIndexed { i, seg ->
+                        SegmentRow(seg, bubbles, first = i == 0, last = i == segments.lastIndex, onClick = { onFocusSegment(seg) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentRow(
+    seg: ActivitySegmentDto,
+    bubbles: List<BubbleDto>,
+    first: Boolean,
+    last: Boolean,
+    onClick: () -> Unit
+) {
+    val stopped = seg.isStop || seg.activityType == "stationary"
+    val tint = if (stopped) SankaColors.ActivityStationary else SankaColors.activityColor(seg.activityType)
+    val rail = MaterialTheme.colorScheme.outline
+    val wantsPlace = !isVehicle(seg.activityType) || stopped
+    val label = if (wantsPlace) rememberPlaceLabel(seg.place, seg.centerLat, seg.centerLng, bubbles) else null
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(Modifier.width(40.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val x = size.width / 2
+                val top = if (first) size.height / 2 else 0f
+                val bottom = if (last) size.height / 2 else size.height
+                if (bottom > top) drawLine(rail, Offset(x, top), Offset(x, bottom), strokeWidth = 2.dp.toPx())
+            }
+            Box(
+                Modifier.size(26.dp).background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)
+                    .background(tint.copy(alpha = 0.18f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (stopped) Icons.Rounded.PauseCircle else activityIcon(seg.activityType),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f).padding(vertical = 7.dp)) {
+            val speed = if (!stopped && isVehicle(seg.activityType) && seg.avgSpeedMps > 0.5) " · ${(seg.avgSpeedMps * 3.6).toInt()} km/h" else ""
+            Text(
+                if (stopped) "Stopped · ${formatDuration(seg.durationSec)}"
+                else "${activityLabel(seg.activityType)} · ${formatDistance(seg.distanceM)}$speed",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            label?.let { l ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        l.bubble?.let { bubbleIconVector(it.icon) } ?: placeKindIcon(l.kind),
+                        contentDescription = null,
+                        tint = if (l.bubble != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        (if (stopped) "at " else "near ") + l.title + (l.subtitle?.let { " · $it" } ?: ""),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (l.bubble != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Text(
+            clock(seg.startedAt),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterVertically).padding(start = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun StayCard(entry: TimelineEntryDto, bubbles: List<BubbleDto>, onFocus: () -> Unit, modifier: Modifier = Modifier) {
+    val label = rememberPlaceLabel(entry.startPlace, entry.startLat, entry.startLng, bubbles)
+    val inBubble = label?.bubble != null
+    val tint = if (inBubble) MaterialTheme.colorScheme.primary else SankaColors.ActivityStationary
+    Surface(
+        onClick = onFocus,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    label?.bubble?.let { bubbleIconVector(it.icon) } ?: placeKindIcon(label?.kind),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    label?.let { "At ${it.title}" } ?: "Stayed in one place",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (inBubble) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                label?.subtitle?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    "${clock(entry.startedAt)} – ${clock(entry.endedAt)} · ${formatDuration(entry.durationSec)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

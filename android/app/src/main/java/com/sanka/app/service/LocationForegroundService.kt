@@ -6,11 +6,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.location.Location
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.Granularity
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
@@ -21,25 +27,44 @@ import com.sanka.app.SankaApplication
 import com.sanka.app.data.model.LiveLocationDto
 import com.sanka.app.data.model.PointInputDto
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 
+/**
+ * Foreground service that shares the user's live location.
+ *
+ * While the phone moves it asks for GPS fixes every few seconds; once it has been still for a few
+ * minutes it drops to cheap Wi-Fi/cell fixes once a minute, which also serve as heartbeats.
+ * Activity recognition switches back to GPS the moment the phone starts moving again.
+ */
 class LocationForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var fusedClient: FusedLocationProviderClient
     private var locationCallback: LocationCallback? = null
+    private var policy: TrackingPolicy? = null
+    private var requestedMode: TrackingPolicy.Mode? = null
+    private var highPrecision = false
     private var heartbeatJob: Job? = null
-    @Volatile private var lastFixUploadMs = 0L
+    private var motionJob: Job? = null
+    private var flushJob: Job? = null
+    private val flushLock = Mutex()
+    private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var lastFixMs = 0L
+    @Volatile private var lastFlushMs = 0L
+    private var lastPreciseRequestMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,6 +72,9 @@ class LocationForegroundService : Service() {
         super.onCreate()
         SankaNotifications.ensureChannels(this)
         fusedClient = LocationServices.getFusedLocationProviderClient(this)
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as? PowerManager)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sanka:location-upload")
+            ?.apply { setReferenceCounted(false) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -54,142 +82,299 @@ class LocationForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-
-        val notification = SankaNotifications.buildTrackingNotification(
-            this,
-            "Sharing live activity & path with your enabled private groups"
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                SankaNotifications.TRACKING_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            )
-        } else {
-            startForeground(SankaNotifications.TRACKING_NOTIFICATION_ID, notification)
+        if (!hasLocationPermission()) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
-        startLocationUpdates()
+        val notification = SankaNotifications.buildTrackingNotification(this, notificationText(TrackingPolicy.Mode.MOVING))
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(SankaNotifications.TRACKING_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(SankaNotifications.TRACKING_NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            // Started from the background without "Allow all the time" location access (Android 14+).
+            Log.w(TAG, "startForeground refused", e)
+            SankaNotifications.showTrackingPaused(this)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        isRunning = true
+        SankaNotifications.cancelTrackingPaused(this)
+        startTracking()
         return START_STICKY
     }
 
-    private fun startLocationUpdates() {
-        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!hasFine && !hasCoarse) {
-            stopSelf()
-            return
-        }
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-        val repo = (application as SankaApplication).repository
-        val highPrecision = repo.store.highPrecisionTracking
+    private val repo get() = (application as SankaApplication).repository
 
-        val request = LocationRequest.Builder(
-            if (highPrecision) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-            if (highPrecision) 5_000L else 12_000L
-        )
-            .setMinUpdateIntervalMillis(if (highPrecision) 3_000L else 8_000L)
-            .setMinUpdateDistanceMeters(if (highPrecision) 5f else 12f)
-            .build()
+    private fun startTracking() {
+        highPrecision = repo.store.highPrecisionTracking
+        policy = TrackingPolicy(highPrecision)
+        requestedMode = null
 
-        val handleLocation: (android.location.Location) -> Unit = { loc ->
-            val speed = if (loc.hasSpeed()) loc.speed.toDouble().coerceAtLeast(0.0) else 0.0
-            val activity = classifyActivityFromSpeed(speed)
-            val recordedAt = Instant.ofEpochMilli(loc.time).toString()
-            val conf = if (loc.hasSpeed() && loc.accuracy <= 25f) "high" else "medium"
-            val point = PointInputDto(
-                latitude = loc.latitude,
-                longitude = loc.longitude,
-                accuracyM = loc.accuracy.toDouble(),
-                altitudeM = loc.altitude,
-                speedMps = speed,
-                headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
-                activityType = activity,
-                activityConfidence = conf,
-                recordedAt = recordedAt
-            )
-            _liveOwnLocation.value = LiveLocationDto(
-                latitude = loc.latitude,
-                longitude = loc.longitude,
-                accuracyM = loc.accuracy.toDouble(),
-                altitudeM = loc.altitude,
-                speedMps = speed,
-                headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
-                activityType = activity,
-                activityConfidence = conf,
-                recordedAt = recordedAt
-            )
-            val device = DeviceInfoCollector.collect(this@LocationForegroundService, repo.store.deviceId)
-            lastFixUploadMs = System.currentTimeMillis()
-            scope.launch {
-                repo.enqueueAndFlushLocation(point, device)
-            }
-            (application as SankaApplication).inbox.backgroundPollIfDue()
-        }
+        val motionAvailable = MotionActivity.start(this)
+        _status.update { it.copy(running = true, motionAvailable = motionAvailable) }
 
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
-        val callback = object : LocationCallback() {
+        locationCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
-                val loc = result.lastLocation ?: return
-                handleLocation(loc)
+                result.locations.forEach(::onLocation)
             }
         }
-        locationCallback = callback
+        applyMode(TrackingPolicy.Mode.MOVING)
         try {
-            fusedClient.lastLocation.addOnSuccessListener { last ->
-                if (last != null) handleLocation(last)
-            }
-            fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            fusedClient.lastLocation.addOnSuccessListener { last -> last?.let(::onLocation) }
         } catch (_: SecurityException) {
-            stopSelf()
-            return
         }
 
-        // Movement-based updates go quiet while the phone sits still, so "last updated" would grow
-        // stale. A heartbeat takes a fresh fix whenever nothing was sent for a couple of minutes.
-        val heartbeatMs = if (highPrecision) HEARTBEAT_HIGH_PRECISION_MS else HEARTBEAT_BALANCED_MS
+        motionJob?.cancel()
+        motionJob = scope.launch {
+            MotionActivity.changes.collect { activity ->
+                _status.update { it.copy(motion = activity) }
+                if (!TrackingPolicy.isMoving(activity)) return@collect
+                launchOnMain {
+                    if (policy?.onMotionStarted(System.currentTimeMillis()) == true) applyMode(TrackingPolicy.Mode.MOVING)
+                }
+            }
+        }
+
+        // Backup heartbeat for when no fix arrives at all (no signal, aggressive power saving).
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
             while (isActive) {
                 delay(30_000)
-                if (System.currentTimeMillis() - lastFixUploadMs < heartbeatMs) continue
-                try {
-                    fusedClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, CancellationTokenSource().token)
-                        .addOnSuccessListener { fresh -> if (fresh != null) handleLocation(fresh) }
-                } catch (_: SecurityException) {
-                    break
+                val p = policy ?: continue
+                val now = System.currentTimeMillis()
+                if (now - lastFixMs >= p.heartbeatMs) {
+                    requestFreshFix()
+                    delay(25_000)
+                    if (System.currentTimeMillis() - lastFixMs >= p.heartbeatMs) {
+                        launchOnMain { p.keepAlive(System.currentTimeMillis())?.let { enqueue(it, "stationary", urgent = true) } }
+                    }
                 }
-                // Even without a fix, keep battery/network fresh for group members.
-                val device = DeviceInfoCollector.collect(this@LocationForegroundService, repo.store.deviceId)
-                runCatching { repo.apiFor().updateDevice(device) }
+                if (System.currentTimeMillis() - lastFlushMs >= p.heartbeatMs) flushNow()
+            }
+        }
+    }
+
+    private fun launchOnMain(block: () -> Unit) {
+        android.os.Handler(Looper.getMainLooper()).post(block)
+    }
+
+    /** GPS every few seconds while moving; low-power fixes once a minute (or 30 s) while still. */
+    private fun applyMode(mode: TrackingPolicy.Mode) {
+        if (requestedMode == mode) return
+        val callback = locationCallback ?: return
+        val request = if (mode == TrackingPolicy.Mode.MOVING) {
+            LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, if (highPrecision) 2_000L else 4_000L)
+                .setMinUpdateIntervalMillis(if (highPrecision) 1_000L else 2_000L)
+                .setGranularity(Granularity.GRANULARITY_FINE)
+                .setWaitForAccurateLocation(false)
+                .build()
+        } else {
+            // Without activity recognition, GPS is the only way to notice the phone leaving.
+            val priority = if (_status.value.motionAvailable) Priority.PRIORITY_BALANCED_POWER_ACCURACY else Priority.PRIORITY_HIGH_ACCURACY
+            LocationRequest.Builder(priority, if (highPrecision) 30_000L else 60_000L)
+                .setMinUpdateIntervalMillis(15_000L)
+                .build()
+        }
+        try {
+            fusedClient.removeLocationUpdates(callback)
+            fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            requestedMode = mode
+        } catch (_: SecurityException) {
+            stopSelf()
+            return
+        }
+        _status.update { it.copy(mode = mode) }
+        if (SankaNotifications.canPost(this)) {
+            runCatching {
+                NotificationManagerCompat.from(this).notify(
+                    SankaNotifications.TRACKING_NOTIFICATION_ID,
+                    SankaNotifications.buildTrackingNotification(this, notificationText(mode))
+                )
+            }
+        }
+    }
+
+    private fun notificationText(mode: TrackingPolicy.Mode): String =
+        if (mode == TrackingPolicy.Mode.MOVING) "Sharing your live location · on the move"
+        else "Sharing your live location · checking in every ${if (highPrecision) "minute" else "2 minutes"}"
+
+    private fun requestFreshFix() {
+        val request = CurrentLocationRequest.Builder()
+            .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+            .setDurationMillis(20_000L)
+            .setMaxUpdateAgeMillis(30_000L)
+            .build()
+        try {
+            fusedClient.getCurrentLocation(request, CancellationTokenSource().token)
+                .addOnSuccessListener { fresh -> fresh?.let(::onLocation) }
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun onLocation(loc: Location) {
+        val p = policy ?: return
+        lastFixMs = System.currentTimeMillis()
+        val fix = TrackingPolicy.Fix(
+            lat = loc.latitude,
+            lng = loc.longitude,
+            accuracyM = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 999.0,
+            speedMps = if (loc.hasSpeed()) loc.speed.toDouble() else 0.0,
+            hasSpeed = loc.hasSpeed(),
+            timeMs = loc.time
+        )
+        val motion = MotionActivity.fresh()
+        val decision = p.onFix(fix, motion)
+        decision.modeChange?.let(::applyMode)
+        // A rough Wi-Fi/cell fix while still: ask once per heartbeat for a precise one.
+        if (p.mode == TrackingPolicy.Mode.STILL && fix.accuracyM > TrackingPolicy.GOOD_ACCURACY_M &&
+            lastFixMs - lastPreciseRequestMs >= p.heartbeatMs
+        ) {
+            lastPreciseRequestMs = lastFixMs
+            requestFreshFix()
+        }
+
+        if (fix.accuracyM <= TrackingPolicy.GOOD_ACCURACY_M) {
+            _liveOwnLocation.value = LiveLocationDto(
+                latitude = loc.latitude,
+                longitude = loc.longitude,
+                accuracyM = fix.accuracyM,
+                altitudeM = loc.altitude,
+                speedMps = decision.speedMps,
+                headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
+                activityType = decision.activity,
+                activityConfidence = if (motion != null && fix.accuracyM <= 25) "high" else "medium",
+                recordedAt = Instant.ofEpochMilli(loc.time).toString()
+            )
+        }
+        _status.update { it.copy(lastFixMs = lastFixMs, lastAccuracyM = fix.accuracyM, motion = motion ?: it.motion) }
+
+        val upload = decision.upload ?: return
+        enqueue(
+            upload,
+            decision.activity,
+            urgent = decision.modeChange != null,
+            altitudeM = loc.altitude,
+            headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
+            confidence = if (motion != null && fix.accuracyM <= 25) "high" else "medium"
+        )
+    }
+
+    private fun enqueue(
+        fix: TrackingPolicy.Fix,
+        activity: String,
+        urgent: Boolean,
+        altitudeM: Double = 0.0,
+        headingDeg: Double = 0.0,
+        confidence: String = "medium"
+    ) {
+        // Keep the CPU awake until the point has been handed to the server.
+        wakeLock?.acquire(30_000L)
+        val point = PointInputDto(
+            latitude = fix.lat,
+            longitude = fix.lng,
+            accuracyM = fix.accuracyM,
+            altitudeM = altitudeM,
+            speedMps = fix.speedMps,
+            headingDeg = headingDeg,
+            activityType = activity,
+            activityConfidence = confidence,
+            recordedAt = Instant.ofEpochMilli(fix.timeMs).toString()
+        )
+        scope.launch {
+            repo.offlineQueue.enqueue(point)
+            scheduleFlush(urgent)
+        }
+    }
+
+    /** Uploads at most every 10 s (5 s with high precision) while moving, so batches stay small but live. */
+    private fun scheduleFlush(urgent: Boolean) {
+        val minGap = if (policy?.mode == TrackingPolicy.Mode.MOVING) (if (highPrecision) 5_000L else 10_000L) else 0L
+        val wait = lastFlushMs + minGap - System.currentTimeMillis()
+        if (urgent || wait <= 0) {
+            scope.launch { flushNow() }
+        } else if (flushJob?.isActive != true) {
+            flushJob = scope.launch {
+                delay(wait)
+                flushNow()
+            }
+        }
+    }
+
+    private suspend fun flushNow() {
+        flushLock.withLock {
+            lastFlushMs = System.currentTimeMillis()
+            try {
+                val device = DeviceInfoCollector.collect(this, repo.store.deviceId)
+                var sent = 0
+                for (attempt in 0 until 5) {
+                    if (repo.offlineQueue.count() == 0) break
+                    val accepted = repo.flushLocationQueue(device)
+                    if (accepted <= 0) break
+                    sent += accepted
+                }
+                if (sent == 0) runCatching { repo.apiFor().updateDevice(device) }
+                val pending = repo.offlineQueue.count()
+                _status.update {
+                    it.copy(
+                        lastUploadMs = if (pending == 0) System.currentTimeMillis() else it.lastUploadMs,
+                        pendingPoints = pending
+                    )
+                }
                 (application as SankaApplication).inbox.backgroundPollIfDue()
+            } finally {
+                if (wakeLock?.isHeld == true) wakeLock?.release()
             }
         }
     }
 
     override fun onDestroy() {
+        isRunning = false
+        _status.update { it.copy(running = false, mode = null) }
         heartbeatJob?.cancel()
+        motionJob?.cancel()
+        flushJob?.cancel()
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
+        MotionActivity.stop(this)
+        if (wakeLock?.isHeld == true) wakeLock?.release()
         scope.cancel()
         super.onDestroy()
     }
 
+    data class TrackingStatus(
+        val running: Boolean = false,
+        val mode: TrackingPolicy.Mode? = null,
+        val motion: String? = null,
+        val motionAvailable: Boolean = false,
+        val lastFixMs: Long = 0L,
+        val lastAccuracyM: Double? = null,
+        val lastUploadMs: Long = 0L,
+        val pendingPoints: Int = 0
+    )
+
     companion object {
+        private const val TAG = "SankaTracking"
         const val ACTION_START = "com.sanka.app.action.START_TRACKING"
         const val ACTION_STOP = "com.sanka.app.action.STOP_TRACKING"
-        const val HEARTBEAT_BALANCED_MS = 120_000L
-        const val HEARTBEAT_HIGH_PRECISION_MS = 60_000L
+
+        @Volatile var isRunning = false
+            private set
 
         private val _liveOwnLocation = MutableStateFlow<LiveLocationDto?>(null)
         val liveOwnLocation: StateFlow<LiveLocationDto?> = _liveOwnLocation.asStateFlow()
 
-        fun classifyActivityFromSpeed(speedMps: Double): String = when {
-            speedMps < 0.4 -> "stationary"
-            speedMps < 2.4 -> "walking"
-            speedMps < 4.8 -> "running"
-            speedMps < 8.5 -> "cycling"
-            else -> "driving"
-        }
+        private val _status = MutableStateFlow(TrackingStatus())
+        val status: StateFlow<TrackingStatus> = _status.asStateFlow()
+
+        fun classifyActivityFromSpeed(speedMps: Double): String = TrackingPolicy.classifyFromSpeed(speedMps)
 
         fun start(context: Context) {
             val intent = Intent(context, LocationForegroundService::class.java).setAction(ACTION_START)
@@ -197,8 +382,7 @@ class LocationForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, LocationForegroundService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            context.stopService(Intent(context, LocationForegroundService::class.java))
         }
     }
 }

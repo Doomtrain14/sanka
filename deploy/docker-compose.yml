@@ -23,6 +23,10 @@ services:
       APNS_PRODUCTION: ${APNS_PRODUCTION:-true}
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
       FCM_CREDENTIALS_FILE: ${FCM_CREDENTIALS_FILE:-}
+      GEOCODER_ENABLED: ${GEOCODER_ENABLED:-true}
+      GEOCODER_PHOTON_URL: ${GEOCODER_PHOTON_URL:-https://photon.komoot.io}
+      GEOCODER_NOMINATIM_URL: ${GEOCODER_NOMINATIM_URL:-https://nominatim.openstreetmap.org}
+      GEOCODER_USER_AGENT: ${GEOCODER_USER_AGENT:-}
     volumes:
       - ./secrets:/run/secrets:ro
     depends_on:

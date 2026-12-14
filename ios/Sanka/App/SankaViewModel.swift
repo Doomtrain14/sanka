@@ -815,8 +815,11 @@ final class SankaViewModel: ObservableObject {
 
     // MARK: - Path History
 
+    private var placesRefreshTask: Task<Void, Never>?
+
     func openMemberHistory(_ member: GroupMemberLiveDto, days: Int = 1) async {
         guard let gid = selectedGroupId else { return }
+        placesRefreshTask?.cancel()
         historyMember = member
         historyDays = days
         scrubberIndex = 0
@@ -831,9 +834,38 @@ final class SankaViewModel: ObservableObject {
             if let first = hist.segments.first?.points.first {
                 cameraTarget = CameraTarget(latitude: first.latitude, longitude: first.longitude, zoom: 14.5)
             }
+            if hist.placesPending == true {
+                refreshPendingPlaces(path: path, memberId: member.userId, days: days)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// The server is still naming places: fetch the same window again a few times to fill them in.
+    private func refreshPendingPlaces(path: String, memberId: String, days: Int) {
+        placesRefreshTask = Task { [weak self] in
+            for _ in 0..<3 {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                guard let self, !Task.isCancelled,
+                      self.historyMember?.userId == memberId, self.historyDays == days else { return }
+                guard let fresh: MemberHistoryResponse = try? await self.api.request("GET", path: path) else { continue }
+                guard !Task.isCancelled, self.historyMember?.userId == memberId, self.historyDays == days else { return }
+                self.historyResponse = fresh
+                if fresh.placesPending != true { return }
+            }
+        }
+    }
+
+    /// Frames a whole journey (or a stay) on the map.
+    func focusTimelineEntry(_ entry: TimelineEntryDto) {
+        guard let hist = historyResponse else { return }
+        var points: [(Double, Double)] = [(entry.startLat, entry.startLng), (entry.endLat, entry.endLng)]
+        for idx in entry.segments where hist.segments.indices.contains(idx) {
+            points += hist.segments[idx].points.map { ($0.latitude, $0.longitude) }
+        }
+        let fit = SankaGeoMath.cameraToFit(points)
+        cameraTarget = CameraTarget(latitude: fit.latitude, longitude: fit.longitude, zoom: fit.zoom)
     }
 
     func setScrubberIndex(_ idx: Int) {

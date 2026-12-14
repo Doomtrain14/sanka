@@ -28,6 +28,7 @@ object SankaNotifications {
     const val CHANNEL_MESSAGES = "sanka_messages"
     const val CHANNEL_ACTIVITY = "sanka_activity"
     const val TRACKING_NOTIFICATION_ID = 1001
+    private const val TRACKING_PAUSED_NOTIFICATION_ID = 1002
 
     const val EXTRA_OPEN_CHAT = "sanka_open_chat"
     const val EXTRA_OPEN_INBOX = "sanka_open_inbox"
@@ -105,6 +106,23 @@ object SankaNotifications {
             .setSilent(true)
             .setContentIntent(openAppIntent(context, 0))
             .build()
+    }
+
+    /** Android wouldn't let Sanka restart sharing in the background; one tap on this brings it back. */
+    fun showTrackingPaused(context: Context) {
+        if (!canPost(context)) return
+        val notif = NotificationCompat.Builder(context, CHANNEL_TRACKING)
+            .setSmallIcon(R.drawable.ic_stat_sanka)
+            .setContentTitle("Location sharing paused")
+            .setContentText("Tap to resume sharing your live location with your groups.")
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent(context, 2))
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(TRACKING_PAUSED_NOTIFICATION_ID, notif) }
+    }
+
+    fun cancelTrackingPaused(context: Context) {
+        NotificationManagerCompat.from(context).cancel(TRACKING_PAUSED_NOTIFICATION_ID)
     }
 
     fun showBubbleAlert(context: Context, title: String, message: String, id: Int) {

@@ -92,13 +92,39 @@ struct PathHistoryView: View {
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
                 }
 
-                // Roomy Activities Timeline List
-                Text("Activities (\(hist.segments.count))")
-                    .font(.sanka(12.5, weight: .semibold))
-                    .foregroundStyle(SankaColors.muted)
-                    .padding(.top, 2)
+                // Activities: journeys (A → B) with their walks, drives and stops, plus stays in between
+                let timeline = hist.timeline ?? []
+                let journeys = timeline.filter(\.isJourney).count
+                let stays = timeline.count - journeys
+                HStack(spacing: 6) {
+                    Text(timeline.isEmpty
+                         ? "Activities (\(hist.segments.count))"
+                         : "Activities · \(journeys) \(journeys == 1 ? "journey" : "journeys") · \(stays) \(stays == 1 ? "place" : "places")")
+                        .font(.sanka(12.5, weight: .semibold))
+                        .foregroundStyle(SankaColors.muted)
+                    Spacer(minLength: 4)
+                    if hist.placesPending == true {
+                        ProgressView().controlSize(.mini)
+                        Text("Finding places…")
+                            .font(.sanka(11))
+                            .foregroundStyle(SankaColors.muted)
+                    }
+                }
+                .padding(.top, 2)
 
-                if hist.segments.isEmpty {
+                if !timeline.isEmpty {
+                    ScrollView {
+                        JourneyTimelineView(
+                            history: hist,
+                            bubbles: vm.bubbles,
+                            onFocusEntry: { vm.focusTimelineEntry($0) },
+                            onFocusSegment: { seg in
+                                vm.cameraTarget = CameraTarget(latitude: seg.centerLat, longitude: seg.centerLng, zoom: 15.5)
+                            }
+                        )
+                        .padding(.bottom, 12)
+                    }
+                } else if hist.segments.isEmpty {
                     SankaCard(padding: 12) {
                         Text("No recorded routes in this time window.")
                             .font(.sanka(13))

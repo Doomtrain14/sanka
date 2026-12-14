@@ -16,6 +16,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import com.sanka.app.service.SankaNotifications
+import com.sanka.app.service.TrackingGuard
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.navigation.SankaAppShell
 import com.sanka.app.ui.theme.SankaTheme
@@ -61,6 +62,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Opening the app always brings location sharing back if Android stopped it.
+        TrackingGuard.ensureRunning(this, "app resumed")
     }
 
     override fun onNewIntent(intent: Intent) {

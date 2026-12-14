@@ -303,8 +303,41 @@ data class ActivitySegmentDto(
     @SerialName("is_stop") val isStop: Boolean = false,
     @SerialName("center_lat") val centerLat: Double = 0.0,
     @SerialName("center_lng") val centerLng: Double = 0.0,
-    val points: List<PathCoordinateDto> = emptyList()
+    val points: List<PathCoordinateDto> = emptyList(),
+    val place: PlaceDto? = null
 )
+
+/** Reverse-geocoded place from the server: a nearby establishment plus its area. */
+@Serializable
+data class PlaceDto(
+    val name: String? = null,
+    val kind: String? = null,
+    val street: String? = null,
+    val area: String? = null,
+    val city: String? = null
+)
+
+/** A stay at one place, or a journey from one place to another made of activity segments. */
+@Serializable
+data class TimelineEntryDto(
+    val kind: String,
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String,
+    @SerialName("duration_sec") val durationSec: Long = 0,
+    @SerialName("distance_m") val distanceM: Double = 0.0,
+    @SerialName("primary_activity") val primaryActivity: String = "stationary",
+    val activities: List<String> = emptyList(),
+    val segments: List<Int> = emptyList(),
+    @SerialName("start_lat") val startLat: Double = 0.0,
+    @SerialName("start_lng") val startLng: Double = 0.0,
+    @SerialName("end_lat") val endLat: Double = 0.0,
+    @SerialName("end_lng") val endLng: Double = 0.0,
+    @SerialName("start_place") val startPlace: PlaceDto? = null,
+    @SerialName("end_place") val endPlace: PlaceDto? = null,
+    val ongoing: Boolean = false
+) {
+    val isJourney: Boolean get() = kind == "journey"
+}
 
 @Serializable
 data class HistorySummaryDto(
@@ -323,7 +356,9 @@ data class MemberHistoryResponse(
     val from: String = "",
     val to: String = "",
     val summary: HistorySummaryDto = HistorySummaryDto(),
-    val segments: List<ActivitySegmentDto> = emptyList()
+    val segments: List<ActivitySegmentDto> = emptyList(),
+    val timeline: List<TimelineEntryDto> = emptyList(),
+    @SerialName("places_pending") val placesPending: Boolean = false
 )
 
 @Serializable

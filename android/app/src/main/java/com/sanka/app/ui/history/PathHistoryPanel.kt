@@ -42,6 +42,8 @@ fun PathHistoryPanel(
     onScrub: (Int) -> Unit,
     onFocusSegment: (ActivitySegmentDto) -> Unit,
     onClose: () -> Unit,
+    bubbles: List<com.sanka.app.data.model.BubbleDto> = emptyList(),
+    onFocusEntry: (com.sanka.app.data.model.TimelineEntryDto) -> Unit = {},
     modifier: Modifier = Modifier,
     listBottomPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
@@ -164,13 +166,33 @@ fun PathHistoryPanel(
             }
         }
 
-        // Roomy Activities Timeline List
-        Text(
-            "Activities (${history.segments.size})",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (history.segments.isEmpty()) {
+        // Activities: journeys (A → B) with their walks, drives and stops, plus stays in between
+        val journeys = history.timeline.count { it.isJourney }
+        val stays = history.timeline.size - journeys
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (history.timeline.isEmpty()) "Activities (${history.segments.size})"
+                else "Activities · $journeys ${if (journeys == 1) "journey" else "journeys"} · $stays ${if (stays == 1) "place" else "places"}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            if (history.placesPending) {
+                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("Finding places…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (history.timeline.isNotEmpty()) {
+            JourneyTimeline(
+                history = history,
+                bubbles = bubbles,
+                onFocusEntry = onFocusEntry,
+                onFocusSegment = onFocusSegment,
+                modifier = Modifier.weight(1f),
+                bottomPadding = listBottomPadding
+            )
+        } else if (history.segments.isEmpty()) {
             SankaCard {
                 Text(
                     "No recorded routes in this time window.",

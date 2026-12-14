@@ -336,9 +336,10 @@ struct ActivitySegmentDto: Codable, Identifiable {
     let centerLat: Double
     let centerLng: Double
     let points: [PathCoordinateDto]
+    var place: PlaceDto?
 
     enum CodingKeys: String, CodingKey {
-        case points
+        case points, place
         case activityType = "activity_type"
         case startedAt = "started_at"
         case endedAt = "ended_at"
@@ -372,16 +373,71 @@ struct HistorySummaryDto: Codable {
     }
 }
 
+/// Reverse-geocoded place from the server: a nearby establishment plus its area.
+struct PlaceDto: Codable, Equatable {
+    var name: String?
+    var kind: String?
+    var street: String?
+    var area: String?
+    var city: String?
+
+    var isEmpty: Bool {
+        [name, street, area, city].allSatisfy { ($0 ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+}
+
+/// A stay at one place, or a journey from one place to another made of activity segments
+/// (indexes into `MemberHistoryResponse.segments`).
+struct TimelineEntryDto: Codable, Identifiable {
+    var id: String { "\(kind)-\(startedAt)" }
+    let kind: String
+    let startedAt: String
+    let endedAt: String
+    let durationSec: Int64
+    let distanceM: Double
+    let primaryActivity: String
+    let activities: [String]
+    let segments: [Int]
+    let startLat: Double
+    let startLng: Double
+    let endLat: Double
+    let endLng: Double
+    var startPlace: PlaceDto?
+    var endPlace: PlaceDto?
+    var ongoing: Bool?
+
+    var isJourney: Bool { kind == "journey" }
+    var isOngoing: Bool { ongoing ?? false }
+
+    enum CodingKeys: String, CodingKey {
+        case kind, activities, segments, ongoing
+        case startedAt = "started_at"
+        case endedAt = "ended_at"
+        case durationSec = "duration_sec"
+        case distanceM = "distance_m"
+        case primaryActivity = "primary_activity"
+        case startLat = "start_lat"
+        case startLng = "start_lng"
+        case endLat = "end_lat"
+        case endLng = "end_lng"
+        case startPlace = "start_place"
+        case endPlace = "end_place"
+    }
+}
+
 struct MemberHistoryResponse: Codable {
     let userId: String
     let from: String
     let to: String
     let summary: HistorySummaryDto
     let segments: [ActivitySegmentDto]
+    var timeline: [TimelineEntryDto]?
+    var placesPending: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case from, to, summary, segments
+        case from, to, summary, segments, timeline
         case userId = "user_id"
+        case placesPending = "places_pending"
     }
 }
 

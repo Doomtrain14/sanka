@@ -373,6 +373,8 @@ private fun PhoneMapHub(
                             onScrub = { vm.setScrubberIndex(it) },
                             onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
                             onClose = { vm.closeMemberHistory() },
+                            bubbles = state.bubbles,
+                            onFocusEntry = { vm.focusTimelineEntry(it) },
                             listBottomPadding = clearance
                         )
                     } else {
@@ -470,7 +472,9 @@ private fun TabletMapHub(
                         onChangeDays = { vm.openMemberHistory(histMember, it) },
                         onScrub = { vm.setScrubberIndex(it) },
                         onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
-                        onClose = { vm.closeMemberHistory() }
+                        onClose = { vm.closeMemberHistory() },
+                        bubbles = state.bubbles,
+                        onFocusEntry = { vm.focusTimelineEntry(it) }
                     )
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {

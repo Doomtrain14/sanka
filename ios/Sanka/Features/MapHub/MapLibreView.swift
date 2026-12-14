@@ -40,6 +40,23 @@ enum SankaGeoMath {
         let lat = (2.0 * atan(exp((0.5 - y / worldSize) * 2.0 * .pi)) - .pi / 2.0) * 180.0 / .pi
         return CLLocationCoordinate2D(latitude: lat, longitude: lng)
     }
+
+    /// Center and zoom that fit all `points` into roughly 240 points of the visible map.
+    static func cameraToFit(_ points: [(Double, Double)]) -> (latitude: Double, longitude: Double, zoom: Double) {
+        guard let first = points.first else { return (0, 0, 2) }
+        var minLat = first.0, maxLat = first.0, minLng = first.1, maxLng = first.1
+        for p in points {
+            minLat = min(minLat, p.0); maxLat = max(maxLat, p.0)
+            minLng = min(minLng, p.1); maxLng = max(maxLng, p.1)
+        }
+        let lat = (minLat + maxLat) / 2
+        let lng = (minLng + maxLng) / 2
+        let cosLat = max(0.01, cos(lat * .pi / 180))
+        let spanM = max((maxLat - minLat) * 111_320, (maxLng - minLng) * 111_320 * cosLat)
+        if spanM < 60 { return (lat, lng, 16) }
+        let zoom = log2(40_075_016 * cosLat * 240 / (512 * spanM))
+        return (lat, lng, min(16.5, max(10, zoom)))
+    }
 }
 
 private extension UIColor {
