@@ -87,6 +87,8 @@ type LiveLocation struct {
 	ActivityType       string    `json:"activity_type"`
 	ActivityConfidence string    `json:"activity_confidence"`
 	RecordedAt         time.Time `json:"recorded_at"`
+	// Place names where the member is now (not while driving), e.g. a nearby establishment.
+	Place *places.Place `json:"place,omitempty"`
 }
 
 type GroupMemberLive struct {
@@ -521,7 +523,7 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 			if devUpdated != nil {
 				m.Device = &devices.DeviceStatus{
 					DeviceID:           derefStr(devID),
-					DeviceModel:        derefStr(devModel),
+					DeviceModel:        devices.FriendlyModel(derefStr(devModel)),
 					OSName:             derefStr(osName),
 					OSVersion:          derefStr(osVer),
 					AppVersion:         derefStr(appVer),
@@ -536,7 +538,37 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 		}
 		members = append(members, m)
 	}
-	return members, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.annotateLivePlaces(ctx, members)
+	return members, nil
+}
+
+// annotateLivePlaces names where each visible member is. Lookups that don't fit the short budget
+// finish in the background and show up on the next refresh.
+func (s *Service) annotateLivePlaces(ctx context.Context, members []GroupMemberLive) {
+	if s.places == nil {
+		return
+	}
+	wants := func(l *LiveLocation) bool {
+		return l != nil && l.ActivityType != "driving" && l.ActivityType != "transit"
+	}
+	coords := make([]places.LatLng, 0, len(members))
+	for _, m := range members {
+		if wants(m.Location) {
+			coords = append(coords, places.LatLng{Lat: m.Location.Latitude, Lng: m.Location.Longitude})
+		}
+	}
+	if len(coords) == 0 {
+		return
+	}
+	found, _ := s.places.Resolve(ctx, coords, liveLookupBudget)
+	for i := range members {
+		if l := members[i].Location; wants(l) {
+			l.Place = found[places.CellKey(l.Latitude, l.Longitude)]
+		}
+	}
 }
 
 func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subjectID uuid.UUID, from, to time.Time) (*MemberHistoryResponse, error) {

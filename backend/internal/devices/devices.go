@@ -72,6 +72,7 @@ func (s *Service) UpsertDeviceStatus(ctx context.Context, userID uuid.UUID, in D
 	in.BatteryLevel = clampBattery(in.BatteryLevel)
 	in.NetworkType = sanitizeNetworkType(in.NetworkType)
 	in.LocationPermission = sanitizeLocationPerm(in.LocationPermission)
+	in.DeviceModel = FriendlyModel(in.DeviceModel)
 
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO device_status (

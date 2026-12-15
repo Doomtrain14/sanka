@@ -108,7 +108,7 @@ object PlaceNameCache {
     }
 }
 
-data class MemberPlace(val label: String, val inBubble: Boolean)
+data class MemberPlace(val label: String, val inBubble: Boolean, val establishment: Boolean = false)
 
 @Composable
 fun rememberMemberPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>): MemberPlace? {
@@ -116,6 +116,11 @@ fun rememberMemberPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>): M
     if (!member.sharingVisible) return null
     val bubble = bubbleContaining(loc.latitude, loc.longitude, bubbles)
     if (bubble != null) return MemberPlace(bubble.name, inBubble = true)
+    // The server names nearby establishments ("Jollibee"); the phone's geocoder only knows areas.
+    loc.place?.let { p ->
+        p.name?.takeIf { it.isNotBlank() }?.let { return MemberPlace(it, inBubble = false, establishment = true) }
+        (p.area ?: p.city)?.takeIf { it.isNotBlank() }?.let { return MemberPlace(it, inBubble = false) }
+    }
     val context = LocalContext.current
     val name by produceState(PlaceNameCache.cached(loc.latitude, loc.longitude), loc.latitude, loc.longitude) {
         value = PlaceNameCache.lookup(context, loc.latitude, loc.longitude)
@@ -157,7 +162,11 @@ fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, mo
                 Spacer(Modifier.width(3.dp))
             }
             Text(
-                (if (place.inBubble) "at " else "in ") + place.label,
+                when {
+                    place.inBubble -> "at "
+                    place.establishment -> if (loc.activityType == "stationary") "at " else "near "
+                    else -> "in "
+                } + place.label,
                 color = if (place.inBubble) MaterialTheme.colorScheme.primary else muted,
                 fontSize = 12.sp,
                 fontWeight = if (place.inBubble) FontWeight.SemiBold else FontWeight.Medium,

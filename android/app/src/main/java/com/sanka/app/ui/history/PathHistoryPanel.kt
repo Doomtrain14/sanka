@@ -167,11 +167,11 @@ fun PathHistoryPanel(
         }
 
         // Activities: journeys (A → B) with their walks, drives and stops, plus stays in between
-        val journeys = history.timeline.count { it.isJourney }
-        val stays = history.timeline.size - journeys
+        val journeys = history.timelineOrEmpty.count { it.isJourney }
+        val stays = history.timelineOrEmpty.size - journeys
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (history.timeline.isEmpty()) "Activities (${history.segments.size})"
+                if (history.timelineOrEmpty.isEmpty()) "Activities (${history.segments.size})"
                 else "Activities · $journeys ${if (journeys == 1) "journey" else "journeys"} · $stays ${if (stays == 1) "place" else "places"}",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -183,7 +183,14 @@ fun PathHistoryPanel(
                 Text("Finding places…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (history.timeline.isNotEmpty()) {
+        if (history.timeline == null && history.segments.isNotEmpty()) {
+            Text(
+                "Your Sanka server needs updating to group these into journeys with place names.",
+                style = MaterialTheme.typography.labelSmall,
+                color = SankaColors.BatteryMedium
+            )
+        }
+        if (history.timelineOrEmpty.isNotEmpty()) {
             JourneyTimeline(
                 history = history,
                 bubbles = bubbles,

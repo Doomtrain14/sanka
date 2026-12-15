@@ -109,7 +109,7 @@ paths:
       summary: Upload a batch of GPS + motion activity points (plus optional device status snapshot)
   /groups/{id}/live:
     get:
-      summary: Get live coordinates, current activity, and basic device info of sharing members in a private group
+      summary: Get live coordinates, current activity, and basic device info of sharing members in a private group. `location.place` names where a member is (nearby establishment, area, city; omitted while driving) and `device.device_model` is the retail name (e.g. "iPhone 14 Pro Max" for iPhone15,3, "Galaxy S24 Ultra" for SM-S928B)
   /groups/{id}/members/{userId}/history:
     get:
       summary: Get segmented walking/driving/cycling/stop path history for a sharing group member. Also returns `timeline` (stays and journeys from place A to place B, each listing its segment indexes) and named places (`start_place`/`end_place` per entry, `place` per stop/walk segment) with a nearby establishment, street, area and city. `places_pending: true` means some names are still being looked up; fetch the same window again in a few seconds

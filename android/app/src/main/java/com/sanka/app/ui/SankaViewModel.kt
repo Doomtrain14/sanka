@@ -130,8 +130,16 @@ data class SankaUiState(
                         avatarColor = me.avatarColor,
                         avatarUrl = me.avatarUrl ?: m.avatarUrl,
                         sharingVisible = true,
-                        location = ownLocation ?: m.location,
-                        device = ownDevice ?: m.device
+                        location = ownLocation?.let { own ->
+                            // Keep the server's place name while still near the spot it describes.
+                            val serverLoc = m.location
+                            val near = serverLoc != null && com.sanka.app.service.TrackingPolicy.distanceMeters(
+                                own.latitude, own.longitude, serverLoc.latitude, serverLoc.longitude
+                            ) <= 120.0
+                            if (own.place == null && near) own.copy(place = serverLoc?.place) else own
+                        } ?: m.location,
+                        // The server knows the retail name ("iPhone 14 Pro Max") for the raw model code.
+                        device = ownDevice?.let { own -> m.device?.deviceModel?.takeIf { it.isNotBlank() }?.let { own.copy(deviceModel = it) } ?: own } ?: m.device
                     )
                 } else m
             }

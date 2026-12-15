@@ -107,8 +107,13 @@ struct MemberActivityPlace: View {
             .lineLimit(1)
         } else if let loc = member.location {
             let bubble = MemberPresence.bubbleContaining(latitude: loc.latitude, longitude: loc.longitude, bubbles: bubbles)
-            let placeName = bubble == nil ? places.name(latitude: loc.latitude, longitude: loc.longitude) : nil
-            let hasPlace = bubble != nil || placeName != nil
+            // The server names nearby establishments ("Jollibee"); the phone's geocoder only knows areas.
+            let establishment = bubble == nil ? loc.place?.name.flatMap { $0.isEmpty ? nil : $0 } : nil
+            let serverArea = bubble == nil && establishment == nil ? (loc.place?.area ?? loc.place?.city).flatMap { $0.isEmpty ? nil : $0 } : nil
+            let placeName = bubble == nil && establishment == nil
+                ? (serverArea ?? places.name(latitude: loc.latitude, longitude: loc.longitude))
+                : nil
+            let hasPlace = bubble != nil || establishment != nil || placeName != nil
             let color = SankaColors.activityColor(loc.activityType)
             HStack(spacing: 4) {
                 Image(systemName: SankaColors.activitySymbol(loc.activityType))
@@ -128,6 +133,15 @@ struct MemberActivityPlace: View {
                     Text("at \(bubble.name)")
                         .font(.sanka(12, weight: .semibold))
                         .foregroundStyle(SankaColors.brandPrimary)
+                        .truncationMode(.tail)
+                } else if let establishment {
+                    if !compact { Text("·").font(.sanka(12)).foregroundStyle(SankaColors.muted) }
+                    Image(systemName: TimelineLabels.kindSymbol(loc.place?.kind))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SankaColors.muted)
+                    Text("\(loc.activityType == "stationary" ? "at" : "near") \(establishment)")
+                        .font(.sanka(12, weight: .medium))
+                        .foregroundStyle(SankaColors.muted)
                         .truncationMode(.tail)
                 } else if let placeName {
                     if !compact { Text("·").font(.sanka(12)).foregroundStyle(SankaColors.muted) }

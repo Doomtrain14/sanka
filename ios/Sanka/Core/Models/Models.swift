@@ -195,7 +195,7 @@ struct GroupInvitesListResponse: Codable {
 struct DeviceStatus: Codable {
     let userId: String?
     let deviceId: String
-    let deviceModel: String
+    var deviceModel: String
     let osName: String
     let osVersion: String
     let appVersion: String
@@ -232,9 +232,11 @@ struct LiveLocationDto: Codable {
     let activityType: String
     let activityConfidence: String
     let recordedAt: String
+    /// Server-side name of where the member is (e.g. a nearby establishment); absent while driving.
+    var place: PlaceDto? = nil
 
     enum CodingKeys: String, CodingKey {
-        case latitude, longitude
+        case latitude, longitude, place
         case accuracyM = "accuracy_m"
         case altitudeM = "altitude_m"
         case speedMPS = "speed_mps"
@@ -287,9 +289,11 @@ struct PointInputDto: Codable {
     let activityType: String
     let activityConfidence: String
     let recordedAt: String
+    /// Server-side name of where the member is (e.g. a nearby establishment); absent while driving.
+    var place: PlaceDto? = nil
 
     enum CodingKeys: String, CodingKey {
-        case latitude, longitude
+        case latitude, longitude, place
         case accuracyM = "accuracy_m"
         case altitudeM = "altitude_m"
         case speedMPS = "speed_mps"
@@ -431,6 +435,7 @@ struct MemberHistoryResponse: Codable {
     let to: String
     let summary: HistorySummaryDto
     let segments: [ActivitySegmentDto]
+    /// Nil when the server predates journeys (0.1.18 and older).
     var timeline: [TimelineEntryDto]?
     var placesPending: Bool?
 

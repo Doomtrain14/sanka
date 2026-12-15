@@ -236,7 +236,8 @@ data class LiveLocationDto(
     @SerialName("heading_deg") val headingDeg: Double = 0.0,
     @SerialName("activity_type") val activityType: String = "unknown",
     @SerialName("activity_confidence") val activityConfidence: String = "low",
-    @SerialName("recorded_at") val recordedAt: String = ""
+    @SerialName("recorded_at") val recordedAt: String = "",
+    val place: PlaceDto? = null
 )
 
 @Serializable
@@ -357,9 +358,12 @@ data class MemberHistoryResponse(
     val to: String = "",
     val summary: HistorySummaryDto = HistorySummaryDto(),
     val segments: List<ActivitySegmentDto> = emptyList(),
-    val timeline: List<TimelineEntryDto> = emptyList(),
+    /** Null when the server predates journeys (0.1.18 and older). */
+    val timeline: List<TimelineEntryDto>? = null,
     @SerialName("places_pending") val placesPending: Boolean = false
-)
+) {
+    val timelineOrEmpty: List<TimelineEntryDto> get() = timeline.orEmpty()
+}
 
 @Serializable
 data class BubbleDto(

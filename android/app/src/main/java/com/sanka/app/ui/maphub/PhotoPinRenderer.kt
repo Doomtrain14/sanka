@@ -11,6 +11,9 @@ import kotlin.math.min
 object PhotoPinRenderer {
     private const val PIN_CORAL_RED = 0xFFEA4335.toInt()
 
+    /** Bitmap pixels per design unit of the PhotoPin (the design is 200 x 212). */
+    const val PIN_RENDER_SCALE = 2
+
     fun drawPhotoPinBitmap(
         avatar: Bitmap?,
         displayName: String,
@@ -20,8 +23,10 @@ object PhotoPinRenderer {
     ): Bitmap {
         val width = 200
         val height = 212
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        // Drawn at 2x so the larger on-map pin stays sharp on high-density screens.
+        val bmp = Bitmap.createBitmap(width * PIN_RENDER_SCALE, height * PIN_RENDER_SCALE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        canvas.scale(PIN_RENDER_SCALE.toFloat(), PIN_RENDER_SCALE.toFloat())
 
         val cx = width / 2f
         val cy = 114f

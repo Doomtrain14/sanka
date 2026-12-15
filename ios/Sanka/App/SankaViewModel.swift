@@ -151,8 +151,21 @@ final class SankaViewModel: ObservableObject {
                     avatarURL: me.avatarURL ?? m.avatarURL,
                     role: m.role,
                     sharingVisible: true,
-                    location: ownLocation ?? m.location,
-                    device: ownDevice ?? m.device
+                    location: ownLocation.map { own in
+                        // Keep the server's place name while still near the spot it describes.
+                        guard own.place == nil, let server = m.location,
+                              MemberPresence.distanceMeters(own.latitude, own.longitude, server.latitude, server.longitude) <= 120 else { return own }
+                        var merged = own
+                        merged.place = server.place
+                        return merged
+                    } ?? m.location,
+                    // The server knows the retail name ("iPhone 14 Pro Max") for the raw model code.
+                    device: ownDevice.map { own in
+                        guard let name = m.device?.deviceModel, !name.isEmpty else { return own }
+                        var named = own
+                        named.deviceModel = name
+                        return named
+                    } ?? m.device
                 )
             }
             return m

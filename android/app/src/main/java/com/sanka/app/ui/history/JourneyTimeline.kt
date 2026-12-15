@@ -121,11 +121,11 @@ fun JourneyTimeline(
 ) {
     val rows = remember(history) {
         val out = mutableListOf<TimelineRow>()
-        val multiDay = history.timeline.mapNotNull { localDay(it.startedAt) }.distinct().size > 1 ||
-            history.timeline.firstOrNull()?.let { localDay(it.startedAt) != LocalDate.now() } == true
+        val multiDay = history.timelineOrEmpty.mapNotNull { localDay(it.startedAt) }.distinct().size > 1 ||
+            history.timelineOrEmpty.firstOrNull()?.let { localDay(it.startedAt) != LocalDate.now() } == true
         var lastDay: LocalDate? = null
-        history.timeline.indices.reversed().forEach { i ->
-            val e = history.timeline[i]
+        history.timelineOrEmpty.indices.reversed().forEach { i ->
+            val e = history.timelineOrEmpty[i]
             val day = localDay(e.endedAt)
             if (multiDay && day != null && day != lastDay) {
                 out += TimelineRow.Day(dayTitle(day))
@@ -137,7 +137,7 @@ fun JourneyTimeline(
     }
     // The two most recent journeys start open; the rest open on tap.
     val defaultOpen = remember(history) {
-        history.timeline.indices.reversed().filter { history.timeline[it].isJourney }.take(2).toSet()
+        history.timelineOrEmpty.indices.reversed().filter { history.timelineOrEmpty[it].isJourney }.take(2).toSet()
     }
     var toggled by remember(history.userId, history.from) { mutableStateOf(setOf<String>()) }
 

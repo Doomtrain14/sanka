@@ -252,8 +252,8 @@ fun MapLibreMapView(
 }
 
 private fun setupLayers(style: Style, density: Float) {
-    // Match iOS 82x86pt PhotoPin physical size 1:1 across all Android screen densities
-    val pinIconSize = (86f * density / 212f).coerceIn(0.90f, 1.85f)
+    // Same physical size as the iOS PhotoPin (112 pt tall) on every screen density.
+    val pinIconSize = (112f * density / (212f * PhotoPinRenderer.PIN_RENDER_SCALE)).coerceIn(0.5f, 1.4f)
     val bubbleIconSize = (46f * density / 120f).coerceIn(0.75f, 1.50f)
     listOf(SRC_BUBBLES, SRC_BUBBLE_ICONS, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_MEMBERS).forEach { id ->
         if (style.getSource(id) == null) {

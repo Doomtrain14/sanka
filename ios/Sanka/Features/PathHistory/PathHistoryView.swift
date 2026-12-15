@@ -112,6 +112,12 @@ struct PathHistoryView: View {
                 }
                 .padding(.top, 2)
 
+                if hist.timeline == nil && !hist.segments.isEmpty {
+                    Text("Your Sanka server needs updating to group these into journeys with place names.")
+                        .font(.sanka(11.5))
+                        .foregroundStyle(SankaColors.batteryMedium)
+                }
+
                 if !timeline.isEmpty {
                     ScrollView {
                         JourneyTimelineView(

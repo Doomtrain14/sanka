@@ -29,6 +29,8 @@ const (
 	ongoingWindow = 10 * time.Minute
 	// How long a history request waits for new place lookups before returning.
 	placeLookupBudget = 2500 * time.Millisecond
+	// The live map refreshes every few seconds, so it waits less and picks up the rest next time.
+	liveLookupBudget = 1200 * time.Millisecond
 )
 
 // TimelineEntry is either a stay at one place or a journey from one place to another made of

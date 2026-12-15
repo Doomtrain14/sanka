@@ -82,14 +82,17 @@ enum PhotoPinRenderer {
         isSelf: Bool = false
     ) -> UIImage {
         // Exact logo pin ratio: outerR = 23.0, spanY = 23.0 * 1.52 = 35.0 (matches logo's 1.529 ratio 1:1!)
+        // Designed on an 82 x 86 pt canvas and drawn larger (112 pt tall) so pins read easily.
+        let pinScale: CGFloat = 112.0 / 86.0
         let size = CGSize(width: 82, height: 86)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3.0
         format.opaque = false
 
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size.width * pinScale, height: size.height * pinScale), format: format)
         return renderer.image { ctx in
             let cg = ctx.cgContext
+            cg.scaleBy(x: pinScale, y: pinScale)
             let cx: CGFloat = size.width / 2.0
             let cy: CGFloat = 45.0
             let outerR: CGFloat = 23.0
