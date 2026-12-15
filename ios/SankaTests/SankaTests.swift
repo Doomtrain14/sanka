@@ -115,8 +115,9 @@ final class SankaTests: XCTestCase {
         XCTAssertNil(AvatarImageCache.resolveFullURL(serverURL: "https://sanka.doomtrain.org", avatarURL: nil))
 
         let pin = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Alex Cruz", avatarColorHex: "#0D9488", activityColorHex: "#10B981", isSelf: true)
-        XCTAssertEqual(Int(pin.size.width), 82)
-        XCTAssertEqual(Int(pin.size.height), 86)
+        // 82 x 86 pt design drawn at 112 pt tall.
+        XCTAssertEqual(Int(pin.size.width.rounded()), 107)
+        XCTAssertEqual(Int(pin.size.height.rounded()), 112)
 
         XCTAssertEqual(SankaFormatting.shortDeviceModel("Samsung SM-S928B"), "SM-S928B")
         XCTAssertEqual(SankaFormatting.shortDeviceModel("Google Pixel 9"), "Pixel 9")
