@@ -13,11 +13,16 @@ on:
       - "ios/**"
       - "VERSION"
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner label (try another pool when macos-latest has no capacity)
+        required: false
+        default: macos-latest
   workflow_call:
 
 jobs:
   build-ipa:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
 
