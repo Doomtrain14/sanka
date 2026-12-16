@@ -29,6 +29,11 @@ class SessionStore(context: Context) {
         get() = prefs.getBoolean("tracking_enabled", false)
         set(value) = prefs.edit().putBoolean("tracking_enabled", value).apply()
 
+    /** Map preference: draw bubble radius circles (icons always show). */
+    var showBubbleRadius: Boolean
+        get() = prefs.getBoolean("show_bubble_radius", true)
+        set(value) = prefs.edit().putBoolean("show_bubble_radius", value).apply()
+
     var highPrecisionTracking: Boolean
         get() = prefs.getBoolean("high_precision_tracking", false)
         set(value) = prefs.edit().putBoolean("high_precision_tracking", value).apply()

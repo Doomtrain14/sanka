@@ -1034,7 +1034,7 @@ func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
 				if al.EventType == "exit" {
 					verb = "left"
 				}
-				s.recordBubbleAlert(r.Context(), al.RecipientIDs, al.SubjectUserID, al.BubbleID, al.BubbleName, al.SubjectName, verb, al.EventType)
+				s.recordBubbleAlert(r.Context(), al, verb)
 				s.notifier.SendToUsers(r.Context(), al.RecipientIDs, notify.PushMessage{
 					Title: fmt.Sprintf("Sanka • %s", al.BubbleName),
 					Body:  fmt.Sprintf("%s %s %s", al.SubjectName, verb, al.BubbleName),

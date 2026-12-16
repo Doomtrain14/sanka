@@ -53,6 +53,9 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Schedule
@@ -499,23 +502,45 @@ fun MemberAvatar(
     }
 }
 
-fun activityIcon(type: String): ImageVector = when (type.lowercase()) {
+fun activityIcon(type: String): ImageVector = when (SankaColors.activityBucket(type)) {
     "walking" -> Icons.AutoMirrored.Rounded.DirectionsWalk
     "running" -> Icons.AutoMirrored.Rounded.DirectionsRun
-    "cycling" -> Icons.AutoMirrored.Rounded.DirectionsBike
     "driving" -> Icons.Rounded.DirectionsCar
-    "transit" -> Icons.Rounded.DirectionsTransit
-    else -> Icons.Rounded.LocationOn
+    else -> Icons.Rounded.PauseCircle
 }
 
-fun activityLabel(type: String): String = when (type.lowercase()) {
+/** Activity as a glyph on its color (walk / run / drive / stop), readable even without color. */
+@Composable
+fun ActivityStatusBadge(
+    activityType: String,
+    modifier: Modifier = Modifier,
+    paused: Boolean = false,
+    size: Dp = 20.dp
+) {
+    val color = if (paused) SankaColors.GhostViolet else SankaColors.activityColor(activityType)
+    val icon = when {
+        paused -> Icons.Rounded.VisibilityOff
+        SankaColors.activityBucket(activityType) == "stationary" -> Icons.Rounded.Pause
+        else -> activityIcon(activityType)
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(size * 0.1f)
+            .clip(CircleShape)
+            .background(color),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = activityLabel(activityType), tint = Color.White, modifier = Modifier.size(size * 0.56f))
+    }
+}
+fun activityLabel(type: String): String = when (SankaColors.activityBucket(type)) {
     "walking" -> "Walking"
     "running" -> "Running"
-    "cycling" -> "Cycling"
     "driving" -> "Driving"
-    "transit" -> "Transit"
-    "stationary" -> "Stationary"
-    else -> "Active"
+    else -> "Stopped"
 }
 
 @Composable

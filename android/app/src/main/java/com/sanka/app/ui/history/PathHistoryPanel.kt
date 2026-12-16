@@ -11,12 +11,20 @@ import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.ActivitySegmentDto
@@ -44,6 +52,9 @@ fun PathHistoryPanel(
     onClose: () -> Unit,
     bubbles: List<com.sanka.app.data.model.BubbleDto> = emptyList(),
     onFocusEntry: (com.sanka.app.data.model.TimelineEntryDto) -> Unit = {},
+    selectedJourneyId: String? = null,
+    onClearJourney: () -> Unit = {},
+    replay: JourneyReplayController? = null,
     modifier: Modifier = Modifier,
     listBottomPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
@@ -68,21 +79,42 @@ fun PathHistoryPanel(
                     avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
                     size = 34.dp
                 )
-                Column {
-                    Text(member.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Path History",
+                        member.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (selectedJourneyId != null) "Journey" else "Path History",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            // Compact inline range pills right beside close
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf(1 to "24h", 3 to "3d", 7 to "7d", 30 to "30d").forEach { (days, label) ->
-                    val sel = selectedDays == days
+            // Range pills: [selected journey] 24h 3d 7d 30d, right beside close
+            val journeyMode = selectedJourneyId != null && history?.timelineOrEmpty?.any { it.startedAt == selectedJourneyId } == true
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                AnimatedVisibility(visible = journeyMode) {
                     Surface(
-                        onClick = { onChangeDays(days) },
+                        shape = RoundedCornerShape(7.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Icon(
+                            Icons.Rounded.Route,
+                            contentDescription = "Selected journey",
+                            tint = Color.White,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp).size(16.dp)
+                        )
+                    }
+                }
+                listOf(1 to "24h", 3 to "3d", 7 to "7d", 30 to "30d").forEach { (days, label) ->
+                    val sel = selectedDays == days && !journeyMode
+                    Surface(
+                        onClick = { if (journeyMode && days == selectedDays) onClearJourney() else onChangeDays(days) },
                         shape = RoundedCornerShape(7.dp),
                         color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
                     ) {
@@ -90,7 +122,7 @@ fun PathHistoryPanel(
                             label,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -109,33 +141,62 @@ fun PathHistoryPanel(
             return
         }
 
-        // Slim single-row inline summary stats bar (compact to maximize space for activities below)
+        val journey = history.timelineOrEmpty.firstOrNull { it.isJourney && it.startedAt == selectedJourneyId }
+        val journeySegs = journey?.segments?.mapNotNull { history.segments.getOrNull(it) }.orEmpty()
+
+        // Slim single-row summary: the selected journey's numbers, or the whole range
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            CompactStatChip(
-                icon = Icons.AutoMirrored.Rounded.DirectionsWalk,
-                label = formatDistance(history.summary.walkingDistanceM),
-                tint = SankaColors.ActivityWalking,
-                modifier = Modifier.weight(1f)
-            )
-            CompactStatChip(
-                icon = Icons.Rounded.DirectionsCar,
-                label = formatDistance(history.summary.drivingDistanceM),
-                tint = SankaColors.ActivityDriving,
-                modifier = Modifier.weight(1f)
-            )
-            CompactStatChip(
-                icon = Icons.Rounded.Place,
-                label = "${history.summary.stopCount} stops",
-                tint = SankaColors.ActivityStationary,
-                modifier = Modifier.weight(1f)
-            )
+            if (journey != null) {
+                CompactStatChip(
+                    icon = activityIcon(journey.primaryActivity),
+                    label = formatDistance(journeySegs.sumOf { it.distanceM }.takeIf { it > 0 } ?: journey.distanceM),
+                    tint = SankaColors.activityColor(journey.primaryActivity),
+                    modifier = Modifier.weight(1f)
+                )
+                CompactStatChip(
+                    icon = Icons.Rounded.Schedule,
+                    label = formatDuration(journey.durationSec),
+                    tint = SankaColors.ActivityStationary,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                CompactStatChip(
+                    icon = Icons.AutoMirrored.Rounded.DirectionsWalk,
+                    label = formatDistance(history.summary.walkingDistanceM + history.summary.runningDistanceM),
+                    tint = SankaColors.ActivityWalking,
+                    modifier = Modifier.weight(1f)
+                )
+                CompactStatChip(
+                    icon = Icons.Rounded.DirectionsCar,
+                    label = formatDistance(history.summary.drivingDistanceM + history.summary.cyclingDistanceM + history.summary.transitDistanceM),
+                    tint = SankaColors.ActivityDriving,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (journey != null) {
+                CompactStatChip(
+                    icon = Icons.Rounded.Speed,
+                    label = "max ${journeyMaxKmh(journeySegs)} km/h",
+                    tint = SankaColors.ActivityRunning,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                CompactStatChip(
+                    icon = Icons.Rounded.Place,
+                    label = "${history.summary.stopCount} stops",
+                    tint = SankaColors.ActivityStationary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
-        // Slim inline timeline scrubber
-        if (allPoints.size >= 2) {
+        if (journey != null && replay != null && replay.track != null) {
+            JourneyReplayCard(replay)
+        } else if (allPoints.size >= 2) {
+            // Slim inline timeline scrubber
             val currentPair = allPoints[scrubberIndex.coerceIn(0, allPoints.lastIndex)]
             val currentTime = runCatching { timeFmt.format(Instant.parse(currentPair.second.recordedAt)) }.getOrDefault("")
             Surface(
@@ -194,6 +255,7 @@ fun PathHistoryPanel(
             JourneyTimeline(
                 history = history,
                 bubbles = bubbles,
+                selectedJourneyId = journey?.startedAt,
                 onFocusEntry = onFocusEntry,
                 onFocusSegment = onFocusSegment,
                 modifier = Modifier.weight(1f),
@@ -287,6 +349,76 @@ private fun CompactStatChip(
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(5.dp))
             Text(label, style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
+/** Fastest moment of a journey, in km/h. */
+fun journeyMaxKmh(segments: List<ActivitySegmentDto>): Int =
+    ((segments.filter { SankaColors.activityBucket(it.activityType) != "stationary" }.maxOfOrNull { it.maxSpeedMps } ?: 0.0) * 3.6).toInt()
+
+private val replayClock = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
+
+/** Time-lapse controls: play/pause, seek, the moment being shown, and playback speed. */
+@Composable
+private fun JourneyReplayCard(replay: JourneyReplayController) {
+    val frame = replay.track?.frameAt(replay.progress)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledIconButton(
+                onClick = replay::togglePlay,
+                modifier = Modifier.size(40.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = SankaColors.PhotoPinRed)
+            ) {
+                Icon(
+                    if (replay.playing) Icons.Rounded.Pause else if (replay.progress >= 1f) Icons.Rounded.Replay else Icons.Rounded.PlayArrow,
+                    contentDescription = if (replay.playing) "Pause replay" else "Replay journey",
+                    tint = Color.White
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (frame != null && replay.active) {
+                        ActivityStatusBadge(frame.activity, size = 16.dp)
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            replayClock.format(Instant.ofEpochMilli(frame.timeMs)) +
+                                (if (frame.speedMps > 0.8) " · ${(frame.speedMps * 3.6).toInt()} km/h" else ""),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else {
+                        Text("Replay this journey", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Slider(
+                    value = replay.progress,
+                    onValueChange = { replay.playing = false; replay.progress = it },
+                    modifier = Modifier.fillMaxWidth().height(24.dp),
+                    colors = SliderDefaults.colors(thumbColor = SankaColors.PhotoPinRed, activeTrackColor = SankaColors.PhotoPinRed)
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Surface(
+                onClick = replay::cycleSpeed,
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Text(
+                    "${replay.speed.toInt()}×",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                )
+            }
         }
     }
 }

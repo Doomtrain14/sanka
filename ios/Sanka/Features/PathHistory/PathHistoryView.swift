@@ -18,22 +18,41 @@ struct PathHistoryView: View {
                     Text(member.displayName)
                         .font(.sanka(15, weight: .semibold))
                         .lineLimit(1)
-                    Text("Path History")
+                    Text(journey != nil ? "Journey" : "Path History")
                         .font(.sanka(11))
                         .foregroundStyle(SankaColors.muted)
+                        .lineLimit(1)
                 }
+                .layoutPriority(-1)
                 Spacer(minLength: 4)
 
-                HStack(spacing: 4) {
+                // Range pills: [selected journey] 24h 3d 7d 30d
+                HStack(spacing: 3) {
+                    if journey != nil {
+                        Image(systemName: "point.topleft.down.to.point.bottomright.curvepath.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .accessibilityLabel("Selected journey")
+                            .transition(.scale.combined(with: .opacity))
+                    }
                     ForEach([(1, "24h"), (3, "3d"), (7, "7d"), (30, "30d")], id: \.0) { days, label in
-                        let sel = vm.historyDays == days
+                        let sel = vm.historyDays == days && journey == nil
                         Button {
                             SankaHaptics.tick()
-                            Task { await vm.openMemberHistory(member, days: days) }
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                                if journey != nil && days == vm.historyDays {
+                                    vm.clearSelectedJourney()
+                                } else {
+                                    Task { await vm.openMemberHistory(member, days: days) }
+                                }
+                            }
                         } label: {
                             Text(label)
                                 .font(.sanka(11, weight: .semibold))
-                                .padding(.horizontal, 7)
+                                .padding(.horizontal, 6)
                                 .padding(.vertical, 5)
                                 .background(sel ? SankaColors.brandPrimary : SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                 .foregroundStyle(sel ? .white : SankaColors.muted)
@@ -42,8 +61,7 @@ struct PathHistoryView: View {
                     Button {
                         SankaHaptics.tap()
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
-                            vm.historyMember = nil
-                            vm.historyResponse = nil
+                            vm.closeMemberHistory()
                         }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -57,16 +75,28 @@ struct PathHistoryView: View {
             DeviceInfoChipsView(device: member.device, lastSeenISO: member.location?.recordedAt)
 
             if let hist = vm.historyResponse {
-                // Slim single-row inline summary stats strip (maximizes vertical room for activities)
+                // Slim single-row summary: the selected journey's numbers, or the whole range
                 HStack(spacing: 6) {
-                    compactStatChip(symbol: "figure.walk", value: SankaFormatting.distance(hist.summary.walkingDistanceM), color: SankaColors.activityWalking)
-                    compactStatChip(symbol: "car.fill", value: SankaFormatting.distance(hist.summary.drivingDistanceM), color: SankaColors.activityDriving)
-                    compactStatChip(symbol: "mappin.circle.fill", value: "\(hist.summary.stopCount) stops", color: SankaColors.activityStationary)
+                    if let journey = journey {
+                        let segs = vm.selectedJourneySegments
+                        let dist = segs.reduce(0.0) { $0 + $1.distanceM }
+                        compactStatChip(symbol: SankaColors.activitySymbol(journey.primaryActivity), value: SankaFormatting.distance(dist > 0 ? dist : journey.distanceM), color: SankaColors.activityColor(journey.primaryActivity))
+                        compactStatChip(symbol: "clock", value: SankaFormatting.duration(journey.durationSec), color: SankaColors.activityStationary)
+                        compactStatChip(symbol: "gauge.with.dots.needle.67percent", value: "max \(Self.maxKmh(segs)) km/h", color: SankaColors.activityRunning)
+                    } else {
+                        let s = hist.summary
+                        compactStatChip(symbol: "figure.walk", value: SankaFormatting.distance(s.walkingDistanceM + s.runningDistanceM), color: SankaColors.activityWalking)
+                        compactStatChip(symbol: "car.fill", value: SankaFormatting.distance(s.drivingDistanceM + s.cyclingDistanceM + s.transitDistanceM), color: SankaColors.activityDriving)
+                        compactStatChip(symbol: "mappin.circle.fill", value: "\(s.stopCount) stops", color: SankaColors.activityStationary)
+                    }
                 }
 
-                // Slim inline timeline scrubber
                 let pts = vm.allHistoryPoints
-                if pts.count >= 2 {
+                if journey != nil, vm.replay.track != nil {
+                    JourneyReplayCard(replay: vm.replay)
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                } else if pts.count >= 2 {
+                    // Slim inline timeline scrubber
                     let cur = pts[min(vm.scrubberIndex, pts.count - 1)]
                     VStack(spacing: 4) {
                         HStack {
@@ -123,7 +153,12 @@ struct PathHistoryView: View {
                         JourneyTimelineView(
                             history: hist,
                             bubbles: vm.bubbles,
-                            onFocusEntry: { vm.focusTimelineEntry($0) },
+                            selectedJourneyId: journey?.startedAt,
+                            onFocusEntry: { entry in
+                                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                                    if entry.isJourney && entry.startedAt != vm.selectedJourneyId { vm.selectJourney(entry) } else { vm.focusTimelineEntry(entry) }
+                                }
+                            },
                             onFocusSegment: { seg in
                                 vm.cameraTarget = CameraTarget(latitude: seg.centerLat, longitude: seg.centerLng, zoom: 15.5)
                             }
@@ -186,6 +221,15 @@ struct PathHistoryView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.selectedJourneyId)
+    }
+
+    private var journey: TimelineEntryDto? { vm.selectedJourney }
+
+    /// Top speed across a journey's moving segments, in whole km/h.
+    static func maxKmh(_ segments: [ActivitySegmentDto]) -> Int {
+        let top = segments.filter { !$0.isStop }.map { max($0.maxSpeedMPS, $0.points.map(\.speedMPS).max() ?? 0) }.max() ?? 0
+        return Int((top * 3.6).rounded())
     }
 
     private func compactStatChip(symbol: String, value: String, color: Color) -> some View {
@@ -198,5 +242,78 @@ struct PathHistoryView: View {
         .padding(.horizontal, 6)
         .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(color.opacity(0.24), lineWidth: 1))
+    }
+}
+
+/// Time-lapse replay controls for the selected journey. Only this view observes the replay clock,
+/// so playback never re-renders the rest of the screen.
+struct JourneyReplayCard: View {
+    @ObservedObject var replay: JourneyReplayController
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.timeStyle = .short
+        f.dateStyle = .none
+        return f
+    }()
+
+    var body: some View {
+        let frame = replay.currentFrame
+        let done = !replay.playing && replay.progress >= 1
+        let red = Color(hex: PhotoPinRenderer.pinCoralRedHex)
+        HStack(spacing: 10) {
+            Button {
+                SankaHaptics.tap()
+                replay.togglePlay()
+            } label: {
+                Image(systemName: replay.playing ? "pause.fill" : (done ? "arrow.counterclockwise" : "play.fill"))
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(red, in: Circle())
+                    .shadow(color: red.opacity(0.35), radius: 6, y: 2)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(replay.playing ? "Pause replay" : "Play replay")
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if let frame {
+                        ActivityStatusBadge(activityType: frame.activity, size: 18)
+                        let kmh = Int((frame.speedMPS * 3.6).rounded())
+                        Text(Self.clock.string(from: Date(timeIntervalSince1970: Double(frame.timeMs) / 1000)) + (kmh >= 2 ? " · \(kmh) km/h" : ""))
+                            .font(.sanka(12.5, weight: .semibold))
+                            .foregroundStyle(SankaColors.ink)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    } else {
+                        Text("Replay this journey")
+                            .font(.sanka(12.5, weight: .semibold))
+                            .foregroundStyle(SankaColors.ink)
+                    }
+                }
+                Slider(value: Binding(get: { replay.progress }, set: { replay.seek($0) }), in: 0...1)
+                    .tint(red)
+                    .controlSize(.mini)
+            }
+
+            Button {
+                SankaHaptics.tick()
+                replay.cycleSpeed()
+            } label: {
+                Text("\(Int(replay.speed))×")
+                    .font(.sanka(12.5, weight: .bold))
+                    .foregroundStyle(SankaColors.ink)
+                    .frame(width: 38, height: 30)
+                    .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Replay speed \(Int(replay.speed)) times")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
     }
 }

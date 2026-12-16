@@ -19,7 +19,8 @@ object PhotoPinRenderer {
         displayName: String,
         avatarColorHex: String,
         activityColorHex: String,
-        isSelf: Boolean = false
+        isSelf: Boolean = false,
+        activityType: String = "stationary"
     ): Bitmap {
         val width = 200
         val height = 212
@@ -137,15 +138,177 @@ object PhotoPinRenderer {
         }
         canvas.restoreToCount(saveCount)
 
-        // 6. Small subtle live activity dot on bottom-right rim of the pin head
-        val dotR = 10f
-        val dotCx = cx + outerR * 0.68f
-        val dotCy = cy + outerR * 0.56f
-        canvas.drawCircle(dotCx, dotCy, dotR + 3.5f, whitePaint)
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = activityColor }
-        canvas.drawCircle(dotCx, dotCy, dotR, dotPaint)
+        // 6. Activity badge (walk / run / drive / stop glyph) on the bottom-right rim of the pin head
+        drawActivityBadge(canvas, cx + outerR * 0.70f, cy + outerR * 0.58f, 16f, activityType, activityColor)
 
         return bmp
+    }
+
+    /** One person in a "together" pin. */
+    data class TogetherMember(
+        val avatar: Bitmap?,
+        val label: String,
+        val displayName: String,
+        val avatarColorHex: String,
+        val activityType: String
+    )
+
+    /**
+     * Pin for people who are together: the first two photos overlap inside one wide coral pin,
+     * each with its activity badge, and "+N" counts anyone else at the same spot.
+     */
+    fun drawTogetherPinBitmap(members: List<TogetherMember>, containsSelf: Boolean): Bitmap {
+        val width = 280
+        val height = 212
+        val bmp = Bitmap.createBitmap(width * PIN_RENDER_SCALE, height * PIN_RENDER_SCALE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.scale(PIN_RENDER_SCALE.toFloat(), PIN_RENDER_SCALE.toFloat())
+
+        val cx = width / 2f
+        val cy = 114f
+        val headR = 50f
+        val ringR = 42f
+        val photoR = 37f
+        val spread = 33f
+        val tipY = cy + headR * 1.52f
+        val shown = members.take(2)
+        val extra = members.size - shown.size
+
+        // Name label: "Ana & Ben" or "You & Ana +2"
+        val names = shown.map { it.label }
+        val labelText = names.joinToString(" & ") + if (extra > 0) " +$extra" else ""
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 23f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        var label = labelText
+        while (labelPaint.measureText(label) > width - 40f && label.length > 4) label = label.dropLast(2) + "…"
+        val pillW = max(90f, labelPaint.measureText(label) + 30f)
+        val pillRect = RectF(cx - pillW / 2f, 8f, cx + pillW / 2f, 44f)
+        canvas.drawRoundRect(
+            RectF(pillRect.left, pillRect.top + 3f, pillRect.right, pillRect.bottom + 3f), 16f, 16f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(80, 15, 19, 26); maskFilter = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL) }
+        )
+        canvas.drawRoundRect(pillRect, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (containsSelf) 0xF2EA4335.toInt() else 0xF021252B.toInt() })
+        canvas.drawRoundRect(pillRect, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(120, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 2.2f
+        })
+        val lfm = labelPaint.fontMetrics
+        canvas.drawText(label, cx, pillRect.centerY() - (lfm.ascent + lfm.descent) / 2f, labelPaint)
+
+        // Soft glow so the pair reads as one group, then the ground shadow
+        val capsule = RectF(cx - spread - headR, cy - headR, cx + spread + headR, cy + headR)
+        canvas.drawRoundRect(
+            RectF(capsule.left - 6f, capsule.top - 6f, capsule.right + 6f, capsule.bottom + 6f), headR + 6f, headR + 6f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(70, 234, 67, 53); maskFilter = BlurMaskFilter(9f, BlurMaskFilter.Blur.NORMAL) }
+        )
+        canvas.drawOval(RectF(cx - 26f, tipY - 5f, cx + 26f, tipY + 8f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(72, 234, 67, 53); maskFilter = BlurMaskFilter(7f, BlurMaskFilter.Blur.NORMAL)
+        })
+
+        // Coral body: a capsule around both heads with the logo-style tip under the middle
+        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PIN_CORAL_RED }
+        canvas.drawRoundRect(capsule, headR, headR, body)
+        canvas.drawPath(makeIconPinPath(cx, cy, headR * 0.92f, tipY), body)
+
+        val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        // Right person first so the left one overlaps it, like two people side by side.
+        shown.withIndex().reversed().forEach { (i, m) ->
+            val px = if (shown.size == 1) cx else if (i == 0) cx - spread else cx + spread
+            canvas.drawCircle(px, cy, ringR, white)
+            drawAvatarCircle(canvas, m.avatar, m.displayName, parseColorSafe(m.avatarColorHex, 0xFF448AFF.toInt()), px, cy, photoR)
+        }
+        shown.forEachIndexed { i, m ->
+            val px = if (i == 0) cx - spread - ringR * 0.62f else cx + spread + ringR * 0.62f
+            drawActivityBadge(canvas, px, cy + ringR * 0.72f, 13f, m.activityType, activityColorFor(m.activityType))
+        }
+
+        if (extra > 0) {
+            val bx = capsule.right - 6f
+            val by = capsule.top + 6f
+            canvas.drawCircle(bx, by, 20f, white)
+            canvas.drawCircle(bx, by, 16.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF21252B.toInt() })
+            val plus = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = if (extra > 9) 15f else 18f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pfm = plus.fontMetrics
+            canvas.drawText("+$extra", bx, by - (pfm.ascent + pfm.descent) / 2f, plus)
+        }
+        return bmp
+    }
+
+    private fun drawAvatarCircle(canvas: Canvas, avatar: Bitmap?, displayName: String, avatarColor: Int, x: Float, y: Float, r: Float) {
+        val save = canvas.save()
+        canvas.clipPath(Path().apply { addCircle(x, y, r, Path.Direction.CW) })
+        if (avatar != null && !avatar.isRecycled) {
+            val side = min(avatar.width, avatar.height)
+            val srcX = (avatar.width - side) / 2
+            val srcY = (avatar.height - side) / 2
+            canvas.drawBitmap(avatar, Rect(srcX, srcY, srcX + side, srcY + side), RectF(x - r, y - r, x + r, y + r), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        } else {
+            canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = avatarColor })
+            val initials = displayName.trim().split(" ").filter { it.isNotBlank() }.take(2)
+                .joinToString("") { it.first().uppercase() }.ifBlank { "?" }
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = r * 0.8f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val fm = tp.fontMetrics
+            canvas.drawText(initials, x, y - (fm.ascent + fm.descent) / 2f, tp)
+        }
+        canvas.restoreToCount(save)
+    }
+
+    // Material symbol outlines (24 x 24 viewport) for the four activities.
+    private val glyphWalk = "M13.5,5.5c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM9.8,8.9L7,23h2.1l1.8,-8 2.1,2v6h2v-7.5l-2.1,-2 0.6,-3C14.8,12 16.8,13 19,13v-2c-1.9,0 -3.5,-1 -4.3,-2.4l-1,-1.6c-0.4,-0.6 -1,-1 -1.7,-1 -0.3,0 -0.5,0.1 -0.8,0.1L6,8.3V13h2V9.6l1.8,-0.7"
+    private val glyphRun = "M13.49,5.48c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM9.89,19.38l1,-4.4 2.1,2v6h2v-7.5l-2.1,-2 0.6,-3c1.3,1.5 3.3,2.5 5.5,2.5v-2c-1.9,0 -3.5,-1 -4.3,-2.4l-1,-1.6c-0.4,-0.6 -1,-1 -1.7,-1 -0.3,0 -0.5,0.1 -0.8,0.1l-5.2,2.2v4.7h2v-3.4l1.8,-0.7 -1.6,8.1 -4.9,-1 -0.4,2 7,1.4z"
+    private val glyphDrive = "M18.92,6.01C18.72,5.42 18.16,5 17.5,5h-11c-0.66,0 -1.21,0.42 -1.42,1.01L3,12v8c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-1h12v1c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-8l-2.08,-5.99zM6.5,16c-0.83,0 -1.5,-0.67 -1.5,-1.5S5.67,13 6.5,13s1.5,0.67 1.5,1.5S7.33,16 6.5,16zM17.5,16c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5 1.5,0.67 1.5,1.5 -0.67,1.5 -1.5,1.5zM5,11l1.5,-4.5h11L19,11L5,11z"
+    private val glyphStop = "M7,5h3.5v14H7zM13.5,5H17v14h-3.5z"
+    private val glyphCache = HashMap<String, Path>()
+
+    private fun glyphFor(activityType: String): Path {
+        val data = when (bucket(activityType)) {
+            "walking" -> glyphWalk
+            "running" -> glyphRun
+            "driving" -> glyphDrive
+            else -> glyphStop
+        }
+        return glyphCache.getOrPut(data) { androidx.core.graphics.PathParser.createPathFromPathData(data) }
+    }
+
+    private fun bucket(activityType: String): String = when (activityType.lowercase()) {
+        "walking", "on_foot" -> "walking"
+        "running" -> "running"
+        "driving", "cycling", "transit", "in_vehicle", "automotive" -> "driving"
+        else -> "stationary"
+    }
+
+    private fun activityColorFor(activityType: String): Int = when (bucket(activityType)) {
+        "walking" -> 0xFF10B981.toInt()
+        "running" -> 0xFFF59E0B.toInt()
+        "driving" -> 0xFF6366F1.toInt()
+        else -> 0xFF7F848E.toInt()
+    }
+
+    /** White-ringed activity-colored disc with the activity's glyph, readable without color. */
+    private fun drawActivityBadge(canvas: Canvas, x: Float, y: Float, r: Float, activityType: String, color: Int) {
+        canvas.drawCircle(x, y, r + 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE })
+        canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+        val glyph = Path(glyphFor(activityType))
+        val size = r * 1.28f
+        val m = Matrix().apply {
+            setScale(size / 24f, size / 24f)
+            postTranslate(x - size / 2f, y - size / 2f)
+        }
+        glyph.transform(m)
+        canvas.drawPath(glyph, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE; style = Paint.Style.FILL })
     }
 
     /** Exact 1:1 Bezier geometry of the Sanka app logo pin (r=242, tip span=370 -> 1.52x). */

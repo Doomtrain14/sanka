@@ -131,6 +131,8 @@ func HaversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
 	return earthRadiusM * c
 }
 
+// NormalizeActivity buckets what phones report into the four activities the apps show:
+// walking, running, driving (any vehicle, including bikes and transit) and stationary.
 func NormalizeActivity(raw string, speedMPS float64) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "stationary", "still":
@@ -139,12 +141,8 @@ func NormalizeActivity(raw string, speedMPS float64) string {
 		return "walking"
 	case "running":
 		return "running"
-	case "cycling", "on_bicycle":
-		return "cycling"
-	case "driving", "automotive", "in_vehicle":
+	case "driving", "automotive", "in_vehicle", "cycling", "on_bicycle", "transit":
 		return "driving"
-	case "transit":
-		return "transit"
 	}
 	if speedMPS < 0.4 {
 		return "stationary"
@@ -154,9 +152,6 @@ func NormalizeActivity(raw string, speedMPS float64) string {
 	}
 	if speedMPS < 4.8 {
 		return "running"
-	}
-	if speedMPS < 8.5 {
-		return "cycling"
 	}
 	return "driving"
 }
@@ -515,7 +510,7 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 					AltitudeM:          derefFloat(alt),
 					SpeedMPS:           derefFloat(spd),
 					HeadingDeg:         derefFloat(hdg),
-					ActivityType:       derefStr(act),
+					ActivityType:       NormalizeActivity(derefStr(act), derefFloat(spd)),
 					ActivityConfidence: derefStr(conf),
 					RecordedAt:         *recAt,
 				}
@@ -608,6 +603,8 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 		if err := rows.Scan(&p.Latitude, &p.Longitude, &p.AccuracyM, &p.AltitudeM, &p.SpeedMPS, &p.HeadingDeg, &p.ActivityType, &p.ActivityConfidence, &p.RecordedAt); err != nil {
 			return nil, err
 		}
+		// Older points may still say cycling/transit.
+		p.ActivityType = NormalizeActivity(p.ActivityType, p.SpeedMPS)
 		pts = append(pts, p)
 	}
 	if err := rows.Err(); err != nil {

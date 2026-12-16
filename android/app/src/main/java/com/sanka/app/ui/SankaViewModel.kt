@@ -87,12 +87,15 @@ data class SankaUiState(
     val selectedGroupId: String? = null,
     val liveMembers: List<GroupMemberLiveDto> = emptyList(),
     val showBubblesOnMap: Boolean = true,
+    val showBubbleRadius: Boolean = true,
     val cameraTarget: CameraTarget? = null,
 
     // Member Path History
     val historyMember: GroupMemberLiveDto? = null,
     val historyDays: Int = 1,
     val historyResponse: MemberHistoryResponse? = null,
+    /** startedAt of the journey picked in path history; the map and timeline focus on it. */
+    val selectedJourneyId: String? = null,
     val scrubberIndex: Int = 0,
 
     // Bubbles
@@ -111,8 +114,20 @@ data class SankaUiState(
     val activeChatThreadId: String? = null,
     val showAdminConsole: Boolean = false
 ) {
+    val selectedJourney: TimelineEntryDto?
+        get() = selectedJourneyId?.let { id -> historyResponse?.timelineOrEmpty?.firstOrNull { it.isJourney && it.startedAt == id } }
+
+    /** Segments of the selected journey, in order. */
+    val selectedJourneySegments: List<ActivitySegmentDto>
+        get() {
+            val j = selectedJourney ?: return emptyList()
+            val segs = historyResponse?.segments.orEmpty()
+            return j.segments.mapNotNull { segs.getOrNull(it) }
+        }
+
+    /** Points for the timeline scrubber: the selected journey only, or the whole range. */
     val allHistoryPoints: List<Pair<String, PathCoordinateDto>>
-        get() = historyResponse?.segments.orEmpty().flatMap { seg ->
+        get() = (if (selectedJourney != null) selectedJourneySegments else historyResponse?.segments.orEmpty()).flatMap { seg ->
             seg.points.map { seg.activityType to it }
         }
 
@@ -175,7 +190,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             themeMode = repo.store.themeMode,
             accentColorHex = repo.store.accentColorHex,
             trackingEnabled = repo.store.trackingEnabled,
-            highPrecision = repo.store.highPrecisionTracking
+            highPrecision = repo.store.highPrecisionTracking,
+            showBubbleRadius = repo.store.showBubbleRadius
         )
     )
     val state: StateFlow<SankaUiState> = _state.asStateFlow()
@@ -947,7 +963,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun openMemberHistory(member: GroupMemberLiveDto, days: Int = 1) {
         val gid = _state.value.selectedGroupId ?: return
         placesRefreshJob?.cancel()
-        _state.update { it.copy(historyMember = member, historyDays = days, scrubberIndex = 0) }
+        _state.update { it.copy(historyMember = member, historyDays = days, selectedJourneyId = null, scrubberIndex = 0) }
         viewModelScope.launch {
             val to = Instant.now()
             val from = to.minus(days.toLong(), ChronoUnit.DAYS)
@@ -989,6 +1005,16 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Picks a journey: the map highlights its path, the list and scrubber show only it. */
+    fun selectJourney(entry: TimelineEntryDto) {
+        _state.update { it.copy(selectedJourneyId = entry.startedAt, scrubberIndex = 0) }
+        focusTimelineEntry(entry)
+    }
+
+    fun clearSelectedJourney() {
+        _state.update { it.copy(selectedJourneyId = null, scrubberIndex = 0) }
+    }
+
     /** Frames a whole journey (or a stay) on the map. */
     fun focusTimelineEntry(entry: TimelineEntryDto) {
         val hist = _state.value.historyResponse ?: return
@@ -1004,7 +1030,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeMemberHistory() {
         placesRefreshJob?.cancel()
-        _state.update { it.copy(historyMember = null, historyResponse = null, scrubberIndex = 0) }
+        _state.update { it.copy(historyMember = null, historyResponse = null, selectedJourneyId = null, scrubberIndex = 0) }
     }
 
     fun setScrubberIndex(index: Int) {
@@ -1024,6 +1050,12 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleBubblesOnMap() {
         _state.update { it.copy(showBubblesOnMap = !it.showBubblesOnMap) }
+    }
+
+    fun toggleBubbleRadius() {
+        val next = !_state.value.showBubbleRadius
+        repo.store.showBubbleRadius = next
+        _state.update { it.copy(showBubbleRadius = next, showBubblesOnMap = true) }
     }
 
 

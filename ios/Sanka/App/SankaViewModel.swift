@@ -102,12 +102,17 @@ final class SankaViewModel: ObservableObject {
     @Published var selectedGroupId: String?
     @Published var liveMembers: [GroupMemberLiveDto] = []
     @Published var showBubblesOnMap: Bool = true
+    @Published var showBubbleRadius: Bool
     @Published var cameraTarget: CameraTarget?
 
     @Published var historyMember: GroupMemberLiveDto?
     @Published var historyDays: Int = 1
     @Published var historyResponse: MemberHistoryResponse?
+    /// startedAt of the journey picked in path history; the map and timeline focus on it.
+    @Published var selectedJourneyId: String?
     @Published var scrubberIndex: Int = 0
+    /// Time-lapse replay of the selected journey (observed only by the replay controls).
+    let replay = JourneyReplayController()
 
     @Published var bubbles: [BubbleDto] = []
     @Published var bubbleEvents: [BubbleEventDto] = []
@@ -132,8 +137,21 @@ final class SankaViewModel: ObservableObject {
         }
     )
 
+    var selectedJourney: TimelineEntryDto? {
+        guard let id = selectedJourneyId else { return nil }
+        return historyResponse?.timeline?.first { $0.isJourney && $0.startedAt == id }
+    }
+
+    /// Segments of the selected journey, in order.
+    var selectedJourneySegments: [ActivitySegmentDto] {
+        guard let journey = selectedJourney, let segs = historyResponse?.segments else { return [] }
+        return journey.segments.compactMap { segs.indices.contains($0) ? segs[$0] : nil }
+    }
+
+    /// Points for the timeline scrubber: the selected journey only, or the whole range.
     var allHistoryPoints: [(String, PathCoordinateDto)] {
-        (historyResponse?.segments ?? []).flatMap { seg in
+        let segs = selectedJourney != nil ? selectedJourneySegments : (historyResponse?.segments ?? [])
+        return segs.flatMap { seg in
             seg.points.map { (seg.activityType, $0) }
         }
     }
@@ -198,6 +216,7 @@ final class SankaViewModel: ObservableObject {
         SankaColors.activeAccentHex = store.accentColorHex
         self.trackingEnabled = store.trackingEnabled
         self.highPrecision = store.highPrecisionTracking
+        self.showBubbleRadius = store.showBubbleRadius
         self.liveBackground = store.liveBackgroundUpdates
         locationTracker.setLiveBackground(store.liveBackgroundUpdates)
 
@@ -495,6 +514,7 @@ final class SankaViewModel: ObservableObject {
         groups = []
         liveMembers = []
         bubbles = []
+        closeMemberHistory()
     }
 
     func refreshAll() async {
@@ -643,8 +663,7 @@ final class SankaViewModel: ObservableObject {
 
     func selectGroup(_ gid: String) {
         selectedGroupId = gid
-        historyMember = nil
-        historyResponse = nil
+        closeMemberHistory()
         Task { await loadGroupLive(gid) }
     }
 
@@ -835,6 +854,8 @@ final class SankaViewModel: ObservableObject {
         placesRefreshTask?.cancel()
         historyMember = member
         historyDays = days
+        selectedJourneyId = nil
+        replay.load(nil)
         scrubberIndex = 0
 
         let iso = ISO8601DateFormatter()
@@ -868,6 +889,35 @@ final class SankaViewModel: ObservableObject {
                 if fresh.placesPending != true { return }
             }
         }
+    }
+
+    func closeMemberHistory() {
+        placesRefreshTask?.cancel()
+        historyMember = nil
+        historyResponse = nil
+        selectedJourneyId = nil
+        replay.load(nil)
+        scrubberIndex = 0
+    }
+
+    /// Picks a journey: the map highlights its path, the list and scrubber show only it.
+    func selectJourney(_ entry: TimelineEntryDto) {
+        selectedJourneyId = entry.startedAt
+        scrubberIndex = 0
+        replay.load(ReplayTrack.fromSegments(selectedJourneySegments))
+        focusTimelineEntry(entry)
+    }
+
+    func clearSelectedJourney() {
+        selectedJourneyId = nil
+        scrubberIndex = 0
+        replay.load(nil)
+    }
+
+    func toggleBubbleRadius() {
+        showBubbleRadius.toggle()
+        store.showBubbleRadius = showBubbleRadius
+        showBubblesOnMap = true
     }
 
     /// Frames a whole journey (or a stay) on the map.

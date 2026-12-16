@@ -247,8 +247,8 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (state.highPrecision) "GPS every few seconds while moving; a check-in at least every minute when still."
-                    else "GPS while moving (sent every ~10 s); a check-in at least every 2 minutes when still.",
+                    if (state.highPrecision) "GPS every 2–4 s while moving; a check-in at least every 2 minutes when still."
+                    else "GPS while moving (sent every 10 s driving, 20 s walking); a check-in every 5 minutes when still.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

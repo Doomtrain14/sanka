@@ -47,7 +47,7 @@ class SankaLogicTest {
         assertEquals("stationary", LocationForegroundService.classifyActivityFromSpeed(0.1))
         assertEquals("walking", LocationForegroundService.classifyActivityFromSpeed(1.4))
         assertEquals("running", LocationForegroundService.classifyActivityFromSpeed(3.2))
-        assertEquals("cycling", LocationForegroundService.classifyActivityFromSpeed(6.5))
+        assertEquals("driving", LocationForegroundService.classifyActivityFromSpeed(6.5))
         assertEquals("driving", LocationForegroundService.classifyActivityFromSpeed(15.0))
     }
 

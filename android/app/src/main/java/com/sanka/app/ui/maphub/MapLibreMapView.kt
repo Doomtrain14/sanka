@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -22,6 +23,8 @@ import com.sanka.app.data.model.GroupMemberLiveDto
 import com.sanka.app.data.model.PathCoordinateDto
 import com.sanka.app.ui.BubbleDraft
 import com.sanka.app.ui.CameraTarget
+import com.sanka.app.ui.history.JourneyReplayController
+import com.sanka.app.service.TrackingPolicy
 import com.sanka.app.ui.theme.SankaColors
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -59,6 +62,11 @@ private const val SRC_PATHS_DRIVE = "sanka-paths-drive-src"
 private const val SRC_STOPS = "sanka-stops-src"
 private const val SRC_SCRUBBER = "sanka-scrubber-src"
 private const val SRC_MEMBERS = "sanka-members-src"
+private const val SRC_REPLAY_TRAIL = "sanka-replay-trail-src"
+private const val SRC_REPLAY_DOT = "sanka-replay-dot-src"
+
+/** People this close share one "together" PhotoPin. */
+const val TOGETHER_RADIUS_M = 60.0
 
 /** Screen-space insets (px) covered by floating UI, so camera moves center targets in the visible map area. */
 data class MapCameraInsets(val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0)
@@ -70,7 +78,11 @@ fun MapLibreMapView(
     members: List<GroupMemberLiveDto>,
     bubbles: List<BubbleDto>,
     showBubbles: Boolean,
+    showBubbleRadius: Boolean = true,
     historySegments: List<ActivitySegmentDto>,
+    /** Segment indexes of the selected journey (drawn bold, the rest dimmed), or null for none. */
+    highlightedSegments: Set<Int>? = null,
+    replay: JourneyReplayController? = null,
     scrubberPoint: PathCoordinateDto?,
     bubbleDraft: BubbleDraft?,
     cameraTarget: CameraTarget?,
@@ -121,7 +133,7 @@ fun MapLibreMapView(
         }
     }
 
-    LaunchedEffect(styleReady.value, serverUrl, currentUserId, members, bubbles, showBubbles, historySegments, scrubberPoint, bubbleDraft) {
+    LaunchedEffect(styleReady.value, serverUrl, currentUserId, members, bubbles, showBubbles, showBubbleRadius, historySegments, highlightedSegments, scrubberPoint, bubbleDraft) {
         val style = mapRef.value?.style ?: return@LaunchedEffect
         if (!styleReady.value || !style.isFullyLoaded) return@LaunchedEffect
 
@@ -137,69 +149,47 @@ fun MapLibreMapView(
             }
         }
 
-        // Pass 1: Immediately render using cached avatars or initials (zero latency!)
-        val initialPinKeys = mutableMapOf<String, String>()
-        val uncachedUrls = mutableListOf<Pair<GroupMemberLiveDto, String>>()
-        members.forEach { m ->
-            val loc = m.location ?: return@forEach
-            val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
-            val cachedBmp = AvatarImageCache.getCached(fullUrl)
-            if (!fullUrl.isNullOrBlank() && cachedBmp == null) {
-                uncachedUrls.add(m to fullUrl)
-            }
-            val actHex = SankaColors.activityHex(loc.activityType)
-            val isSelf = m.userId == currentUserId
-            val tag = if (cachedBmp != null) (fullUrl ?: "img") else "init"
-            val pinId = "sanka-pin-${m.userId}-${actHex}-${if (isSelf) "me" else "fr"}-${tag.hashCode()}"
-            if (registeredPins.add(pinId)) {
-                val pinBmp = PhotoPinRenderer.drawPhotoPinBitmap(
-                    avatar = cachedBmp,
-                    displayName = m.displayName,
-                    avatarColorHex = m.avatarColor,
-                    activityColorHex = actHex,
-                    isSelf = isSelf
-                )
-                style.addImage(pinId, pinBmp)
-            }
-            initialPinKeys[m.userId] = pinId
+        // Pass 1: render right away with cached photos or initials; people together share a pin.
+        val clusters = clusterTogether(members, currentUserId)
+        val render = {
+            val pins = registerPins(style, clusters, registeredPins, serverUrl, currentUserId)
+            updateGeoJson(style, pins, bubbles, bubbleIconKeys, showBubbles, showBubbleRadius, historySegments, highlightedSegments, scrubberPoint, bubbleDraft)
         }
-        updateGeoJson(style, members, initialPinKeys, bubbles, bubbleIconKeys, showBubbles, historySegments, scrubberPoint, bubbleDraft)
+        render()
 
-        // Pass 2: Fetch any uncached avatar photos and upgrade their PhotoPins seamlessly
-        if (uncachedUrls.isNotEmpty()) {
+        // Pass 2: fetch photos that weren't cached yet and upgrade those PhotoPins.
+        val uncached = members.mapNotNull { m ->
+            if (m.location == null) return@mapNotNull null
+            AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)?.takeIf { AvatarImageCache.getCached(it) == null }
+        }.distinct()
+        if (uncached.isNotEmpty()) {
             var loadedAny = false
-            for ((_, url) in uncachedUrls) {
-                if (AvatarImageCache.load(url) != null) {
-                    loadedAny = true
-                }
+            for (url in uncached) {
+                if (AvatarImageCache.load(url) != null) loadedAny = true
             }
-            if (loadedAny && style.isFullyLoaded) {
-                val upgradedPinKeys = mutableMapOf<String, String>()
-                members.forEach { m ->
-                    val loc = m.location ?: return@forEach
-                    val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
-                    val bmp = AvatarImageCache.getCached(fullUrl)
-                    val actHex = SankaColors.activityHex(loc.activityType)
-                    val isSelf = m.userId == currentUserId
-                    val tag = if (bmp != null) (fullUrl ?: "img") else "init"
-                    val pinId = "sanka-pin-${m.userId}-${actHex}-${if (isSelf) "me" else "fr"}-${tag.hashCode()}"
-                    if (registeredPins.add(pinId)) {
-                        val pinBmp = PhotoPinRenderer.drawPhotoPinBitmap(
-                            avatar = bmp,
-                            displayName = m.displayName,
-                            avatarColorHex = m.avatarColor,
-                            activityColorHex = actHex,
-                            isSelf = isSelf
-                        )
-                        style.addImage(pinId, pinBmp)
-                    }
-                    upgradedPinKeys[m.userId] = pinId
-                }
-                updateGeoJson(style, members, upgradedPinKeys, bubbles, bubbleIconKeys, showBubbles, historySegments, scrubberPoint, bubbleDraft)
-            }
+            if (loadedAny && style.isFullyLoaded) render()
         }
     }
 
+    // Journey replay: trail and marker change every frame, so only their two sources are touched.
+    LaunchedEffect(replay, styleReady.value) {
+        val controller = replay ?: return@LaunchedEffect
+        if (!styleReady.value) return@LaunchedEffect
+        snapshotFlow { controller.frame }.collect { frame ->
+            val style = mapRef.value?.style ?: return@collect
+            if (!style.isFullyLoaded) return@collect
+            val trail = if (frame != null && frame.trail.size >= 2) {
+                listOf(Feature.fromGeometry(LineString.fromLngLats(frame.trail.map { Point.fromLngLat(it.second, it.first) })))
+            } else emptyList()
+            val dot = if (frame != null) {
+                listOf(Feature.fromGeometry(Point.fromLngLat(frame.lng, frame.lat)).apply {
+                    addStringProperty("color", SankaColors.activityHex(frame.activity))
+                })
+            } else emptyList()
+            style.getSourceAs<GeoJsonSource>(SRC_REPLAY_TRAIL)?.setGeoJson(FeatureCollection.fromFeatures(trail))
+            style.getSourceAs<GeoJsonSource>(SRC_REPLAY_DOT)?.setGeoJson(FeatureCollection.fromFeatures(dot))
+        }
+    }
     LaunchedEffect(cameraTarget?.seq, mapRef.value) {
         val target = cameraTarget ?: return@LaunchedEffect
         val map = mapRef.value ?: return@LaunchedEffect
@@ -255,7 +245,7 @@ private fun setupLayers(style: Style, density: Float) {
     // Same physical size as the iOS PhotoPin (112 pt tall) on every screen density.
     val pinIconSize = (112f * density / (212f * PhotoPinRenderer.PIN_RENDER_SCALE)).coerceIn(0.5f, 1.4f)
     val bubbleIconSize = (46f * density / 120f).coerceIn(0.75f, 1.50f)
-    listOf(SRC_BUBBLES, SRC_BUBBLE_ICONS, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_MEMBERS).forEach { id ->
+    listOf(SRC_BUBBLES, SRC_BUBBLE_ICONS, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_REPLAY_TRAIL, SRC_REPLAY_DOT, SRC_MEMBERS).forEach { id ->
         if (style.getSource(id) == null) {
             style.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
         }
@@ -302,28 +292,49 @@ private fun setupLayers(style: Style, density: Float) {
         )
     }
 
-    // Driving / cycling / running / transit smooth bold polylines
+    // "hl" on path features: 2 = selected journey (bold with a glow), 1 = normal, 0 = dimmed.
+    fun byHighlight(dim: Float, normal: Float, selected: Float) = Expression.interpolate(
+        Expression.linear(), Expression.get("hl"),
+        Expression.stop(0, dim), Expression.stop(1, normal), Expression.stop(2, selected)
+    )
+    listOf(SRC_PATHS_DRIVE, SRC_PATHS_WALK).forEach { src ->
+        val id = "$src-glow"
+        if (style.getLayer(id) == null) {
+            style.addLayer(
+                LineLayer(id, src).withProperties(
+                    PropertyFactory.lineColor(Expression.get("color")),
+                    PropertyFactory.lineWidth(14f),
+                    PropertyFactory.lineBlur(6f),
+                    PropertyFactory.lineOpacity(0.35f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                ).withFilter(Expression.eq(Expression.get("hl"), Expression.literal(2)))
+            )
+        }
+    }
+
+    // Driving (any vehicle) and running: smooth bold polylines
     if (style.getLayer("sanka-paths-drive-line") == null) {
         style.addLayer(
             LineLayer("sanka-paths-drive-line", SRC_PATHS_DRIVE).withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
-                PropertyFactory.lineWidth(5.0f),
+                PropertyFactory.lineWidth(byHighlight(3.5f, 5f, 7f)),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                PropertyFactory.lineOpacity(0.92f)
+                PropertyFactory.lineOpacity(byHighlight(0.2f, 0.92f, 1f))
             )
         )
     }
 
-    // Walking crisp dashed emerald polyline
+    // Walking: crisp dashed emerald polyline
     if (style.getLayer("sanka-paths-walk-line") == null) {
         style.addLayer(
             LineLayer("sanka-paths-walk-line", SRC_PATHS_WALK).withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
-                PropertyFactory.lineWidth(4.2f),
+                PropertyFactory.lineWidth(byHighlight(3f, 4.2f, 5.6f)),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineDasharray(arrayOf(1.6f, 1.8f)),
-                PropertyFactory.lineOpacity(0.95f)
+                PropertyFactory.lineOpacity(byHighlight(0.22f, 0.95f, 1f))
             )
         )
     }
@@ -335,6 +346,46 @@ private fun setupLayers(style: Style, density: Float) {
                 PropertyFactory.circleColor("#64748B"),
                 PropertyFactory.circleRadius(8.0f),
                 PropertyFactory.circleStrokeWidth(2.5f),
+                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleOpacity(byHighlight(0.25f, 1f, 1f)),
+                PropertyFactory.circleStrokeOpacity(byHighlight(0.25f, 1f, 1f))
+            )
+        )
+    }
+
+    // Journey replay: glowing trail and a marker in the current activity's color
+    if (style.getLayer("sanka-replay-trail") == null) {
+        style.addLayer(
+            LineLayer("sanka-replay-trail-glow", SRC_REPLAY_TRAIL).withProperties(
+                PropertyFactory.lineColor("#FFFFFF"),
+                PropertyFactory.lineWidth(11f),
+                PropertyFactory.lineBlur(3f),
+                PropertyFactory.lineOpacity(0.7f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+        style.addLayer(
+            LineLayer("sanka-replay-trail", SRC_REPLAY_TRAIL).withProperties(
+                PropertyFactory.lineColor("#EA4335"),
+                PropertyFactory.lineWidth(5.5f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+        style.addLayer(
+            CircleLayer("sanka-replay-halo", SRC_REPLAY_DOT).withProperties(
+                PropertyFactory.circleColor(Expression.get("color")),
+                PropertyFactory.circleRadius(20f),
+                PropertyFactory.circleBlur(0.6f),
+                PropertyFactory.circleOpacity(0.35f)
+            )
+        )
+        style.addLayer(
+            CircleLayer("sanka-replay-dot", SRC_REPLAY_DOT).withProperties(
+                PropertyFactory.circleColor(Expression.get("color")),
+                PropertyFactory.circleRadius(9f),
+                PropertyFactory.circleStrokeWidth(3.5f),
                 PropertyFactory.circleStrokeColor("#FFFFFF")
             )
         )
@@ -384,19 +435,113 @@ private fun setupLayers(style: Style, density: Float) {
     }
 }
 
+private data class PinPlacement(val iconKey: String, val lat: Double, val lng: Double, val userId: String)
+
+/** Groups members standing within [radiusM] of each other; you come first in your group. */
+internal fun clusterTogether(
+    members: List<GroupMemberLiveDto>,
+    selfId: String?,
+    radiusM: Double = TOGETHER_RADIUS_M
+): List<List<GroupMemberLiveDto>> {
+    val located = members.filter { it.location != null }
+    val used = BooleanArray(located.size)
+    val out = mutableListOf<List<GroupMemberLiveDto>>()
+    for (i in located.indices) {
+        if (used[i]) continue
+        used[i] = true
+        val seed = located[i].location!!
+        val group = mutableListOf(located[i])
+        for (j in i + 1 until located.size) {
+            if (used[j]) continue
+            val l = located[j].location!!
+            if (TrackingPolicy.distanceMeters(seed.latitude, seed.longitude, l.latitude, l.longitude) <= radiusM) {
+                used[j] = true
+                group += located[j]
+            }
+        }
+        out += group.sortedByDescending { it.userId == selfId }
+    }
+    return out
+}
+
+private fun registerPins(
+    style: Style,
+    clusters: List<List<GroupMemberLiveDto>>,
+    registered: MutableSet<String>,
+    serverUrl: String,
+    currentUserId: String?
+): List<PinPlacement> = clusters.map { group ->
+    if (group.size == 1) {
+        val m = group[0]
+        val loc = m.location!!
+        val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
+        val bmp = AvatarImageCache.getCached(fullUrl)
+        val bucket = SankaColors.activityBucket(loc.activityType)
+        val isSelf = m.userId == currentUserId
+        val tag = if (bmp != null) (fullUrl ?: "img") else "init"
+        val key = "sanka-pin-${m.userId}-$bucket-${if (isSelf) "me" else "fr"}-${tag.hashCode()}-${m.displayName.hashCode()}"
+        if (registered.add(key)) {
+            style.addImage(
+                key,
+                PhotoPinRenderer.drawPhotoPinBitmap(
+                    avatar = bmp,
+                    displayName = m.displayName,
+                    avatarColorHex = m.avatarColor,
+                    activityColorHex = SankaColors.activityHex(loc.activityType),
+                    isSelf = isSelf,
+                    activityType = bucket
+                )
+            )
+        }
+        PinPlacement(key, loc.latitude, loc.longitude, m.userId)
+    } else {
+        val parts = group.map { m ->
+            val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
+            val bmp = AvatarImageCache.getCached(fullUrl)
+            val tag = if (bmp != null) (fullUrl ?: "img") else "init"
+            Triple(m, bmp, tag)
+        }
+        val key = "sanka-tog-" + parts.joinToString("|") { (m, _, tag) ->
+            "${m.userId}:${SankaColors.activityBucket(m.location!!.activityType)}:${tag.hashCode()}:${m.displayName.hashCode()}"
+        }.hashCode()
+        if (registered.add(key)) {
+            style.addImage(
+                key,
+                PhotoPinRenderer.drawTogetherPinBitmap(
+                    parts.map { (m, bmp, _) ->
+                        PhotoPinRenderer.TogetherMember(
+                            avatar = bmp,
+                            label = if (m.userId == currentUserId) "You" else m.displayName.trim().substringBefore(' ').ifBlank { m.displayName },
+                            displayName = m.displayName,
+                            avatarColorHex = m.avatarColor,
+                            activityType = SankaColors.activityBucket(m.location!!.activityType)
+                        )
+                    },
+                    containsSelf = group.any { it.userId == currentUserId }
+                )
+            )
+        }
+        val lat = group.map { it.location!!.latitude }.average()
+        val lng = group.map { it.location!!.longitude }.average()
+        // Tapping a shared pin focuses a friend rather than yourself.
+        PinPlacement(key, lat, lng, group.firstOrNull { it.userId != currentUserId }?.userId ?: group[0].userId)
+    }
+}
+
 private fun updateGeoJson(
     style: Style,
-    members: List<GroupMemberLiveDto>,
-    pinKeys: Map<String, String>,
+    pins: List<PinPlacement>,
     bubbles: List<BubbleDto>,
     bubbleIconKeys: Map<String, String>,
     showBubbles: Boolean,
+    showBubbleRadius: Boolean,
     historySegments: List<ActivitySegmentDto>,
+    highlightedSegments: Set<Int>?,
     scrubberPoint: PathCoordinateDto?,
     bubbleDraft: BubbleDraft?
 ) {
-    // 1. Bubbles (polygons + center icon badges)
-    val bubbleFeatures = if (showBubbles) {
+    // 1. Bubbles: radius circles (optional) and center icon badges
+    val bubbleFeatures = if (showBubbles && showBubbleRadius) {
         bubbles.filter { it.isActive }.map { b ->
             Feature.fromGeometry(geodesicCirclePolygon(b.centerLat, b.centerLng, b.radiusM)).apply {
                 addStringProperty("color", b.color)
@@ -426,20 +571,26 @@ private fun updateGeoJson(
     } else emptyList()
     style.getSourceAs<GeoJsonSource>(SRC_DRAFT_BUBBLE)?.setGeoJson(FeatureCollection.fromFeatures(draftFeatures))
 
-    // 3. Activity-colored paths & stops
+    // 3. Activity-colored paths & stops; a selected journey stands out and the rest fades
     val walkFeatures = mutableListOf<Feature>()
     val driveFeatures = mutableListOf<Feature>()
     val stopFeatures = mutableListOf<Feature>()
 
-    historySegments.forEach { seg ->
+    historySegments.forEachIndexed { idx, seg ->
+        val hl = when {
+            highlightedSegments == null -> 1
+            idx in highlightedSegments -> 2
+            else -> 0
+        }
         if (seg.isStop) {
-            stopFeatures.add(Feature.fromGeometry(Point.fromLngLat(seg.centerLng, seg.centerLat)))
+            stopFeatures.add(Feature.fromGeometry(Point.fromLngLat(seg.centerLng, seg.centerLat)).apply { addNumberProperty("hl", hl) })
         } else if (seg.points.size >= 2) {
             val line = LineString.fromLngLats(seg.points.map { Point.fromLngLat(it.longitude, it.latitude) })
             val feat = Feature.fromGeometry(line).apply {
                 addStringProperty("color", SankaColors.activityHex(seg.activityType))
+                addNumberProperty("hl", hl)
             }
-            if (seg.activityType.equals("walking", ignoreCase = true)) {
+            if (SankaColors.activityBucket(seg.activityType) == "walking") {
                 walkFeatures.add(feat)
             } else {
                 driveFeatures.add(feat)
@@ -456,19 +607,15 @@ private fun updateGeoJson(
     } else emptyList()
     style.getSourceAs<GeoJsonSource>(SRC_SCRUBBER)?.setGeoJson(FeatureCollection.fromFeatures(scrubFeatures))
 
-    // 5. Live members (PhotoPins)
-    val memberFeatures = members.mapNotNull { m ->
-        val loc = m.location ?: return@mapNotNull null
-        val pinIcon = pinKeys[m.userId] ?: return@mapNotNull null
-        Feature.fromGeometry(Point.fromLngLat(loc.longitude, loc.latitude)).apply {
-            addStringProperty("pin_icon", pinIcon)
-            addStringProperty("user_id", m.userId)
-            addStringProperty("activity_color", SankaColors.activityHex(loc.activityType))
+    // 5. Live members (PhotoPins; people together share one)
+    val memberFeatures = pins.map { pin ->
+        Feature.fromGeometry(Point.fromLngLat(pin.lng, pin.lat)).apply {
+            addStringProperty("pin_icon", pin.iconKey)
+            addStringProperty("user_id", pin.userId)
         }
     }
     style.getSourceAs<GeoJsonSource>(SRC_MEMBERS)?.setGeoJson(FeatureCollection.fromFeatures(memberFeatures))
 }
-
 fun geodesicCirclePolygon(latDeg: Double, lngDeg: Double, radiusMeters: Double, vertices: Int = 64): Polygon {
     val earthR = 6371000.0
     val lat1 = Math.toRadians(latDeg)

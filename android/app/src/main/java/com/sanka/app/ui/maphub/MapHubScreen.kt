@@ -62,6 +62,8 @@ import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
 import com.sanka.app.ui.history.PathHistoryPanel
+import com.sanka.app.ui.history.ReplayTrack
+import com.sanka.app.ui.history.rememberJourneyReplayController
 import com.sanka.app.ui.navigation.LocalBottomBarClearance
 import com.sanka.app.ui.navigation.LocalFloatingNav
 import com.sanka.app.ui.theme.SankaColors
@@ -188,6 +190,11 @@ private fun PhoneMapHub(
     var focusCardHeightPx by remember { mutableIntStateOf(0) }
     val inHistory = state.historyMember != null
     val scrubberCoord = state.allHistoryPoints.getOrNull(state.scrubberIndex)?.second
+    val replay = rememberJourneyReplayController()
+    val journeySegments = state.selectedJourneySegments
+    LaunchedEffect(state.selectedJourneyId, journeySegments.size, journeySegments.firstOrNull()?.startedAt) {
+        replay.load(if (state.selectedJourneyId != null) ReplayTrack.fromSegments(journeySegments) else null)
+    }
     val focusedMember = state.displayMembers.firstOrNull { it.userId == focusedMemberId }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -231,8 +238,11 @@ private fun PhoneMapHub(
             members = state.displayMembers,
             bubbles = state.bubbles,
             showBubbles = state.showBubblesOnMap,
+            showBubbleRadius = state.showBubbleRadius,
             historySegments = state.historyResponse?.segments.orEmpty(),
-            scrubberPoint = scrubberCoord,
+            highlightedSegments = state.selectedJourney?.segments?.toSet(),
+            replay = replay,
+            scrubberPoint = if (replay.active) null else scrubberCoord,
             bubbleDraft = null,
             cameraTarget = state.cameraTarget,
             darkTheme = darkTheme,
@@ -374,7 +384,10 @@ private fun PhoneMapHub(
                             onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
                             onClose = { vm.closeMemberHistory() },
                             bubbles = state.bubbles,
-                            onFocusEntry = { vm.focusTimelineEntry(it) },
+                            onFocusEntry = { if (it.isJourney) vm.selectJourney(it) else vm.focusTimelineEntry(it) },
+                            selectedJourneyId = state.selectedJourneyId,
+                            onClearJourney = { vm.clearSelectedJourney() },
+                            replay = replay,
                             listBottomPadding = clearance
                         )
                     } else {
@@ -411,6 +424,11 @@ private fun TabletMapHub(
     var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
     var focusedMemberId by remember { mutableStateOf<String?>(null) }
     val scrubberCoord = state.allHistoryPoints.getOrNull(state.scrubberIndex)?.second
+    val replay = rememberJourneyReplayController()
+    val journeySegments = state.selectedJourneySegments
+    LaunchedEffect(state.selectedJourneyId, journeySegments.size, journeySegments.firstOrNull()?.startedAt) {
+        replay.load(if (state.selectedJourneyId != null) ReplayTrack.fromSegments(journeySegments) else null)
+    }
     val panelWidth by androidx.compose.animation.core.animateDpAsState(
         targetValue = if (state.historyMember != null) 420.dp else 372.dp,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
@@ -424,8 +442,11 @@ private fun TabletMapHub(
             members = state.displayMembers,
             bubbles = state.bubbles,
             showBubbles = state.showBubblesOnMap,
+            showBubbleRadius = state.showBubbleRadius,
             historySegments = state.historyResponse?.segments.orEmpty(),
-            scrubberPoint = scrubberCoord,
+            highlightedSegments = state.selectedJourney?.segments?.toSet(),
+            replay = replay,
+            scrubberPoint = if (replay.active) null else scrubberCoord,
             bubbleDraft = null,
             cameraTarget = state.cameraTarget,
             darkTheme = darkTheme,
@@ -474,7 +495,10 @@ private fun TabletMapHub(
                         onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
                         onClose = { vm.closeMemberHistory() },
                         bubbles = state.bubbles,
-                        onFocusEntry = { vm.focusTimelineEntry(it) }
+                        onFocusEntry = { if (it.isJourney) vm.selectJourney(it) else vm.focusTimelineEntry(it) },
+                        selectedJourneyId = state.selectedJourneyId,
+                        onClearJourney = { vm.clearSelectedJourney() },
+                        replay = replay
                     )
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -762,6 +786,14 @@ private fun MapControlRail(
                 active = state.showBubblesOnMap,
                 onClick = { vm.toggleBubblesOnMap() }
             )
+            AnimatedVisibility(visible = state.showBubblesOnMap) {
+                RailButton(
+                    icon = Icons.Rounded.TripOrigin,
+                    contentDescription = if (state.showBubbleRadius) "Hide bubble radius" else "Show bubble radius",
+                    active = state.showBubbleRadius,
+                    onClick = { vm.toggleBubbleRadius() }
+                )
+            }
             HorizontalDivider(modifier = Modifier.width(26.dp), color = glassHairline(darkTheme))
             RailButton(
                 icon = Icons.Rounded.AddLocationAlt,
@@ -819,18 +851,18 @@ private fun ActivityLegend(darkTheme: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LegendDot("Walk", SankaColors.ActivityWalking)
-            LegendDot("Drive", SankaColors.ActivityDriving)
-            LegendDot("Cycle", SankaColors.ActivityCycling)
-            LegendDot("Stop", SankaColors.ActivityStationary)
+            LegendItem("Walk", "walking")
+            LegendItem("Run", "running")
+            LegendItem("Drive", "driving")
+            LegendItem("Stop", "stationary")
         }
     }
 }
 
 @Composable
-private fun LegendDot(label: String, color: Color) {
+private fun LegendItem(label: String, activity: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
+        ActivityStatusBadge(activity, size = 18.dp)
         Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
     }
 }
@@ -1043,11 +1075,7 @@ private fun MemberStripChip(
 ) {
     val loc = member.location
     val moving = loc != null && loc.activityType != "stationary" && loc.activityType != "unknown"
-    val dotColor = when {
-        !member.sharingVisible -> SankaColors.GhostViolet
-        loc == null -> SankaColors.ActivityStationary
-        else -> SankaColors.activityColor(loc.activityType)
-    }
+
     val battery = member.device?.batteryLevel ?: -1
     val meta = buildString {
         if (!member.sharingVisible) {
@@ -1082,16 +1110,11 @@ private fun MemberStripChip(
                 isMoving = moving,
                 size = 48.dp
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 4.dp, bottom = 4.dp)
-                    .size(14.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(2.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
+            ActivityStatusBadge(
+                activityType = loc?.activityType ?: "stationary",
+                paused = !member.sharingVisible,
+                size = 20.dp,
+                modifier = Modifier.align(Alignment.BottomEnd).offset(x = (-1).dp, y = (-1).dp)
             )
         }
         Text(

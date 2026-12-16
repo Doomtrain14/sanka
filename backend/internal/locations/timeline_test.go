@@ -35,6 +35,18 @@ func TestSmoothingAbsorbsRedLightIntoDrive(t *testing.T) {
 	}
 }
 
+func TestNormalizeActivityUsesFourBuckets(t *testing.T) {
+	cases := map[string]string{"cycling": "driving", "on_bicycle": "driving", "transit": "driving", "automotive": "driving", "on_foot": "walking", "still": "stationary"}
+	for in, want := range cases {
+		if got := NormalizeActivity(in, 0); got != want {
+			t.Errorf("NormalizeActivity(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := NormalizeActivity("unknown", 6.0); got != "driving" {
+		t.Errorf("6 m/s without a label should be driving, got %q", got)
+	}
+}
+
 func TestSmoothingKeepsSparseButRealActivityChanges(t *testing.T) {
 	base := time.Now().UTC().Add(-time.Hour)
 	pts := []PointInput{

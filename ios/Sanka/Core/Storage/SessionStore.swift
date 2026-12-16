@@ -26,6 +26,12 @@ final class SessionStore {
         set { defaults.set(newValue, forKey: "sanka_live_background") }
     }
 
+    /// Draw bubble circles on the map (default on); the bubble icons show either way.
+    var showBubbleRadius: Bool {
+        get { defaults.object(forKey: "sanka_show_bubble_radius") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "sanka_show_bubble_radius") }
+    }
+
     var themeMode: SankaThemeMode {
         get { SankaThemeMode(rawValue: defaults.string(forKey: "sanka_theme_mode") ?? "") ?? .system }
         set { defaults.set(newValue.rawValue, forKey: "sanka_theme_mode") }

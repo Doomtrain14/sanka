@@ -86,8 +86,57 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(MotionActivityService.classifyFromSpeed(0.1), "stationary")
         XCTAssertEqual(MotionActivityService.classifyFromSpeed(1.3), "walking")
         XCTAssertEqual(MotionActivityService.classifyFromSpeed(3.4), "running")
-        XCTAssertEqual(MotionActivityService.classifyFromSpeed(6.2), "cycling")
+        XCTAssertEqual(MotionActivityService.classifyFromSpeed(6.2), "driving")
         XCTAssertEqual(MotionActivityService.classifyFromSpeed(14.5), "driving")
+    }
+
+    func testActivitiesCollapseToWalkRunDriveStop() {
+        XCTAssertEqual(SankaColors.activityBucket("cycling"), "driving")
+        XCTAssertEqual(SankaColors.activityBucket("transit"), "driving")
+        XCTAssertEqual(SankaColors.activityBucket("unknown"), "stationary")
+        XCTAssertEqual(SankaColors.activityLabel("stationary"), "Stopped")
+        XCTAssertEqual(SankaColors.activityHex("cycling"), SankaColors.activityHex("driving"))
+    }
+
+    private func liveMember(_ id: String, _ lat: Double) -> GroupMemberLiveDto {
+        GroupMemberLiveDto(
+            userId: id, username: id, displayName: id, avatarColor: "#448AFF", avatarURL: nil, role: "member", sharingVisible: true,
+            location: LiveLocationDto(latitude: lat, longitude: 121.0, accuracyM: 5, altitudeM: 0, speedMPS: 0, headingDeg: 0,
+                                      activityType: "stationary", activityConfidence: "high", recordedAt: "2026-12-16T01:00:00Z"),
+            device: nil
+        )
+    }
+
+    func testPeopleWithinSixtyMetresShareAPinWithYouFirst() {
+        let groups = TogetherPins.cluster(
+            [liveMember("ana", 14.6000), liveMember("me", 14.6003), liveMember("ben", 14.6100), liveMember("cara", 14.6004)],
+            selfId: "me"
+        )
+        XCTAssertEqual(groups.map { $0.map(\.userId) }, [["me", "ana", "cara"], ["ben"]])
+
+        let parts = groups[0].map {
+            PhotoPinRenderer.TogetherMember(avatar: nil, label: $0.displayName, displayName: $0.displayName, avatarColorHex: "#448AFF", activityType: "walking")
+        }
+        let pin = PhotoPinRenderer.renderTogetherPin(members: parts, containsSelf: true)
+        // 114 x 86 pt design drawn at 112 pt tall, the same height as a single PhotoPin.
+        XCTAssertEqual(Int(pin.size.height.rounded()), 112)
+        XCTAssertEqual(Int(pin.size.width.rounded()), 148)
+    }
+
+    func testReplaySmoothsCornersAndSqueezesLongStops() {
+        func pt(_ lat: Double, _ lng: Double, _ sec: Int64) -> ReplayPoint {
+            ReplayPoint(lat: lat, lng: lng, timeMs: sec * 1000, activity: "driving", speedMPS: 10)
+        }
+        // Drive north for 2 minutes, wait 30 minutes, then drive east for 2 minutes.
+        let raw = [pt(14.60, 121.00, 0), pt(14.61, 121.00, 120), pt(14.61, 121.00, 1920), pt(14.61, 121.01, 2040)]
+        let smooth = ReplayTrack.smooth(ReplayTrack.withVirtualTime(raw))
+        XCTAssertGreaterThan(smooth.count, raw.count)
+        let track = ReplayTrack(points: smooth)
+        XCTAssertLessThan(track.virtualDuration, 600, "the 30 minute wait must be squeezed")
+        XCTAssertEqual(track.lapseSeconds, 10, accuracy: 1e-9)
+        XCTAssertEqual(track.frame(at: 0)?.lat ?? 0, 14.60, accuracy: 1e-9)
+        XCTAssertEqual(track.frame(at: 1)?.lng ?? 0, 121.01, accuracy: 1e-9)
+        XCTAssertGreaterThanOrEqual(track.frame(at: 0.5)?.trail.count ?? 0, 2)
     }
 
     func testGeodesicCircleRingClosesCleanly() {
@@ -114,7 +163,7 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(resolved?.absoluteString, "https://sanka.doomtrain.org/api/v1/users/abc/avatar?v=42")
         XCTAssertNil(AvatarImageCache.resolveFullURL(serverURL: "https://sanka.doomtrain.org", avatarURL: nil))
 
-        let pin = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Alex Cruz", avatarColorHex: "#0D9488", activityColorHex: "#10B981", isSelf: true)
+        let pin = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Alex Cruz", avatarColorHex: "#0D9488", activityType: "walking", isSelf: true)
         // 82 x 86 pt design drawn at 112 pt tall.
         XCTAssertEqual(Int(pin.size.width.rounded()), 107)
         XCTAssertEqual(Int(pin.size.height.rounded()), 112)

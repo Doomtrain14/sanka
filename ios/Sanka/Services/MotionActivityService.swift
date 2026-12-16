@@ -12,10 +12,9 @@ final class MotionActivityService {
         guard CMMotionActivityManager.isActivityAvailable() else { return }
         manager.startActivityUpdates(to: queue) { [weak self] activity in
             guard let self, let activity else { return }
-            if activity.automotive {
+            // Bikes count as driving: Sanka shows walk, run, drive and stop.
+            if activity.automotive || activity.cycling {
                 self.currentActivity = "driving"
-            } else if activity.cycling {
-                self.currentActivity = "cycling"
             } else if activity.running {
                 self.currentActivity = "running"
             } else if activity.walking {
@@ -42,7 +41,6 @@ final class MotionActivityService {
         if speedMPS < 0.4 { return "stationary" }
         if speedMPS < 2.4 { return "walking" }
         if speedMPS < 4.8 { return "running" }
-        if speedMPS < 8.5 { return "cycling" }
         return "driving"
     }
 }

@@ -47,7 +47,7 @@ class TrackingPolicy(private val highPrecision: Boolean) {
     private var stillAnchor: Fix? = null
 
     /** Longest gap between uploads while still. */
-    val heartbeatMs: Long get() = if (highPrecision) 60_000L else 120_000L
+    val heartbeatMs: Long get() = if (highPrecision) 120_000L else 300_000L
     private val movingRefreshMs: Long get() = if (highPrecision) 15_000L else 30_000L
     private val minMoveM: Double get() = if (highPrecision) 5.0 else 10.0
 
@@ -159,7 +159,6 @@ class TrackingPolicy(private val highPrecision: Boolean) {
             speedMps < 0.4 -> "stationary"
             speedMps < 2.4 -> "walking"
             speedMps < 4.8 -> "running"
-            speedMps < 8.5 -> "cycling"
             else -> "driving"
         }
 
@@ -171,7 +170,7 @@ class TrackingPolicy(private val highPrecision: Boolean) {
             val bySpeed = classifyFromSpeed(speedMps)
             return when (motion) {
                 "driving" -> "driving"
-                "cycling" -> if (speedMps > 12.0) "driving" else "cycling"
+                "cycling" -> "driving"
                 "running" -> if (speedMps > 6.5) bySpeed else "running"
                 "walking" -> if (speedMps > 4.0) bySpeed else "walking"
                 "stationary" -> if (speedMps >= 2.4) bySpeed else "stationary"

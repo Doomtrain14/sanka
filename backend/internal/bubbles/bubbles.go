@@ -71,31 +71,33 @@ type UpdateBubbleInput struct {
 }
 
 type TriggeredAlert struct {
-	BubbleID        uuid.UUID   `json:"bubble_id"`
-	BubbleName      string      `json:"bubble_name"`
-	BubbleScope     string      `json:"bubble_scope"`
-	GroupID         *uuid.UUID  `json:"group_id,omitempty"`
-	SubjectUserID   uuid.UUID   `json:"subject_user_id"`
-	SubjectName     string      `json:"subject_name"`
-	EventType       string      `json:"event_type"` // "enter" | "exit"
-	Latitude        float64     `json:"latitude"`
-	Longitude       float64     `json:"longitude"`
-	TriggeredAt     time.Time   `json:"triggered_at"`
-	RecipientIDs    []uuid.UUID `json:"-"`
+	BubbleID      uuid.UUID   `json:"bubble_id"`
+	BubbleName    string      `json:"bubble_name"`
+	BubbleIcon    string      `json:"bubble_icon"`
+	BubbleColor   string      `json:"bubble_color"`
+	BubbleScope   string      `json:"bubble_scope"`
+	GroupID       *uuid.UUID  `json:"group_id,omitempty"`
+	SubjectUserID uuid.UUID   `json:"subject_user_id"`
+	SubjectName   string      `json:"subject_name"`
+	EventType     string      `json:"event_type"` // "enter" | "exit"
+	Latitude      float64     `json:"latitude"`
+	Longitude     float64     `json:"longitude"`
+	TriggeredAt   time.Time   `json:"triggered_at"`
+	RecipientIDs  []uuid.UUID `json:"-"`
 }
 
 type BubbleEventView struct {
-	ID            int64      `json:"id"`
-	BubbleID      uuid.UUID  `json:"bubble_id"`
-	BubbleName    string     `json:"bubble_name"`
-	BubbleIcon    string     `json:"bubble_icon"`
-	BubbleColor   string     `json:"bubble_color"`
-	SubjectUserID uuid.UUID  `json:"subject_user_id"`
-	SubjectName   string     `json:"subject_name"`
-	EventType     string     `json:"event_type"`
-	Latitude      float64    `json:"latitude"`
-	Longitude     float64    `json:"longitude"`
-	TriggeredAt   time.Time  `json:"triggered_at"`
+	ID            int64     `json:"id"`
+	BubbleID      uuid.UUID `json:"bubble_id"`
+	BubbleName    string    `json:"bubble_name"`
+	BubbleIcon    string    `json:"bubble_icon"`
+	BubbleColor   string    `json:"bubble_color"`
+	SubjectUserID uuid.UUID `json:"subject_user_id"`
+	SubjectName   string    `json:"subject_name"`
+	EventType     string    `json:"event_type"`
+	Latitude      float64   `json:"latitude"`
+	Longitude     float64   `json:"longitude"`
+	TriggeredAt   time.Time `json:"triggered_at"`
 }
 
 type Service struct {
@@ -478,7 +480,7 @@ func (s *Service) EvaluateLocationUpdate(ctx context.Context, subjectID uuid.UUI
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT b.id, b.owner_user_id, b.scope, b.group_id, b.name, b.center_lat, b.center_lng, b.radius_m,
+		SELECT b.id, b.owner_user_id, b.scope, b.group_id, b.name, b.icon, b.color, b.center_lat, b.center_lng, b.radius_m,
 		       b.trigger_on_enter, b.trigger_on_exit, b.cooldown_sec,
 		       bs.is_inside, bs.last_transition_at
 		FROM bubbles b
@@ -504,6 +506,7 @@ func (s *Service) EvaluateLocationUpdate(ctx context.Context, subjectID uuid.UUI
 	type candidate struct {
 		id, ownerID      uuid.UUID
 		scope, name      string
+		icon, color      string
 		groupID          *uuid.UUID
 		centerLat        float64
 		centerLng        float64
@@ -518,7 +521,7 @@ func (s *Service) EvaluateLocationUpdate(ctx context.Context, subjectID uuid.UUI
 	for rows.Next() {
 		var c candidate
 		if err := rows.Scan(
-			&c.id, &c.ownerID, &c.scope, &c.groupID, &c.name, &c.centerLat, &c.centerLng, &c.radiusM,
+			&c.id, &c.ownerID, &c.scope, &c.groupID, &c.name, &c.icon, &c.color, &c.centerLat, &c.centerLng, &c.radiusM,
 			&c.onEnter, &c.onExit, &c.cooldownSec, &c.prevInside, &c.lastTransitionAt,
 		); err != nil {
 			return nil, err
@@ -579,6 +582,8 @@ func (s *Service) EvaluateLocationUpdate(ctx context.Context, subjectID uuid.UUI
 		alerts = append(alerts, TriggeredAlert{
 			BubbleID:      c.id,
 			BubbleName:    c.name,
+			BubbleIcon:    c.icon,
+			BubbleColor:   c.color,
 			BubbleScope:   c.scope,
 			GroupID:       c.groupID,
 			SubjectUserID: subjectID,

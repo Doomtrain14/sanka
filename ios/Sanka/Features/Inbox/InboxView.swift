@@ -273,41 +273,66 @@ struct InboxView: View {
                 .padding(.vertical, 28)
                 .cardRow()
             } else {
-                ForEach(inbox.notifications) { n in
-                    NotificationRow(
-                        notification: n,
-                        serverURL: vm.serverURL,
-                        highlighted: freshAlertIds.contains(n.id),
-                        onAccept: { if let id = n.data["invite_id"] { Task { await vm.respondInviteFromInbox(inviteId: id, accept: true) } } },
-                        onDecline: { if let id = n.data["invite_id"] { Task { await vm.respondInviteFromInbox(inviteId: id, accept: false) } } },
-                        onMessage: messageAction(for: n)
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        Task { await inbox.markNotificationRead(n.id) }
-                        switch n.type {
-                        case "member_joined", "removed_from_group": vm.activeTab = .groups
-                        case "bubble_alert": vm.activeTab = .bubbles
-                        default: break
+                // A vertical timeline: one section per day, newest first
+                ForEach(AlertDay.group(inbox.notifications)) { day in
+                    Text(day.title)
+                        .font(.sanka(13, weight: .semibold))
+                        .foregroundStyle(SankaColors.muted)
+                        .cardRow(top: 12)
+                    ForEach(Array(day.items.enumerated()), id: \.element.id) { idx, n in
+                        NotificationRow(
+                            notification: n,
+                            serverURL: vm.serverURL,
+                            highlighted: freshAlertIds.contains(n.id),
+                            lastInDay: idx == day.items.count - 1,
+                            onShowOnMap: mapAction(for: n),
+                            onAccept: { if let id = n.data["invite_id"] { Task { await vm.respondInviteFromInbox(inviteId: id, accept: true) } } },
+                            onDecline: { if let id = n.data["invite_id"] { Task { await vm.respondInviteFromInbox(inviteId: id, accept: false) } } },
+                            onMessage: messageAction(for: n)
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            Task { await inbox.markNotificationRead(n.id) }
+                            switch n.type {
+                            case "member_joined", "removed_from_group": vm.activeTab = .groups
+                            case "bubble_alert": vm.activeTab = .bubbles
+                            default: break
+                            }
                         }
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button(role: .destructive) {
-                            Task { if let err = await inbox.deleteNotification(n.id) { vm.errorMessage = err } }
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                Task { if let err = await inbox.deleteNotification(n.id) { vm.errorMessage = err } }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
                         }
-                    }
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            Task { if let err = await inbox.deleteNotification(n.id) { vm.errorMessage = err } }
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                Task { if let err = await inbox.deleteNotification(n.id) { vm.errorMessage = err } }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
                         }
+                        // No vertical insets so the timeline rail runs unbroken from row to row.
+                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                     }
-                    .cardRow(top: 4)
                 }
             }
+        }
+    }
+
+    /// Bubble alerts carry where it happened: jump to that spot on the map.
+    private func mapAction(for n: NotificationDto) -> (() -> Void)? {
+        guard n.type == "bubble_alert",
+              let lat = n.data["latitude"].flatMap(Double.init),
+              let lng = n.data["longitude"].flatMap(Double.init) else { return nil }
+        return {
+            Task { await inbox.markNotificationRead(n.id) }
+            vm.activeTab = .map
+            vm.showBubblesOnMap = true
+            vm.cameraTarget = CameraTarget(latitude: lat, longitude: lng, zoom: 16)
         }
     }
 
@@ -448,74 +473,196 @@ private struct ChatThreadRow: View {
     }
 }
 
+/// Alerts of one calendar day, for the timeline's day headers.
+struct AlertDay: Identifiable {
+    let id: String
+    let title: String
+    let items: [NotificationDto]
+
+    private static let weekday: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEEE"
+        return f
+    }()
+
+    private static let monthDay: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEE, MMM d"
+        return f
+    }()
+
+    static func group(_ notifications: [NotificationDto], now: Date = Date()) -> [AlertDay] {
+        let cal = Calendar.current
+        var out: [AlertDay] = []
+        for n in notifications {
+            let day = cal.startOfDay(for: SankaFormatting.parseISO(n.createdAt) ?? now)
+            let id = "day-\(Int(day.timeIntervalSince1970))"
+            if let last = out.last, last.id == id {
+                out[out.count - 1] = AlertDay(id: id, title: last.title, items: last.items + [n])
+            } else {
+                out.append(AlertDay(id: id, title: title(for: day, now: now), items: [n]))
+            }
+        }
+        return out
+    }
+
+    static func title(for day: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        if cal.isDate(day, inSameDayAs: now) { return "Today" }
+        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(day, inSameDayAs: y) { return "Yesterday" }
+        if let days = cal.dateComponents([.day], from: day, to: cal.startOfDay(for: now)).day, days < 7 { return weekday.string(from: day) }
+        return monthDay.string(from: day)
+    }
+}
+
+/// One alert on the timeline: time, a rail node in the alert's color, and a card with the details.
 private struct NotificationRow: View {
     let notification: NotificationDto
     let serverURL: String
     let highlighted: Bool
+    let lastInDay: Bool
+    let onShowOnMap: (() -> Void)?
     let onAccept: () -> Void
     let onDecline: () -> Void
     let onMessage: (() -> Void)?
 
+    private var isExit: Bool { notification.data["event_type"] == "exit" }
+
+    private func hexColor(_ key: String, _ fallback: Color) -> Color {
+        let hex = notification.data[key] ?? ""
+        return hex.isEmpty ? fallback : Color(hex: hex)
+    }
+
     private var visual: (symbol: String, color: Color) {
         switch notification.type {
-        case "group_invite":
-            let hex = notification.data["group_color"] ?? ""
-            return ("person.badge.plus", hex.isEmpty ? SankaColors.brandPrimary : Color(hex: hex))
+        case "group_invite": return ("person.badge.plus", hexColor("group_color", SankaColors.brandPrimary))
         case "member_joined": return ("person.fill.badge.plus", SankaColors.activityWalking)
         case "removed_from_group": return ("person.fill.badge.minus", SankaColors.photoPinRed)
         case "bubble_alert":
-            return (notification.data["event_type"] == "exit" ? "figure.walk.departure" : "dot.radiowaves.left.and.right", SankaColors.activityCycling)
+            return (isExit ? "rectangle.portrait.and.arrow.right" : "dot.radiowaves.left.and.right", hexColor("bubble_color", SankaColors.activityDriving))
         default: return ("bell.fill", SankaColors.brandPrimary)
         }
     }
 
+    private var typeLabel: String {
+        switch notification.type {
+        case "group_invite": return "Group invite"
+        case "member_joined": return "New member"
+        case "removed_from_group": return "Removed from group"
+        case "bubble_alert": return isExit ? "Left a bubble" : "Arrived at a bubble"
+        default: return notification.title.isEmpty ? "Alert" : notification.title
+        }
+    }
+
+    /// Which group or bubble, and what happened.
+    private var chips: [(symbol: String, text: String, color: Color)] {
+        var out: [(symbol: String, text: String, color: Color)] = []
+        if let group = notification.data["group_name"], !group.isEmpty {
+            out.append((SankaIconCatalog.groupSymbol(notification.data["group_icon"] ?? ""), group, hexColor("group_color", SankaColors.brandPrimary)))
+        }
+        if notification.type == "bubble_alert" {
+            out.append(isExit
+                       ? ("rectangle.portrait.and.arrow.right", "Left", SankaColors.batteryMedium)
+                       : ("arrow.right.to.line", "Arrived", SankaColors.activityWalking))
+            let name = notification.data["bubble_name"] ?? notification.title
+            if !name.isEmpty {
+                out.append((SankaIconCatalog.bubbleSymbol(notification.data["bubble_icon"] ?? "pin"), name, hexColor("bubble_color", SankaColors.brandPrimary)))
+            }
+            if notification.data["bubble_scope"] == "personal" {
+                out.append(("lock.fill", "Your bubble", SankaColors.muted))
+            }
+        }
+        return out
+    }
+
     var body: some View {
         let v = visual
-        let status = notification.data["status"] ?? "pending"
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                ZStack(alignment: .bottomTrailing) {
-                    if let actor = notification.actor {
-                        MemberAvatarView(
-                            displayName: actor.displayName,
-                            colorHex: actor.avatarColor,
-                            avatarURL: AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: actor.avatarURL),
-                            size: 40
-                        )
-                    } else {
-                        Image(systemName: v.symbol)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(v.color)
-                            .frame(width: 48, height: 48)
-                            .background(v.color.opacity(0.14), in: Circle())
-                    }
-                    Image(systemName: v.symbol)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(v.color, in: Circle())
-                        .overlay(Circle().stroke(SankaColors.bgSurface, lineWidth: 2))
+        HStack(alignment: .top, spacing: 0) {
+            Text(SankaFormatting.shortTimeString(notification.createdAt))
+                .font(.sanka(11, weight: .medium))
+                .foregroundStyle(SankaColors.muted)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: 52, alignment: .trailing)
+                .padding(.top, 17)
+                .padding(.trailing, 4)
+
+            // Rail: a line through the day with this alert's node
+            ZStack(alignment: .top) {
+                VStack(spacing: 0) {
+                    Rectangle().fill(SankaColors.borderStrong).frame(width: 2, height: 30)
+                    Rectangle().fill(lastInDay ? Color.clear : SankaColors.borderStrong).frame(width: 2)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(notification.title)
-                            .font(.sanka(15, weight: .semibold))
-                            .foregroundStyle(SankaColors.ink)
+                Image(systemName: v.symbol)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(v.color, in: Circle())
+                    .padding(2)
+                    .background(SankaColors.bgCanvas, in: Circle())
+                    .padding(.top, 13)
+            }
+            .frame(width: 32)
+            .frame(maxHeight: .infinity, alignment: .top)
+
+            card(v)
+                .padding(.vertical, 5)
+                .padding(.leading, 4)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func card(_ v: (symbol: String, color: Color)) -> some View {
+        let status = notification.data["status"] ?? "pending"
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                if let actor = notification.actor {
+                    MemberAvatarView(
+                        displayName: actor.displayName,
+                        colorHex: actor.avatarColor,
+                        avatarURL: AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: actor.avatarURL),
+                        size: 36
+                    )
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(typeLabel)
+                            .font(.sanka(11.5, weight: .semibold))
+                            .foregroundStyle(v.color)
                             .lineLimit(1)
-                        Spacer(minLength: 6)
-                        Text(ChatLogic.listTimestamp(notification.createdAt))
-                            .font(.sanka(11.5))
+                        Spacer(minLength: 4)
+                        Text(SankaFormatting.relativeTime(notification.createdAt))
+                            .font(.sanka(11))
                             .foregroundStyle(SankaColors.muted)
+                            .lineLimit(1)
                         if !notification.read {
                             Circle().fill(SankaColors.photoPinRed).frame(width: 8, height: 8)
                         }
                     }
-                    Text(notification.body)
-                        .font(.sanka(13.5))
-                        .foregroundStyle(SankaColors.muted)
+                    Text(notification.body.isEmpty ? notification.title : notification.body)
+                        .font(.sanka(14, weight: .medium))
+                        .foregroundStyle(SankaColors.ink)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+
+            let details = chips
+            if !details.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(details.enumerated()), id: \.offset) { _, chip in
+                        HStack(spacing: 4) {
+                            Image(systemName: chip.symbol).font(.system(size: 10, weight: .bold))
+                            Text(chip.text).font(.sanka(11.5, weight: .semibold)).lineLimit(1)
+                        }
+                        .foregroundStyle(chip.color)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(chip.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+            }
+
             if notification.type == "group_invite" {
                 if status == "pending" {
                     HStack(spacing: 8) {
@@ -536,16 +683,15 @@ private struct NotificationRow: View {
                         .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(color.opacity(0.28), lineWidth: 1))
                 }
-            } else if let onMessage {
-                Button(action: onMessage) {
-                    Label("Say hi", systemImage: "bubble.left")
-                        .font(.sanka(13.5, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
+            } else if onShowOnMap != nil || onMessage != nil {
+                HStack(spacing: 8) {
+                    if let onShowOnMap { actionPill("map", "Show on map", onShowOnMap) }
+                    if let onMessage { actionPill("bubble.left", "Say hi", onMessage) }
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(SankaColors.bgSurface)
@@ -559,8 +705,19 @@ private struct NotificationRow: View {
                 .stroke(highlighted ? SankaColors.brandPrimary.opacity(0.30) : SankaColors.borderSubtle, lineWidth: 1)
         )
     }
-}
 
+    private func actionPill(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.sanka(12.5, weight: .semibold))
+                .foregroundStyle(SankaColors.brandPrimary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(SankaColors.brandPrimary.opacity(0.28), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+}
 /// Friendly empty state with a gently floating symbol.
 struct InboxEmptyState: View {
     let symbol: String

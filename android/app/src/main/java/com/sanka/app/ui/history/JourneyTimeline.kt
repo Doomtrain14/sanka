@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -117,9 +118,15 @@ fun JourneyTimeline(
     onFocusEntry: (TimelineEntryDto) -> Unit,
     onFocusSegment: (ActivitySegmentDto) -> Unit,
     modifier: Modifier = Modifier,
-    bottomPadding: Dp = 0.dp
+    bottomPadding: Dp = 0.dp,
+    /** When set, only this journey is listed (expanded). */
+    selectedJourneyId: String? = null
 ) {
-    val rows = remember(history) {
+    val rows = remember(history, selectedJourneyId) {
+        if (selectedJourneyId != null) {
+            val i = history.timelineOrEmpty.indexOfFirst { it.isJourney && it.startedAt == selectedJourneyId }
+            if (i >= 0) return@remember listOf<TimelineRow>(TimelineRow.Entry(i, history.timelineOrEmpty[i]))
+        }
         val out = mutableListOf<TimelineRow>()
         val multiDay = history.timelineOrEmpty.mapNotNull { localDay(it.startedAt) }.distinct().size > 1 ||
             history.timelineOrEmpty.firstOrNull()?.let { localDay(it.startedAt) != LocalDate.now() } == true
@@ -163,12 +170,14 @@ fun JourneyTimeline(
                     val e = row.entry
                     if (e.isJourney) {
                         val key = e.startedAt
-                        val open = (row.index in defaultOpen) != (key in toggled)
+                        val selected = selectedJourneyId == key
+                        val open = selected || (row.index in defaultOpen) != (key in toggled)
                         JourneyCard(
                             entry = e,
                             segments = e.segments.mapNotNull { history.segments.getOrNull(it) },
                             bubbles = bubbles,
                             expanded = open,
+                            selected = selected,
                             onToggle = { toggled = if (key in toggled) toggled - key else toggled + key },
                             onFocus = { onFocusEntry(e) },
                             onFocusSegment = onFocusSegment,
@@ -189,6 +198,7 @@ private fun JourneyCard(
     segments: List<ActivitySegmentDto>,
     bubbles: List<BubbleDto>,
     expanded: Boolean,
+    selected: Boolean = false,
     onToggle: () -> Unit,
     onFocus: () -> Unit,
     onFocusSegment: (ActivitySegmentDto) -> Unit,
@@ -203,7 +213,7 @@ private fun JourneyCard(
         onClick = onFocus,
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (entry.ongoing) tint.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else if (entry.ongoing) tint.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth()
     ) {
         Column {
@@ -239,7 +249,8 @@ private fun JourneyCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
-                    if (entry.activities.size > 1 || entry.ongoing) {
+                    val maxKmh = journeyMaxKmh(segments)
+                    if (entry.activities.size > 1 || entry.ongoing || maxKmh > 3) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -249,8 +260,12 @@ private fun JourneyCard(
                                 Box(Modifier.size(7.dp).background(SankaColors.ActivityWalking, CircleShape))
                                 Text("In progress", style = MaterialTheme.typography.labelSmall, color = SankaColors.ActivityWalking, fontWeight = FontWeight.SemiBold)
                             }
-                            entry.activities.forEach {
+                            entry.activities.map { SankaColors.activityBucket(it) }.distinct().forEach {
                                 Icon(activityIcon(it), contentDescription = activityLabel(it), tint = SankaColors.activityColor(it), modifier = Modifier.size(14.dp))
+                            }
+                            if (maxKmh > 3) {
+                                Icon(Icons.Rounded.Speed, contentDescription = null, tint = SankaColors.ActivityRunning, modifier = Modifier.size(13.dp))
+                                Text("max $maxKmh km/h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -323,7 +338,7 @@ private fun SegmentRow(
         }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f).padding(vertical = 7.dp)) {
-            val speed = if (!stopped && isVehicle(seg.activityType) && seg.avgSpeedMps > 0.5) " · ${(seg.avgSpeedMps * 3.6).toInt()} km/h" else ""
+            val speed = if (!stopped && isVehicle(seg.activityType) && seg.avgSpeedMps > 0.5) " · ${(seg.avgSpeedMps * 3.6).toInt()} km/h, max ${(seg.maxSpeedMps * 3.6).toInt()}" else ""
             Text(
                 if (stopped) "Stopped · ${formatDuration(seg.durationSec)}"
                 else "${activityLabel(seg.activityType)} · ${formatDistance(seg.distanceM)}$speed",

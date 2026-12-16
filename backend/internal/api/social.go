@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Doomtrain14/sanka/backend/internal/auth"
+	"github.com/Doomtrain14/sanka/backend/internal/bubbles"
 	"github.com/Doomtrain14/sanka/backend/internal/chat"
 	"github.com/Doomtrain14/sanka/backend/internal/groups"
 	"github.com/Doomtrain14/sanka/backend/internal/inbox"
@@ -103,14 +104,28 @@ func (s *Server) notifyRemovedFromGroup(ctx context.Context, actorID, targetID u
 
 // recordBubbleAlert keeps bubble alerts in the inbox. The live
 // bubble.triggered event and push are already sent by the caller.
-func (s *Server) recordBubbleAlert(ctx context.Context, recipients []uuid.UUID, subjectID, bubbleID uuid.UUID, bubbleName, subjectName, verb, eventType string) {
-	for _, rid := range recipients {
+func (s *Server) recordBubbleAlert(ctx context.Context, al bubbles.TriggeredAlert, verb string) {
+	data := map[string]string{
+		"bubble_id":       al.BubbleID.String(),
+		"bubble_name":     al.BubbleName,
+		"bubble_icon":     al.BubbleIcon,
+		"bubble_color":    al.BubbleColor,
+		"bubble_scope":    al.BubbleScope,
+		"subject_user_id": al.SubjectUserID.String(),
+		"subject_name":    al.SubjectName,
+		"event_type":      al.EventType,
+		"latitude":        strconv.FormatFloat(al.Latitude, 'f', 6, 64),
+		"longitude":       strconv.FormatFloat(al.Longitude, 'f', 6, 64),
+		"triggered_at":    al.TriggeredAt.UTC().Format(time.RFC3339),
+	}
+	subjectID := al.SubjectUserID
+	for _, rid := range al.RecipientIDs {
 		s.deliverNotification(ctx, inbox.Input{
 			UserID:  rid,
 			Type:    inbox.TypeBubbleAlert,
-			Title:   bubbleName,
-			Body:    fmt.Sprintf("%s %s %s", subjectName, verb, bubbleName),
-			Data:    map[string]string{"bubble_id": bubbleID.String(), "subject_user_id": subjectID.String(), "event_type": eventType},
+			Title:   al.BubbleName,
+			Body:    fmt.Sprintf("%s %s %s", al.SubjectName, verb, al.BubbleName),
+			Data:    data,
 			ActorID: &subjectID,
 		}, false)
 	}

@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.SharedFlow
 object MotionActivity {
     private const val ACTION_TRANSITION = "com.sanka.app.action.ACTIVITY_TRANSITION"
     private const val ACTION_UPDATE = "com.sanka.app.action.ACTIVITY_UPDATE"
-    private const val UPDATE_INTERVAL_MS = 20_000L
+    private const val UPDATE_INTERVAL_MS = 60_000L
     private const val MIN_CONFIDENCE = 55
 
     @Volatile var current: String? = null
@@ -48,7 +48,7 @@ object MotionActivity {
 
     fun fromDetectedType(type: Int): String? = when (type) {
         DetectedActivity.IN_VEHICLE -> "driving"
-        DetectedActivity.ON_BICYCLE -> "cycling"
+        DetectedActivity.ON_BICYCLE -> "driving"
         DetectedActivity.RUNNING -> "running"
         DetectedActivity.WALKING, DetectedActivity.ON_FOOT -> "walking"
         DetectedActivity.STILL -> "stationary"

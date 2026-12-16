@@ -102,7 +102,7 @@ enum SankaColors {
     static let activityCycling = Color(hex: "#06B6D4")
     static let activityDriving = Color(hex: "#6366F1")
     static let activityTransit = Color(hex: "#8B5CF6")
-    static let activityStationary = Color(hex: "#64748B")
+    static let activityStationary = Color(hex: "#7F848E")
 
     static let batteryHigh = Color(hex: "#10B981")
     static let batteryMedium = Color(hex: "#F59E0B")
@@ -110,48 +110,59 @@ enum SankaColors {
     static let chargingBlue = Color(hex: "#38BDF8")
     static let ghostViolet = Color(hex: "#8B5CF6")
 
-    static func activityColor(_ type: String) -> Color {
+    /// The four activities the app shows: walk, run, drive (any vehicle, including bikes and transit) and stop.
+    static func activityBucket(_ type: String) -> String {
         switch type.lowercased() {
+        case "walking", "on_foot": return "walking"
+        case "running": return "running"
+        case "driving", "cycling", "transit", "in_vehicle", "automotive": return "driving"
+        default: return "stationary"
+        }
+    }
+
+    static func activityColor(_ type: String) -> Color {
+        switch activityBucket(type) {
         case "walking": return activityWalking
         case "running": return activityRunning
-        case "cycling": return activityCycling
         case "driving": return activityDriving
-        case "transit": return activityTransit
         default: return activityStationary
         }
     }
 
     static func activityHex(_ type: String) -> String {
-        switch type.lowercased() {
+        switch activityBucket(type) {
         case "walking": return "#10B981"
         case "running": return "#F59E0B"
-        case "cycling": return "#06B6D4"
         case "driving": return "#6366F1"
-        case "transit": return "#8B5CF6"
-        default: return "#64748B"
+        default: return "#7F848E"
         }
     }
 
     static func activitySymbol(_ type: String) -> String {
-        switch type.lowercased() {
+        switch activityBucket(type) {
         case "walking": return "figure.walk"
         case "running": return "figure.run"
-        case "cycling": return "bicycle"
         case "driving": return "car.fill"
-        case "transit": return "tram.fill"
-        default: return "mappin.circle.fill"
+        default: return "pause.circle.fill"
+        }
+    }
+
+    /// Glyph for badges drawn on a colored disc (stop reads as a pause sign).
+    static func activityGlyph(_ type: String) -> String {
+        switch activityBucket(type) {
+        case "walking": return "figure.walk"
+        case "running": return "figure.run"
+        case "driving": return "car.fill"
+        default: return "pause.fill"
         }
     }
 
     static func activityLabel(_ type: String) -> String {
-        switch type.lowercased() {
+        switch activityBucket(type) {
         case "walking": return "Walking"
         case "running": return "Running"
-        case "cycling": return "Cycling"
         case "driving": return "Driving"
-        case "transit": return "Transit"
-        case "stationary": return "Stationary"
-        default: return "Active"
+        default: return "Stopped"
         }
     }
 
@@ -349,6 +360,25 @@ struct MemberAvatarView: View {
                 loadedImage = nil
             }
         }
+    }
+}
+
+/// Activity as a white glyph on its color (walk / run / drive / stop), readable even without color.
+struct ActivityStatusBadge: View {
+    let activityType: String
+    var paused: Bool = false
+    var size: CGFloat = 20
+
+    var body: some View {
+        let color = paused ? SankaColors.ghostViolet : SankaColors.activityColor(activityType)
+        Image(systemName: paused ? "eye.slash.fill" : SankaColors.activityGlyph(activityType))
+            .font(.system(size: size * 0.5, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: size * 0.8, height: size * 0.8)
+            .background(color, in: Circle())
+            .padding(size * 0.1)
+            .background(SankaColors.bgSurface, in: Circle())
+            .accessibilityLabel(paused ? "Paused" : SankaColors.activityLabel(activityType))
     }
 }
 

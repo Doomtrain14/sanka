@@ -38,12 +38,12 @@
 ### Semantic Activity Palette (Map Polylines, Timeline Pills & Avatar Badges)
 | Activity | Color | Map Style |
 |---|---|---|
-| **Walking** | `#10B981` (Emerald) | Crisp dashed line (`[2, 2]`, width 4) |
-| **Running** | `#F59E0B` (Amber) | Solid dynamic line (width 4.5) |
-| **Cycling** | `#06B6D4` (Cyan) | Solid line (width 4.5) |
-| **Driving** | `#6366F1` (Indigo) | Smooth bold route line (width 5.5) |
-| **Transit** | `#8B5CF6` (Violet) | Dashed bold route line (width 5) |
-| **Stationary / Stop** | `#64748B` (Slate) | Circular dwell badge showing stop duration |
+| **Walk** | `#10B981` (Emerald) | Crisp dashed line (`[2, 2]`, width 4) |
+| **Run** | `#F59E0B` (Amber) | Solid dynamic line (width 4.5) |
+| **Drive** (any vehicle, including bikes and transit) | `#6366F1` (Indigo) | Smooth bold route line (width 5.5) |
+| **Stop** | `#7F848E` (Slate) | Circular dwell badge showing stop duration |
+
+Activity badges draw the activity's glyph (walk, run, car, pause) in white on its color with a white ring, so the status reads without relying on color. A selected journey gets a halo; the rest of the range dims to a faint gray line.
 
 ### Device & Battery Semantics
 - Battery > 50%: `#10B981` (Emerald)

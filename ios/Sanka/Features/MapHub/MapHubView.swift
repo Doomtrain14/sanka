@@ -304,7 +304,10 @@ struct MapHubView: View {
                 if let member = vm.displayMembers.first(where: { $0.userId == uid }) {
                     focus(member)
                 }
-            }
+            },
+            showBubbleRadius: vm.showBubbleRadius,
+            highlightedSegments: vm.selectedJourney.map { Set($0.segments) },
+            replay: vm.replay
         )
     }
 
@@ -426,6 +429,13 @@ struct MapHubView: View {
             railButton(systemName: "dot.radiowaves.left.and.right", active: vm.showBubblesOnMap) {
                 vm.showBubblesOnMap.toggle()
             }
+            if vm.showBubblesOnMap {
+                railButton(systemName: vm.showBubbleRadius ? "circle.dashed.inset.filled" : "circle.dashed", active: vm.showBubbleRadius) {
+                    vm.toggleBubbleRadius()
+                }
+                .accessibilityLabel(vm.showBubbleRadius ? "Hide bubble circles" : "Show bubble circles")
+                .transition(.scale.combined(with: .opacity))
+            }
             Divider().frame(width: 26)
             railButton(systemName: "mappin.and.ellipse", active: false) {
                 vm.startBubbleStudio(lat: mapCenter.0, lng: mapCenter.1)
@@ -436,6 +446,7 @@ struct MapHubView: View {
             }
         }
         .sankaGlass(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .animation(sheetSpring, value: vm.showBubblesOnMap)
     }
 
     private func railButton(systemName: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -469,20 +480,20 @@ struct MapHubView: View {
     }
 
     private var activityLegend: some View {
-        HStack(spacing: 10) {
-            legendDot("Walk", SankaColors.activityWalking)
-            legendDot("Drive", SankaColors.activityDriving)
-            legendDot("Cycle", SankaColors.activityCycling)
-            legendDot("Stop", SankaColors.activityStationary)
+        HStack(spacing: 9) {
+            legendItem("Walk", "walking")
+            legendItem("Run", "running")
+            legendItem("Drive", "driving")
+            legendItem("Stop", "stationary")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .sankaGlass(Capsule())
     }
 
-    private func legendDot(_ title: String, _ color: Color) -> some View {
+    private func legendItem(_ title: String, _ activity: String) -> some View {
         HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 8, height: 8)
+            ActivityStatusBadge(activityType: activity, size: 18)
             Text(title).font(.sanka(11, weight: .semibold))
         }
     }
@@ -681,11 +692,6 @@ private struct MemberStripChip: View {
     let focused: Bool
     let serverURL: String
 
-    private var dotColor: Color {
-        if !member.sharingVisible { return SankaColors.ghostViolet }
-        guard let loc = member.location else { return SankaColors.activityStationary }
-        return SankaColors.activityColor(loc.activityType)
-    }
 
     private var meta: String {
         if !member.sharingVisible { return "Paused" }
@@ -712,11 +718,12 @@ private struct MemberStripChip: View {
                         .stroke(focused ? SankaColors.brandPrimary : Color.clear, lineWidth: 2.5)
                         .frame(width: 56, height: 56)
                 )
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 11, height: 11)
-                    .overlay(Circle().stroke(SankaColors.bgSurface, lineWidth: 2.5))
-                    .offset(x: -5, y: -5)
+                ActivityStatusBadge(
+                    activityType: member.location?.activityType ?? "stationary",
+                    paused: !member.sharingVisible,
+                    size: 20
+                )
+                .offset(x: 2, y: 2)
             }
             Text(isSelf ? "You" : (member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName))
                 .font(.sanka(12.5, weight: .semibold))

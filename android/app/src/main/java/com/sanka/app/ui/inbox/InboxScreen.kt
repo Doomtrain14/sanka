@@ -19,7 +19,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -28,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -35,6 +40,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,7 +56,10 @@ import com.sanka.app.data.model.ChatPeerDto
 import com.sanka.app.data.model.ChatThreadDto
 import com.sanka.app.data.model.NotificationDto
 import com.sanka.app.data.repo.InboxState
+import com.sanka.app.data.repo.chatClockTime
+import com.sanka.app.data.repo.chatDayLabel
 import com.sanka.app.data.repo.chatListTimestamp
+import com.sanka.app.data.repo.parseServerInstant
 import com.sanka.app.ui.InboxSegment
 import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.SankaUiState
@@ -527,12 +536,38 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         } else {
+            // Vertical timeline, newest first, with a header whenever the day changes.
+            val rows = remember(inbox.notifications) {
+                val out = mutableListOf<Pair<String, NotificationDto?>>()
+                var lastDay = ""
+                inbox.notifications.forEach { n ->
+                    val day = parseServerInstant(n.createdAt)?.let { chatDayLabel(it) } ?: ""
+                    if (day.isNotEmpty() && day != lastDay) {
+                        out += "day-$day" to null
+                        lastDay = day
+                    }
+                    out += n.id to n
+                }
+                out
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = LocalBottomBarClearance.current),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 2.dp, bottom = LocalBottomBarClearance.current),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                items(inbox.notifications, key = { it.id }) { n ->
+                items(rows, key = { it.first }) { (rowKey, maybeN) ->
+                    if (maybeN == null) {
+                        Text(
+                            rowKey.removePrefix("day-"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 10.dp, bottom = 6.dp).animateItem()
+                        )
+                        return@items
+                    }
+                    val n = maybeN
+                    val isLastInDay = rows.getOrNull(rows.indexOfFirst { it.first == rowKey } + 1)?.second == null
                     val dismissState = rememberSwipeToDismissBoxState(
                         confirmValueChange = { value ->
                             if (value == SwipeToDismissBoxValue.EndToStart) {
@@ -558,10 +593,18 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
                             }
                         }
                     ) {
-                        NotificationRow(
+                        AlertTimelineRow(
                             n = n,
                             serverUrl = state.serverUrl,
                             highlighted = n.id in freshIds,
+                            lastInDay = isLastInDay,
+                            onShowOnMap = alertLocation(n)?.let { (lat, lng) ->
+                                {
+                                    vm.inbox.markNotificationRead(n.id)
+                                    vm.selectTab(SankaTab.MAP)
+                                    vm.focusOnCoordinate(lat, lng, 16.0)
+                                }
+                            },
                             onClick = {
                                 vm.inbox.markNotificationRead(n.id)
                                 when (n.type) {
@@ -605,16 +648,33 @@ private fun alertVisual(n: NotificationDto): AlertVisual = when (n.type) {
     "removed_from_group" -> AlertVisual(Icons.Rounded.PersonRemove, MaterialTheme.colorScheme.error)
     "bubble_alert" -> AlertVisual(
         if (n.data["event_type"] == "exit") Icons.AutoMirrored.Rounded.Logout else Icons.Rounded.Radar,
-        SankaColors.ActivityCycling
+        SankaColors.parseHex(n.data["bubble_color"] ?: "", SankaColors.ActivityDriving)
     )
     else -> AlertVisual(Icons.Rounded.Notifications, MaterialTheme.colorScheme.primary)
 }
 
+private fun alertLocation(n: NotificationDto): Pair<Double, Double>? {
+    val lat = n.data["latitude"]?.toDoubleOrNull() ?: return null
+    val lng = n.data["longitude"]?.toDoubleOrNull() ?: return null
+    return lat to lng
+}
+
+private fun alertTypeLabel(n: NotificationDto): String = when (n.type) {
+    "group_invite" -> "Group invite"
+    "member_joined" -> "New member"
+    "removed_from_group" -> "Removed from group"
+    "bubble_alert" -> if (n.data["event_type"] == "exit") "Left a bubble" else "Arrived at a bubble"
+    else -> "Alert"
+}
+
+/** One alert on the timeline: time, a colored node on the rail, then the details card. */
 @Composable
-private fun NotificationRow(
+private fun AlertTimelineRow(
     n: NotificationDto,
     serverUrl: String,
     highlighted: Boolean,
+    lastInDay: Boolean,
+    onShowOnMap: (() -> Unit)?,
     onClick: () -> Unit,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
@@ -622,94 +682,158 @@ private fun NotificationRow(
 ) {
     val visual = alertVisual(n)
     val primary = MaterialTheme.colorScheme.primary
+    val rail = MaterialTheme.colorScheme.outline
     val inviteStatus = n.data["status"]
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        // Opaque so the swipe-to-delete background never shows through.
-        color = if (highlighted) primary.copy(alpha = 0.06f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, if (highlighted) primary.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            // Opaque so the swipe-to-delete background never shows through.
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                Box {
-                    val actor = n.actor
-                    if (actor != null) {
+        Text(
+            chatClockTime(n.createdAt),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.width(54.dp).padding(top = 14.dp, end = 6.dp)
+        )
+        Box(Modifier.width(34.dp).fillMaxHeight()) {
+            Canvas(Modifier.fillMaxSize()) {
+                val x = size.width / 2
+                val nodeY = 14.dp.toPx() + 13.dp.toPx()
+                drawLine(rail, Offset(x, 0f), Offset(x, if (lastInDay) nodeY else size.height), strokeWidth = 2.dp.toPx())
+            }
+            Box(
+                Modifier
+                    .padding(top = 14.dp)
+                    .align(Alignment.TopCenter)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(visual.color),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(visual.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+            }
+        }
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(12.dp),
+            color = if (highlighted) primary.copy(alpha = 0.06f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, if (highlighted) primary.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outline),
+            modifier = Modifier.weight(1f).padding(top = 6.dp, bottom = 6.dp)
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    n.actor?.let { actor ->
                         MemberAvatar(
                             displayName = actor.displayName,
                             colorHex = actor.avatarColor,
                             avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, actor.avatarUrl),
-                            size = 40.dp
+                            size = 36.dp
                         )
-                    } else {
-                        Box(
-                            Modifier.size(48.dp).padding(4.dp).clip(CircleShape).background(visual.color.copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(visual.icon, contentDescription = null, tint = visual.color, modifier = Modifier.size(20.dp))
-                        }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = visual.color,
-                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
-                        modifier = Modifier.align(Alignment.BottomEnd).size(20.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(visual.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                alertTypeLabel(n),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = visual.color,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                formatRelativeTime(n.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (!n.read) {
+                                Spacer(Modifier.width(6.dp))
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(SankaColors.PhotoPinRed))
+                            }
                         }
+                        Text(n.body.ifBlank { n.title }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     }
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            n.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            chatListTimestamp(n.createdAt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (!n.read) {
-                            Spacer(Modifier.width(6.dp))
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(SankaColors.PhotoPinRed))
+
+                // Detail chips: which group or bubble, and what happened
+                val chips = buildList {
+                    n.data["group_name"]?.takeIf { it.isNotBlank() }?.let { name ->
+                        add(Triple(groupIconVector(n.data["group_icon"] ?: ""), name, SankaColors.parseHex(n.data["group_color"] ?: "", primary)))
+                    }
+                    if (n.type == "bubble_alert") {
+                        val exit = n.data["event_type"] == "exit"
+                        add(Triple(if (exit) Icons.AutoMirrored.Rounded.Logout else Icons.AutoMirrored.Rounded.Login, if (exit) "Left" else "Arrived", if (exit) SankaColors.BatteryMedium else SankaColors.ActivityWalking))
+                        (n.data["bubble_name"] ?: n.title).takeIf { it.isNotBlank() }?.let { name ->
+                            add(Triple(bubbleIconVector(n.data["bubble_icon"] ?: "pin"), name, SankaColors.parseHex(n.data["bubble_color"] ?: "", primary)))
                         }
+                        if (n.data["bubble_scope"] == "personal") add(Triple(Icons.Rounded.Lock, "Your bubble", MaterialTheme.colorScheme.onSurfaceVariant))
                     }
-                    Text(n.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
-            if (n.type == "group_invite") {
-                when (inviteStatus) {
-                    null, "", "pending" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        SankaSecondaryButton(text = "Decline", onClick = onDecline, modifier = Modifier.weight(1f))
-                        SankaPrimaryButton(text = "Accept & Share", icon = Icons.Rounded.Check, onClick = onAccept, modifier = Modifier.weight(1f))
+                if (chips.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        chips.forEach { (icon, text, color) -> DetailChip(icon, text, color) }
                     }
-                    else -> StatusChip(
-                        text = when (inviteStatus) {
-                            "accepted" -> "Joined"
-                            "declined" -> "Declined"
-                            else -> "No longer available"
-                        },
-                        color = if (inviteStatus == "accepted") SankaColors.ActivityWalking else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
-            } else if (onMessage != null) {
-                TextButton(onClick = onMessage, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Say hi")
+
+                if (n.type == "group_invite") {
+                    when (inviteStatus) {
+                        null, "", "pending" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            SankaSecondaryButton(text = "Decline", onClick = onDecline, modifier = Modifier.weight(1f))
+                            SankaPrimaryButton(text = "Accept & Share", icon = Icons.Rounded.Check, onClick = onAccept, modifier = Modifier.weight(1f))
+                        }
+                        else -> StatusChip(
+                            text = when (inviteStatus) {
+                                "accepted" -> "Joined"
+                                "declined" -> "Declined"
+                                else -> "No longer available"
+                            },
+                            color = if (inviteStatus == "accepted") SankaColors.ActivityWalking else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (onMessage != null || onShowOnMap != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        onShowOnMap?.let { AlertAction(Icons.Rounded.Map, "Show on map", it) }
+                        onMessage?.let { AlertAction(Icons.Rounded.ChatBubbleOutline, "Say hi", it) }
+                    }
                 }
             }
         }
     }
 }
 
+@Composable
+private fun AlertAction(icon: ImageVector, text: String, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .border(1.dp, primary.copy(alpha = 0.28f), RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = primary, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = primary)
+    }
+}
+
+@Composable
+private fun DetailChip(icon: ImageVector, text: String, color: Color) {
+    Surface(shape = RoundedCornerShape(8.dp), color = color.copy(alpha = 0.12f)) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+        }
+    }
+}
 @Composable
 private fun StatusChip(text: String, color: Color) {
     Surface(

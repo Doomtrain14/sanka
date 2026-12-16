@@ -41,7 +41,8 @@ class SankaWebSocket(
     }
 
     private val client = OkHttpClient.Builder()
-        .pingInterval(25, TimeUnit.SECONDS)
+        // The server pings every 30 s; this only catches dead connections, so it can be rare.
+        .pingInterval(120, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val json = Json { ignoreUnknownKeys = true }

@@ -76,6 +76,8 @@ enum TimelineLabels {
 struct JourneyTimelineView: View {
     let history: MemberHistoryResponse
     let bubbles: [BubbleDto]
+    /// When set, only this journey is listed (expanded) so the timeline follows the map highlight.
+    var selectedJourneyId: String? = nil
     let onFocusEntry: (TimelineEntryDto) -> Void
     let onFocusSegment: (ActivitySegmentDto) -> Void
 
@@ -104,6 +106,9 @@ struct JourneyTimelineView: View {
     }
 
     private var rows: [Row] {
+        if let sel = selectedJourneyId, let i = timeline.firstIndex(where: { $0.isJourney && $0.startedAt == sel }) {
+            return [Row(id: timeline[i].id, index: i)]
+        }
         let cal = Calendar.current
         let days = timeline.compactMap { SankaFormatting.parseISO($0.endedAt).map { cal.startOfDay(for: $0) } }
         let multiDay = Set(days).count > 1 || days.first.map { !cal.isDateInToday($0) } == true
@@ -138,7 +143,9 @@ struct JourneyTimelineView: View {
                 } else if let i = row.index {
                     let e = timeline[i]
                     if e.isJourney {
-                        journeyCard(e, open: defaultOpen.contains(i) != toggled.contains(e.id))
+                        let selected = e.startedAt == selectedJourneyId
+                        journeyCard(e, open: selected || defaultOpen.contains(i) != toggled.contains(e.id), selected: selected)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     } else {
                         stayCard(e)
                     }
@@ -146,6 +153,7 @@ struct JourneyTimelineView: View {
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: toggled)
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: selectedJourneyId)
     }
 
     /// Bubbles first, then the server's place, then the phone's own geocoder as a last resort.
@@ -162,12 +170,16 @@ struct JourneyTimelineView: View {
         return TimelineLabels.kindSymbol(label?.kind)
     }
 
-    private func journeyCard(_ e: TimelineEntryDto, open: Bool) -> some View {
+    private func journeyCard(_ e: TimelineEntryDto, open: Bool, selected: Bool) -> some View {
         let start = label(e.startPlace, e.startLat, e.startLng)
         let end = label(e.endPlace, e.endLat, e.endLng)
         let tint = SankaColors.activityColor(e.primaryActivity)
         let segs = e.segments.compactMap { history.segments.indices.contains($0) ? history.segments[$0] : nil }
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let maxKmh = PathHistoryView.maxKmh(segs)
+        // One icon per kind of movement (a bike ride shows as driving).
+        var seen = Set<String>()
+        let buckets = e.activities.map(SankaColors.activityBucket).filter { $0 != "stationary" && seen.insert($0).inserted }
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -193,7 +205,7 @@ struct JourneyTimelineView: View {
                         .font(.sanka(11.5))
                         .foregroundStyle(SankaColors.muted)
                         .lineLimit(1)
-                    if e.activities.count > 1 || e.isOngoing {
+                    if buckets.count > 1 || e.isOngoing || maxKmh > 0 {
                         HStack(spacing: 5) {
                             if e.isOngoing {
                                 Circle().fill(SankaColors.activityWalking).frame(width: 7, height: 7)
@@ -201,17 +213,25 @@ struct JourneyTimelineView: View {
                                     .font(.sanka(11, weight: .semibold))
                                     .foregroundStyle(SankaColors.activityWalking)
                             }
-                            ForEach(e.activities, id: \.self) { act in
+                            ForEach(buckets, id: \.self) { act in
                                 Image(systemName: SankaColors.activitySymbol(act))
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(SankaColors.activityColor(act))
+                            }
+                            if maxKmh > 0 {
+                                Image(systemName: "gauge.with.dots.needle.67percent")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(SankaColors.activityRunning)
+                                Text("max \(maxKmh) km/h")
+                                    .font(.sanka(11, weight: .semibold))
+                                    .foregroundStyle(SankaColors.muted)
                             }
                         }
                         .padding(.top, 2)
                     }
                 }
                 Spacer(minLength: 4)
-                if !segs.isEmpty {
+                if !segs.isEmpty && !selected {
                     Button {
                         SankaHaptics.tick()
                         if toggled.contains(e.id) { toggled.remove(e.id) } else { toggled.insert(e.id) }
@@ -247,16 +267,19 @@ struct JourneyTimelineView: View {
             }
         }
         .background(SankaColors.bgSurface, in: shape)
-        .overlay(shape.stroke(e.isOngoing ? tint.opacity(0.55) : SankaColors.borderSubtle, lineWidth: 1))
+        .overlay(shape.stroke(selected ? SankaColors.brandPrimary : (e.isOngoing ? tint.opacity(0.55) : SankaColors.borderSubtle), lineWidth: selected ? 2 : 1))
         .clipShape(shape)
     }
 
     private func segmentRow(_ seg: ActivitySegmentDto, first: Bool, last: Bool) -> some View {
         let stopped = seg.isStop || seg.activityType == "stationary"
         let tint = stopped ? SankaColors.activityStationary : SankaColors.activityColor(seg.activityType)
-        let vehicle = ["driving", "transit", "cycling"].contains(seg.activityType)
+        let vehicle = SankaColors.activityBucket(seg.activityType) == "driving"
         let place = (!vehicle || stopped) ? label(seg.place, seg.centerLat, seg.centerLng) : nil
-        let speed = (!stopped && vehicle && seg.avgSpeedMPS > 0.5) ? " · \(Int(seg.avgSpeedMPS * 3.6)) km/h" : ""
+        let topKmh = Int((seg.maxSpeedMPS * 3.6).rounded())
+        let speed = (!stopped && vehicle && seg.avgSpeedMPS > 0.5)
+            ? " · \(Int(seg.avgSpeedMPS * 3.6)) km/h" + (topKmh > Int(seg.avgSpeedMPS * 3.6) ? " · max \(topKmh)" : "")
+            : ""
         let title = stopped
             ? "Stopped · \(SankaFormatting.duration(seg.durationSec))"
             : "\(SankaColors.activityLabel(seg.activityType)) · \(SankaFormatting.distance(seg.distanceM))\(speed)"

@@ -72,21 +72,28 @@ object SankaColors {
     val ChargingBlue = Color(0xFF448AFF)
     val GhostViolet = Color(0xFF7C3AED)
 
-    fun activityColor(activityType: String): Color = when (activityType.lowercase()) {
+    /**
+     * The four activities the app shows: walk, run, drive (any vehicle, including bikes and
+     * transit) and stop.
+     */
+    fun activityBucket(activityType: String): String = when (activityType.lowercase()) {
+        "walking", "on_foot" -> "walking"
+        "running" -> "running"
+        "driving", "cycling", "transit", "in_vehicle", "automotive" -> "driving"
+        else -> "stationary"
+    }
+
+    fun activityColor(activityType: String): Color = when (activityBucket(activityType)) {
         "walking" -> ActivityWalking
         "running" -> ActivityRunning
-        "cycling" -> ActivityCycling
         "driving" -> ActivityDriving
-        "transit" -> ActivityTransit
         else -> ActivityStationary
     }
 
-    fun activityHex(activityType: String): String = when (activityType.lowercase()) {
+    fun activityHex(activityType: String): String = when (activityBucket(activityType)) {
         "walking" -> "#10B981"
         "running" -> "#F59E0B"
-        "cycling" -> "#06B6D4"
         "driving" -> "#6366F1"
-        "transit" -> "#8B5CF6"
         else -> "#7F848E"
     }
 

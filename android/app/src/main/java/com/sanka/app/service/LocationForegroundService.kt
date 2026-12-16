@@ -46,7 +46,7 @@ import java.time.Instant
  * Foreground service that shares the user's live location.
  *
  * While the phone moves it asks for GPS fixes every few seconds; once it has been still for a few
- * minutes it drops to cheap Wi-Fi/cell fixes once a minute, which also serve as heartbeats.
+ * minutes it drops to cheap Wi-Fi/cell fixes every couple of minutes, which also serve as heartbeats.
  * Activity recognition switches back to GPS the moment the phone starts moving again.
  */
 class LocationForegroundService : Service() {
@@ -56,6 +56,9 @@ class LocationForegroundService : Service() {
     private var locationCallback: LocationCallback? = null
     private var policy: TrackingPolicy? = null
     private var requestedMode: TrackingPolicy.Mode? = null
+    /** Driving gets GPS twice as often as walking; switching needs a few agreeing fixes. */
+    private var fastPace = false
+    private var paceStreak = 0
     private var highPrecision = false
     private var heartbeatJob: Job? = null
     private var motionJob: Job? = null
@@ -167,21 +170,30 @@ class LocationForegroundService : Service() {
         android.os.Handler(Looper.getMainLooper()).post(block)
     }
 
-    /** GPS every few seconds while moving; low-power fixes once a minute (or 30 s) while still. */
-    private fun applyMode(mode: TrackingPolicy.Mode) {
-        if (requestedMode == mode) return
+    /**
+     * GPS while moving (every 4 s driving, 8 s on foot; half that with high precision) and
+     * low-power fixes every 2 minutes (1 with high precision) while still.
+     */
+    private fun applyMode(mode: TrackingPolicy.Mode, force: Boolean = false) {
+        if (requestedMode == mode && !force) return
         val callback = locationCallback ?: return
         val request = if (mode == TrackingPolicy.Mode.MOVING) {
-            LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, if (highPrecision) 2_000L else 4_000L)
-                .setMinUpdateIntervalMillis(if (highPrecision) 1_000L else 2_000L)
+            val interval = when {
+                fastPace && highPrecision -> 2_000L
+                fastPace -> 4_000L
+                highPrecision -> 4_000L
+                else -> 8_000L
+            }
+            LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, interval)
+                .setMinUpdateIntervalMillis(interval / 2)
                 .setGranularity(Granularity.GRANULARITY_FINE)
                 .setWaitForAccurateLocation(false)
                 .build()
         } else {
             // Without activity recognition, GPS is the only way to notice the phone leaving.
             val priority = if (_status.value.motionAvailable) Priority.PRIORITY_BALANCED_POWER_ACCURACY else Priority.PRIORITY_HIGH_ACCURACY
-            LocationRequest.Builder(priority, if (highPrecision) 30_000L else 60_000L)
-                .setMinUpdateIntervalMillis(15_000L)
+            LocationRequest.Builder(priority, if (highPrecision) 60_000L else 120_000L)
+                .setMinUpdateIntervalMillis(30_000L)
                 .build()
         }
         try {
@@ -205,7 +217,7 @@ class LocationForegroundService : Service() {
 
     private fun notificationText(mode: TrackingPolicy.Mode): String =
         if (mode == TrackingPolicy.Mode.MOVING) "Sharing your live location · on the move"
-        else "Sharing your live location · checking in every ${if (highPrecision) "minute" else "2 minutes"}"
+        else "Sharing your live location · checking in every ${if (highPrecision) "2 minutes" else "5 minutes"}"
 
     private fun requestFreshFix() {
         val request = CurrentLocationRequest.Builder()
@@ -233,7 +245,16 @@ class LocationForegroundService : Service() {
         )
         val motion = MotionActivity.fresh()
         val decision = p.onFix(fix, motion)
-        decision.modeChange?.let(::applyMode)
+        decision.modeChange?.let { applyMode(it) }
+        if (p.mode == TrackingPolicy.Mode.MOVING && decision.modeChange == null) {
+            val wantFast = decision.activity == "driving"
+            paceStreak = if (wantFast != fastPace) paceStreak + 1 else 0
+            if (paceStreak >= 3) {
+                fastPace = wantFast
+                paceStreak = 0
+                applyMode(TrackingPolicy.Mode.MOVING, force = true)
+            }
+        }
         // A rough Wi-Fi/cell fix while still: ask once per heartbeat for a precise one.
         if (p.mode == TrackingPolicy.Mode.STILL && fix.accuracyM > TrackingPolicy.GOOD_ACCURACY_M &&
             lastFixMs - lastPreciseRequestMs >= p.heartbeatMs
@@ -295,9 +316,16 @@ class LocationForegroundService : Service() {
         }
     }
 
-    /** Uploads at most every 10 s (5 s with high precision) while moving, so batches stay small but live. */
+    /**
+     * Batches uploads while moving: every 10 s driving and 20 s on foot (half with high precision),
+     * so the radio isn't woken for every fix.
+     */
     private fun scheduleFlush(urgent: Boolean) {
-        val minGap = if (policy?.mode == TrackingPolicy.Mode.MOVING) (if (highPrecision) 5_000L else 10_000L) else 0L
+        val minGap = when {
+            policy?.mode != TrackingPolicy.Mode.MOVING -> 0L
+            fastPace -> if (highPrecision) 5_000L else 10_000L
+            else -> if (highPrecision) 10_000L else 20_000L
+        }
         val wait = lastFlushMs + minGap - System.currentTimeMillis()
         if (urgent || wait <= 0) {
             scope.launch { flushNow() }

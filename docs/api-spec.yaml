@@ -131,7 +131,7 @@ paths:
       summary: List recent bubble arrival/departure events visible to the authenticated user
   /notifications:
     get:
-      summary: Notification inbox, newest first (`limit`, `before`); returns `notifications` and `unread_count`
+      summary: Notification inbox, newest first (`limit`, `before`); returns `notifications` and `unread_count`. Bubble alert `data` holds bubble_id, bubble_name, bubble_icon, bubble_color, bubble_scope, subject_user_id, subject_name, event_type (enter/exit), latitude, longitude and triggered_at, all as strings.
     delete:
       summary: Clear the inbox (`?scope=all` default, or `?scope=read`)
   /notifications/read:
