@@ -120,7 +120,7 @@ final class SankaTests: XCTestCase {
         let pin = PhotoPinRenderer.renderTogetherPin(members: parts, containsSelf: true)
         // 114 x 86 pt design drawn at 112 pt tall, the same height as a single PhotoPin.
         XCTAssertEqual(Int(pin.size.height.rounded()), 112)
-        XCTAssertEqual(Int(pin.size.width.rounded()), 148)
+        XCTAssertEqual(pin.size.width, 148.5, accuracy: 0.6)
     }
 
     func testReplaySmoothsCornersAndSqueezesLongStops() {
