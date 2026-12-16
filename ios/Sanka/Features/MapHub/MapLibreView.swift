@@ -59,7 +59,7 @@ enum SankaGeoMath {
     }
 }
 
-private extension UIColor {
+extension UIColor {
     convenience init(hexString: String) {
         let cleaned = hexString.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var int: UInt64 = 0
@@ -74,17 +74,31 @@ private extension UIColor {
 enum PhotoPinRenderer {
     static let pinCoralRedHex = "#EA4335"
 
+    /// Design units to points: pins are designed 86 units tall and shown 112 pt tall.
+    static let pinScale: CGFloat = 112.0 / 86.0
+    /// Center of the activity badge relative to the pin's anchor (bottom center), in points.
+    static let badgeOffset = CGVector(dx: 23.0 * 0.70 * pinScale, dy: (45.0 + 23.0 * 0.58 - 86.0) * pinScale)
+    private static let badgeRadius: CGFloat = 6.4
+
+    private static let speedNumberFont = UIFont.systemFont(ofSize: 8.4, weight: .bold)
+    private static let speedUnitFont = UIFont.systemFont(ofSize: 6.2, weight: .bold)
+
+    /// A single PhotoPin. With `speedKmh` (the person is moving) the pin gets a "42 km/h" chip next
+    /// to the badge and leaves the badge itself out: the map draws it on its own animated layer.
     static func renderPin(
         avatar: UIImage?,
         displayName: String,
         avatarColorHex: String,
         activityType: String,
-        isSelf: Bool = false
+        isSelf: Bool = false,
+        speedKmh: Int? = nil
     ) -> UIImage {
         // Exact logo pin ratio: outerR = 23.0, spanY = 23.0 * 1.52 = 35.0 (matches logo's 1.529 ratio 1:1!)
         // Designed on an 82 x 86 pt canvas and drawn larger (112 pt tall) so pins read easily.
-        let pinScale: CGFloat = 112.0 / 86.0
-        let size = CGSize(width: 82, height: 86)
+        // Moving pins are wider on both sides (same anchor and head position) to fit the speed chip.
+        let pinScale = Self.pinScale
+        let chipRight = speedKmh.map { 41.0 + 23.0 * 0.70 + speedChipWidth($0) } ?? 0
+        let size = CGSize(width: max(82, (chipRight - 41.0 + 2.0) * 2), height: 86)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3.0
         format.opaque = false
@@ -111,7 +125,7 @@ enum PhotoPinRenderer {
                 .foregroundColor: UIColor.white
             ]
             let labelSize = shortLabel.size(withAttributes: labelAttrs)
-            let pillW = max(30.0, min(size.width - 6.0, labelSize.width + 12.0))
+            let pillW = max(30.0, min(76.0, labelSize.width + 12.0))
             let pillH: CGFloat = 15.5
             let pillRect = CGRect(x: cx - pillW / 2.0, y: 2.5, width: pillW, height: pillH)
 
@@ -177,8 +191,59 @@ enum PhotoPinRenderer {
             }
             cg.restoreGState()
 
-            // 6. Activity badge (walk / run / drive / stop glyph) on the bottom-right rim of the pin head
-            drawActivityBadge(at: CGPoint(x: cx + outerR * 0.70, y: cy + outerR * 0.58), radius: 6.4, activityType: activityType)
+            // 6. Activity badge (walk / run / drive / stop glyph) on the bottom-right rim of the pin head,
+            //    or, while moving, a speed chip that the separately drawn animated badge sits on.
+            let badgeCenter = CGPoint(x: cx + outerR * 0.70, y: cy + outerR * 0.58)
+            if let speedKmh {
+                drawSpeedChip(cg, badgeCenter: badgeCenter, speedKmh: speedKmh)
+            } else {
+                drawActivityBadge(at: badgeCenter, radius: badgeRadius, activityType: activityType)
+            }
+        }
+    }
+
+    /// Width of the speed chip from the badge center to its right end, in design units.
+    private static func speedChipWidth(_ speedKmh: Int) -> CGFloat {
+        let number = "\(speedKmh)".size(withAttributes: [.font: speedNumberFont]).width
+        let unit = " km/h".size(withAttributes: [.font: speedUnitFont]).width
+        return badgeRadius + 1.5 + 1.8 + number + unit + 4.2
+    }
+
+    /// Dark "42 km/h" capsule starting under the badge and running to the right.
+    private static func drawSpeedChip(_ cg: CGContext, badgeCenter: CGPoint, speedKmh: Int) {
+        let h: CGFloat = 11.6
+        let rect = CGRect(x: badgeCenter.x, y: badgeCenter.y - h / 2, width: speedChipWidth(speedKmh), height: h)
+        let chip = UIBezierPath(roundedRect: rect, cornerRadius: h / 2)
+        cg.saveGState()
+        cg.setShadow(offset: CGSize(width: 0, height: 1), blur: 2, color: UIColor(red: 0.06, green: 0.07, blue: 0.10, alpha: 0.3).cgColor)
+        UIColor(hexString: "#21252B").withAlphaComponent(0.94).setFill()
+        chip.fill()
+        cg.restoreGState()
+        UIColor.white.withAlphaComponent(0.43).setStroke()
+        chip.lineWidth = 0.7
+        chip.stroke()
+        let numberText = "\(speedKmh)"
+        let numberAttrs: [NSAttributedString.Key: Any] = [.font: speedNumberFont, .foregroundColor: UIColor.white]
+        let unitAttrs: [NSAttributedString.Key: Any] = [.font: speedUnitFont, .foregroundColor: UIColor.white.withAlphaComponent(0.84)]
+        let numberSize = numberText.size(withAttributes: numberAttrs)
+        let x = badgeCenter.x + badgeRadius + 1.5 + 1.8
+        numberText.draw(at: CGPoint(x: x, y: rect.midY - numberSize.height / 2), withAttributes: numberAttrs)
+        // Line the unit up with the number's baseline.
+        let baselineShift = speedNumberFont.ascender - speedUnitFont.ascender
+        " km/h".draw(at: CGPoint(x: x + numberSize.width, y: rect.midY - numberSize.height / 2 + baselineShift), withAttributes: unitAttrs)
+    }
+
+    /// Just the activity badge, drawn on its own map layer so it can bob and pulse while the person
+    /// moves. Same scale as the PhotoPin, so it lines up with the pin.
+    static func renderActivityBadge(_ activityType: String) -> UIImage {
+        let half = badgeRadius + 1.5 + 0.5
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3.0
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: half * 2 * pinScale, height: half * 2 * pinScale), format: format)
+        return renderer.image { ctx in
+            ctx.cgContext.scaleBy(x: pinScale, y: pinScale)
+            drawActivityBadge(at: CGPoint(x: half, y: half), radius: badgeRadius, activityType: activityType)
         }
     }
 
@@ -193,7 +258,7 @@ enum PhotoPinRenderer {
 
     /// Pin for people who are together: the first two photos overlap inside one wide coral pin,
     /// each with its activity badge, and "+N" counts anyone else at the same spot.
-    static func renderTogetherPin(members: [TogetherMember], containsSelf: Bool) -> UIImage {
+    static func renderTogetherPin(members: [TogetherMember], containsSelf: Bool, speedKmh: Int? = nil) -> UIImage {
         let pinScale: CGFloat = 112.0 / 86.0
         let size = CGSize(width: 114, height: 86)
         let format = UIGraphicsImageRendererFormat()
@@ -215,15 +280,17 @@ enum PhotoPinRenderer {
             let extra = members.count - shown.count
             let pinRed = UIColor(hexString: pinCoralRedHex)
 
-            // Name label: "Ana & Ben" or "You & Ana +2"
-            var label = shown.map(\.label).joined(separator: " & ") + (extra > 0 ? " +\(extra)" : "")
+            // Name label: "Ana & Ben", "You & Ana +2", or "You & Ana · 42 km/h" while they travel together
+            var names = shown.map(\.label).joined(separator: " & ") + (extra > 0 ? " +\(extra)" : "")
+            let speedText = speedKmh.map { " · \($0) km/h" } ?? ""
             let labelAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 9.3, weight: .bold),
                 .foregroundColor: UIColor.white
             ]
-            while label.size(withAttributes: labelAttrs).width > size.width - 16, label.count > 4 {
-                label = String(label.dropLast(2)) + "…"
+            while (names + speedText).size(withAttributes: labelAttrs).width > size.width - 16, names.count > 4 {
+                names = String(names.dropLast(2)) + "…"
             }
+            let label = names + speedText
             let labelSize = label.size(withAttributes: labelAttrs)
             let pillW = max(36, labelSize.width + 12)
             let pillRect = CGRect(x: cx - pillW / 2, y: 3.2, width: pillW, height: 14.6)
@@ -427,32 +494,6 @@ enum PhotoPinRenderer {
     }
 }
 
-/// People this close share one "together" PhotoPin.
-enum TogetherPins {
-    static let radiusM = 60.0
-
-    /// Groups members standing within `radiusM` of each other; you come first in your group.
-    static func cluster(_ members: [GroupMemberLiveDto], selfId: String?, radiusM: Double = TogetherPins.radiusM) -> [[GroupMemberLiveDto]] {
-        let located = members.filter { $0.location != nil }
-        var used = Array(repeating: false, count: located.count)
-        var out: [[GroupMemberLiveDto]] = []
-        for i in located.indices where !used[i] {
-            used[i] = true
-            guard let seed = located[i].location else { continue }
-            var group = [located[i]]
-            for j in (i + 1)..<located.count where !used[j] {
-                guard let l = located[j].location else { continue }
-                if MemberPresence.distanceMeters(seed.latitude, seed.longitude, l.latitude, l.longitude) <= radiusM {
-                    used[j] = true
-                    group.append(located[j])
-                }
-            }
-            out.append(group.filter { $0.userId == selfId } + group.filter { $0.userId != selfId })
-        }
-        return out
-    }
-}
-
 struct MapLibreView: UIViewRepresentable {
     var serverURL: String = ""
     var currentUserId: String? = nil
@@ -493,6 +534,7 @@ struct MapLibreView: UIViewRepresentable {
         }
         mapView.setCenter(CLLocationCoordinate2D(latitude: 14.5995, longitude: 120.9842), zoomLevel: 12, animated: false)
         context.coordinator.lastDark = isDark
+        context.coordinator.mapView = mapView
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleMapTap(_:)))
         for recognizer in mapView.gestureRecognizers ?? [] where recognizer is UITapGestureRecognizer {
@@ -505,10 +547,13 @@ struct MapLibreView: UIViewRepresentable {
     func updateUIView(_ mapView: MLNMapView, context: Context) {
         context.coordinator.onCameraIdleCenter = onCameraIdleCenter
         context.coordinator.onMemberTap = onMemberTap
+        context.coordinator.cameraInsets = cameraInsets
+        context.coordinator.historySegments = historySegments
+        context.coordinator.replay = replay
         if let replay {
             replay.frameSink = { [weak coordinator = context.coordinator, weak mapView] frame in
-                guard let coordinator, coordinator.styleLoaded, let style = mapView?.style else { return }
-                coordinator.applyReplay(frame, style: style)
+                guard let coordinator, coordinator.styleLoaded, let mapView, let style = mapView.style else { return }
+                coordinator.applyReplay(frame, style: style, mapView: mapView)
             }
         }
 
@@ -516,6 +561,8 @@ struct MapLibreView: UIViewRepresentable {
             context.coordinator.lastDark = isDark
             context.coordinator.styleLoaded = false
             context.coordinator.registeredPins.removeAll()
+            context.coordinator.pins.reset()
+            context.coordinator.memberSignature = nil
             mapView.styleURL = isDark ? Self.darkStyleURL : Self.lightStyleURL
         }
 
@@ -627,108 +674,41 @@ struct MapLibreView: UIViewRepresentable {
         }
         (style.source(withIdentifier: "sanka-scrubber-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: scrubPts)
 
-        // 5. Live members (PhotoPins; people together share one)
-        let built = Self.memberFeatures(members: members, serverURL: serverURL, currentUserId: currentUserId, style: style, coordinator: coordinator)
-        (style.source(withIdentifier: "sanka-members-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: built.features)
-
-        if !built.missing.isEmpty {
-            let capturedMembers = members
-            let capturedServerURL = serverURL
-            let capturedCurrentUserId = currentUserId
-            let missing = built.missing
-            Task {
-                var loadedAny = false
-                for url in missing {
-                    if await AvatarImageCache.shared.loadImage(from: url) != nil {
-                        loadedAny = true
-                    }
-                }
-                if loadedAny {
-                    await MainActor.run {
-                        let refreshed = Self.memberFeatures(members: capturedMembers, serverURL: capturedServerURL, currentUserId: capturedCurrentUserId, style: style, coordinator: coordinator)
-                        (style.source(withIdentifier: "sanka-members-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: refreshed.features)
+        // 5. Live members: PhotoPins merge where they'd touch on screen (zooming merges and splits them)
+        if let mapView = coordinator.mapView {
+            let signature = Self.memberSignature(members, serverURL: serverURL, selfId: currentUserId)
+            if signature != coordinator.memberSignature {
+                coordinator.memberSignature = signature
+                let missing = coordinator.pins.update(mapView: mapView, style: style, members: members, serverURL: serverURL, selfId: currentUserId)
+                if !missing.isEmpty {
+                    let capturedMembers = members
+                    let capturedServerURL = serverURL
+                    let capturedSelfId = currentUserId
+                    Task { [weak coordinator, weak mapView, weak style] in
+                        var loadedAny = false
+                        for url in Set(missing) {
+                            if await AvatarImageCache.shared.loadImage(from: url) != nil { loadedAny = true }
+                        }
+                        guard loadedAny, let coordinator, let mapView, let style else { return }
+                        _ = coordinator.pins.update(mapView: mapView, style: style, members: capturedMembers, serverURL: capturedServerURL, selfId: capturedSelfId)
                     }
                 }
             }
+            // 6. Keep an active journey replay drawn after the data refresh
+            coordinator.applyReplay(replay?.currentFrame, style: style, mapView: mapView)
         }
-
-        // 6. Keep an active journey replay drawn after the data refresh
-        coordinator.applyReplay(replay?.currentFrame, style: style)
     }
 
-    /// PhotoPin features for everyone with a location; people within 60 m share one "together" pin.
-    @MainActor
-    private static func memberFeatures(
-        members: [GroupMemberLiveDto],
-        serverURL: String,
-        currentUserId: String?,
-        style: MLNStyle,
-        coordinator: Coordinator
-    ) -> (features: [MLNPointFeature], missing: [URL]) {
-        var features: [MLNPointFeature] = []
-        var missing: [URL] = []
-        func photo(_ m: GroupMemberLiveDto) -> (UIImage?, String) {
-            let url = AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: m.avatarURL)
-            let img = AvatarImageCache.shared.cachedImage(for: url)
-            if let url, img == nil { missing.append(url) }
-            return (img, img != nil ? (url?.absoluteString ?? "img") : "init")
-        }
-
-        for group in TogetherPins.cluster(members, selfId: currentUserId) {
-            guard let lead = group.first, let leadLoc = lead.location else { continue }
-            let pt = MLNPointFeature()
-            if group.count == 1 {
-                let (img, tag) = photo(lead)
-                let bucket = SankaColors.activityBucket(leadLoc.activityType)
-                let isSelf = lead.userId == currentUserId
-                let pinId = "sanka-pin-\(lead.userId)-\(bucket)-\(isSelf ? "me" : "fr")-\(tag.hashValue)-\(lead.displayName.hashValue)"
-                if !coordinator.registeredPins.contains(pinId) {
-                    let pinImg = PhotoPinRenderer.renderPin(
-                        avatar: img,
-                        displayName: lead.displayName,
-                        avatarColorHex: lead.avatarColor,
-                        activityType: bucket,
-                        isSelf: isSelf
-                    )
-                    style.setImage(pinImg, forName: pinId)
-                    coordinator.registeredPins.insert(pinId)
-                }
-                pt.coordinate = CLLocationCoordinate2D(latitude: leadLoc.latitude, longitude: leadLoc.longitude)
-                pt.attributes = ["pin_icon": pinId, "user_id": lead.userId]
-            } else {
-                var parts: [PhotoPinRenderer.TogetherMember] = []
-                var key = ""
-                for m in group {
-                    let (img, tag) = photo(m)
-                    let bucket = SankaColors.activityBucket(m.location?.activityType ?? "")
-                    let first = m.displayName.split(separator: " ").first.map(String.init) ?? m.displayName
-                    parts.append(PhotoPinRenderer.TogetherMember(
-                        avatar: img,
-                        label: m.userId == currentUserId ? "You" : first,
-                        displayName: m.displayName,
-                        avatarColorHex: m.avatarColor,
-                        activityType: bucket
-                    ))
-                    key += "|\(m.userId):\(bucket):\(tag.hashValue):\(m.displayName.hashValue)"
-                }
-                let pinId = "sanka-tog-\(key.hashValue)"
-                if !coordinator.registeredPins.contains(pinId) {
-                    let containsSelf = group.contains { $0.userId == currentUserId }
-                    style.setImage(PhotoPinRenderer.renderTogetherPin(members: parts, containsSelf: containsSelf), forName: pinId)
-                    coordinator.registeredPins.insert(pinId)
-                }
-                let locs = group.compactMap(\.location)
-                pt.coordinate = CLLocationCoordinate2D(
-                    latitude: locs.map(\.latitude).reduce(0, +) / Double(locs.count),
-                    longitude: locs.map(\.longitude).reduce(0, +) / Double(locs.count)
-                )
-                // Tapping a shared pin focuses a friend rather than yourself.
-                let focusId = group.first { $0.userId != currentUserId }?.userId ?? lead.userId
-                pt.attributes = ["pin_icon": pinId, "user_id": focusId]
+    /// What the pins show; SwiftUI calls updateUIView often, so pins only rebuild when this changes.
+    private static func memberSignature(_ members: [GroupMemberLiveDto], serverURL: String, selfId: String?) -> String {
+        var s = "\(serverURL)|\(selfId ?? "")"
+        for m in members {
+            s += "#\(m.userId),\(m.displayName),\(m.avatarColor),\(m.avatarURL ?? "")"
+            if let l = m.location {
+                s += ",\(l.latitude),\(l.longitude),\(l.activityType),\(l.speedMPS),\(l.recordedAt)"
             }
-            features.append(pt)
         }
-        return (features, missing)
+        return s
     }
 
     private func ensureLayers(_ style: MLNStyle) {
@@ -736,7 +716,7 @@ struct MapLibreView: UIViewRepresentable {
             "sanka-bubbles-src", "sanka-bubble-icons-src", "sanka-draft-src",
             "sanka-dim-src", "sanka-glow-src",
             "sanka-drive-src", "sanka-other-src", "sanka-walk-src",
-            "sanka-stops-src", "sanka-scrubber-src",
+            "sanka-stops-src", "sanka-scrubber-src", "sanka-replay-current-src",
             "sanka-replay-trail-src", "sanka-replay-dot-src", "sanka-members-src"
         ]
         for id in sourceIDs where style.source(withIdentifier: id) == nil {
@@ -870,12 +850,39 @@ struct MapLibreView: UIViewRepresentable {
             style.addLayer(dot)
         }
 
-        // Journey replay: the covered trail and a moving marker colored by activity
+        // Journey replay: the activity being replayed glows, the covered trail is drawn in each
+        // activity's color, and the marker takes the current activity's color
+        if style.layer(withIdentifier: "sanka-replay-current") == nil,
+           let src = style.source(withIdentifier: "sanka-replay-current-src") {
+            let glow = MLNLineStyleLayer(identifier: "sanka-replay-current", source: src)
+            glow.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#6366F1"))
+            glow.lineOpacity = NSExpression(forConstantValue: 0.5)
+            glow.lineWidth = NSExpression(forConstantValue: 20.0)
+            glow.lineBlur = NSExpression(forConstantValue: 7.0)
+            glow.lineCap = NSExpression(forConstantValue: "round")
+            glow.lineJoin = NSExpression(forConstantValue: "round")
+            style.addLayer(glow)
+        }
         if style.layer(withIdentifier: "sanka-replay-trail") == nil,
            let src = style.source(withIdentifier: "sanka-replay-trail-src") {
+            let casing = MLNLineStyleLayer(identifier: "sanka-replay-trail-casing", source: src)
+            casing.lineColor = NSExpression(forConstantValue: UIColor.white)
+            casing.lineOpacity = NSExpression(forConstantValue: 0.8)
+            casing.lineWidth = NSExpression(forConstantValue: 10.0)
+            casing.lineBlur = NSExpression(forConstantValue: 2.5)
+            casing.lineCap = NSExpression(forConstantValue: "round")
+            casing.lineJoin = NSExpression(forConstantValue: "round")
+            style.addLayer(casing)
+
             let line = MLNLineStyleLayer(identifier: "sanka-replay-trail", source: src)
-            line.lineColor = NSExpression(forConstantValue: UIColor(hexString: PhotoPinRenderer.pinCoralRedHex))
-            line.lineWidth = NSExpression(forConstantValue: 5.5)
+            line.lineColor = NSExpression(
+                format: "MGL_MATCH(act, 'walking', %@, 'running', %@, 'driving', %@, %@)",
+                UIColor(hexString: SankaColors.activityHex("walking")),
+                UIColor(hexString: SankaColors.activityHex("running")),
+                UIColor(hexString: SankaColors.activityHex("driving")),
+                UIColor(hexString: SankaColors.activityHex("stationary"))
+            )
+            line.lineWidth = NSExpression(forConstantValue: 6.0)
             line.lineCap = NSExpression(forConstantValue: "round")
             line.lineJoin = NSExpression(forConstantValue: "round")
             style.addLayer(line)
@@ -902,9 +909,10 @@ struct MapLibreView: UIViewRepresentable {
             let anchor = MLNCircleStyleLayer(identifier: "sanka-members-anchor", source: src)
             anchor.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#EA4335"))
             anchor.circleRadius = NSExpression(forConstantValue: 5.0)
-            anchor.circleOpacity = NSExpression(forConstantValue: 0.42)
+            anchor.circleOpacity = NSExpression(format: "0.42 * pin_alpha")
             anchor.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
             anchor.circleStrokeWidth = NSExpression(forConstantValue: 1.5)
+            anchor.circleStrokeOpacity = NSExpression(forKeyPath: "pin_alpha")
             style.addLayer(anchor)
         }
 
@@ -914,9 +922,17 @@ struct MapLibreView: UIViewRepresentable {
             let symbol = MLNSymbolStyleLayer(identifier: "sanka-members-photopin", source: src)
             symbol.iconImageName = NSExpression(forKeyPath: "pin_icon")
             symbol.iconAnchor = NSExpression(forConstantValue: "bottom")
+            // Merging and splitting animate each pin's scale and opacity.
+            symbol.iconScale = NSExpression(forKeyPath: "pin_scale")
+            symbol.iconOpacity = NSExpression(forKeyPath: "pin_alpha")
             symbol.iconAllowsOverlap = NSExpression(forConstantValue: true)
             symbol.iconIgnoresPlacement = NSExpression(forConstantValue: true)
             style.addLayer(symbol)
+        }
+
+        // Moving people: a sonar ring and an animated activity badge sitting on the pin's speed chip
+        if let src = style.source(withIdentifier: "sanka-members-src") {
+            MemberPinsController.addBadgeLayers(style, source: src)
         }
     }
 
@@ -928,19 +944,34 @@ struct MapLibreView: UIViewRepresentable {
         var pendingUpdate: ((MLNStyle) -> Void)?
         var onCameraIdleCenter: ((Double, Double) -> Void)?
         var onMemberTap: ((String) -> Void)?
+        weak var mapView: MLNMapView?
+        weak var replay: JourneyReplayController?
+        var cameraInsets: UIEdgeInsets = .zero
+        var historySegments: [ActivitySegmentDto] = []
+        let pins = MemberPinsController()
+        var memberSignature: String?
         private var replayActivity: String?
+        private var replaySegment: Int?
 
         init(onCameraIdleCenter: ((Double, Double) -> Void)?) {
             self.onCameraIdleCenter = onCameraIdleCenter
         }
 
-        /// Draws (or clears) the replay trail and marker; the scrubber hides while a replay runs.
-        func applyReplay(_ frame: ReplayFrame?, style: MLNStyle) {
+        /// Draws (or clears) the replay trail, marker and the glow on the activity being replayed;
+        /// while following, the camera keeps the marker centered. The scrubber hides during a replay.
+        func applyReplay(_ frame: ReplayFrame?, style: MLNStyle, mapView: MLNMapView) {
             let trailSrc = style.source(withIdentifier: "sanka-replay-trail-src") as? MLNShapeSource
             let dotSrc = style.source(withIdentifier: "sanka-replay-dot-src") as? MLNShapeSource
+            let currentSrc = style.source(withIdentifier: "sanka-replay-current-src") as? MLNShapeSource
             if let frame {
-                var coords = frame.trail
-                trailSrc?.shape = coords.count >= 2 ? MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count)) : nil
+                let runs: [MLNPolylineFeature] = frame.trail.compactMap { run in
+                    guard run.coordinates.count >= 2 else { return nil }
+                    var coords = run.coordinates
+                    let line = MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count))
+                    line.attributes = ["act": SankaColors.activityBucket(run.activity)]
+                    return line
+                }
+                trailSrc?.shape = MLNShapeCollectionFeature(shapes: runs)
                 let pt = MLNPointFeature()
                 pt.coordinate = CLLocationCoordinate2D(latitude: frame.lat, longitude: frame.lng)
                 dotSrc?.shape = pt
@@ -949,9 +980,28 @@ struct MapLibreView: UIViewRepresentable {
                     replayActivity = bucket
                     dot.circleColor = NSExpression(forConstantValue: UIColor(hexString: SankaColors.activityHex(bucket)))
                 }
+                if frame.seg != replaySegment {
+                    replaySegment = frame.seg
+                    if historySegments.indices.contains(frame.seg), !historySegments[frame.seg].isStop, historySegments[frame.seg].points.count >= 2 {
+                        let seg = historySegments[frame.seg]
+                        var coords = seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+                        currentSrc?.shape = MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count))
+                        (style.layer(withIdentifier: "sanka-replay-current") as? MLNLineStyleLayer)?.lineColor =
+                            NSExpression(forConstantValue: UIColor(hexString: SankaColors.activityHex(seg.activityType)))
+                    } else {
+                        currentSrc?.shape = nil
+                    }
+                }
+                let following = MainActor.assumeIsolated { replay?.follow == true }
+                if following {
+                    let center = SankaGeoMath.centerShowing(latitude: frame.lat, longitude: frame.lng, zoom: mapView.zoomLevel, insets: cameraInsets)
+                    mapView.setCenter(center, animated: false)
+                }
             } else {
                 trailSrc?.shape = nil
                 dotSrc?.shape = nil
+                currentSrc?.shape = nil
+                replaySegment = nil
             }
             style.layer(withIdentifier: "sanka-scrubber-dot")?.isVisible = frame == nil
             style.layer(withIdentifier: "sanka-scrubber-halo")?.isVisible = frame == nil
@@ -959,26 +1009,63 @@ struct MapLibreView: UIViewRepresentable {
 
         @objc func handleMapTap(_ gesture: UITapGestureRecognizer) {
             guard gesture.state == .ended,
-                  let mapView = gesture.view as? MLNMapView,
-                  let onMemberTap else { return }
+                  let mapView = gesture.view as? MLNMapView else { return }
             let point = gesture.location(in: mapView)
-            let hit = mapView.visibleFeatures(at: point, styleLayerIdentifiers: ["sanka-members-photopin"])
-                .compactMap { $0.attribute(forKey: "user_id") as? String }
-                .first
-            if let hit {
-                onMemberTap(hit)
+            guard let hit = mapView.visibleFeatures(at: point, styleLayerIdentifiers: ["sanka-members-photopin"]).first else { return }
+            if let encoded = hit.attribute(forKey: "zoom_to") as? String, !encoded.isEmpty {
+                // People merged only because the map is zoomed out: zoom in until they split.
+                zoomToSplit(mapView, encoded)
+                return
             }
+            if let uid = hit.attribute(forKey: "user_id") as? String {
+                onMemberTap?(uid)
+            }
+        }
+
+        private func zoomToSplit(_ mapView: MLNMapView, _ encoded: String) {
+            let coords = encoded.split(separator: ";").compactMap { pair -> CLLocationCoordinate2D? in
+                let parts = pair.split(separator: ",")
+                guard parts.count == 2, let lat = Double(parts[0]), let lng = Double(parts[1]) else { return nil }
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
+            guard coords.count >= 2 else { return }
+            var sw = coords[0], ne = coords[0]
+            for c in coords {
+                sw.latitude = min(sw.latitude, c.latitude); sw.longitude = min(sw.longitude, c.longitude)
+                ne.latitude = max(ne.latitude, c.latitude); ne.longitude = max(ne.longitude, c.longitude)
+            }
+            let margin: CGFloat = 80
+            let padding = UIEdgeInsets(top: cameraInsets.top + margin, left: cameraInsets.left + margin,
+                                       bottom: cameraInsets.bottom + margin, right: cameraInsets.right + margin)
+            let camera = mapView.cameraThatFitsCoordinateBounds(MLNCoordinateBounds(sw: sw, ne: ne), edgePadding: padding)
+            MainActor.assumeIsolated { SankaHaptics.tap() }
+            mapView.fly(to: camera, withDuration: 0.65, completionHandler: nil)
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             styleLoaded = true
             replayActivity = nil
+            replaySegment = nil
             pendingUpdate?(style)
+        }
+
+        /// Dragging or pinching the map during a replay stops following the marker.
+        func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+            let gestures: MLNCameraChangeReason = [.gesturePan, .gesturePinch, .gestureRotate, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom, .gestureTilt]
+            guard !reason.intersection(gestures).isEmpty, let replay else { return }
+            MainActor.assumeIsolated {
+                if replay.active { replay.follow = false }
+            }
+        }
+
+        func mapViewRegionIsChanging(_ mapView: MLNMapView) {
+            if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
         }
 
         func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
             let c = mapView.centerCoordinate
             onCameraIdleCenter?(c.latitude, c.longitude)
+            if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
         }
     }
 }

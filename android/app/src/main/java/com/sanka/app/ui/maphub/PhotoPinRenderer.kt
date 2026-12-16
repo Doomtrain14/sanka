@@ -14,15 +14,31 @@ object PhotoPinRenderer {
     /** Bitmap pixels per design unit of the PhotoPin (the design is 200 x 212). */
     const val PIN_RENDER_SCALE = 2
 
+    /** Design height of every PhotoPin; it is shown 112 dp tall. */
+    const val PIN_DESIGN_HEIGHT = 212f
+
+    /** Center of the activity badge relative to the pin's anchor (bottom center), in design units. */
+    const val BADGE_DX = 54f * 0.70f
+    const val BADGE_DY = 114f + 54f * 0.58f - PIN_DESIGN_HEIGHT
+    /** Badge disc radius plus its white ring, in design units. */
+    private const val BADGE_R = 16f
+    private const val BADGE_RING = 3.5f
+
+    /**
+     * A single PhotoPin. With [speedKmh] (the person is moving) the pin gets a "42 km/h" chip next
+     * to the badge and leaves the badge itself out: the map draws it on its own animated layer.
+     */
     fun drawPhotoPinBitmap(
         avatar: Bitmap?,
         displayName: String,
         avatarColorHex: String,
         activityColorHex: String,
         isSelf: Boolean = false,
-        activityType: String = "stationary"
+        activityType: String = "stationary",
+        speedKmh: Int? = null
     ): Bitmap {
-        val width = 200
+        // Moving pins are wider (same anchor and head position) to make room for the speed chip.
+        val width = if (speedKmh != null) 300 else 200
         val height = 212
         // Drawn at 2x so the larger on-map pin stays sharp on high-density screens.
         val bmp = Bitmap.createBitmap(width * PIN_RENDER_SCALE, height * PIN_RENDER_SCALE, Bitmap.Config.ARGB_8888)
@@ -49,7 +65,7 @@ object PhotoPinRenderer {
             textAlign = Paint.Align.CENTER
         }
         val textW = labelPaint.measureText(shortLabel)
-        val pillW = max(72f, min(width - 12f, textW + 28f))
+        val pillW = max(72f, min(188f, textW + 28f))
         val pillH = 36f
         val pillTop = 8f
         val pillRect = RectF(cx - pillW / 2f, pillTop, cx + pillW / 2f, pillTop + pillH)
@@ -138,9 +154,61 @@ object PhotoPinRenderer {
         }
         canvas.restoreToCount(saveCount)
 
-        // 6. Activity badge (walk / run / drive / stop glyph) on the bottom-right rim of the pin head
-        drawActivityBadge(canvas, cx + outerR * 0.70f, cy + outerR * 0.58f, 16f, activityType, activityColor)
+        // 6. Activity badge (walk / run / drive / stop glyph) on the bottom-right rim of the pin head,
+        //    or, while moving, a speed chip that the separately drawn animated badge sits on.
+        val bx = cx + BADGE_DX
+        val by = height + BADGE_DY
+        if (speedKmh != null) {
+            drawSpeedChip(canvas, bx, by, speedKmh)
+        } else {
+            drawActivityBadge(canvas, bx, by, BADGE_R, activityType, activityColor)
+        }
 
+        return bmp
+    }
+
+    /** Dark "42 km/h" capsule starting under the badge at ([bx], [by]) and running to the right. */
+    private fun drawSpeedChip(canvas: Canvas, bx: Float, by: Float, speedKmh: Int) {
+        val number = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 20f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val unit = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 255, 255, 255)
+            textSize = 14.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val numText = speedKmh.toString()
+        val unitText = " km/h"
+        val textLeft = bx + BADGE_R + BADGE_RING + 4f
+        val textW = number.measureText(numText) + unit.measureText(unitText)
+        val chip = RectF(bx, by - 14.5f, textLeft + textW + 10f, by + 14.5f)
+        canvas.drawRoundRect(
+            RectF(chip.left, chip.top + 2.5f, chip.right, chip.bottom + 2.5f), 14.5f, 14.5f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(70, 15, 19, 26); maskFilter = BlurMaskFilter(5f, BlurMaskFilter.Blur.NORMAL) }
+        )
+        canvas.drawRoundRect(chip, 14.5f, 14.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF021252B.toInt() })
+        canvas.drawRoundRect(chip, 14.5f, 14.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(110, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 1.8f
+        })
+        val fm = number.fontMetrics
+        val baseline = by - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(numText, textLeft, baseline, number)
+        canvas.drawText(unitText, textLeft + number.measureText(numText), baseline, unit)
+    }
+
+    /**
+     * Just the activity badge, drawn on its own map layer so it can bob and pulse while the person
+     * moves. Same scale as the PhotoPin, so it lines up with the pin at the same icon size.
+     */
+    fun drawActivityBadgeBitmap(activityType: String): Bitmap {
+        val half = BADGE_R + BADGE_RING + 1f
+        val side = (half * 2 * PIN_RENDER_SCALE).toInt()
+        val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.scale(PIN_RENDER_SCALE.toFloat(), PIN_RENDER_SCALE.toFloat())
+        drawActivityBadge(canvas, half, half, BADGE_R, activityType, activityColorFor(activityType))
         return bmp
     }
 
@@ -157,7 +225,7 @@ object PhotoPinRenderer {
      * Pin for people who are together: the first two photos overlap inside one wide coral pin,
      * each with its activity badge, and "+N" counts anyone else at the same spot.
      */
-    fun drawTogetherPinBitmap(members: List<TogetherMember>, containsSelf: Boolean): Bitmap {
+    fun drawTogetherPinBitmap(members: List<TogetherMember>, containsSelf: Boolean, speedKmh: Int? = null): Bitmap {
         val width = 280
         val height = 212
         val bmp = Bitmap.createBitmap(width * PIN_RENDER_SCALE, height * PIN_RENDER_SCALE, Bitmap.Config.ARGB_8888)
@@ -174,17 +242,18 @@ object PhotoPinRenderer {
         val shown = members.take(2)
         val extra = members.size - shown.size
 
-        // Name label: "Ana & Ben" or "You & Ana +2"
+        // Name label: "Ana & Ben", "You & Ana +2", or "You & Ana · 42 km/h" while they travel together
         val names = shown.map { it.label }
-        val labelText = names.joinToString(" & ") + if (extra > 0) " +$extra" else ""
+        val speedText = speedKmh?.let { " · $it km/h" } ?: ""
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 23f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        var label = labelText
-        while (labelPaint.measureText(label) > width - 40f && label.length > 4) label = label.dropLast(2) + "…"
+        var namePart = names.joinToString(" & ") + if (extra > 0) " +$extra" else ""
+        while (labelPaint.measureText(namePart + speedText) > width - 40f && namePart.length > 4) namePart = namePart.dropLast(2) + "…"
+        val label = namePart + speedText
         val pillW = max(90f, labelPaint.measureText(label) + 30f)
         val pillRect = RectF(cx - pillW / 2f, 8f, cx + pillW / 2f, 44f)
         canvas.drawRoundRect(

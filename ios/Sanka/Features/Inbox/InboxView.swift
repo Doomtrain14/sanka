@@ -7,6 +7,8 @@ struct InboxView: View {
 
     @State private var showNewChat = false
     @State private var confirmClearAll = false
+    @State private var confirmClearRead = false
+    @State private var deletingAlert: NotificationDto?
     @State private var removingThread: ChatThreadDto?
     @State private var freshAlertIds: Set<String> = []
     @Namespace private var segmentNS
@@ -61,6 +63,30 @@ struct InboxView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Unanswered group invites can still be answered from the Groups tab.")
+        }
+        .confirmationDialog("Clear read alerts?", isPresented: $confirmClearRead, titleVisibility: .visible) {
+            Button("Clear read alerts", role: .destructive) {
+                Task {
+                    if let err = await inbox.clearNotifications(onlyRead: true) { vm.errorMessage = err }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Alerts you've already seen will be removed from your inbox. Unread ones stay.")
+        }
+        .confirmationDialog(
+            "Delete this alert?",
+            isPresented: Binding(get: { deletingAlert != nil }, set: { if !$0 { deletingAlert = nil } }),
+            titleVisibility: .visible,
+            presenting: deletingAlert
+        ) { n in
+            Button("Delete", role: .destructive) {
+                SankaHaptics.tap()
+                Task { if let err = await inbox.deleteNotification(n.id) { vm.errorMessage = err } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { n in
+            Text("\"\(n.body.isEmpty ? n.title : n.body)\" will be removed from your inbox.")
         }
         .removeChatDialog(thread: $removingThread) { t in
             Task { await vm.removeChat(t.id) }
@@ -243,9 +269,7 @@ struct InboxView: View {
                 if !inbox.notifications.isEmpty {
                     Menu {
                         Button {
-                            Task {
-                                if let err = await inbox.clearNotifications(onlyRead: true) { vm.errorMessage = err }
-                            }
+                            confirmClearRead = true
                         } label: {
                             Label("Clear read alerts", systemImage: "checkmark.circle")
                         }
@@ -299,16 +323,18 @@ struct InboxView: View {
                             default: break
                             }
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                Task { if let err = await inbox.deleteNotification(n.id) { vm.errorMessage = err } }
+                        // Ask first: a destructive swipe would remove the row before you confirm.
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button {
+                                deletingAlert = n
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
+                            .tint(.red)
                         }
                         .contextMenu {
                             Button(role: .destructive) {
-                                Task { if let err = await inbox.deleteNotification(n.id) { vm.errorMessage = err } }
+                                deletingAlert = n
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }

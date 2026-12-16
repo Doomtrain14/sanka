@@ -125,6 +125,14 @@ data class SankaUiState(
             return j.segments.mapNotNull { segs.getOrNull(it) }
         }
 
+    /** Positions in the history of [selectedJourneySegments]. */
+    val selectedJourneySegmentIndexes: List<Int>
+        get() {
+            val j = selectedJourney ?: return emptyList()
+            val segs = historyResponse?.segments.orEmpty()
+            return j.segments.filter { segs.getOrNull(it) != null }
+        }
+
     /** Points for the timeline scrubber: the selected journey only, or the whole range. */
     val allHistoryPoints: List<Pair<String, PathCoordinateDto>>
         get() = (if (selectedJourney != null) selectedJourneySegments else historyResponse?.segments.orEmpty()).flatMap { seg ->

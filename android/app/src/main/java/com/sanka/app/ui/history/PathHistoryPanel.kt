@@ -1,6 +1,17 @@
 package com.sanka.app.ui.history
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Place
@@ -58,11 +70,12 @@ fun PathHistoryPanel(
     modifier: Modifier = Modifier,
     listBottomPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
+    val activeSegment by remember(replay) { derivedStateOf { replay?.activeSegment } }
     Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Compact header with avatar, name, date range & close button
+        // Header: avatar, name, a compact range selector & close button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -70,14 +83,14 @@ fun PathHistoryPanel(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 MemberAvatar(
                     displayName = member.displayName,
                     colorHex = member.avatarColor,
                     avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
-                    size = 34.dp
+                    size = 40.dp
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -95,40 +108,24 @@ fun PathHistoryPanel(
                     )
                 }
             }
-            // Range pills: [selected journey] 24h 3d 7d 30d, right beside close
             val journeyMode = selectedJourneyId != null && history?.timelineOrEmpty?.any { it.startedAt == selectedJourneyId } == true
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                AnimatedVisibility(visible = journeyMode) {
-                    Surface(
-                        shape = RoundedCornerShape(7.dp),
-                        color = MaterialTheme.colorScheme.primary
-                    ) {
-                        Icon(
-                            Icons.Rounded.Route,
-                            contentDescription = "Selected journey",
-                            tint = Color.White,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp).size(16.dp)
-                        )
-                    }
-                }
-                listOf(1 to "24h", 3 to "3d", 7 to "7d", 30 to "30d").forEach { (days, label) ->
-                    val sel = selectedDays == days && !journeyMode
-                    Surface(
-                        onClick = { if (journeyMode && days == selectedDays) onClearJourney() else onChangeDays(days) },
-                        shape = RoundedCornerShape(7.dp),
-                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close history", modifier = Modifier.size(18.dp))
-                }
+            Spacer(Modifier.width(8.dp))
+            RangeSelector(
+                selectedDays = selectedDays,
+                journeyMode = journeyMode,
+                onChangeDays = onChangeDays,
+                onClearJourney = onClearJourney
+            )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close history", modifier = Modifier.size(16.dp))
             }
         }
 
@@ -256,6 +253,7 @@ fun PathHistoryPanel(
                 history = history,
                 bubbles = bubbles,
                 selectedJourneyId = journey?.startedAt,
+                activeSegmentIndex = if (journey != null) activeSegment else null,
                 onFocusEntry = onFocusEntry,
                 onFocusSegment = onFocusSegment,
                 modifier = Modifier.weight(1f),
@@ -342,14 +340,65 @@ private fun CompactStatChip(
         border = BorderStroke(1.dp, tint.copy(alpha = 0.24f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(5.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = tint, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
+    }
+}
+
+/** [journey] 24h 3d 7d 30d as one compact segmented control; picking the current range again leaves the journey. */
+@Composable
+private fun RangeSelector(
+    selectedDays: Int,
+    journeyMode: Boolean,
+    onChangeDays: (Int) -> Unit,
+    onClearJourney: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AnimatedVisibility(
+            visible = journeyMode,
+            enter = expandHorizontally() + fadeIn(),
+            exit = shrinkHorizontally() + fadeOut()
+        ) {
+            RangeSegment(selected = true, onClick = {}) { color ->
+                Icon(Icons.Rounded.Route, contentDescription = "Selected journey", tint = color, modifier = Modifier.size(14.dp))
+            }
+        }
+        listOf(1 to "24h", 3 to "3d", 7 to "7d", 30 to "30d").forEach { (days, label) ->
+            RangeSegment(
+                selected = selectedDays == days && !journeyMode,
+                onClick = { if (journeyMode && days == selectedDays) onClearJourney() else onChangeDays(days) }
+            ) { color ->
+                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RangeSegment(selected: Boolean, onClick: () -> Unit, content: @Composable (Color) -> Unit) {
+    val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, label = "rangeBg")
+    val fg by animateColorAsState(if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, label = "rangeFg")
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        content(fg)
     }
 }
 
@@ -362,19 +411,19 @@ private val replayClock = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.
 /** Time-lapse controls: play/pause, seek, the moment being shown, and playback speed. */
 @Composable
 private fun JourneyReplayCard(replay: JourneyReplayController) {
-    val frame = replay.track?.frameAt(replay.progress)
+    val frame = replay.track?.frameAt(replay.progress, withTrail = false)
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             FilledIconButton(
                 onClick = replay::togglePlay,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(44.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = SankaColors.PhotoPinRed)
             ) {
                 Icon(
@@ -383,7 +432,7 @@ private fun JourneyReplayCard(replay: JourneyReplayController) {
                     tint = Color.White
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (frame != null && replay.active) {
@@ -401,10 +450,24 @@ private fun JourneyReplayCard(replay: JourneyReplayController) {
                 }
                 Slider(
                     value = replay.progress,
-                    onValueChange = { replay.playing = false; replay.progress = it },
+                    onValueChange = { replay.seekTo(it) },
                     modifier = Modifier.fillMaxWidth().height(24.dp),
                     colors = SliderDefaults.colors(thumbColor = SankaColors.PhotoPinRed, activeTrackColor = SankaColors.PhotoPinRed)
                 )
+            }
+            // Moved the map by hand: bring the moving dot back to the middle.
+            AnimatedVisibility(visible = replay.active && !replay.follow, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+                Box(
+                    Modifier
+                        .padding(start = 6.dp)
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                        .clickable { replay.follow = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Follow the replay", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                }
             }
             Spacer(Modifier.width(6.dp))
             Surface(

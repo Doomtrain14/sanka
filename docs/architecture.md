@@ -30,10 +30,10 @@ Admins have **zero special privileges** for location, path history, bubbles, or 
 
 ## Map Presentation
 
-- People within 60 m of each other share one **together** PhotoPin: two overlapping photos in one wide pin, each with its activity badge, a "+N" counter for anyone else there, and a "You & Ana +1" label. Tapping it focuses a friend rather than yourself.
-- PhotoPins and the member strip show the activity as a glyph on its color (walk, run, drive, stop) instead of a plain dot.
+- PhotoPins that would touch on screen merge into one shared pin: two overlapping photos, each with its activity badge, a "+N" counter for anyone else, and a "You & Ana +1" label. Zooming out merges pins and zooming in splits them; pins glide into the shared pin as it pops in, and back out when it splits. Merged pins need 15% more room before they split again, so they don't flicker at the threshold. Tapping a shared pin of people within 60 m of each other opens a friend; tapping one that only merged because of the zoom zooms in until it splits.
+- PhotoPins and the member strip show the activity as a glyph on its color (walk, run, drive, stop) instead of a plain dot. While someone walks, runs or drives (a fix from the last 10 minutes), their pin shows the current speed next to an animated badge: steps for walking and running, a rolling car for driving, with a sonar pulse. A shared pin shows a speed only when everyone in it is moving together.
 - Bubble circles can be hidden from the map rail while the bubble icons stay; the choice is remembered on the device.
-- Picking a journey in path history highlights its path with a halo, dims the rest of the range, narrows the timeline to that journey, and adds a journey chip before the 24h/3d/7d/30d range chips. A journey can be replayed as a smooth time-lapse (rounded corners, long stops squeezed, 10–30 s at 1x, with 2x and 4x).
+- Picking a journey in path history highlights its path with a halo, dims the rest of the range, narrows the timeline to that journey, and adds a journey chip before the 24h/3d/7d/30d range chips. A journey can be replayed as a smooth time-lapse (rounded corners, long stops squeezed, 10–30 s at 1x, with 2x and 4x). During a replay the camera keeps the moving dot centered in the visible map, the activity being replayed glows on the map and is highlighted (and scrolled into view) in the list, and the covered trail is drawn in each activity's color. Moving the map by hand stops following; a follow button brings the dot back.
 
 ## Bubble Map Spaces (Geofence Engine)
 

@@ -472,6 +472,8 @@ private fun ChatThreadRow(
 private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewModel) {
     var showClearMenu by remember { mutableStateOf(false) }
     var confirmClearAll by remember { mutableStateOf(false) }
+    var confirmClearRead by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<NotificationDto?>(null) }
     // Alerts that were unread when the list opened stay highlighted after they're marked read.
     val freshIds = remember { mutableStateListOf<String>() }
     LaunchedEffect(inbox.notifications) {
@@ -512,7 +514,7 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
                             leadingIcon = { Icon(Icons.Rounded.DoneAll, contentDescription = null) },
                             onClick = {
                                 showClearMenu = false
-                                vm.inbox.clearNotifications(onlyRead = true) { vm.showError(it) }
+                                confirmClearRead = true
                             }
                         )
                         DropdownMenuItem(
@@ -570,10 +572,9 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
                     val isLastInDay = rows.getOrNull(rows.indexOfFirst { it.first == rowKey } + 1)?.second == null
                     val dismissState = rememberSwipeToDismissBoxState(
                         confirmValueChange = { value ->
-                            if (value == SwipeToDismissBoxValue.EndToStart) {
-                                vm.inbox.deleteNotification(n.id) { vm.showError(it) }
-                                true
-                            } else false
+                            // Snap back and ask first; deleting happens from the dialog.
+                            if (value == SwipeToDismissBoxValue.EndToStart) confirmDelete = n
+                            false
                         }
                     )
                     SwipeToDismissBox(
@@ -620,6 +621,38 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
                 }
             }
         }
+    }
+
+    confirmDelete?.let { n ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Delete this alert?") },
+            text = { Text("\"${n.body.ifBlank { n.title }}\" will be removed from your inbox.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = null
+                    vm.inbox.deleteNotification(n.id) { vm.showError(it) }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (confirmClearRead) {
+        AlertDialog(
+            onDismissRequest = { confirmClearRead = false },
+            icon = { Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Clear read alerts?") },
+            text = { Text("Alerts you've already seen will be removed from your inbox. Unread ones stay.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearRead = false
+                    vm.inbox.clearNotifications(onlyRead = true) { vm.showError(it) }
+                }) { Text("Clear", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearRead = false }) { Text("Cancel") } }
+        )
     }
 
     if (confirmClearAll) {

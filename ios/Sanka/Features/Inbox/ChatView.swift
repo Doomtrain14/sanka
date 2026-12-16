@@ -27,6 +27,7 @@ struct ChatView: View {
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
     @State private var removingThread: ChatThreadDto?
+    @State private var deletingMessage: ChatMessageDto?
 
     private var myId: String? { vm.currentUser?.id }
 
@@ -106,6 +107,22 @@ struct ChatView: View {
         .modifier(ChatChrome(embedded: embedded, title: { headerTitle(peer: peer, typing: typing) }, trailing: { optionsMenu(thread) }))
         .removeChatDialog(thread: $removingThread) { t in
             Task { await vm.removeChat(t.id) }
+        }
+        .confirmationDialog(
+            "Delete message?",
+            isPresented: Binding(get: { deletingMessage != nil }, set: { if !$0 { deletingMessage = nil } }),
+            titleVisibility: .visible,
+            presenting: deletingMessage
+        ) { msg in
+            Button("Delete", role: .destructive) {
+                SankaHaptics.tap()
+                Task {
+                    if let err = await inbox.deleteMessage(threadId, messageId: msg.id) { vm.errorMessage = err }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It will be removed for both of you.")
         }
         .onAppear {
             Task { await inbox.openConversation(threadId) }
@@ -251,11 +268,7 @@ struct ChatView: View {
                 receipt: receipt,
                 peer: peer,
                 serverURL: vm.serverURL,
-                onDelete: {
-                    Task {
-                        if let err = await inbox.deleteMessage(threadId, messageId: msg.id) { vm.errorMessage = err }
-                    }
-                }
+                onDelete: { deletingMessage = msg }
             )
             .transition(.asymmetric(
                 insertion: .scale(scale: 0.86, anchor: mine ? .bottomTrailing : .bottomLeading).combined(with: .opacity),

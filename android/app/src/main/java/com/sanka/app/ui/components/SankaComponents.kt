@@ -595,7 +595,7 @@ fun DeviceInfoChipsRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // 1. Battery
         if (device != null && device.batteryLevel >= 0) {
@@ -658,18 +658,18 @@ private fun CompactStatusPill(
         color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
             }
             Text(
                 text = label,
                 color = tint,
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
+                fontSize = 11.5.sp,
+                lineHeight = 14.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,

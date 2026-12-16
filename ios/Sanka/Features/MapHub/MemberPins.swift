@@ -1,0 +1,440 @@
+import CoreLocation
+import MapLibre
+import QuartzCore
+import UIKit
+
+/// On-screen footprint of PhotoPins (points), used to decide when two pins would touch.
+enum PinFootprint {
+    /// Half the width of a single pin head; two side by side touch below twice this.
+    static let singleHalf: CGFloat = 29
+    /// Half width of a moving pin, whose speed chip sticks out to the right.
+    static let movingHalf: CGFloat = 36
+    /// Half width of a shared pin's two-photo capsule.
+    static let groupHalf: CGFloat = 44
+    /// A pin (with its name label) is this tall; one directly above another touches below it.
+    static let touchHeight: CGFloat = 96
+}
+
+/// A person's pin anchor on screen, in points.
+struct ScreenPin {
+    let id: String
+    let x: CGFloat
+    let y: CGFloat
+    var moving: Bool = false
+}
+
+enum PinClustering {
+    /// People within this distance are really together (one shared speed; tapping opens a friend).
+    /// Shared pins spread wider only merged because of the zoom, so tapping zooms in to split them.
+    static let togetherRadiusM = 60.0
+
+    /// Groups pins whose on-screen footprints touch at the current zoom, closest pair first. Two pins
+    /// touch when their anchors fall inside an ellipse as wide as both pins and as tall as one pin.
+    /// Pins that were already together need 15% more room to split again, so they don't flicker
+    /// when the zoom sits right at the threshold.
+    static func clusterOnScreen(
+        _ pins: [ScreenPin],
+        halfWidth: (Int, Bool) -> CGFloat = { count, moving in
+            count > 1 ? PinFootprint.groupHalf : (moving ? PinFootprint.movingHalf : PinFootprint.singleHalf)
+        },
+        touchHeight: CGFloat = PinFootprint.touchHeight,
+        previousGroupOf: [String: String] = [:]
+    ) -> [[String]] {
+        struct Cluster { var ids: [String]; var x: CGFloat; var y: CGFloat; var moving: Bool }
+        var clusters = pins.map { Cluster(ids: [$0.id], x: $0.x, y: $0.y, moving: $0.moving) }
+        while clusters.count > 1 {
+            var best: (i: Int, j: Int, d: CGFloat)?
+            for i in clusters.indices {
+                for j in (i + 1)..<clusters.count {
+                    let a = clusters[i], b = clusters[j]
+                    let wasTogether = a.ids.contains { ia in
+                        guard let g = previousGroupOf[ia] else { return false }
+                        return b.ids.contains { previousGroupOf[$0] == g }
+                    }
+                    let slack: CGFloat = wasTogether ? 1.15 : 1
+                    let w = (halfWidth(a.ids.count, a.moving) + halfWidth(b.ids.count, b.moving)) * slack
+                    let h = touchHeight * slack
+                    let nx = (a.x - b.x) / w, ny = (a.y - b.y) / h
+                    let d = nx * nx + ny * ny
+                    if d < (best?.d ?? 1) { best = (i, j, d) }
+                }
+            }
+            guard let pair = best else { break }
+            let b = clusters.remove(at: pair.j)
+            var a = clusters[pair.i]
+            let n = CGFloat(a.ids.count + b.ids.count)
+            a.x = (a.x * CGFloat(a.ids.count) + b.x * CGFloat(b.ids.count)) / n
+            a.y = (a.y * CGFloat(a.ids.count) + b.y * CGFloat(b.ids.count)) / n
+            a.ids += b.ids
+            a.moving = false
+            clusters[pair.i] = a
+        }
+        return clusters.map(\.ids)
+    }
+
+    /// Current speed in km/h when the person is walking, running or driving right now, else nil.
+    static func movingSpeedKmh(_ loc: LiveLocationDto?, now: Date = Date()) -> Int? {
+        guard let loc, SankaColors.activityBucket(loc.activityType) != "stationary" else { return nil }
+        let kmh = loc.speedMPS * 3.6
+        guard kmh >= 1.5, let at = SankaFormatting.parseISO(loc.recordedAt), now.timeIntervalSince(at) <= 600 else { return nil }
+        return Int(kmh.rounded())
+    }
+}
+
+/// Draws the members' PhotoPins. Pins that would touch on screen merge into one shared pin;
+/// zooming in splits them again. Both changes animate: pins glide into (or out of) the shared pin
+/// while it pops in (or fades away). Moving people's activity badges bob on their own layers.
+/// Used from the map's delegate callbacks, which all run on the main thread.
+final class MemberPinsController: NSObject {
+    static let movingBadges = ["walking", "running", "driving"]
+
+    private struct Pin {
+        /// Who is in this pin (stable identity across updates).
+        let key: String
+        let iconKey: String
+        let coordinate: CLLocationCoordinate2D
+        /// Person opened when the pin is tapped.
+        let tapId: String
+        let memberIds: [String]
+        /// Activity of the animated badge for a moving single pin.
+        let badge: String?
+        /// Spread-out shared pin: tapping zooms in until it splits.
+        let zoomTo: [CLLocationCoordinate2D]?
+    }
+
+    private var images = Set<String>()
+    private var members: [GroupMemberLiveDto] = []
+    private var serverURL = ""
+    private var selfId: String?
+    private var shown: [Pin] = []
+    private var lastZoom: Double = -1
+    private var lastDirection: Double = -1
+
+    private var transition: CADisplayLink?
+    private var transitionStart: CFTimeInterval = 0
+    private var transitionFrame: ((Double) -> Void)?
+    private var transitionDone: (() -> Void)?
+
+    private var badgeLink: CADisplayLink?
+    private var badgeStart: CFTimeInterval = 0
+    private weak var badgeStyle: MLNStyle?
+
+    /// The style was replaced: its images and sources are gone.
+    func reset() {
+        stopTransition()
+        stopBadgeLoop()
+        images.removeAll()
+        shown = []
+        lastZoom = -1
+    }
+
+    func update(mapView: MLNMapView, style: MLNStyle, members: [GroupMemberLiveDto], serverURL: String, selfId: String?) -> [URL] {
+        self.members = members
+        self.serverURL = serverURL
+        self.selfId = selfId
+        return refresh(mapView: mapView, style: style, dataChanged: true)
+    }
+
+    /// Panning keeps everyone's relative screen positions, so only zooming or rotating regroups.
+    func cameraChanged(mapView: MLNMapView, style: MLNStyle) {
+        guard abs(mapView.zoomLevel - lastZoom) > 0.005 || abs(mapView.direction - lastDirection) > 0.5 else { return }
+        _ = refresh(mapView: mapView, style: style, dataChanged: false)
+    }
+
+    /// Returns photos that still need downloading.
+    @discardableResult
+    private func refresh(mapView: MLNMapView, style: MLNStyle, dataChanged: Bool) -> [URL] {
+        lastZoom = mapView.zoomLevel
+        lastDirection = mapView.direction
+        let groups = cluster(mapView)
+        let keys = Set(groups.map { $0.map(\.userId).joined(separator: "|") })
+        if !dataChanged && keys == Set(shown.map(\.key)) { return [] }
+        var missing: [URL] = []
+        let target = groups.map { buildPin(style, $0, missing: &missing) }
+        let from = shown
+        stopTransition()
+        if Set(target.map(\.key)) == Set(from.map(\.key)) {
+            commit(style, target)
+        } else {
+            animate(style, from: from, to: target)
+        }
+        return missing
+    }
+
+    private func cluster(_ mapView: MLNMapView) -> [[GroupMemberLiveDto]] {
+        let located = members.filter { $0.location != nil }
+        guard !located.isEmpty else { return [] }
+        let now = Date()
+        let screen = located.map { m -> ScreenPin in
+            let loc = m.location!
+            let p = mapView.convert(CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude), toPointTo: mapView)
+            return ScreenPin(id: m.userId, x: p.x, y: p.y, moving: PinClustering.movingSpeedKmh(loc, now: now) != nil)
+        }
+        var previous: [String: String] = [:]
+        for p in shown { for id in p.memberIds { previous[id] = p.key } }
+        let ids = PinClustering.clusterOnScreen(screen, previousGroupOf: previous)
+        let byId = Dictionary(located.map { ($0.userId, $0) }, uniquingKeysWith: { a, _ in a })
+        return ids.map { group in
+            let ms = group.compactMap { byId[$0] }
+            return ms.filter { $0.userId == selfId } + ms.filter { $0.userId != selfId }
+        }
+    }
+
+    private func photo(_ m: GroupMemberLiveDto, missing: inout [URL]) -> (UIImage?, String) {
+        let url = AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: m.avatarURL)
+        let img = AvatarImageCache.shared.cachedImage(for: url)
+        if let url, img == nil { missing.append(url) }
+        return (img, img != nil ? (url?.absoluteString ?? "img") : "init")
+    }
+
+    private func buildPin(_ style: MLNStyle, _ group: [GroupMemberLiveDto], missing: inout [URL]) -> Pin {
+        let key = group.map(\.userId).joined(separator: "|")
+        let now = Date()
+        if group.count == 1, let m = group.first, let loc = m.location {
+            let (img, tag) = photo(m, missing: &missing)
+            let bucket = SankaColors.activityBucket(loc.activityType)
+            let isSelf = m.userId == selfId
+            let speed = PinClustering.movingSpeedKmh(loc, now: now)
+            let iconKey = "sanka-pin-\(m.userId)-\(bucket)-\(isSelf ? "me" : "fr")-\(tag.hashValue)-\(m.displayName.hashValue)-\(speed.map(String.init) ?? "s")"
+            if !images.contains(iconKey) {
+                style.setImage(PhotoPinRenderer.renderPin(
+                    avatar: img,
+                    displayName: m.displayName,
+                    avatarColorHex: m.avatarColor,
+                    activityType: bucket,
+                    isSelf: isSelf,
+                    speedKmh: speed
+                ), forName: iconKey)
+                images.insert(iconKey)
+            }
+            return Pin(key: key, iconKey: iconKey, coordinate: CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude),
+                       tapId: m.userId, memberIds: [m.userId], badge: speed != nil ? bucket : nil, zoomTo: nil)
+        }
+
+        var parts: [PhotoPinRenderer.TogetherMember] = []
+        var tagKey = ""
+        for m in group {
+            let (img, tag) = photo(m, missing: &missing)
+            let bucket = SankaColors.activityBucket(m.location?.activityType ?? "")
+            let first = m.displayName.split(separator: " ").first.map(String.init) ?? m.displayName
+            parts.append(PhotoPinRenderer.TogetherMember(
+                avatar: img,
+                label: m.userId == selfId ? "You" : first,
+                displayName: m.displayName,
+                avatarColorHex: m.avatarColor,
+                activityType: bucket
+            ))
+            tagKey += "|\(m.userId):\(bucket):\(tag.hashValue):\(m.displayName.hashValue)"
+        }
+        let locs = group.compactMap(\.location)
+        var spread = 0.0
+        for i in locs.indices {
+            for j in (i + 1)..<locs.count {
+                spread = max(spread, MemberPresence.distanceMeters(locs[i].latitude, locs[i].longitude, locs[j].latitude, locs[j].longitude))
+            }
+        }
+        let together = spread < PinClustering.togetherRadiusM
+        // Travelling together (everyone moving, e.g. in one car): show how fast the group goes. Pins
+        // merged only because the map is zoomed out don't share a speed.
+        let speeds = group.compactMap { PinClustering.movingSpeedKmh($0.location, now: now) }
+        let speed = together && speeds.count == group.count ? Int((Double(speeds.reduce(0, +)) / Double(speeds.count)).rounded()) : nil
+        let iconKey = "sanka-tog-\(tagKey.hashValue)-\(speed.map(String.init) ?? "s")"
+        if !images.contains(iconKey) {
+            style.setImage(PhotoPinRenderer.renderTogetherPin(members: parts, containsSelf: group.contains { $0.userId == selfId }, speedKmh: speed), forName: iconKey)
+            images.insert(iconKey)
+        }
+        let center = CLLocationCoordinate2D(
+            latitude: locs.map(\.latitude).reduce(0, +) / Double(max(1, locs.count)),
+            longitude: locs.map(\.longitude).reduce(0, +) / Double(max(1, locs.count))
+        )
+        return Pin(
+            key: key,
+            iconKey: iconKey,
+            coordinate: center,
+            // Tapping a shared pin focuses a friend rather than yourself.
+            tapId: group.first { $0.userId != selfId }?.userId ?? group[0].userId,
+            memberIds: group.map(\.userId),
+            badge: nil,
+            zoomTo: together ? nil : locs.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        )
+    }
+
+    private func feature(_ pin: Pin, at c: CLLocationCoordinate2D, scale: Double, alpha: Double, withBadge: Bool) -> MLNPointFeature {
+        let pt = MLNPointFeature()
+        pt.coordinate = c
+        var attrs: [String: Any] = [
+            "pin_icon": pin.iconKey,
+            "user_id": pin.tapId,
+            "pin_scale": scale,
+            "pin_alpha": alpha
+        ]
+        if let pts = pin.zoomTo {
+            attrs["zoom_to"] = pts.map { "\($0.latitude),\($0.longitude)" }.joined(separator: ";")
+        }
+        if withBadge, let badge = pin.badge {
+            attrs["badge"] = badge
+        }
+        pt.attributes = attrs
+        return pt
+    }
+
+    private func push(_ style: MLNStyle, _ features: [MLNPointFeature]) {
+        (style.source(withIdentifier: "sanka-members-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: features)
+    }
+
+    private func commit(_ style: MLNStyle, _ pins: [Pin]) {
+        shown = pins
+        push(style, pins.map { feature($0, at: $0.coordinate, scale: 1, alpha: 1, withBadge: true) })
+        updateBadgeLoop(style, moving: pins.contains { $0.badge != nil })
+        // Drop pictures no pin uses any more (old speeds, old groupings) so memory stays flat.
+        let inUse = Set(pins.map(\.iconKey))
+        for key in images where !inUse.contains(key) {
+            style.removeImage(forName: key)
+            images.remove(key)
+        }
+    }
+
+    /// Pins that join slide toward the shared pin and fade while the shared pin pops in from the
+    /// first person's spot; splitting runs the other way.
+    private func animate(_ style: MLNStyle, from: [Pin], to: [Pin]) {
+        let fromKeys = Set(from.map(\.key)), toKeys = Set(to.map(\.key))
+        var fromByMember: [String: Pin] = [:], toByMember: [String: Pin] = [:]
+        for p in from { for id in p.memberIds { fromByMember[id] = p } }
+        for p in to { for id in p.memberIds { toByMember[id] = p } }
+        let staying = to.filter { fromKeys.contains($0.key) }
+        let entering = to.filter { !fromKeys.contains($0.key) }.map { p in (p, fromByMember[p.memberIds[0]]?.coordinate ?? p.coordinate) }
+        let exiting = from.filter { !toKeys.contains($0.key) }.map { p in (p, toByMember[p.memberIds[0]]?.coordinate ?? p.coordinate) }
+        shown = to
+        updateBadgeLoop(style, moving: to.contains { $0.badge != nil })
+
+        func lerp(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D, _ t: Double) -> CLLocationCoordinate2D {
+            CLLocationCoordinate2D(latitude: a.latitude + (b.latitude - a.latitude) * t, longitude: a.longitude + (b.longitude - a.longitude) * t)
+        }
+        func easeOutBack(_ t: Double) -> Double {
+            let c1 = 1.70158, c3 = c1 + 1, u = t - 1
+            return 1 + c3 * u * u * u + c1 * u * u
+        }
+        transitionFrame = { [weak self, weak style] t in
+            guard let self, let style else { return }
+            let glide = 1 - pow(1 - t, 3)
+            let pop = easeOutBack(t)
+            var features: [MLNPointFeature] = []
+            for (p, dest) in exiting {
+                features.append(self.feature(p, at: lerp(p.coordinate, dest, glide), scale: 1 - 0.3 * glide, alpha: max(0, 1 - t * 1.5), withBadge: false))
+            }
+            for p in staying {
+                features.append(self.feature(p, at: p.coordinate, scale: 1, alpha: 1, withBadge: true))
+            }
+            for (p, origin) in entering {
+                features.append(self.feature(p, at: lerp(origin, p.coordinate, glide), scale: 0.55 + 0.45 * pop, alpha: min(1, t * 1.8), withBadge: false))
+            }
+            self.push(style, features)
+        }
+        transitionDone = { [weak self, weak style] in
+            guard let self, let style else { return }
+            self.commit(style, to)
+        }
+        transitionStart = CACurrentMediaTime()
+        transitionFrame?(0)
+        let link = CADisplayLink(target: self, selector: #selector(stepTransition(_:)))
+        link.add(to: .main, forMode: .common)
+        transition = link
+    }
+
+    @objc private func stepTransition(_ link: CADisplayLink) {
+        let t = min(1, (CACurrentMediaTime() - transitionStart) / 0.38)
+        transitionFrame?(t)
+        if t >= 1 {
+            let done = transitionDone
+            stopTransition()
+            done?()
+        }
+    }
+
+    private func stopTransition() {
+        transition?.invalidate()
+        transition = nil
+        transitionFrame = nil
+        transitionDone = nil
+    }
+
+    // MARK: Moving badges
+
+    private func updateBadgeLoop(_ style: MLNStyle, moving: Bool) {
+        if moving {
+            badgeStyle = style
+            guard badgeLink == nil else { return }
+            badgeStart = CACurrentMediaTime()
+            let link = CADisplayLink(target: self, selector: #selector(stepBadges(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+            link.add(to: .main, forMode: .common)
+            badgeLink = link
+        } else {
+            stopBadgeLoop()
+        }
+    }
+
+    private func stopBadgeLoop() {
+        badgeLink?.invalidate()
+        badgeLink = nil
+    }
+
+    /// Walking and running badges step, driving rolls, and a sonar ring pulses around them.
+    @objc private func stepBadges(_ link: CADisplayLink) {
+        guard let style = badgeStyle else { stopBadgeLoop(); return }
+        let t = CACurrentMediaTime() - badgeStart
+        let base = PhotoPinRenderer.badgeOffset
+        func step(_ hz: Double, _ amp: Double) -> CGFloat { CGFloat(abs(sin(t * .pi * hz)) * amp) }
+        func translate(_ id: String, _ dx: CGFloat, _ dy: CGFloat) {
+            (style.layer(withIdentifier: id) as? MLNSymbolStyleLayer)?.iconTranslation =
+                NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: base.dx + dx, dy: base.dy + dy)))
+        }
+        translate("sanka-badge-walking", 0, -step(1.8, 2.6))
+        translate("sanka-badge-running", 0, -step(2.9, 3.2))
+        translate("sanka-badge-driving", CGFloat(sin(t * 2 * .pi * 0.9) * 1.8), -step(3.6, 0.8))
+        let phase = (t.truncatingRemainder(dividingBy: 1.6)) / 1.6
+        if let pulse = style.layer(withIdentifier: "sanka-badge-pulse") as? MLNCircleStyleLayer {
+            pulse.circleRadius = NSExpression(forConstantValue: 11 + 13 * phase)
+            pulse.circleStrokeOpacity = NSExpression(forConstantValue: 0.8 * (1 - phase))
+        }
+    }
+
+    /// Layers for the animated badges and their sonar ring, above the PhotoPins.
+    static func addBadgeLayers(_ style: MLNStyle, source: MLNSource) {
+        let activityColor = NSExpression(
+            format: "MGL_MATCH(badge, 'walking', %@, 'running', %@, %@)",
+            UIColor(hexString: SankaColors.activityHex("walking")),
+            UIColor(hexString: SankaColors.activityHex("running")),
+            UIColor(hexString: SankaColors.activityHex("driving"))
+        )
+        if style.layer(withIdentifier: "sanka-badge-pulse") == nil {
+            let pulse = MLNCircleStyleLayer(identifier: "sanka-badge-pulse", source: source)
+            pulse.predicate = NSPredicate(format: "badge != nil")
+            pulse.circleOpacity = NSExpression(forConstantValue: 0)
+            pulse.circleRadius = NSExpression(forConstantValue: 11)
+            pulse.circleStrokeColor = activityColor
+            pulse.circleStrokeWidth = NSExpression(forConstantValue: 2.2)
+            pulse.circleStrokeOpacity = NSExpression(forConstantValue: 0.6)
+            pulse.circleTranslation = NSExpression(forConstantValue: NSValue(cgVector: PhotoPinRenderer.badgeOffset))
+            pulse.circleTranslationAnchor = NSExpression(forConstantValue: "viewport")
+            style.addLayer(pulse)
+        }
+        for bucket in movingBadges {
+            let imageName = "sanka-badge-img-\(bucket)"
+            if style.image(forName: imageName) == nil {
+                style.setImage(PhotoPinRenderer.renderActivityBadge(bucket), forName: imageName)
+            }
+            let id = "sanka-badge-\(bucket)"
+            guard style.layer(withIdentifier: id) == nil else { continue }
+            let layer = MLNSymbolStyleLayer(identifier: id, source: source)
+            layer.predicate = NSPredicate(format: "badge == %@", bucket)
+            layer.iconImageName = NSExpression(forConstantValue: imageName)
+            layer.iconAnchor = NSExpression(forConstantValue: "center")
+            layer.iconTranslation = NSExpression(forConstantValue: NSValue(cgVector: PhotoPinRenderer.badgeOffset))
+            layer.iconTranslationAnchor = NSExpression(forConstantValue: "viewport")
+            layer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+            layer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
+            style.addLayer(layer)
+        }
+    }
+}

@@ -1,0 +1,392 @@
+package com.sanka.app.ui.maphub
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.sanka.app.data.local.AvatarImageCache
+import com.sanka.app.data.model.GroupMemberLiveDto
+import com.sanka.app.data.model.LiveLocationDto
+import com.sanka.app.service.TrackingPolicy
+import com.sanka.app.ui.theme.SankaColors
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.Point
+import java.time.OffsetDateTime
+import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+internal const val SRC_MEMBERS = "sanka-members-src"
+
+/** Activities whose badge is animated on its own layer while someone moves. */
+internal val MOVING_BADGES = listOf("walking", "running", "driving")
+
+/** On-screen footprint of PhotoPins (dp), used to decide when two pins would touch. */
+internal object PinFootprint {
+    /** Half the width of a single pin head; two side by side touch below twice this. */
+    const val SINGLE_HALF_DP = 29f
+    /** Half width of a moving pin, whose speed chip sticks out to the right. */
+    const val MOVING_HALF_DP = 36f
+    /** Half width of a shared pin's two-photo capsule. */
+    const val GROUP_HALF_DP = 44f
+    /** A pin (with its name label) is this tall; one directly above another touches below it. */
+    const val TOUCH_H_DP = 96f
+}
+
+/** A person's pin anchor on screen, in px. */
+internal data class ScreenPin(val id: String, val x: Float, val y: Float, val moving: Boolean = false)
+
+/**
+ * Groups pins whose on-screen footprints touch at the current zoom, closest pair first. Two pins
+ * touch when their anchors fall inside an ellipse as wide as both pins and as tall as one pin.
+ * Pins that were already together need 15% more room to split again, so they don't flicker when
+ * the zoom sits right at the threshold.
+ */
+internal fun clusterOnScreen(
+    pins: List<ScreenPin>,
+    halfWidthPx: (count: Int, moving: Boolean) -> Float,
+    touchHeightPx: Float,
+    previousGroupOf: Map<String, String> = emptyMap()
+): List<List<String>> {
+    class Cluster(val ids: MutableList<String>, var x: Float, var y: Float, var moving: Boolean)
+    val clusters = pins.map { Cluster(mutableListOf(it.id), it.x, it.y, it.moving) }.toMutableList()
+    while (clusters.size > 1) {
+        var bi = -1
+        var bj = -1
+        var best = 1f
+        for (i in clusters.indices) {
+            for (j in i + 1 until clusters.size) {
+                val a = clusters[i]
+                val b = clusters[j]
+                val wasTogether = a.ids.any { ia ->
+                    val g = previousGroupOf[ia]
+                    g != null && b.ids.any { previousGroupOf[it] == g }
+                }
+                val slack = if (wasTogether) 1.15f else 1f
+                val w = (halfWidthPx(a.ids.size, a.moving) + halfWidthPx(b.ids.size, b.moving)) * slack
+                val h = touchHeightPx * slack
+                val nx = (a.x - b.x) / w
+                val ny = (a.y - b.y) / h
+                val d = nx * nx + ny * ny
+                if (d < best) {
+                    best = d
+                    bi = i
+                    bj = j
+                }
+            }
+        }
+        if (bi < 0) break
+        val a = clusters[bi]
+        val b = clusters.removeAt(bj)
+        val n = (a.ids.size + b.ids.size).toFloat()
+        a.x = (a.x * a.ids.size + b.x * b.ids.size) / n
+        a.y = (a.y * a.ids.size + b.y * b.ids.size) / n
+        a.ids += b.ids
+        a.moving = false
+    }
+    return clusters.map { it.ids }
+}
+
+/** Current speed in km/h when the person is walking, running or driving right now, else null. */
+internal fun movingSpeedKmh(loc: LiveLocationDto?, nowMs: Long = System.currentTimeMillis()): Int? {
+    loc ?: return null
+    if (SankaColors.activityBucket(loc.activityType) == "stationary") return null
+    val kmh = loc.speedMps * 3.6
+    if (kmh < 1.5) return null
+    val at = runCatching { OffsetDateTime.parse(loc.recordedAt).toInstant().toEpochMilli() }.getOrNull() ?: return null
+    if (nowMs - at > 10 * 60_000L) return null
+    return kmh.roundToInt()
+}
+
+/**
+ * Draws the members' PhotoPins. Pins that would touch on screen merge into one shared pin; zooming
+ * in splits them again. Both changes animate: pins glide into (or out of) the shared pin while it
+ * pops in (or fades away).
+ */
+internal class MemberPinsController(private val density: Float) {
+    private class Pin(
+        /** Who is in this pin (stable identity across updates). */
+        val key: String,
+        val iconKey: String,
+        val lat: Double,
+        val lng: Double,
+        /** Person opened when the pin is tapped. */
+        val tapId: String,
+        val memberIds: List<String>,
+        /** Activity of the animated badge for a moving single pin. */
+        val badge: String?,
+        /** Spread-out shared pin: tapping zooms in until it splits. */
+        val zoomTo: List<LatLng>?
+    )
+
+    private val images = mutableSetOf<String>()
+    private var members: List<GroupMemberLiveDto> = emptyList()
+    private var serverUrl = ""
+    private var selfId: String? = null
+    private var shown: List<Pin> = emptyList()
+    private var animator: ValueAnimator? = null
+    private var lastZoom = -1.0
+    private var lastBearing = -1.0
+    private var lastTilt = -1.0
+
+    /** True while a moving member's badge is on screen (drives the badge animation loop). */
+    var hasMovingBadge by mutableStateOf(false)
+        private set
+
+    /** The style was replaced: its images and sources are gone. */
+    fun reset() {
+        animator?.cancel()
+        animator = null
+        images.clear()
+        shown = emptyList()
+        hasMovingBadge = false
+        lastZoom = -1.0
+    }
+
+    fun update(map: MapLibreMap, style: Style, members: List<GroupMemberLiveDto>, serverUrl: String, selfId: String?) {
+        this.members = members
+        this.serverUrl = serverUrl
+        this.selfId = selfId
+        refresh(map, style, dataChanged = true)
+    }
+
+    /** Panning keeps everyone's relative screen positions, so only zooming, rotating or tilting regroups. */
+    fun onCameraMove(map: MapLibreMap, style: Style) {
+        val cam = map.cameraPosition
+        if (kotlin.math.abs(cam.zoom - lastZoom) < 0.005 && kotlin.math.abs(cam.bearing - lastBearing) < 0.5 && kotlin.math.abs(cam.tilt - lastTilt) < 0.5) return
+        refresh(map, style, dataChanged = false)
+    }
+
+    private fun refresh(map: MapLibreMap, style: Style, dataChanged: Boolean) {
+        if (!style.isFullyLoaded) return
+        map.cameraPosition.let {
+            lastZoom = it.zoom
+            lastBearing = it.bearing
+            lastTilt = it.tilt
+        }
+        val groups = cluster(map)
+        val keys = groups.map { g -> g.joinToString("|") { it.userId } }
+        if (!dataChanged && keys.toSet() == shown.map { it.key }.toSet()) return
+        val target = groups.map { buildPin(style, it) }
+        val from = shown
+        animator?.cancel()
+        animator = null
+        if (target.map { it.key }.toSet() == from.map { it.key }.toSet()) {
+            commit(style, target)
+        } else {
+            animate(style, from, target)
+        }
+    }
+
+    private fun cluster(map: MapLibreMap): List<List<GroupMemberLiveDto>> {
+        val located = members.filter { it.location != null }
+        if (located.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        val screen = located.map { m ->
+            val loc = m.location!!
+            val p = map.projection.toScreenLocation(LatLng(loc.latitude, loc.longitude))
+            ScreenPin(m.userId, p.x, p.y, moving = movingSpeedKmh(loc, now) != null)
+        }
+        val previous = shown.flatMap { p -> p.memberIds.map { it to p.key } }.toMap()
+        val ids = clusterOnScreen(
+            screen,
+            halfWidthPx = { count, moving ->
+                density * when {
+                    count > 1 -> PinFootprint.GROUP_HALF_DP
+                    moving -> PinFootprint.MOVING_HALF_DP
+                    else -> PinFootprint.SINGLE_HALF_DP
+                }
+            },
+            touchHeightPx = PinFootprint.TOUCH_H_DP * density,
+            previousGroupOf = previous
+        )
+        val byId = located.associateBy { it.userId }
+        return ids.map { group ->
+            val ms = group.mapNotNull { byId[it] }
+            ms.filter { it.userId == selfId } + ms.filter { it.userId != selfId }
+        }
+    }
+
+    private fun buildPin(style: Style, group: List<GroupMemberLiveDto>): Pin {
+        val key = group.joinToString("|") { it.userId }
+        val now = System.currentTimeMillis()
+        if (group.size == 1) {
+            val m = group[0]
+            val loc = m.location!!
+            val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
+            val bmp = AvatarImageCache.getCached(fullUrl)
+            val bucket = SankaColors.activityBucket(loc.activityType)
+            val isSelf = m.userId == selfId
+            val speed = movingSpeedKmh(loc, now)
+            val tag = if (bmp != null) (fullUrl ?: "img") else "init"
+            val iconKey = "sanka-pin-${m.userId}-$bucket-${if (isSelf) "me" else "fr"}-${tag.hashCode()}-${m.displayName.hashCode()}-${speed ?: "s"}"
+            if (images.add(iconKey)) {
+                style.addImage(
+                    iconKey,
+                    PhotoPinRenderer.drawPhotoPinBitmap(
+                        avatar = bmp,
+                        displayName = m.displayName,
+                        avatarColorHex = m.avatarColor,
+                        activityColorHex = SankaColors.activityHex(loc.activityType),
+                        isSelf = isSelf,
+                        activityType = bucket,
+                        speedKmh = speed
+                    )
+                )
+            }
+            return Pin(key, iconKey, loc.latitude, loc.longitude, m.userId, listOf(m.userId), if (speed != null) bucket else null, null)
+        }
+
+        val parts = group.map { m ->
+            val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
+            val bmp = AvatarImageCache.getCached(fullUrl)
+            Triple(m, bmp, if (bmp != null) (fullUrl ?: "img") else "init")
+        }
+        val locs = group.map { it.location!! }
+        var spread = 0.0
+        for (i in locs.indices) for (j in i + 1 until locs.size) {
+            spread = max(spread, TrackingPolicy.distanceMeters(locs[i].latitude, locs[i].longitude, locs[j].latitude, locs[j].longitude))
+        }
+        val together = spread < SPLITTABLE_SPREAD_M
+        // Travelling together (everyone moving, e.g. in one car): show how fast the group goes. Pins
+        // merged only because the map is zoomed out don't share a speed.
+        val speeds = group.mapNotNull { movingSpeedKmh(it.location, now) }
+        val speed = if (together && speeds.size == group.size) speeds.average().roundToInt() else null
+        val iconKey = "sanka-tog-" + parts.joinToString("|") { (m, _, tag) ->
+            "${m.userId}:${SankaColors.activityBucket(m.location!!.activityType)}:${tag.hashCode()}:${m.displayName.hashCode()}"
+        }.hashCode() + "-${speed ?: "s"}"
+        if (images.add(iconKey)) {
+            style.addImage(
+                iconKey,
+                PhotoPinRenderer.drawTogetherPinBitmap(
+                    parts.map { (m, bmp, _) ->
+                        PhotoPinRenderer.TogetherMember(
+                            avatar = bmp,
+                            label = if (m.userId == selfId) "You" else m.displayName.trim().substringBefore(' ').ifBlank { m.displayName },
+                            displayName = m.displayName,
+                            avatarColorHex = m.avatarColor,
+                            activityType = SankaColors.activityBucket(m.location!!.activityType)
+                        )
+                    },
+                    containsSelf = group.any { it.userId == selfId },
+                    speedKmh = speed
+                )
+            )
+        }
+        return Pin(
+            key = key,
+            iconKey = iconKey,
+            lat = locs.map { it.latitude }.average(),
+            lng = locs.map { it.longitude }.average(),
+            // Tapping a shared pin focuses a friend rather than yourself.
+            tapId = group.firstOrNull { it.userId != selfId }?.userId ?: group[0].userId,
+            memberIds = group.map { it.userId },
+            badge = null,
+            zoomTo = if (!together) locs.map { LatLng(it.latitude, it.longitude) } else null
+        )
+    }
+
+    private fun feature(pin: Pin, lat: Double, lng: Double, scale: Float, alpha: Float, withBadge: Boolean) =
+        Feature.fromGeometry(Point.fromLngLat(lng, lat)).apply {
+            addStringProperty("pin_icon", pin.iconKey)
+            addStringProperty("user_id", pin.tapId)
+            addNumberProperty("pin_scale", scale)
+            addNumberProperty("pin_alpha", alpha)
+            pin.zoomTo?.let { pts -> addStringProperty("zoom_to", pts.joinToString(";") { "${it.latitude},${it.longitude}" }) }
+            if (withBadge && pin.badge != null) {
+                addStringProperty("badge", pin.badge)
+                addStringProperty("badge_color", SankaColors.activityHex(pin.badge))
+            }
+        }
+
+    private fun push(style: Style, features: List<Feature>) {
+        style.getSourceAs<GeoJsonSource>(SRC_MEMBERS)?.setGeoJson(FeatureCollection.fromFeatures(features))
+    }
+
+    private fun commit(style: Style, pins: List<Pin>) {
+        shown = pins
+        push(style, pins.map { feature(it, it.lat, it.lng, 1f, 1f, withBadge = true) })
+        hasMovingBadge = pins.any { it.badge != null }
+        // Drop pictures no pin uses any more (old speeds, old groupings) so memory stays flat.
+        val inUse = pins.map { it.iconKey }.toSet()
+        images.filter { it !in inUse }.forEach { key ->
+            runCatching { style.removeImage(key) }
+            images.remove(key)
+        }
+    }
+
+    /**
+     * Pins that join slide toward the shared pin and fade, while the shared pin pops in from the
+     * first person's spot; splitting runs the other way.
+     */
+    private fun animate(style: Style, from: List<Pin>, to: List<Pin>) {
+        val fromKeys = from.map { it.key }.toSet()
+        val toKeys = to.map { it.key }.toSet()
+        val fromByMember = from.flatMap { p -> p.memberIds.map { it to p } }.toMap()
+        val toByMember = to.flatMap { p -> p.memberIds.map { it to p } }.toMap()
+        val staying = to.filter { it.key in fromKeys }
+        val entering = to.filter { it.key !in fromKeys }.map { p ->
+            val origin = fromByMember[p.memberIds.first()]
+            Triple(p, origin?.lat ?: p.lat, origin?.lng ?: p.lng)
+        }
+        val exiting = from.filter { it.key !in toKeys }.map { p ->
+            val dest = toByMember[p.memberIds.first()]
+            Triple(p, dest?.lat ?: p.lat, dest?.lng ?: p.lng)
+        }
+        shown = to
+        hasMovingBadge = to.any { it.badge != null }
+        val a = ValueAnimator.ofFloat(0f, 1f).setDuration(380L)
+        var cancelled = false
+        a.addUpdateListener { anim ->
+            if (!style.isFullyLoaded) return@addUpdateListener
+            val t = anim.animatedValue as Float
+            val glide = 1f - (1f - t).pow(3)
+            val pop = easeOutBack(t)
+            val features = ArrayList<Feature>(exiting.size + staying.size + entering.size)
+            exiting.forEach { (p, lat, lng) ->
+                features += feature(p, lerp(p.lat, lat, glide), lerp(p.lng, lng, glide), 1f - 0.3f * glide, (1f - t * 1.5f).coerceAtLeast(0f), withBadge = false)
+            }
+            staying.forEach { features += feature(it, it.lat, it.lng, 1f, 1f, withBadge = true) }
+            entering.forEach { (p, lat, lng) ->
+                features += feature(p, lerp(lat, p.lat, glide), lerp(lng, p.lng, glide), 0.55f + 0.45f * pop, (t * 1.8f).coerceAtMost(1f), withBadge = false)
+            }
+            push(style, features)
+        }
+        a.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (!cancelled && style.isFullyLoaded) commit(style, to)
+                if (animator === a) animator = null
+            }
+        })
+        animator = a
+        a.start()
+    }
+
+    private fun lerp(a: Double, b: Double, t: Float) = a + (b - a) * t
+
+    private fun easeOutBack(t: Float): Float {
+        val c1 = 1.70158f
+        val c3 = c1 + 1f
+        val u = t - 1f
+        return 1f + c3 * u * u * u + c1 * u * u
+    }
+
+    companion object {
+        /**
+         * People within this distance are really together (one shared speed; tapping opens a friend).
+         * Shared pins spread wider only merged because of the zoom, so tapping zooms in to split them.
+         */
+        const val SPLITTABLE_SPREAD_M = 60.0
+    }
+}

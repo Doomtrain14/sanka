@@ -107,14 +107,39 @@ final class SankaTests: XCTestCase {
         )
     }
 
-    func testPeopleWithinSixtyMetresShareAPinWithYouFirst() {
-        let groups = TogetherPins.cluster(
-            [liveMember("ana", 14.6000), liveMember("me", 14.6003), liveMember("ben", 14.6100), liveMember("cara", 14.6004)],
-            selfId: "me"
-        )
-        XCTAssertEqual(groups.map { $0.map(\.userId) }, [["me", "ana", "cara"], ["ben"]])
+    func testPinsMergeOnlyWhenTheyWouldTouchOnScreen() {
+        func pin(_ id: String, _ x: CGFloat, _ y: CGFloat) -> ScreenPin { ScreenPin(id: id, x: x, y: y) }
+        let groups = PinClustering.clusterOnScreen([pin("ana", 100, 100), pin("me", 130, 110), pin("ben", 400, 100), pin("cara", 100, 300)])
+        XCTAssertEqual(groups, [["ana", "me"], ["ben"], ["cara"]])
+        // Zoomed out, everyone is close on screen and shares one pin.
+        XCTAssertEqual(PinClustering.clusterOnScreen([pin("ana", 100, 100), pin("me", 108, 103), pin("ben", 140, 100), pin("cara", 100, 150)]).count, 1)
+        // Pins that were merged need a little more room before they split again.
+        let apart = [pin("ana", 100, 100), pin("ben", 162, 100)]
+        XCTAssertEqual(PinClustering.clusterOnScreen(apart).count, 2)
+        XCTAssertEqual(PinClustering.clusterOnScreen(apart, previousGroupOf: ["ana": "ana|ben", "ben": "ana|ben"]).count, 1)
+    }
 
-        let parts = groups[0].map {
+    func testSpeedShowsOnlyForFreshMovement() {
+        let now = SankaFormatting.parseISO("2026-12-16T01:05:00Z")!
+        func loc(_ act: String, _ mps: Double, _ at: String = "2026-12-16T01:04:30Z") -> LiveLocationDto {
+            LiveLocationDto(latitude: 14.6, longitude: 121, accuracyM: 5, altitudeM: 0, speedMPS: mps, headingDeg: 0,
+                            activityType: act, activityConfidence: "high", recordedAt: at)
+        }
+        XCTAssertEqual(PinClustering.movingSpeedKmh(loc("driving", 12), now: now), 43)
+        XCTAssertEqual(PinClustering.movingSpeedKmh(loc("cycling", 12), now: now), 43)
+        XCTAssertNil(PinClustering.movingSpeedKmh(loc("stationary", 12), now: now))
+        XCTAssertNil(PinClustering.movingSpeedKmh(loc("walking", 0.2), now: now))
+        XCTAssertNil(PinClustering.movingSpeedKmh(loc("walking", 1.4, "2026-12-16T00:30:00Z"), now: now))
+
+        let moving = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Ana", avatarColorHex: "#448AFF", activityType: "driving", speedKmh: 120)
+        let still = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Ana", avatarColorHex: "#448AFF", activityType: "driving")
+        // The speed chip widens the pin on both sides so its anchor stays under the head.
+        XCTAssertGreaterThan(moving.size.width, still.size.width)
+        XCTAssertEqual(moving.size.height, still.size.height, accuracy: 0.01)
+    }
+
+    func testTogetherPinIsAsTallAsASinglePin() {
+        let parts = [liveMember("me", 14.6), liveMember("ana", 14.6001), liveMember("cara", 14.6002)].map {
             PhotoPinRenderer.TogetherMember(avatar: nil, label: $0.displayName, displayName: $0.displayName, avatarColorHex: "#448AFF", activityType: "walking")
         }
         let pin = PhotoPinRenderer.renderTogetherPin(members: parts, containsSelf: true)
@@ -124,11 +149,11 @@ final class SankaTests: XCTestCase {
     }
 
     func testReplaySmoothsCornersAndSqueezesLongStops() {
-        func pt(_ lat: Double, _ lng: Double, _ sec: Int64) -> ReplayPoint {
-            ReplayPoint(lat: lat, lng: lng, timeMs: sec * 1000, activity: "driving", speedMPS: 10)
+        func pt(_ lat: Double, _ lng: Double, _ sec: Int64, _ act: String = "driving", _ seg: Int = 0) -> ReplayPoint {
+            ReplayPoint(lat: lat, lng: lng, timeMs: sec * 1000, activity: act, speedMPS: 10, seg: seg)
         }
-        // Drive north for 2 minutes, wait 30 minutes, then drive east for 2 minutes.
-        let raw = [pt(14.60, 121.00, 0), pt(14.61, 121.00, 120), pt(14.61, 121.00, 1920), pt(14.61, 121.01, 2040)]
+        // Drive north for 2 minutes, wait 30 minutes, then walk east for 2 minutes.
+        let raw = [pt(14.60, 121.00, 0), pt(14.61, 121.00, 120), pt(14.61, 121.00, 1920, "walking", 1), pt(14.61, 121.01, 2040, "walking", 1)]
         let smooth = ReplayTrack.smooth(ReplayTrack.withVirtualTime(raw))
         XCTAssertGreaterThan(smooth.count, raw.count)
         let track = ReplayTrack(points: smooth)
@@ -136,7 +161,13 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(track.lapseSeconds, 10, accuracy: 1e-9)
         XCTAssertEqual(track.frame(at: 0)?.lat ?? 0, 14.60, accuracy: 1e-9)
         XCTAssertEqual(track.frame(at: 1)?.lng ?? 0, 121.01, accuracy: 1e-9)
-        XCTAssertGreaterThanOrEqual(track.frame(at: 0.5)?.trail.count ?? 0, 2)
+        XCTAssertEqual(track.segment(at: 0.05), 0)
+        XCTAssertEqual(track.segment(at: 0.97), 1)
+        // The covered path is colored per activity, and the runs join without a gap.
+        let late = track.frame(at: 0.97)!
+        XCTAssertEqual(late.trail.map(\.activity), ["driving", "walking"])
+        XCTAssertEqual(late.trail[0].coordinates.last!.latitude, late.trail[1].coordinates.first!.latitude, accuracy: 1e-12)
+        XCTAssertTrue(track.frame(at: 0.5, withTrail: false)!.trail.isEmpty)
     }
 
     func testGeodesicCircleRingClosesCleanly() {

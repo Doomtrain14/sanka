@@ -11,18 +11,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import com.sanka.app.data.model.ActivitySegmentDto
 import com.sanka.app.service.TrackingPolicy
+import com.sanka.app.ui.theme.SankaColors
 import kotlin.math.max
 import kotlin.math.min
 
-/** A point of a journey replay; [vt] is "virtual" seconds with long stops squeezed down. */
+/**
+ * A point of a journey replay; [vt] is "virtual" seconds with long stops squeezed down and [seg]
+ * the index of the history segment (activity) it belongs to.
+ */
 data class ReplayPoint(
     val lat: Double,
     val lng: Double,
     val timeMs: Long,
     val activity: String,
     val speedMps: Double,
-    val vt: Double = 0.0
+    val vt: Double = 0.0,
+    val seg: Int = -1
 )
+
+/** Part of the covered path done with one activity (walk, run or drive). */
+data class TrailRun(val activity: String, val points: List<Pair<Double, Double>>)
 
 data class ReplayFrame(
     val lat: Double,
@@ -30,8 +38,10 @@ data class ReplayFrame(
     val timeMs: Long,
     val activity: String,
     val speedMps: Double,
-    /** Path covered so far, ending at the current position. */
-    val trail: List<Pair<Double, Double>>
+    /** History segment being travelled right now. */
+    val seg: Int,
+    /** Path covered so far, split by activity, ending at the current position. */
+    val trail: List<TrailRun>
 )
 
 /**
@@ -44,41 +54,78 @@ class ReplayTrack(val points: List<ReplayPoint>) {
     /** Wall-clock length of the replay at 1x: about a second per real minute, 10–30 s overall. */
     val lapseSeconds: Double = (virtualDuration / 60.0).coerceIn(10.0, 30.0)
 
-    fun frameAt(progress: Float): ReplayFrame? {
-        if (points.isEmpty()) return null
+    /** Index of the last point at or before [progress] (binary search on virtual time). */
+    private fun indexAt(progress: Float): Int {
         val target = progress.coerceIn(0f, 1f) * virtualDuration
-        var i = points.indexOfLast { it.vt <= target }.coerceAtLeast(0)
-        if (i >= points.lastIndex) i = points.lastIndex - 1
-        if (i < 0) {
-            val p = points.first()
-            return ReplayFrame(p.lat, p.lng, p.timeMs, p.activity, p.speedMps, listOf(p.lat to p.lng))
+        var lo = 0
+        var hi = points.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (points[mid].vt <= target) lo = mid else hi = mid - 1
         }
+        return lo
+    }
+
+    /** History segment being travelled at [progress]. */
+    fun segmentAt(progress: Float): Int? = if (points.isEmpty()) null else points[indexAt(progress)].seg
+
+    /** Where the replay is at [progress]; [withTrail] also builds the covered path (for the map). */
+    fun frameAt(progress: Float, withTrail: Boolean = true): ReplayFrame? {
+        if (points.isEmpty()) return null
+        if (points.size == 1) {
+            val p = points.first()
+            return ReplayFrame(p.lat, p.lng, p.timeMs, p.activity, p.speedMps, p.seg, listOf(TrailRun(p.activity, listOf(p.lat to p.lng))))
+        }
+        val target = progress.coerceIn(0f, 1f) * virtualDuration
+        val i = indexAt(progress).coerceAtMost(points.lastIndex - 1)
         val a = points[i]
         val b = points[i + 1]
         val span = b.vt - a.vt
         val f = if (span <= 0) 1.0 else ((target - a.vt) / span).coerceIn(0.0, 1.0)
         val lat = a.lat + (b.lat - a.lat) * f
         val lng = a.lng + (b.lng - a.lng) * f
-        val trail = ArrayList<Pair<Double, Double>>(i + 2)
-        for (k in 0..i) trail += points[k].lat to points[k].lng
-        trail += lat to lng
+        val near = if (f < 0.5) a else b
         return ReplayFrame(
             lat, lng,
             (a.timeMs + (b.timeMs - a.timeMs) * f).toLong(),
-            if (f < 0.5) a.activity else b.activity,
+            near.activity,
             a.speedMps + (b.speedMps - a.speedMps) * f,
-            trail
+            near.seg,
+            if (withTrail) trailUpTo(i, lat, lng) else emptyList()
         )
+    }
+
+    /** Covered path up to point [i] plus the current position, one run per activity. */
+    private fun trailUpTo(i: Int, lat: Double, lng: Double): List<TrailRun> {
+        val runs = ArrayList<TrailRun>()
+        var current = ArrayList<Pair<Double, Double>>()
+        var bucket = SankaColors.activityBucket(points[0].activity)
+        for (k in 0..i) {
+            val p = points[k]
+            val b = SankaColors.activityBucket(p.activity)
+            if (b != bucket && current.isNotEmpty()) {
+                runs += TrailRun(bucket, current)
+                // Runs share their boundary point so the colored line has no gaps.
+                current = arrayListOf(current.last())
+                bucket = b
+            }
+            current += p.lat to p.lng
+        }
+        current += lat to lng
+        runs += TrailRun(bucket, current)
+        return runs
     }
 
     companion object {
         private const val MAX_DWELL_SEC = 4.0
         private const val MAX_GAP_SEC = 240.0
 
-        fun fromSegments(segments: List<ActivitySegmentDto>): ReplayTrack? {
-            val raw = segments.flatMap { seg ->
+        /** [indexes] are the segments' positions in the history, so the replay can name its current activity. */
+        fun fromSegments(segments: List<ActivitySegmentDto>, indexes: List<Int> = segments.indices.toList()): ReplayTrack? {
+            val raw = segments.flatMapIndexed { n, seg ->
+                val segIndex = indexes.getOrElse(n) { n }
                 seg.points.map { p ->
-                    ReplayPoint(p.latitude, p.longitude, parseIsoMs(p.recordedAt), seg.activityType, p.speedMps)
+                    ReplayPoint(p.latitude, p.longitude, parseIsoMs(p.recordedAt), seg.activityType, p.speedMps, seg = segIndex)
                 }
             }.sortedBy { it.timeMs }
             if (raw.size < 2) return null
@@ -111,7 +158,8 @@ class ReplayTrack(val points: List<ReplayPoint>) {
             (p.timeMs + (q.timeMs - p.timeMs) * t).toLong(),
             if (t < 0.5) p.activity else q.activity,
             p.speedMps + (q.speedMps - p.speedMps) * t,
-            p.vt + (q.vt - p.vt) * t
+            p.vt + (q.vt - p.vt) * t,
+            if (t < 0.5) p.seg else q.seg
         )
 
         /** Moving keeps its real pace; standing still and data gaps are squeezed to a few seconds. */
@@ -140,20 +188,34 @@ class JourneyReplayController {
     var progress by mutableFloatStateOf(0f)
     var playing by mutableStateOf(false)
     var speed by mutableFloatStateOf(1f)
+    /** The map keeps the moving dot centered; moving the map by hand turns this off. */
+    var follow by mutableStateOf(true)
 
     val active: Boolean get() = track != null && (playing || progress > 0f)
     val frame: ReplayFrame? get() = if (active) track?.frameAt(progress) else null
+
+    /** History segment (activity) being replayed, for highlighting it in the list. */
+    val activeSegment: Int? get() = if (active) track?.segmentAt(progress) else null
 
     fun load(newTrack: ReplayTrack?) {
         track = newTrack
         progress = 0f
         playing = false
+        follow = true
     }
 
     fun togglePlay() {
         if (track == null) return
         if (!playing && progress >= 1f) progress = 0f
         playing = !playing
+        if (playing) follow = true
+    }
+
+    /** Jumps to a moment (from the seek bar) and brings the dot back into view. */
+    fun seekTo(value: Float) {
+        playing = false
+        progress = value.coerceIn(0f, 1f)
+        follow = true
     }
 
     fun stop() {

@@ -171,27 +171,50 @@ class TimelineLabelTest {
 }
 
 class TogetherAndReplayTest {
-    private fun member(id: String, lat: Double, lng: Double = 121.0) = com.sanka.app.data.model.GroupMemberLiveDto(
-        userId = id, username = id, displayName = id, sharingVisible = true,
-        location = com.sanka.app.data.model.LiveLocationDto(lat, lng, recordedAt = "2026-12-16T01:00:00Z")
-    )
+    private fun pin(id: String, x: Float, y: Float) = com.sanka.app.ui.maphub.ScreenPin(id, x, y)
+    private val halfWidth: (Int, Boolean) -> Float = { count, _ -> if (count > 1) 44f else 29f }
 
     @Test
-    fun peopleWithinSixtyMetresShareAPinWithYouFirst() {
-        val groups = com.sanka.app.ui.maphub.clusterTogether(
-            listOf(member("ana", 14.6000), member("me", 14.6003), member("ben", 14.6100), member("cara", 14.6004)),
-            selfId = "me"
+    fun pinsMergeOnlyWhenTheyWouldTouchOnScreen() {
+        val groups = com.sanka.app.ui.maphub.clusterOnScreen(
+            listOf(pin("ana", 100f, 100f), pin("me", 130f, 110f), pin("ben", 400f, 100f), pin("cara", 100f, 300f)),
+            halfWidth, touchHeightPx = 96f
         )
-        assertEquals(2, groups.size)
-        assertEquals(listOf("me", "ana", "cara"), groups[0].map { it.userId })
-        assertEquals(listOf("ben"), groups[1].map { it.userId })
+        assertEquals(listOf(listOf("ana", "me"), listOf("ben"), listOf("cara")), groups)
+        // Zoomed out, everyone is close on screen and shares one pin.
+        val zoomedOut = com.sanka.app.ui.maphub.clusterOnScreen(
+            listOf(pin("ana", 100f, 100f), pin("me", 108f, 103f), pin("ben", 140f, 100f), pin("cara", 100f, 150f)),
+            halfWidth, touchHeightPx = 96f
+        )
+        assertEquals(1, zoomedOut.size)
+    }
+
+    @Test
+    fun mergedPinsNeedExtraRoomBeforeTheySplit() {
+        val apart = listOf(pin("ana", 100f, 100f), pin("ben", 162f, 100f))
+        assertEquals(2, com.sanka.app.ui.maphub.clusterOnScreen(apart, halfWidth, 96f).size)
+        val wereTogether = mapOf("ana" to "ana|ben", "ben" to "ana|ben")
+        assertEquals(1, com.sanka.app.ui.maphub.clusterOnScreen(apart, halfWidth, 96f, wereTogether).size)
+    }
+
+    @Test
+    fun speedShowsOnlyForFreshMovement() {
+        val now = java.time.Instant.parse("2026-12-16T01:05:00Z").toEpochMilli()
+        fun loc(act: String, mps: Double, at: String = "2026-12-16T01:04:30Z") =
+            com.sanka.app.data.model.LiveLocationDto(14.6, 121.0, speedMps = mps, activityType = act, recordedAt = at)
+        assertEquals(43, com.sanka.app.ui.maphub.movingSpeedKmh(loc("driving", 12.0), now))
+        assertEquals(43, com.sanka.app.ui.maphub.movingSpeedKmh(loc("cycling", 12.0), now))
+        assertEquals(null, com.sanka.app.ui.maphub.movingSpeedKmh(loc("stationary", 12.0), now))
+        assertEquals(null, com.sanka.app.ui.maphub.movingSpeedKmh(loc("walking", 0.2), now))
+        assertEquals(null, com.sanka.app.ui.maphub.movingSpeedKmh(loc("walking", 1.4, at = "2026-12-16T00:30:00Z"), now))
     }
 
     @Test
     fun replaySmoothsCornersAndSqueezesLongStops() {
-        fun pt(lat: Double, lng: Double, sec: Long) = com.sanka.app.ui.history.ReplayPoint(lat, lng, sec * 1000, "driving", 10.0)
+        fun pt(lat: Double, lng: Double, sec: Long, act: String = "driving", seg: Int = 0) =
+            com.sanka.app.ui.history.ReplayPoint(lat, lng, sec * 1000, act, 10.0, seg = seg)
         // Drive north for 2 minutes, wait 30 minutes, then drive east for 2 minutes.
-        val raw = listOf(pt(14.60, 121.00, 0), pt(14.61, 121.00, 120), pt(14.61, 121.00, 1920), pt(14.61, 121.01, 2040))
+        val raw = listOf(pt(14.60, 121.00, 0), pt(14.61, 121.00, 120), pt(14.61, 121.00, 1920, "walking", 1), pt(14.61, 121.01, 2040, "walking", 1))
         val smooth = com.sanka.app.ui.history.ReplayTrack.smooth(com.sanka.app.ui.history.ReplayTrack.withVirtualTime(raw))
         assertTrue("corner cutting adds points", smooth.size > raw.size)
         val track = com.sanka.app.ui.history.ReplayTrack(smooth)
@@ -201,7 +224,12 @@ class TogetherAndReplayTest {
         val end = track.frameAt(1f)!!
         assertEquals(14.60, start.lat, 1e-9)
         assertEquals(121.01, end.lng, 1e-9)
-        val mid = track.frameAt(0.5f)!!
-        assertTrue(mid.trail.size >= 2)
+        assertEquals(0, track.segmentAt(0.05f))
+        assertEquals(1, track.segmentAt(0.97f))
+        // The covered path is colored per activity, and the runs join without a gap.
+        val late = track.frameAt(0.97f)!!
+        assertEquals(listOf("driving", "walking"), late.trail.map { it.activity })
+        assertEquals(late.trail[0].points.last(), late.trail[1].points.first())
+        assertTrue(track.frameAt(0.5f, withTrail = false)!!.trail.isEmpty())
     }
 }

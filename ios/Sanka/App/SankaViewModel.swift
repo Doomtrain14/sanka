@@ -144,8 +144,14 @@ final class SankaViewModel: ObservableObject {
 
     /// Segments of the selected journey, in order.
     var selectedJourneySegments: [ActivitySegmentDto] {
+        guard let segs = historyResponse?.segments else { return [] }
+        return selectedJourneySegmentIndexes.map { segs[$0] }
+    }
+
+    /// Positions in the history of `selectedJourneySegments`.
+    var selectedJourneySegmentIndexes: [Int] {
         guard let journey = selectedJourney, let segs = historyResponse?.segments else { return [] }
-        return journey.segments.compactMap { segs.indices.contains($0) ? segs[$0] : nil }
+        return journey.segments.filter { segs.indices.contains($0) }
     }
 
     /// Points for the timeline scrubber: the selected journey only, or the whole range.
@@ -904,7 +910,7 @@ final class SankaViewModel: ObservableObject {
     func selectJourney(_ entry: TimelineEntryDto) {
         selectedJourneyId = entry.startedAt
         scrubberIndex = 0
-        replay.load(ReplayTrack.fromSegments(selectedJourneySegments))
+        replay.load(ReplayTrack.fromSegments(selectedJourneySegments, indexes: selectedJourneySegmentIndexes))
         focusTimelineEntry(entry)
     }
 

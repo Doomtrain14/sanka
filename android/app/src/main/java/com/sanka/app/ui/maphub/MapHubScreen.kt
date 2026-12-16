@@ -193,7 +193,7 @@ private fun PhoneMapHub(
     val replay = rememberJourneyReplayController()
     val journeySegments = state.selectedJourneySegments
     LaunchedEffect(state.selectedJourneyId, journeySegments.size, journeySegments.firstOrNull()?.startedAt) {
-        replay.load(if (state.selectedJourneyId != null) ReplayTrack.fromSegments(journeySegments) else null)
+        replay.load(if (state.selectedJourneyId != null) ReplayTrack.fromSegments(journeySegments, state.selectedJourneySegmentIndexes) else null)
     }
     val focusedMember = state.displayMembers.firstOrNull { it.userId == focusedMemberId }
 
@@ -427,7 +427,7 @@ private fun TabletMapHub(
     val replay = rememberJourneyReplayController()
     val journeySegments = state.selectedJourneySegments
     LaunchedEffect(state.selectedJourneyId, journeySegments.size, journeySegments.firstOrNull()?.startedAt) {
-        replay.load(if (state.selectedJourneyId != null) ReplayTrack.fromSegments(journeySegments) else null)
+        replay.load(if (state.selectedJourneyId != null) ReplayTrack.fromSegments(journeySegments, state.selectedJourneySegmentIndexes) else null)
     }
     val panelWidth by androidx.compose.animation.core.animateDpAsState(
         targetValue = if (state.historyMember != null) 420.dp else 372.dp,
@@ -1046,8 +1046,8 @@ private fun MembersSheetContent(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = listBottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = listBottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(members, key = { it.userId }) { m ->
                         MemberListRow(
@@ -1174,24 +1174,24 @@ private fun MemberListRow(
     val primary = MaterialTheme.colorScheme.primary
     Surface(
         onClick = onFocus,
-        shape = RoundedCornerShape(14.dp),
-        color = if (focused) primary.copy(alpha = 0.08f) else Color.Transparent,
-        border = BorderStroke(1.dp, if (focused) primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline),
+        shape = RoundedCornerShape(16.dp),
+        color = if (focused) primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, if (focused) primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(start = 4.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             MemberAvatar(
                 displayName = member.displayName,
                 colorHex = member.avatarColor,
                 avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
                 isMoving = moving,
-                size = 40.dp
+                size = 44.dp
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val labelMax = maxWidth * 0.55f
                     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -78,6 +78,9 @@ struct JourneyTimelineView: View {
     let bubbles: [BubbleDto]
     /// When set, only this journey is listed (expanded) so the timeline follows the map highlight.
     var selectedJourneyId: String? = nil
+    /// The activity being replayed lights up and scrolls into view.
+    @ObservedObject var replaySegments: ReplaySegmentTracker
+    var scrollProxy: ScrollViewProxy? = nil
     let onFocusEntry: (TimelineEntryDto) -> Void
     let onFocusSegment: (ActivitySegmentDto) -> Void
 
@@ -145,7 +148,7 @@ struct JourneyTimelineView: View {
                     if e.isJourney {
                         let selected = e.startedAt == selectedJourneyId
                         journeyCard(e, open: selected || defaultOpen.contains(i) != toggled.contains(e.id), selected: selected)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(.opacity)
                     } else {
                         stayCard(e)
                     }
@@ -154,6 +157,11 @@ struct JourneyTimelineView: View {
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: toggled)
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: selectedJourneyId)
+        .animation(.easeInOut(duration: 0.25), value: replaySegments.activeSegment)
+        .onChange(of: replaySegments.activeSegment) { _, idx in
+            guard selectedJourneyId != nil, let idx, let scrollProxy else { return }
+            withAnimation(.easeInOut(duration: 0.35)) { scrollProxy.scrollTo("seg-\(idx)", anchor: .center) }
+        }
     }
 
     /// Bubbles first, then the server's place, then the phone's own geocoder as a last resort.
@@ -256,8 +264,12 @@ struct JourneyTimelineView: View {
 
             if open {
                 VStack(spacing: 0) {
+                    let indexes = e.segments.filter { history.segments.indices.contains($0) }
                     ForEach(Array(segs.enumerated()), id: \.offset) { i, seg in
-                        segmentRow(seg, first: i == 0, last: i == segs.count - 1)
+                        let historyIndex = indexes.indices.contains(i) ? indexes[i] : -1
+                        segmentRow(seg, first: i == 0, last: i == segs.count - 1,
+                                   active: selected && historyIndex == replaySegments.activeSegment)
+                            .id("seg-\(historyIndex)")
                     }
                 }
                 .padding(.leading, 12)
@@ -271,7 +283,7 @@ struct JourneyTimelineView: View {
         .clipShape(shape)
     }
 
-    private func segmentRow(_ seg: ActivitySegmentDto, first: Bool, last: Bool) -> some View {
+    private func segmentRow(_ seg: ActivitySegmentDto, first: Bool, last: Bool, active: Bool = false) -> some View {
         let stopped = seg.isStop || seg.activityType == "stationary"
         let tint = stopped ? SankaColors.activityStationary : SankaColors.activityColor(seg.activityType)
         let vehicle = SankaColors.activityBucket(seg.activityType) == "driving"
@@ -326,6 +338,9 @@ struct JourneyTimelineView: View {
                     .foregroundStyle(SankaColors.muted)
             }
             .fixedSize(horizontal: false, vertical: true)
+            .padding(.trailing, active ? 6 : 0)
+            .background(active ? tint.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(active ? tint.opacity(0.55) : Color.clear, lineWidth: 1.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

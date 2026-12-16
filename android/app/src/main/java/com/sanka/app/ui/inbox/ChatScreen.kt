@@ -171,6 +171,22 @@ fun ChatConversation(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var confirmRemove by remember { mutableStateOf(false) }
+    var confirmDeleteMessage by remember { mutableStateOf<String?>(null) }
+    confirmDeleteMessage?.let { messageId ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteMessage = null },
+            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Delete message?") },
+            text = { Text("It will be removed for both of you.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteMessage = null
+                    vm.inbox.deleteMessage(threadId, messageId) { vm.showError(it) }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteMessage = null }) { Text("Cancel") } }
+        )
+    }
     if (confirmRemove) {
         RemoveChatDialog(
             peerName = peer?.displayName?.ifBlank { peer.username } ?: "this person",
@@ -265,7 +281,7 @@ fun ChatConversation(
                                     serverUrl = state.serverUrl,
                                     maxBubble = maxBubble,
                                     animateIn = row.msg.id !in initialIds,
-                                    onDelete = { vm.inbox.deleteMessage(threadId, row.msg.id) { vm.showError(it) } },
+                                    onDelete = { confirmDeleteMessage = row.msg.id },
                                     modifier = Modifier.animateItem()
                                 )
                                 is ChatRow.Pending -> PendingBubbleRow(

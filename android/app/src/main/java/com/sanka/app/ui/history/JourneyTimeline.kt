@@ -1,14 +1,19 @@
 package com.sanka.app.ui.history
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -48,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,7 +127,9 @@ fun JourneyTimeline(
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 0.dp,
     /** When set, only this journey is listed (expanded). */
-    selectedJourneyId: String? = null
+    selectedJourneyId: String? = null,
+    /** History segment being replayed: highlighted and scrolled into view. */
+    activeSegmentIndex: Int? = null
 ) {
     val rows = remember(history, selectedJourneyId) {
         if (selectedJourneyId != null) {
@@ -151,7 +160,7 @@ fun JourneyTimeline(
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         items(rows, key = { row ->
             when (row) {
@@ -172,9 +181,12 @@ fun JourneyTimeline(
                         val key = e.startedAt
                         val selected = selectedJourneyId == key
                         val open = selected || (row.index in defaultOpen) != (key in toggled)
+                        val indexes = e.segments.filter { history.segments.getOrNull(it) != null }
                         JourneyCard(
                             entry = e,
-                            segments = e.segments.mapNotNull { history.segments.getOrNull(it) },
+                            segments = indexes.map { history.segments[it] },
+                            segmentIndexes = indexes,
+                            activeSegmentIndex = if (selected) activeSegmentIndex else null,
                             bubbles = bubbles,
                             expanded = open,
                             selected = selected,
@@ -196,6 +208,8 @@ fun JourneyTimeline(
 private fun JourneyCard(
     entry: TimelineEntryDto,
     segments: List<ActivitySegmentDto>,
+    segmentIndexes: List<Int> = segments.indices.toList(),
+    activeSegmentIndex: Int? = null,
     bubbles: List<BubbleDto>,
     expanded: Boolean,
     selected: Boolean = false,
@@ -218,17 +232,17 @@ private fun JourneyCard(
     ) {
         Column {
             Row(
-                modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+                modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    Modifier.size(40.dp).background(tint.copy(alpha = 0.15f), RoundedCornerShape(11.dp)),
+                    Modifier.size(42.dp).background(tint.copy(alpha = 0.15f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(activityIcon(entry.primaryActivity), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         start?.bubble?.let {
                             Icon(bubbleIconVector(it.icon), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
@@ -285,9 +299,15 @@ private fun JourneyCard(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                Column(Modifier.padding(start = 12.dp, end = 10.dp, bottom = 10.dp)) {
+                Column(Modifier.padding(start = 12.dp, end = 10.dp, bottom = 12.dp)) {
                     segments.forEachIndexed { i, seg ->
-                        SegmentRow(seg, bubbles, first = i == 0, last = i == segments.lastIndex, onClick = { onFocusSegment(seg) })
+                        SegmentRow(
+                            seg, bubbles,
+                            first = i == 0,
+                            last = i == segments.lastIndex,
+                            active = segmentIndexes.getOrNull(i) == activeSegmentIndex && activeSegmentIndex != null,
+                            onClick = { onFocusSegment(seg) }
+                        )
                     }
                 }
             }
@@ -295,12 +315,14 @@ private fun JourneyCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SegmentRow(
     seg: ActivitySegmentDto,
     bubbles: List<BubbleDto>,
     first: Boolean,
     last: Boolean,
+    active: Boolean = false,
     onClick: () -> Unit
 ) {
     val stopped = seg.isStop || seg.activityType == "stationary"
@@ -308,12 +330,20 @@ private fun SegmentRow(
     val rail = MaterialTheme.colorScheme.outline
     val wantsPlace = !isVehicle(seg.activityType) || stopped
     val label = if (wantsPlace) rememberPlaceLabel(seg.place, seg.centerLat, seg.centerLng, bubbles) else null
+    // The activity being replayed lights up and scrolls into view.
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(active) { if (active) bringIntoView.bringIntoView() }
+    val highlight by animateColorAsState(if (active) tint.copy(alpha = 0.14f) else Color.Transparent, label = "segHighlight")
+    val outline by animateColorAsState(if (active) tint.copy(alpha = 0.55f) else Color.Transparent, label = "segOutline")
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoView)
             .height(IntrinsicSize.Min)
             .clip(RoundedCornerShape(10.dp))
+            .background(highlight)
+            .border(1.5.dp, outline, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
     ) {
         Box(Modifier.width(40.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
@@ -337,7 +367,7 @@ private fun SegmentRow(
             }
         }
         Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f).padding(vertical = 7.dp)) {
+        Column(Modifier.weight(1f).padding(vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val speed = if (!stopped && isVehicle(seg.activityType) && seg.avgSpeedMps > 0.5) " · ${(seg.avgSpeedMps * 3.6).toInt()} km/h, max ${(seg.maxSpeedMps * 3.6).toInt()}" else ""
             Text(
                 if (stopped) "Stopped · ${formatDuration(seg.durationSec)}"
@@ -386,9 +416,9 @@ private fun StayCard(entry: TimelineEntryDto, bubbles: List<BubbleDto>, onFocus:
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth()
     ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(40.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape(11.dp)),
+                Modifier.size(42.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -398,8 +428,8 @@ private fun StayCard(entry: TimelineEntryDto, bubbles: List<BubbleDto>, onFocus:
                     modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     label?.let { "At ${it.title}" } ?: "Stayed in one place",
                     style = MaterialTheme.typography.titleSmall,

@@ -149,11 +149,14 @@ struct PathHistoryView: View {
                 }
 
                 if !timeline.isEmpty {
+                    ScrollViewReader { proxy in
                     ScrollView {
                         JourneyTimelineView(
                             history: hist,
                             bubbles: vm.bubbles,
                             selectedJourneyId: journey?.startedAt,
+                            replaySegments: vm.replay.segments,
+                            scrollProxy: proxy,
                             onFocusEntry: { entry in
                                 withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
                                     if entry.isJourney && entry.startedAt != vm.selectedJourneyId { vm.selectJourney(entry) } else { vm.focusTimelineEntry(entry) }
@@ -164,6 +167,10 @@ struct PathHistoryView: View {
                             }
                         )
                         .padding(.bottom, 12)
+                    }
+                    // A fresh scroll position per mode: picking a journey far down the list used to
+                    // leave the view scrolled past its now single card, so it looked empty.
+                    .id(journey.map { "journey-\($0.startedAt)" } ?? "range-\(vm.historyDays)")
                     }
                 } else if hist.segments.isEmpty {
                     SankaCard(padding: 12) {
@@ -258,7 +265,7 @@ struct JourneyReplayCard: View {
     }()
 
     var body: some View {
-        let frame = replay.currentFrame
+        let frame = replay.active ? replay.track?.frame(at: replay.progress, withTrail: false) : nil
         let done = !replay.playing && replay.progress >= 1
         let red = Color(hex: PhotoPinRenderer.pinCoralRedHex)
         HStack(spacing: 10) {
@@ -298,6 +305,23 @@ struct JourneyReplayCard: View {
                     .controlSize(.mini)
             }
 
+            // Moved the map by hand: bring the moving dot back to the middle.
+            if replay.active && !replay.follow {
+                Button {
+                    SankaHaptics.tick()
+                    replay.follow = true
+                } label: {
+                    Image(systemName: "scope")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                        .frame(width: 34, height: 30)
+                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Follow the replay")
+                .transition(.scale.combined(with: .opacity))
+            }
+
             Button {
                 SankaHaptics.tick()
                 replay.cycleSpeed()
@@ -315,5 +339,6 @@ struct JourneyReplayCard: View {
         .padding(.vertical, 7)
         .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: replay.follow)
     }
 }
