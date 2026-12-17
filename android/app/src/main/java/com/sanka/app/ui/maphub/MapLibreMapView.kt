@@ -20,13 +20,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.ActivitySegmentDto
 import com.sanka.app.data.model.BubbleDto
 import com.sanka.app.data.model.GroupMemberLiveDto
-import com.sanka.app.data.model.PathCoordinateDto
 import com.sanka.app.ui.BubbleDraft
 import com.sanka.app.ui.CameraTarget
 import com.sanka.app.ui.history.JourneyReplayController
@@ -69,7 +70,6 @@ private const val SRC_DRAFT_BUBBLE = "sanka-draft-bubble-src"
 private const val SRC_PATHS_WALK = "sanka-paths-walk-src"
 private const val SRC_PATHS_DRIVE = "sanka-paths-drive-src"
 private const val SRC_STOPS = "sanka-stops-src"
-private const val SRC_SCRUBBER = "sanka-scrubber-src"
 private const val SRC_REPLAY_TRAIL = "sanka-replay-trail-src"
 
 private const val SRC_REPLAY_CURRENT = "sanka-replay-current-src"
@@ -89,7 +89,6 @@ fun MapLibreMapView(
     /** Segment indexes of the selected journey (drawn bold, the rest dimmed), or null for none. */
     highlightedSegments: Set<Int>? = null,
     replay: JourneyReplayController? = null,
-    scrubberPoint: PathCoordinateDto?,
     bubbleDraft: BubbleDraft?,
     cameraTarget: CameraTarget?,
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -165,7 +164,7 @@ fun MapLibreMapView(
         }
     }
 
-    LaunchedEffect(styleReady.value, bubbles, showBubbles, showBubbleRadius, historySegments, highlightedSegments, scrubberPoint, bubbleDraft) {
+    LaunchedEffect(styleReady.value, bubbles, showBubbles, showBubbleRadius, bubbleDraft) {
         val style = mapRef.value?.style ?: return@LaunchedEffect
         if (!styleReady.value || !style.isFullyLoaded) return@LaunchedEffect
 
@@ -181,7 +180,22 @@ fun MapLibreMapView(
             }
         }
 
-        updateGeoJson(style, bubbles, bubbleIconKeys, showBubbles, showBubbleRadius, historySegments, highlightedSegments, scrubberPoint, bubbleDraft)
+        updateBubbleSources(style, bubbles, bubbleIconKeys, showBubbles, showBubbleRadius, bubbleDraft)
+    }
+
+    // Paths: a month of history is smoothed once, off the main thread; picking a journey only
+    // re-tags the lines it already has.
+    val smoothedPaths = remember { mutableStateOf<SmoothedPaths?>(null) }
+    LaunchedEffect(historySegments) {
+        val segments = historySegments
+        smoothedPaths.value = withContext(Dispatchers.Default) { SmoothedPaths.of(segments) }
+    }
+    LaunchedEffect(styleReady.value, smoothedPaths.value, highlightedSegments) {
+        val style = mapRef.value?.style ?: return@LaunchedEffect
+        if (!styleReady.value || !style.isFullyLoaded) return@LaunchedEffect
+        // Until the new history is smoothed, keep showing what is drawn.
+        val paths = smoothedPaths.value?.takeIf { it.source == historySegments } ?: return@LaunchedEffect
+        updatePathSources(style, paths, highlightedSegments)
     }
 
     // PhotoPins: merged where they would touch on screen; zooming merges and splits them.
@@ -206,7 +220,9 @@ fun MapLibreMapView(
         }
     }
 
-    // Moving people's activity badges step (walk/run) or roll (drive) with a sonar pulse.
+    // Moving people's activity badges step (walk/run) or roll (drive) with a sonar pulse. Every
+    // frame redraws the map, so it runs at 20 fps: smooth enough for a small bob, and a third less
+    // work than 30 while the map is open.
     LaunchedEffect(styleReady.value, pins.hasMovingBadge) {
         if (!styleReady.value || !pins.hasMovingBadge) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -214,7 +230,7 @@ fun MapLibreMapView(
             while (isActive) {
                 val style = mapRef.value?.style
                 if (style != null && style.isFullyLoaded) animateMovingBadges(style, (System.nanoTime() - start) / 1e9)
-                delay(33L)
+                delay(50L)
             }
         }
     }
@@ -430,7 +446,7 @@ private fun setupLayers(style: Style, density: Float, dark: Boolean) {
     // Same physical size as the iOS PhotoPin (112 pt tall) on every screen density.
     val pinIconSize = pinIconSizeFor(density)
     val bubbleIconSize = (46f * density / 120f).coerceIn(0.75f, 1.50f)
-    listOf(SRC_BUBBLES, SRC_BUBBLE_ICONS, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_REPLAY_CURRENT, SRC_REPLAY_TRAIL, SRC_MEMBERS).forEach { id ->
+    listOf(SRC_BUBBLES, SRC_BUBBLE_ICONS, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_REPLAY_CURRENT, SRC_REPLAY_TRAIL, SRC_MEMBERS).forEach { id ->
         if (style.getSource(id) == null) {
             style.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
         }
@@ -566,25 +582,6 @@ private fun setupLayers(style: Style, density: Float, dark: Boolean) {
         )
     }
 
-    // Interactive timeline scrubber cursor
-    if (style.getLayer("sanka-scrubber-halo") == null) {
-        style.addLayer(
-            CircleLayer("sanka-scrubber-halo", SRC_SCRUBBER).withProperties(
-                PropertyFactory.circleColor("#0D9488"),
-                PropertyFactory.circleRadius(16.0f),
-                PropertyFactory.circleOpacity(0.28f)
-            )
-        )
-        style.addLayer(
-            CircleLayer("sanka-scrubber-dot", SRC_SCRUBBER).withProperties(
-                PropertyFactory.circleColor("#0D9488"),
-                PropertyFactory.circleRadius(8.5f),
-                PropertyFactory.circleStrokeWidth(3.0f),
-                PropertyFactory.circleStrokeColor("#FFFFFF")
-            )
-        )
-    }
-
     // Live friend PhotoPin markers (pure icon layer — name pill is baked into bitmap so OpenFreeMap font glyphs never block rendering)
     if (style.getLayer("sanka-members-anchor") == null) {
         style.addLayer(
@@ -653,15 +650,12 @@ private fun setupLayers(style: Style, density: Float, dark: Boolean) {
 
 private val pinAlpha: Expression get() = Expression.coalesce(Expression.get("pin_alpha"), Expression.literal(1f))
 
-private fun updateGeoJson(
+private fun updateBubbleSources(
     style: Style,
     bubbles: List<BubbleDto>,
     bubbleIconKeys: Map<String, String>,
     showBubbles: Boolean,
     showBubbleRadius: Boolean,
-    historySegments: List<ActivitySegmentDto>,
-    highlightedSegments: Set<Int>?,
-    scrubberPoint: PathCoordinateDto?,
     bubbleDraft: BubbleDraft?
 ) {
     // 1. Bubbles: radius circles (optional) and center icon badges
@@ -694,23 +688,37 @@ private fun updateGeoJson(
         )
     } else emptyList()
     style.getSourceAs<GeoJsonSource>(SRC_DRAFT_BUBBLE)?.setGeoJson(FeatureCollection.fromFeatures(draftFeatures))
+}
 
-    // 3. Activity-colored paths & stops; a selected journey stands out and the rest fades
+/** History paths with their corners already rounded, for the segments in [source]. */
+private class SmoothedPaths(val source: List<ActivitySegmentDto>, val lines: List<LineString?>) {
+    companion object {
+        fun of(segments: List<ActivitySegmentDto>) = SmoothedPaths(
+            segments,
+            segments.map { seg ->
+                if (seg.isStop || seg.points.size < 2) null
+                else LineString.fromLngLats(smoothLine(seg.points.map { it.latitude to it.longitude }).map { Point.fromLngLat(it.second, it.first) })
+            }
+        )
+    }
+}
+
+/** Activity-colored paths and stops; a selected journey stands out and the rest fades. */
+private fun updatePathSources(style: Style, paths: SmoothedPaths, highlightedSegments: Set<Int>?) {
     val walkFeatures = mutableListOf<Feature>()
     val driveFeatures = mutableListOf<Feature>()
     val stopFeatures = mutableListOf<Feature>()
 
-    historySegments.forEachIndexed { idx, seg ->
+    paths.source.forEachIndexed { idx, seg ->
         val hl = when {
             highlightedSegments == null -> 1
             idx in highlightedSegments -> 2
             else -> 0
         }
+        val line = paths.lines[idx]
         if (seg.isStop) {
             stopFeatures.add(Feature.fromGeometry(Point.fromLngLat(seg.centerLng, seg.centerLat)).apply { addNumberProperty("hl", hl) })
-        } else if (seg.points.size >= 2) {
-            val smooth = smoothLine(seg.points.map { it.latitude to it.longitude })
-            val line = LineString.fromLngLats(smooth.map { Point.fromLngLat(it.second, it.first) })
+        } else if (line != null) {
             val feat = Feature.fromGeometry(line).apply {
                 addStringProperty("color", SankaColors.activityHex(seg.activityType))
                 addNumberProperty("hl", hl)
@@ -725,12 +733,6 @@ private fun updateGeoJson(
     style.getSourceAs<GeoJsonSource>(SRC_PATHS_WALK)?.setGeoJson(FeatureCollection.fromFeatures(walkFeatures))
     style.getSourceAs<GeoJsonSource>(SRC_PATHS_DRIVE)?.setGeoJson(FeatureCollection.fromFeatures(driveFeatures))
     style.getSourceAs<GeoJsonSource>(SRC_STOPS)?.setGeoJson(FeatureCollection.fromFeatures(stopFeatures))
-
-    // 4. Scrubber cursor
-    val scrubFeatures = if (scrubberPoint != null) {
-        listOf(Feature.fromGeometry(Point.fromLngLat(scrubberPoint.longitude, scrubberPoint.latitude)))
-    } else emptyList()
-    style.getSourceAs<GeoJsonSource>(SRC_SCRUBBER)?.setGeoJson(FeatureCollection.fromFeatures(scrubFeatures))
 }
 fun geodesicCirclePolygon(latDeg: Double, lngDeg: Double, radiusMeters: Double, vertices: Int = 64): Polygon {
     val earthR = 6371000.0

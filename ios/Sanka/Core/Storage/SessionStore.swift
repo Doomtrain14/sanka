@@ -21,9 +21,11 @@ final class SessionStore {
     }
 
     /// Opt-in: keep GPS and the realtime connection running while the app is in the background.
+    /// Follow moves while Sanka is closed (on by default since 0.1.27, when it started resting
+    /// while you stay put; the old opt-in setting is not carried over).
     var liveBackgroundUpdates: Bool {
-        get { defaults.bool(forKey: "sanka_live_background") }
-        set { defaults.set(newValue, forKey: "sanka_live_background") }
+        get { defaults.object(forKey: "sanka_follow_in_background") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "sanka_follow_in_background") }
     }
 
     /// Draw bubble circles on the map (default on); the bubble icons show either way.

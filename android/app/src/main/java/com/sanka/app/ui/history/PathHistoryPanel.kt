@@ -1,6 +1,5 @@
 package com.sanka.app.ui.history
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.animation.AnimatedVisibility
@@ -57,12 +55,7 @@ private val timeFmt = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.syst
 fun PathHistoryPanel(
     serverUrl: String,
     member: GroupMemberLiveDto,
-    selectedDays: Int,
     history: MemberHistoryResponse?,
-    scrubberIndex: Int,
-    allPoints: List<Pair<String, com.sanka.app.data.model.PathCoordinateDto>>,
-    onChangeDays: (Int) -> Unit,
-    onScrub: (Int) -> Unit,
     onFocusSegment: (ActivitySegmentDto) -> Unit,
     onClose: () -> Unit,
     bubbles: List<com.sanka.app.data.model.BubbleDto> = emptyList(),
@@ -83,7 +76,7 @@ fun PathHistoryPanel(
         modifier = modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header: avatar, name, a compact range selector & close button
+        // Header: avatar (a back button inside a journey), name, how far back history goes, close
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -140,7 +133,11 @@ fun PathHistoryPanel(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        if (journeyMode) "Journey · back to all activity" else "Path History",
+                        when {
+                            journeyMode -> "Journey · back to all activity"
+                            (history?.coveredDays ?: 0) > 0 -> "Path History · last ${daysLabel(history!!.coveredDays)}"
+                            else -> "Path History"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (journeyMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -149,13 +146,6 @@ fun PathHistoryPanel(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            RangeSelector(
-                selectedDays = selectedDays,
-                journeyMode = journeyMode,
-                onChangeDays = onChangeDays,
-                onClearJourney = onClearJourney
-            )
-            Spacer(Modifier.width(4.dp))
             Box(
                 Modifier
                     .size(30.dp)
@@ -231,36 +221,6 @@ fun PathHistoryPanel(
 
         if (journey != null && replay != null && replay.track != null) {
             JourneyReplayCard(replay)
-        } else if (allPoints.size >= 2) {
-            // Slim inline timeline scrubber
-            val currentPair = allPoints[scrubberIndex.coerceIn(0, allPoints.lastIndex)]
-            val currentTime = runCatching { timeFmt.format(Instant.parse(currentPair.second.recordedAt)) }.getOrDefault("")
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (currentTime.isNotBlank()) "$currentTime • ${scrubberIndex + 1}/${allPoints.size}" else "Timeline",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        ActivityBadge(currentPair.first, currentPair.second.speedMps)
-                    }
-                    Slider(
-                        value = scrubberIndex.toFloat(),
-                        onValueChange = { onScrub(it.toInt()) },
-                        valueRange = 0f..allPoints.lastIndex.toFloat(),
-                        modifier = Modifier.fillMaxWidth().height(28.dp)
-                    )
-                }
-            }
         }
 
         // Activities: journeys (A → B) with their walks, drives and stops, plus stays in between
@@ -301,7 +261,7 @@ fun PathHistoryPanel(
         } else if (history.segments.isEmpty()) {
             SankaCard {
                 Text(
-                    "No recorded routes in this time window.",
+                    if (history.coveredDays > 0) "Nothing recorded in the last ${daysLabel(history.coveredDays)}." else "Nothing recorded yet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -390,57 +350,11 @@ private fun CompactStatChip(
     }
 }
 
-/** [journey] 24h 3d 7d 30d as one compact segmented control; picking the current range again leaves the journey. */
-@Composable
-private fun RangeSelector(
-    selectedDays: Int,
-    journeyMode: Boolean,
-    onChangeDays: (Int) -> Unit,
-    onClearJourney: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        AnimatedVisibility(
-            visible = journeyMode,
-            enter = expandHorizontally() + fadeIn(),
-            exit = shrinkHorizontally() + fadeOut()
-        ) {
-            RangeSegment(selected = true, onClick = {}) { color ->
-                Icon(Icons.Rounded.Route, contentDescription = "Selected journey", tint = color, modifier = Modifier.size(14.dp))
-            }
-        }
-        listOf(1 to "24h", 3 to "3d", 7 to "7d", 30 to "30d").forEach { (days, label) ->
-            RangeSegment(
-                selected = selectedDays == days && !journeyMode,
-                onClick = { if (journeyMode && days == selectedDays) onClearJourney() else onChangeDays(days) }
-            ) { color ->
-                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
-            }
-        }
-    }
+/** "24 hours", "1 day", "30 days". */
+fun daysLabel(days: Int): String = when {
+    days <= 1 -> "24 hours"
+    else -> "$days days"
 }
-
-@Composable
-private fun RangeSegment(selected: Boolean, onClick: () -> Unit, content: @Composable (Color) -> Unit) {
-    val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, label = "rangeBg")
-    val fg by animateColorAsState(if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, label = "rangeFg")
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        content(fg)
-    }
-}
-
 /** Fastest moment of a journey, in km/h. */
 fun journeyMaxKmh(segments: List<ActivitySegmentDto>): Int =
     ((segments.filter { SankaColors.activityBucket(it.activityType) != "stationary" }.maxOfOrNull { it.maxSpeedMps } ?: 0.0) * 3.6).toInt()

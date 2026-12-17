@@ -163,7 +163,7 @@ struct SettingsView: View {
                     )) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Live Background Updates").font(.subheadline.weight(.medium))
-                            Text("Keeps your location and chats live while Sanka is closed. Uses more battery; turn it off before reinstalling with Sideloadly.")
+                            Text("Shares your moves live while Sanka is closed. When you stay put, Sanka rests until you leave, which saves battery and lets Sideloadly reinstall it.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -173,7 +173,7 @@ struct SettingsView: View {
 
                     Label {
                         Text(vm.liveBackground
-                             ? "Updates when you move (30 m+) even in the background, and every \(vm.highPrecision ? 1 : 2) min while the app is open."
+                             ? "Updates as you move, even with Sanka closed (needs Location set to Always), and as soon as you leave a place. Every \(vm.highPrecision ? 1 : 2) min while the app is open."
                              : "Updates when you move and every \(vm.highPrecision ? 1 : 2) min while the app is open. In the background iOS only wakes Sanka after larger moves (~500 m).")
                             .font(.caption)
                             .foregroundStyle(SankaColors.muted)
@@ -229,7 +229,7 @@ struct SettingsView: View {
                 }
 
                 SankaCard {
-                    Text("Location History (30-day retention)").font(.headline)
+                    Text("Location History").font(.headline)
                     HStack(spacing: 8) {
                         Button("Clear >7d") { Task { await vm.clearHistory(hoursAgo: 7 * 24) } }
                             .buttonStyle(SankaSecondaryButtonStyle())

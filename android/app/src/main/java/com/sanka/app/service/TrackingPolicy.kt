@@ -110,6 +110,17 @@ class TrackingPolicy(private val highPrecision: Boolean) {
         return Decision(candidate, reported, speed, change)
     }
 
+    /**
+     * A rough Wi-Fi/cell fix while still is normally good enough: it is uploaded as the known still
+     * place. Only when it can't vouch for that place (no place yet, or it points far away) is a
+     * short burst of GPS worth its battery.
+     */
+    fun needsPreciseFix(fix: Fix): Boolean {
+        if (mode != Mode.STILL || fix.accuracyM <= GOOD_ACCURACY_M) return false
+        val known = lastGood ?: return true
+        return distanceMeters(known, fix) > fix.accuracyM + 150
+    }
+
     /** Activity recognition saw the phone start moving: switch to GPS right away. */
     fun onMotionStarted(nowMs: Long): Boolean {
         if (mode == Mode.MOVING) return false

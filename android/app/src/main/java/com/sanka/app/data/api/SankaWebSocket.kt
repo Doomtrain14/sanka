@@ -54,6 +54,9 @@ class SankaWebSocket(
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
     private var socket: WebSocket? = null
+    /** The app isn't on screen: the server then skips live map traffic (see [setBackground]). */
+    @Volatile
+    private var background = true
     private var reconnectJob: Job? = null
     private var activeBaseUrl: String = ""
     @Volatile
@@ -79,6 +82,23 @@ class SankaWebSocket(
         reconnectJob?.cancel()
         attempt = 0
         openSocket()
+    }
+
+    /**
+     * Tells the server whether the app is on screen. In the background it stops sending other
+     * members' moves and battery changes, which would otherwise wake the radio all day; chats and
+     * alerts still arrive.
+     */
+    @Synchronized
+    fun setBackground(inBackground: Boolean) {
+        if (background == inBackground) return
+        background = inBackground
+        if (_connected.value) socket?.let(::sendPresence)
+    }
+
+    private fun sendPresence(ws: WebSocket) {
+        val state = if (background) "background" else "foreground"
+        ws.send("""{"type":"presence","payload":{"state":"$state"}}""")
     }
 
     @Synchronized
@@ -108,6 +128,7 @@ class SankaWebSocket(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (webSocket !== socket) return
                 attempt = 0
+                sendPresence(webSocket)
                 _connected.value = true
                 _events.tryEmit(RealtimeEvent(EVENT_CONNECTED, "{}"))
             }

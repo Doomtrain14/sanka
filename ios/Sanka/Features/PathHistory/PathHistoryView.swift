@@ -6,7 +6,7 @@ struct PathHistoryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Compact header: avatar, name, inline date-range chips & close button on one row
+            // Header: avatar (a back button inside a journey), name, how far back history goes, close
             HStack(spacing: 8) {
                 ZStack {
                     if journey != nil {
@@ -35,7 +35,7 @@ struct PathHistoryView: View {
                     Text(member.displayName)
                         .font(.sanka(15, weight: .semibold))
                         .lineLimit(1)
-                    Text(journey != nil ? "Journey · back to all activity" : "Path History")
+                    Text(headerSubtitle)
                         .font(.sanka(11, weight: journey != nil ? .medium : .regular))
                         .foregroundStyle(journey != nil ? SankaColors.brandPrimary : SankaColors.muted)
                         .lineLimit(1)
@@ -45,50 +45,17 @@ struct PathHistoryView: View {
                 .layoutPriority(-1)
                 Spacer(minLength: 4)
 
-                // Range pills: [selected journey] 24h 3d 7d 30d
-                HStack(spacing: 3) {
-                    if journey != nil {
-                        Image(systemName: "point.topleft.down.to.point.bottomright.curvepath.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .accessibilityLabel("Selected journey")
-                            .transition(.scale.combined(with: .opacity))
+                Button {
+                    SankaHaptics.tap()
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                        vm.closeMemberHistory()
                     }
-                    ForEach([(1, "24h"), (3, "3d"), (7, "7d"), (30, "30d")], id: \.0) { days, label in
-                        let sel = vm.historyDays == days && journey == nil
-                        Button {
-                            SankaHaptics.tick()
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
-                                if journey != nil && days == vm.historyDays {
-                                    vm.clearSelectedJourney()
-                                } else {
-                                    Task { await vm.openMemberHistory(member, days: days) }
-                                }
-                            }
-                        } label: {
-                            Text(label)
-                                .font(.sanka(11, weight: .semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 5)
-                                .background(sel ? SankaColors.brandPrimary : SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                .foregroundStyle(sel ? .white : SankaColors.muted)
-                        }
-                    }
-                    Button {
-                        SankaHaptics.tap()
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
-                            vm.closeMemberHistory()
-                        }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 20))
-                            .foregroundStyle(SankaColors.muted)
-                    }
-                    .padding(.leading, 2)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(SankaColors.muted)
                 }
+                .accessibilityLabel("Close history")
             }
 
             DeviceInfoChipsView(device: member.device, lastSeenISO: member.location?.recordedAt)
@@ -110,35 +77,9 @@ struct PathHistoryView: View {
                     }
                 }
 
-                let pts = vm.allHistoryPoints
                 if journey != nil, vm.replay.track != nil {
                     JourneyReplayCard(replay: vm.replay)
                         .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                } else if pts.count >= 2 {
-                    // Slim inline timeline scrubber
-                    let cur = pts[min(vm.scrubberIndex, pts.count - 1)]
-                    VStack(spacing: 4) {
-                        HStack {
-                            Text("\(SankaFormatting.shortTimeString(cur.1.recordedAt)) • \(vm.scrubberIndex + 1)/\(pts.count)")
-                                .font(.sanka(11, weight: .medium))
-                                .foregroundStyle(SankaColors.muted)
-                            Spacer()
-                            ActivityBadgeView(activityType: cur.0, speedMPS: cur.1.speedMPS)
-                        }
-                        Slider(
-                            value: Binding(
-                                get: { Double(vm.scrubberIndex) },
-                                set: { vm.setScrubberIndex(Int($0)) }
-                            ),
-                            in: 0...Double(pts.count - 1),
-                            step: 1
-                        )
-                        .tint(SankaColors.brandPrimary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
                 }
 
                 // Activities: journeys (A → B) with their walks, drives and stops, plus stays in between
@@ -189,11 +130,11 @@ struct PathHistoryView: View {
                     }
                     // A fresh scroll position per mode: picking a journey far down the list used to
                     // leave the view scrolled past its now single card, so it looked empty.
-                    .id(journey.map { "journey-\($0.startedAt)" } ?? "range-\(vm.historyDays)")
+                    .id(journey.map { "journey-\($0.startedAt)" } ?? "all")
                     }
                 } else if hist.segments.isEmpty {
                     SankaCard(padding: 12) {
-                        Text("No recorded routes in this time window.")
+                        Text(hist.coveredDays > 0 ? "Nothing recorded in the last \(MemberHistoryResponse.daysLabel(hist.coveredDays))." : "Nothing recorded yet.")
                             .font(.sanka(13))
                             .foregroundStyle(SankaColors.muted)
                     }
@@ -251,6 +192,14 @@ struct PathHistoryView: View {
     }
 
     private var journey: TimelineEntryDto? { vm.selectedJourney }
+
+    private var headerSubtitle: String {
+        if journey != nil { return "Journey · back to all activity" }
+        if let days = vm.historyResponse?.coveredDays, days > 0 {
+            return "Path History · last \(MemberHistoryResponse.daysLabel(days))"
+        }
+        return "Path History"
+    }
 
     private func backToAllActivity() {
         SankaHaptics.tap()

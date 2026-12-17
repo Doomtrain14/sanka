@@ -255,10 +255,9 @@ class LocationForegroundService : Service() {
                 applyMode(TrackingPolicy.Mode.MOVING, force = true)
             }
         }
-        // A rough Wi-Fi/cell fix while still: ask once per heartbeat for a precise one.
-        if (p.mode == TrackingPolicy.Mode.STILL && fix.accuracyM > TrackingPolicy.GOOD_ACCURACY_M &&
-            lastFixMs - lastPreciseRequestMs >= p.heartbeatMs
-        ) {
+        // A rough Wi-Fi/cell fix that doesn't match the still place: ask (at most once per
+        // heartbeat) for a precise one.
+        if (p.needsPreciseFix(fix) && lastFixMs - lastPreciseRequestMs >= p.heartbeatMs) {
             lastPreciseRequestMs = lastFixMs
             requestFreshFix()
         }

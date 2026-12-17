@@ -70,6 +70,7 @@ func main() {
 	grpSvc := groups.NewService(pool)
 	devSvc := devices.NewService(pool)
 	locSvc := locations.NewService(pool, privSvc)
+	locSvc.SetHistoryDays(cfg.LocationRetentionDays)
 	bubSvc := bubbles.NewService(pool, privSvc)
 	hub := realtime.NewHub(rdb)
 	hub.StartRedisSubscriber(ctx)

@@ -75,6 +75,8 @@ type MemberHistoryResponse struct {
 	// Timeline groups Segments into stays and journeys (A → B); places may still be resolving.
 	Timeline      []TimelineEntry `json:"timeline"`
 	PlacesPending bool            `json:"places_pending,omitempty"`
+	// HistoryDays is how far back history goes on this server (set by the admin).
+	HistoryDays int `json:"history_days"`
 }
 
 type LiveLocation struct {
@@ -104,13 +106,37 @@ type GroupMemberLive struct {
 }
 
 type Service struct {
-	pool    *pgxpool.Pool
-	privacy *privacy.Service
-	places  PlaceResolver
+	pool        *pgxpool.Pool
+	privacy     *privacy.Service
+	places      PlaceResolver
+	historyDays int
 }
 
+// maxHistoryPoints bounds one history response; the newest points are kept.
+const maxHistoryPoints = 50000
+
 func NewService(pool *pgxpool.Pool, priv *privacy.Service) *Service {
-	return &Service{pool: pool, privacy: priv}
+	return &Service{pool: pool, privacy: priv, historyDays: 30}
+}
+
+// SetHistoryDays sets how many days of history members can look back on (the retention period).
+func (s *Service) SetHistoryDays(days int) {
+	if days >= 1 {
+		s.historyDays = days
+	}
+}
+
+// HistoryWindow clamps a requested history range to the days kept on this server. A missing
+// start means the whole period.
+func HistoryWindow(from, to, now time.Time, days int) (time.Time, time.Time) {
+	if to.IsZero() || to.After(now) {
+		to = now
+	}
+	window := time.Duration(days) * 24 * time.Hour
+	if from.IsZero() || to.Sub(from) > window {
+		from = to.Add(-window)
+	}
+	return from, to
 }
 
 // SetPlaceResolver enables place names in member history (optional).
@@ -575,23 +601,20 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 		return nil, ErrForbidden
 	}
 
-	if to.IsZero() {
-		to = time.Now().UTC()
-	}
-	if from.IsZero() {
-		from = to.Add(-24 * time.Hour)
-	}
-	if to.Sub(from) > 31*24*time.Hour {
-		from = to.Add(-31 * 24 * time.Hour)
-	}
+	from, to = HistoryWindow(from, to, time.Now().UTC(), s.historyDays)
 
+	// Newest first so a very active member loses their oldest days, not today.
 	rows, err := s.pool.Query(ctx, `
 		SELECT latitude, longitude, accuracy_m, altitude_m, speed_mps, heading_deg, activity_type, activity_confidence, recorded_at
-		FROM location_points
-		WHERE user_id = $1 AND recorded_at >= $2 AND recorded_at <= $3
+		FROM (
+			SELECT latitude, longitude, accuracy_m, altitude_m, speed_mps, heading_deg, activity_type, activity_confidence, recorded_at
+			FROM location_points
+			WHERE user_id = $1 AND recorded_at >= $2 AND recorded_at <= $3
+			ORDER BY recorded_at DESC
+			LIMIT $4
+		) recent
 		ORDER BY recorded_at ASC
-		LIMIT 20000
-	`, subjectID, from, to)
+	`, subjectID, from, to, maxHistoryPoints)
 	if err != nil {
 		return nil, err
 	}
@@ -613,12 +636,13 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 
 	segments, summary := BuildActivitySegments(pts)
 	hist := &MemberHistoryResponse{
-		UserID:   subjectID,
-		From:     from,
-		To:       to,
-		Summary:  summary,
-		Segments: segments,
-		Timeline: BuildTimeline(segments, time.Now().UTC()),
+		UserID:      subjectID,
+		From:        from,
+		To:          to,
+		Summary:     summary,
+		Segments:    segments,
+		Timeline:    BuildTimeline(segments, time.Now().UTC()),
+		HistoryDays: s.historyDays,
 	}
 	s.annotatePlaces(ctx, hist)
 	return hist, nil

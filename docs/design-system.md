@@ -70,7 +70,7 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 - **Map Animations Off the Style**: Anything that moves every frame (merging/splitting pins, the replay marker) is a native view over the map, never a per-frame GeoJSON update.
 - **Activity Badge Morph**: Animated crossfade + scale transition when a member transitions between stationary, walking, and driving.
 - **Bubble Map Studio**: Translucent radar circle smoothly interpolates radius in real time with slider changes + tactile haptic ticks.
-- **Path Timeline Scrubber**: Smooth animated cursor glides across color-coded segments updating timestamp, speed, and activity pill live.
+- **Path History**: everything the server keeps ("last 30 days"), arranged into journeys under day headers; a selected journey and its replay take the place of a range picker or timeline scrubber.
 
 ## Adaptive Tablet Layouts
 

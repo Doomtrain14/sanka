@@ -108,11 +108,9 @@ final class SankaViewModel: ObservableObject {
     @Published var cameraTarget: CameraTarget?
 
     @Published var historyMember: GroupMemberLiveDto?
-    @Published var historyDays: Int = 1
     @Published var historyResponse: MemberHistoryResponse?
     /// startedAt of the journey picked in path history; the map and timeline focus on it.
     @Published var selectedJourneyId: String?
-    @Published var scrubberIndex: Int = 0
     /// Places along the selected journey, for the replay player's "where now".
     @Published var journeyPlaces: [JourneyPlace] = []
     /// Time-lapse replay of the selected journey (observed only by the replay controls).
@@ -165,14 +163,6 @@ final class SankaViewModel: ObservableObject {
     var selectedJourneySegmentIndexes: [Int] {
         guard let journey = selectedJourney, let segs = historyResponse?.segments else { return [] }
         return journey.segments.filter { segs.indices.contains($0) }
-    }
-
-    /// Points for the timeline scrubber: the selected journey only, or the whole range.
-    var allHistoryPoints: [(String, PathCoordinateDto)] {
-        let segs = selectedJourney != nil ? selectedJourneySegments : (historyResponse?.segments ?? [])
-        return segs.flatMap { seg in
-            seg.points.map { (seg.activityType, $0) }
-        }
     }
 
     /// Always merges the signed-in user's latest avatar & live GPS fix so your own PhotoPin is always visible on the map.
@@ -269,7 +259,7 @@ final class SankaViewModel: ObservableObject {
             }
         }
 
-        locationTracker.onPointRecorded = { [weak self] point in
+        locationTracker.onPointRecorded = { [weak self] point, urgent in
             Task { @MainActor in
                 guard let self else { return }
                 let live = LiveLocationDto(
@@ -289,13 +279,18 @@ final class SankaViewModel: ObservableObject {
                     self.cameraTarget = CameraTarget(latitude: live.latitude, longitude: live.longitude, zoom: self.centerOnNextFix ? 15.8 : 15.2)
                     self.centerOnNextFix = false
                 }
-                await self.enqueueAndFlushLocation(point)
+                await self.enqueueLocation(point, urgent: urgent)
                 if UIApplication.shared.applicationState != .active {
                     self.inbox.backgroundPollIfDue()
                 }
             }
         }
+        locationTracker.onBackgroundMovingChange = { [weak self] moving in
+            Task { @MainActor in self?.backgroundMovingChanged(moving) }
+        }
 
+        // iOS may start Sanka in the background for a location event.
+        ws.setBackground(UIApplication.shared.applicationState == .background)
         if isAuthenticated {
             ws.connect(baseURL: store.serverURL)
             SankaNotificationManager.shared.requestAuthorization()
@@ -307,15 +302,39 @@ final class SankaViewModel: ObservableObject {
             Task { await refreshAll() }
         }
 
-        // Gentle 15s live polling fallback so other members' battery/phone/network/status stay fresh
+        // Fallback for the map while it is on screen: realtime events do most of the work, so poll
+        // every 15 s only when the socket is down (a minute otherwise, to catch anything missed).
         Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                let connected = self?.inbox.connected ?? false
+                try? await Task.sleep(nanoseconds: connected ? 60_000_000_000 : 15_000_000_000)
                 guard let self else { break }
-                if self.isAuthenticated && self.activeTab == .map, let gid = self.selectedGroupId {
-                    await self.loadGroupLive(gid)
+                if UIApplication.shared.applicationState == .active && self.activeTab == .map {
+                    await self.refreshLiveNow()
                 }
             }
+        }
+    }
+
+    private var liveRefreshTask: Task<Void, Never>?
+    private var lastLiveRefreshAt = Date.distantPast
+
+    func refreshLiveNow() async {
+        guard isAuthenticated, let gid = selectedGroupId else { return }
+        lastLiveRefreshAt = Date()
+        await loadGroupLive(gid)
+    }
+
+    /// Someone in the group moved or their phone changed. Moving members report every few seconds,
+    /// so these come in bursts: refresh at most every 3 s, and not at all while Sanka is hidden.
+    private func requestLiveRefresh() {
+        guard UIApplication.shared.applicationState == .active, liveRefreshTask == nil else { return }
+        let wait = 3 - Date().timeIntervalSince(lastLiveRefreshAt)
+        liveRefreshTask = Task { [weak self] in
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            guard let self else { return }
+            self.liveRefreshTask = nil
+            await self.refreshLiveNow()
         }
     }
 
@@ -398,9 +417,7 @@ final class SankaViewModel: ObservableObject {
     private func handleRealtimeEvent(_ ev: SankaRealtimeEvent) {
         switch ev.type {
         case "member.location", "member.device", "member.profile":
-            if let gid = selectedGroupId {
-                Task { await loadGroupLive(gid) }
-            }
+            requestLiveRefresh()
         case "bubble.triggered":
             let bubbleName = ev.payload["bubble_name"] as? String ?? "Bubble"
             let subject = ev.payload["subject_name"] as? String ?? "Friend"
@@ -523,21 +540,35 @@ final class SankaViewModel: ObservableObject {
         SankaNotificationManager.shared.requestAuthorization()
     }
 
-    /// With live background updates on, iOS keeps the app running for continuous location, so the
-    /// socket stays open and chats/alerts arrive in real time. Otherwise it closes (a live socket in
-    /// a suspended sideloaded app can stall reinstalls) and location wakes poll for news instead.
+    /// While Sanka follows a move in the background it keeps running, so the socket stays open
+    /// (without live map traffic) and chats/alerts arrive in real time. Otherwise, and as soon as it
+    /// settles, the socket closes (a live socket in a suspended sideloaded app can stall reinstalls)
+    /// and location wakes poll for news instead.
     func pauseRealtime() {
         inbox.isAppActive = false
-        if !(liveBackground && trackingEnabled) {
+        ws.setBackground(true)
+        flushLocationsBeforeSuspend()
+        if !(trackingEnabled && locationTracker.followsMovesInBackground) {
             ws.disconnect()
         }
     }
 
     func resumeRealtime() {
         inbox.isAppActive = true
+        ws.setBackground(false)
         guard isAuthenticated, let token = store.accessToken, !token.isEmpty else { return }
         ws.connect(baseURL: store.serverURL)
         inbox.catchUp(postAlerts: false)
+    }
+
+    private func backgroundMovingChanged(_ moving: Bool) {
+        guard isAuthenticated, UIApplication.shared.applicationState != .active else { return }
+        if moving {
+            ws.connect(baseURL: store.serverURL)
+        } else {
+            flushLocationsBeforeSuspend()
+            ws.disconnect()
+        }
     }
 
     func logout() async {
@@ -663,14 +694,68 @@ final class SankaViewModel: ObservableObject {
         }
     }
 
-    private func enqueueAndFlushLocation(_ point: PointInputDto) async {
+    private var flushTask: Task<Void, Never>?
+    private var lastFlushAt = Date.distantPast
+    private var flushing = false
+    private var flushAgain = false
+
+    /// Points on the move go out in small batches instead of one request per fix, so the radio can
+    /// rest in between; changes of activity, arrivals and one-off fixes go out right away.
+    private func enqueueLocation(_ point: PointInputDto, urgent: Bool) async {
         await offlineQueue.enqueue(point)
-        let batch = await offlineQueue.peekBatch(limit: 100)
-        guard !batch.isEmpty else { return }
+        let wait = uploadGap(for: point.activityType) - Date().timeIntervalSince(lastFlushAt)
+        if urgent || wait <= 0 {
+            await flushLocations()
+        } else if flushTask == nil {
+            flushTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                self.flushTask = nil
+                await self.flushLocations()
+            }
+        }
+    }
+
+    /// Every 10 s driving and 20 s on foot (half with high precision), like Android.
+    private func uploadGap(for activity: String) -> TimeInterval {
+        let base: TimeInterval
+        switch activity {
+        case "driving": base = 10
+        case "walking", "running": base = 20
+        default: base = 0
+        }
+        return highPrecision ? base / 2 : base
+    }
+
+    func flushLocations() async {
+        if flushing {
+            flushAgain = true
+            return
+        }
+        flushing = true
+        defer { flushing = false }
         struct BatchReq: Encodable { let points: [PointInputDto]; let device: DeviceStatus }
-        let dev = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
-        if let _: LocationBatchResponse = try? await api.request("POST", path: "/api/v1/locations/batch", body: BatchReq(points: batch, device: dev)) {
-            await offlineQueue.removeFirst(batch.count)
+        repeat {
+            flushAgain = false
+            lastFlushAt = Date()
+            for _ in 0..<5 {
+                let batch = await offlineQueue.peekBatch(limit: 100)
+                guard !batch.isEmpty else { break }
+                let dev = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
+                guard let _: LocationBatchResponse = try? await api.request("POST", path: "/api/v1/locations/batch", body: BatchReq(points: batch, device: dev)) else { break }
+                await offlineQueue.removeFirst(batch.count)
+            }
+        } while flushAgain
+    }
+
+    /// Sends what is waiting before iOS suspends the app (going to the background, or settling).
+    private func flushLocationsBeforeSuspend() {
+        flushTask?.cancel()
+        flushTask = nil
+        let work = BackgroundWork(name: "sanka-upload")
+        Task { [weak self] in
+            await self?.flushLocations()
+            work.end()
         }
     }
 
@@ -904,29 +989,37 @@ final class SankaViewModel: ObservableObject {
 
     private var placesRefreshTask: Task<Void, Never>?
 
-    func openMemberHistory(_ member: GroupMemberLiveDto, days: Int = 1) async {
+    /// Path history asks for this far back; the server answers with the days its admin keeps.
+    private static let historyRequestDays = 3650
+
+    /// Opens everything the server keeps for this member (the retention period its admin set),
+    /// arranged into journeys. The map starts on their latest journey.
+    func openMemberHistory(_ member: GroupMemberLiveDto) async {
         guard let gid = selectedGroupId else { return }
         placesRefreshTask?.cancel()
         journeyPlacesTask?.cancel()
         journeyPlaces = []
         historyMember = member
-        historyDays = days
+        historyResponse = nil
         selectedJourneyId = nil
         replay.load(nil)
-        scrubberIndex = 0
 
         let iso = ISO8601DateFormatter()
         let to = Date()
-        let from = to.addingTimeInterval(TimeInterval(-days * 86400))
+        let from = to.addingTimeInterval(TimeInterval(-Self.historyRequestDays * 86400))
         let path = "/api/v1/groups/\(gid)/members/\(member.userId)/history?from=\(iso.string(from: from))&to=\(iso.string(from: to))"
         do {
             let hist: MemberHistoryResponse = try await api.request("GET", path: path)
+            guard historyMember?.userId == member.userId else { return }
             historyResponse = hist
-            if let first = hist.segments.first?.points.first {
-                cameraTarget = CameraTarget(latitude: first.latitude, longitude: first.longitude, zoom: 14.5)
+            let timeline = hist.timeline ?? []
+            if let latest = timeline.last(where: \.isJourney) ?? timeline.last {
+                focusTimelineEntry(latest)
+            } else if let last = hist.segments.last?.points.last {
+                cameraTarget = CameraTarget(latitude: last.latitude, longitude: last.longitude, zoom: 14.5)
             }
             if hist.placesPending == true {
-                refreshPendingPlaces(path: path, memberId: member.userId, days: days)
+                refreshPendingPlaces(path: path, memberId: member.userId)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -934,14 +1027,13 @@ final class SankaViewModel: ObservableObject {
     }
 
     /// The server is still naming places: fetch the same window again a few times to fill them in.
-    private func refreshPendingPlaces(path: String, memberId: String, days: Int) {
+    private func refreshPendingPlaces(path: String, memberId: String) {
         placesRefreshTask = Task { [weak self] in
             for _ in 0..<3 {
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
-                guard let self, !Task.isCancelled,
-                      self.historyMember?.userId == memberId, self.historyDays == days else { return }
+                guard let self, !Task.isCancelled, self.historyMember?.userId == memberId else { return }
                 guard let fresh: MemberHistoryResponse = try? await self.api.request("GET", path: path) else { continue }
-                guard !Task.isCancelled, self.historyMember?.userId == memberId, self.historyDays == days else { return }
+                guard !Task.isCancelled, self.historyMember?.userId == memberId else { return }
                 self.historyResponse = fresh
                 if fresh.placesPending != true { return }
             }
@@ -956,13 +1048,11 @@ final class SankaViewModel: ObservableObject {
         historyResponse = nil
         selectedJourneyId = nil
         replay.load(nil)
-        scrubberIndex = 0
     }
 
-    /// Picks a journey: the map highlights its path, the list and scrubber show only it.
+    /// Picks a journey: the map highlights its path and the list shows only it.
     func selectJourney(_ entry: TimelineEntryDto) {
         selectedJourneyId = entry.startedAt
-        scrubberIndex = 0
         replay.load(ReplayTrack.fromSegments(selectedJourneySegments, indexes: selectedJourneySegmentIndexes))
         focusTimelineEntry(entry)
         loadJourneyPlaces(entry)
@@ -973,7 +1063,6 @@ final class SankaViewModel: ObservableObject {
         journeyPlacesTask?.cancel()
         journeyPlaces = []
         selectedJourneyId = nil
-        scrubberIndex = 0
         replay.load(nil)
         let points = (historyResponse?.segments ?? []).flatMap { seg in seg.points.map { ($0.latitude, $0.longitude) } }
         if !points.isEmpty {
@@ -1034,15 +1123,6 @@ final class SankaViewModel: ObservableObject {
         }
         let fit = SankaGeoMath.cameraToFit(points)
         cameraTarget = CameraTarget(latitude: fit.latitude, longitude: fit.longitude, zoom: fit.zoom)
-    }
-
-    func setScrubberIndex(_ idx: Int) {
-        let pts = allHistoryPoints
-        guard !pts.isEmpty else { return }
-        let clamped = max(0, min(idx, pts.count - 1))
-        scrubberIndex = clamped
-        let pt = pts[clamped].1
-        cameraTarget = CameraTarget(latitude: pt.latitude, longitude: pt.longitude, zoom: 15.2)
     }
 
     // MARK: - Bubble Map Spaces
@@ -1303,5 +1383,24 @@ final class SankaViewModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+/// Keeps the app awake until a short piece of work (an upload) finishes as it heads into the
+/// background.
+@MainActor
+final class BackgroundWork {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

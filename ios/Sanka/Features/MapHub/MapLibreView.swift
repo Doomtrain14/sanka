@@ -502,7 +502,6 @@ struct MapLibreView: UIViewRepresentable {
     let bubbles: [BubbleDto]
     let showBubbles: Bool
     let historySegments: [ActivitySegmentDto]
-    let scrubberPoint: PathCoordinateDto?
     let bubbleDraft: BubbleDraft?
     let cameraTarget: CameraTarget?
     let isDark: Bool
@@ -600,8 +599,34 @@ struct MapLibreView: UIViewRepresentable {
 
     private func applyData(to style: MLNStyle, coordinator: Coordinator) {
         ensureLayers(style, coordinator: coordinator)
+        // SwiftUI calls this on nearly every change (each location fix, each member refresh), so
+        // bubbles and paths are only rebuilt when they changed: a month of paths takes a while.
+        let bubbleSig = Self.bubbleSignature(bubbles, show: showBubbles, radius: showBubbleRadius)
+        if bubbleSig != coordinator.bubbleSignature {
+            coordinator.bubbleSignature = bubbleSig
+            applyBubbles(to: style, coordinator: coordinator)
+        }
+        let draft = bubbleDraft?.active == true ? bubbleDraft : nil
+        if draft != coordinator.drawnDraft || !coordinator.draftDrawn {
+            coordinator.drawnDraft = draft
+            coordinator.draftDrawn = true
+            applyDraft(draft, to: style)
+        }
+        let historySig = Self.historySignature(historySegments, highlighted: highlightedSegments)
+        let historyChanged = historySig != coordinator.historySignature
+        if historyChanged {
+            coordinator.historySignature = historySig
+            applyPaths(to: style, coordinator: coordinator)
+        }
+        applyMembers(to: style, coordinator: coordinator)
+        // Keep an active journey replay drawn after the paths were redrawn.
+        if historyChanged, let mapView = coordinator.mapView {
+            coordinator.applyReplay(replay?.currentFrame, style: style, mapView: mapView)
+        }
+    }
 
-        // 1. Bubbles (polygons + center icon badges)
+    /// Bubble circles (optional) and their center icon badges.
+    private func applyBubbles(to style: MLNStyle, coordinator: Coordinator) {
         var bubbleShapes: [MLNPolygonFeature] = []
         var bubbleIconPts: [MLNPointFeature] = []
         if showBubbles {
@@ -627,10 +652,12 @@ struct MapLibreView: UIViewRepresentable {
         }
         (style.source(withIdentifier: "sanka-bubbles-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: bubbleShapes)
         (style.source(withIdentifier: "sanka-bubble-icons-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: bubbleIconPts)
+    }
 
-        // 2. Interactive draft bubble
+    /// The bubble being placed or edited.
+    private func applyDraft(_ draft: BubbleDraft?, to style: MLNStyle) {
         var draftShapes: [MLNPolygonFeature] = []
-        if let draft = bubbleDraft, draft.active {
+        if let draft {
             var coords = SankaGeoMath.geodesicCircleCoordinates(latDeg: draft.centerLat, lngDeg: draft.centerLng, radiusMeters: draft.radiusM)
             let poly = MLNPolygonFeature(coordinates: &coords, count: UInt(coords.count))
             draftShapes.append(poly)
@@ -639,8 +666,19 @@ struct MapLibreView: UIViewRepresentable {
             (style.layer(withIdentifier: "sanka-draft-stroke") as? MLNLineStyleLayer)?.lineColor = NSExpression(forConstantValue: draftColor)
         }
         (style.source(withIdentifier: "sanka-draft-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: draftShapes)
+    }
 
-        // 3. Walk / run / drive paths + stops; a selected journey glows and the rest of the range dims
+    /// Walk / run / drive paths + stops; a selected journey glows and the rest dims.
+    private func applyPaths(to style: MLNStyle, coordinator: Coordinator) {
+        // Rounded corners are worked out once per history; picking a journey only regroups them.
+        let linesKey = Self.historySignature(historySegments, highlighted: nil)
+        if coordinator.smoothedKey != linesKey {
+            coordinator.smoothedKey = linesKey
+            coordinator.smoothedLines = historySegments.map { seg in
+                seg.isStop || seg.points.count < 2 ? nil
+                    : PathSmoothing.smooth(seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) })
+            }
+        }
         var walkLines: [MLNPolylineFeature] = []
         var driveLines: [MLNPolylineFeature] = []
         var runLines: [MLNPolylineFeature] = []
@@ -655,8 +693,7 @@ struct MapLibreView: UIViewRepresentable {
                 stopPts.append(pt)
                 continue
             }
-            guard seg.points.count >= 2 else { continue }
-            var coords = PathSmoothing.smooth(seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) })
+            guard var coords = coordinator.smoothedLines.indices.contains(i) ? coordinator.smoothedLines[i] : nil else { continue }
             if let highlighted = highlightedSegments {
                 guard highlighted.contains(i) else {
                     dimLines.append(MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count)))
@@ -677,17 +714,10 @@ struct MapLibreView: UIViewRepresentable {
         (style.source(withIdentifier: "sanka-drive-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: driveLines)
         (style.source(withIdentifier: "sanka-other-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: runLines)
         (style.source(withIdentifier: "sanka-stops-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: stopPts)
+    }
 
-        // 4. Scrubber cursor
-        var scrubPts: [MLNPointFeature] = []
-        if let sp = scrubberPoint {
-            let pt = MLNPointFeature()
-            pt.coordinate = CLLocationCoordinate2D(latitude: sp.latitude, longitude: sp.longitude)
-            scrubPts.append(pt)
-        }
-        (style.source(withIdentifier: "sanka-scrubber-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: scrubPts)
-
-        // 5. Live members: PhotoPins merge where they'd touch on screen (zooming merges and splits them)
+    /// Live members: PhotoPins merge where they'd touch on screen (zooming merges and splits them).
+    private func applyMembers(to style: MLNStyle, coordinator: Coordinator) {
         if let mapView = coordinator.mapView {
             let signature = Self.memberSignature(members, serverURL: serverURL, selfId: currentUserId)
             if signature != coordinator.memberSignature {
@@ -707,9 +737,35 @@ struct MapLibreView: UIViewRepresentable {
                     }
                 }
             }
-            // 6. Keep an active journey replay drawn after the data refresh
-            coordinator.applyReplay(replay?.currentFrame, style: style, mapView: mapView)
         }
+    }
+
+    private static func bubbleSignature(_ bubbles: [BubbleDto], show: Bool, radius: Bool) -> Int {
+        var h = Hasher()
+        h.combine(show)
+        h.combine(radius)
+        for b in bubbles {
+            h.combine(b.id)
+            h.combine(b.isActive)
+            h.combine(b.centerLat)
+            h.combine(b.centerLng)
+            h.combine(b.radiusM)
+            h.combine(b.icon)
+            h.combine(b.color)
+            h.combine(b.name)
+        }
+        return h.finalize()
+    }
+
+    private static func historySignature(_ segments: [ActivitySegmentDto], highlighted: Set<Int>?) -> Int {
+        var h = Hasher()
+        h.combine(segments.count)
+        for s in segments {
+            h.combine(s.startedAt)
+            h.combine(s.points.count)
+        }
+        h.combine(highlighted.map { $0.sorted() })
+        return h.finalize()
     }
 
     /// What the pins show; SwiftUI calls updateUIView often, so pins only rebuild when this changes.
@@ -752,6 +808,13 @@ struct MapLibreView: UIViewRepresentable {
         var historySegments: [ActivitySegmentDto] = []
         let pins = MemberPinsController()
         var memberSignature: String?
+        /// What the bubble, draft and path sources hold; cleared whenever the style (re)loads.
+        var bubbleSignature: Int?
+        var historySignature: Int?
+        var smoothedKey: Int?
+        var smoothedLines: [[CLLocationCoordinate2D]?] = []
+        var drawnDraft: BubbleDraft?
+        var draftDrawn = false
         var layersInstalled = false
         private var replaySegment: Int?
         private var ghosted = false
@@ -794,8 +857,7 @@ struct MapLibreView: UIViewRepresentable {
         }
 
         /// Draws (or clears) the replay trail and the glow on the activity being replayed, and moves
-        /// the marker view; while following, the camera keeps the marker centered. The scrubber
-        /// hides during a replay.
+        /// the marker view; while following, the camera keeps the marker centered.
         func applyReplay(_ frame: ReplayFrame?, style: MLNStyle, mapView: MLNMapView) {
             let trailSrc = style.source(withIdentifier: "sanka-replay-trail-src") as? MLNShapeSource
             let currentSrc = style.source(withIdentifier: "sanka-replay-current-src") as? MLNShapeSource
@@ -839,8 +901,6 @@ struct MapLibreView: UIViewRepresentable {
                 replayAt = nil
                 MainActor.assumeIsolated { replayMarker?.isHidden = true }
             }
-            style.layer(withIdentifier: "sanka-scrubber-dot")?.isVisible = frame == nil
-            style.layer(withIdentifier: "sanka-scrubber-halo")?.isVisible = frame == nil
         }
 
         @objc func handleMapTap(_ gesture: UITapGestureRecognizer) {
@@ -881,6 +941,9 @@ struct MapLibreView: UIViewRepresentable {
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             styleLoaded = true
             layersInstalled = false
+            bubbleSignature = nil
+            historySignature = nil
+            draftDrawn = false
             replaySegment = nil
             ghosted = false
             pendingUpdate?(style)

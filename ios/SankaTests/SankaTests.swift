@@ -250,6 +250,32 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(TimelineLabels.journeyPlace(at: samples, lat: 14.6035, lng: 121, timeMs: 100_000)?.name, "B")
     }
 
+    func testStillnessSettlesAfterAQuietSpellButNotInTraffic() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var d = StillnessDetector()
+        // ~1.1 m per 0.00001 degree of latitude
+        func fix(_ secs: TimeInterval, metres: Double, motion: String = "unknown", speed: Double = 0) {
+            d.record(lat: 14.6 + metres / 111_320, lng: 121.0, accuracyM: 10, speedMPS: speed, motion: motion, at: t0.addingTimeInterval(secs))
+        }
+
+        // Walk for a minute, then stand around within a few metres.
+        for i in 0..<15 { fix(Double(i) * 4, metres: Double(i) * 6, motion: "walking", speed: 1.4) }
+        fix(70, metres: 86)
+        fix(120, metres: 90)
+        XCTAssertFalse(d.isStill(now: t0.addingTimeInterval(150), motion: "unknown"), "only 1.5 min since the walk ended")
+        XCTAssertTrue(d.isStill(now: t0.addingTimeInterval(160), motion: "stationary"), "motion confirms it after 90 s")
+        XCTAssertTrue(d.isStill(now: t0.addingTimeInterval(250), motion: "unknown"), "3 quiet minutes")
+
+        // Stuck at a light: the motion chip still says driving.
+        XCTAssertFalse(d.isStill(now: t0.addingTimeInterval(600), motion: "driving"))
+
+        // Leaving again resets the clock; a rough fix far away doesn't count as moving.
+        d.record(lat: 14.7, lng: 121.0, accuracyM: 500, speedMPS: 0, motion: "unknown", at: t0.addingTimeInterval(300))
+        XCTAssertTrue(d.isStill(now: t0.addingTimeInterval(310), motion: "unknown"))
+        fix(320, metres: 200)
+        XCTAssertFalse(d.isStill(now: t0.addingTimeInterval(330), motion: "unknown"))
+    }
+
     func testOffscreenPeopleGetAChipOnTheEdgeTowardsThem() {
         let visible = CGRect(x: 0, y: 100, width: 1000, height: 1400)
         let chips = EdgeIndicators.place([("in", CGPoint(x: 400, y: 600)), ("east", CGPoint(x: 3000, y: 800)), ("north", CGPoint(x: 500, y: -1000))],

@@ -203,7 +203,6 @@ private fun PhoneMapHub(
     var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
     var focusCardHeightPx by remember { mutableIntStateOf(0) }
     val inHistory = state.historyMember != null
-    val scrubberCoord = state.allHistoryPoints.getOrNull(state.scrubberIndex)?.second
     val replay = rememberJourneyReplayController()
     val journeySegments = state.selectedJourneySegments
     LaunchedEffect(state.selectedJourneyId, journeySegments.size, journeySegments.firstOrNull()?.startedAt) {
@@ -307,7 +306,6 @@ private fun PhoneMapHub(
             historySegments = state.historyResponse?.segments.orEmpty(),
             highlightedSegments = state.selectedJourney?.segments?.toSet(),
             replay = replay,
-            scrubberPoint = if (replay.active) null else scrubberCoord,
             bubbleDraft = null,
             cameraTarget = state.cameraTarget,
             darkTheme = darkTheme,
@@ -400,7 +398,7 @@ private fun PhoneMapHub(
                     bubbles = state.bubbles,
                     canOpenHistory = m.sharingVisible && state.selectedGroupId != null,
                     onLocate = { vm.focusOnMember(m) },
-                    onHistory = { vm.openMemberHistory(m, 1) },
+                    onHistory = { vm.openMemberHistory(m) },
                     onClose = { focusedMemberId = null },
                     onMessage = { vm.openChatWith(m.userId) }
                 )
@@ -488,12 +486,7 @@ private fun PhoneMapHub(
                         PathHistoryPanel(
                             serverUrl = state.serverUrl,
                             member = histMember,
-                            selectedDays = state.historyDays,
                             history = state.historyResponse,
-                            scrubberIndex = state.scrubberIndex,
-                            allPoints = state.allHistoryPoints,
-                            onChangeDays = { vm.openMemberHistory(histMember, it) },
-                            onScrub = { vm.setScrubberIndex(it) },
                             onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
                             onClose = { vm.closeMemberHistory() },
                             bubbles = state.bubbles,
@@ -512,7 +505,7 @@ private fun PhoneMapHub(
                             focusedMemberId = focusedMemberId,
                             listBottomPadding = clearance,
                             onFocus = focusMember,
-                            onHistory = { m -> vm.openMemberHistory(m, 1) },
+                            onHistory = { m -> vm.openMemberHistory(m) },
                             onMessage = { m -> vm.openChatWith(m.userId) },
                             onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
                             onToggleExpand = {
@@ -538,7 +531,6 @@ private fun TabletMapHub(
     val clearance = LocalBottomBarClearance.current
     var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
     var focusedMemberId by remember { mutableStateOf<String?>(null) }
-    val scrubberCoord = state.allHistoryPoints.getOrNull(state.scrubberIndex)?.second
     val replay = rememberJourneyReplayController()
     val journeySegments = state.selectedJourneySegments
     LaunchedEffect(state.selectedJourneyId, journeySegments.size, journeySegments.firstOrNull()?.startedAt) {
@@ -576,7 +568,6 @@ private fun TabletMapHub(
             historySegments = state.historyResponse?.segments.orEmpty(),
             highlightedSegments = state.selectedJourney?.segments?.toSet(),
             replay = replay,
-            scrubberPoint = if (replay.active) null else scrubberCoord,
             bubbleDraft = null,
             cameraTarget = state.cameraTarget,
             darkTheme = darkTheme,
@@ -636,12 +627,7 @@ private fun TabletMapHub(
                     PathHistoryPanel(
                         serverUrl = state.serverUrl,
                         member = histMember,
-                        selectedDays = state.historyDays,
                         history = state.historyResponse,
-                        scrubberIndex = state.scrubberIndex,
-                        allPoints = state.allHistoryPoints,
-                        onChangeDays = { vm.openMemberHistory(histMember, it) },
-                        onScrub = { vm.setScrubberIndex(it) },
                         onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
                         onClose = { vm.closeMemberHistory() },
                         bubbles = state.bubbles,
@@ -664,7 +650,7 @@ private fun TabletMapHub(
                                 focusedMemberId = m.userId
                                 vm.focusOnMember(m)
                             },
-                            onHistory = { m -> vm.openMemberHistory(m, 1) },
+                            onHistory = { m -> vm.openMemberHistory(m) },
                             onMessage = { m -> vm.openChatWith(m.userId) },
                             onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
                             onToggleExpand = null

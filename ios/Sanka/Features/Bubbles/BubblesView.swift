@@ -211,7 +211,6 @@ struct BubblesView: View {
                 bubbles: vm.bubbles,
                 showBubbles: true,
                 historySegments: [],
-                scrubberPoint: nil,
                 bubbleDraft: vm.bubbleDraft,
                 cameraTarget: vm.cameraTarget,
                 isDark: colorScheme == .dark,

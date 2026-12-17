@@ -56,3 +56,23 @@ func TestBuildActivitySegmentsWalkThenDriveAndStop(t *testing.T) {
 		t.Fatalf("expected 1 stop, got %d", summary.StopCount)
 	}
 }
+
+func TestHistoryWindowKeepsTheAdminsRetentionPeriod(t *testing.T) {
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+
+	// No start, or one further back than the server keeps: the whole retention period.
+	from, to := HistoryWindow(time.Time{}, time.Time{}, now, 45)
+	if !to.Equal(now) || !from.Equal(now.AddDate(0, 0, -45)) {
+		t.Fatalf("default window = %v..%v, want the last 45 days", from, to)
+	}
+	from, _ = HistoryWindow(now.AddDate(-5, 0, 0), now, now, 45)
+	if !from.Equal(now.AddDate(0, 0, -45)) {
+		t.Fatalf("window reaching back 5 years should be clamped to 45 days, got from %v", from)
+	}
+
+	// A shorter range (older apps ask for 24h) is left alone, and the future is cut off.
+	from, to = HistoryWindow(now.Add(-24*time.Hour), now.Add(time.Hour), now, 45)
+	if !to.Equal(now) || !from.Equal(now.Add(-24*time.Hour)) {
+		t.Fatalf("24h window = %v..%v", from, to)
+	}
+}

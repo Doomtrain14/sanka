@@ -302,7 +302,7 @@ fun SettingsScreen(
         // History Retention & Self-Wipe
         item {
             SankaCard {
-                Text("Location History (30-day server retention)", style = MaterialTheme.typography.titleMedium)
+                Text("Location History", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SankaSecondaryButton(

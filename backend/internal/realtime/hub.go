@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -23,12 +24,46 @@ type EventEnvelope struct {
 
 type busPacket struct {
 	TargetUserIDs []uuid.UUID     `json:"target_user_ids"`
+	Type          string          `json:"type,omitempty"`
 	Event         json.RawMessage `json:"event"`
 }
 
 type clientConn struct {
 	userID uuid.UUID
 	send   chan []byte
+	// background is set while the app isn't on screen (it says so with a presence message).
+	background atomic.Bool
+}
+
+// Live map traffic only matters while the map can be seen. Apps in the background are spared it,
+// so a phone isn't woken every time someone in its groups moves; chats, alerts and invites still
+// arrive, and the app refreshes the map when it comes back.
+var foregroundOnlyEvents = map[string]bool{
+	"member.location": true,
+	"member.device":   true,
+	"member.profile":  true,
+}
+
+func (c *clientConn) wants(eventType string) bool {
+	return !(c.background.Load() && foregroundOnlyEvents[eventType])
+}
+
+// clientMessage is what apps send over the socket: {"type":"presence","payload":{"state":"background"}}.
+type clientMessage struct {
+	Type    string `json:"type"`
+	Payload struct {
+		State string `json:"state"`
+	} `json:"payload"`
+}
+
+func (c *clientConn) handleMessage(data []byte) {
+	var msg clientMessage
+	if err := json.Unmarshal(data, &msg); err != nil {
+		return
+	}
+	if msg.Type == "presence" {
+		c.background.Store(msg.Payload.State == "background")
+	}
 }
 
 type Hub struct {
@@ -64,7 +99,7 @@ func (h *Hub) StartRedisSubscriber(ctx context.Context) {
 				if err := json.Unmarshal([]byte(msg.Payload), &pkt); err != nil {
 					continue
 				}
-				h.deliverLocal(pkt.TargetUserIDs, pkt.Event)
+				h.deliverLocal(pkt.TargetUserIDs, pkt.Type, pkt.Event)
 			}
 		}
 	}()
@@ -88,6 +123,7 @@ func (h *Hub) Publish(ctx context.Context, targetUserIDs []uuid.UUID, eventType 
 	if h.rdb != nil {
 		pktBytes, err := json.Marshal(busPacket{
 			TargetUserIDs: targetUserIDs,
+			Type:          eventType,
 			Event:         encoded,
 		})
 		if err == nil {
@@ -96,10 +132,10 @@ func (h *Hub) Publish(ctx context.Context, targetUserIDs []uuid.UUID, eventType 
 			}
 		}
 	}
-	h.deliverLocal(targetUserIDs, encoded)
+	h.deliverLocal(targetUserIDs, eventType, encoded)
 }
 
-func (h *Hub) deliverLocal(userIDs []uuid.UUID, data []byte) {
+func (h *Hub) deliverLocal(userIDs []uuid.UUID, eventType string, data []byte) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, uid := range userIDs {
@@ -108,6 +144,9 @@ func (h *Hub) deliverLocal(userIDs []uuid.UUID, data []byte) {
 			continue
 		}
 		for c := range conns {
+			if !c.wants(eventType) {
+				continue
+			}
 			select {
 			case c.send <- data:
 			default:
@@ -168,12 +207,13 @@ func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request, userID uui
 		}
 	}()
 
-	// Reader loop (keeps connection alive and responds to client heartbeats)
+	// Reader loop: keeps the connection alive and applies presence updates from the app.
 	for {
-		_, _, err := conn.Read(ctx)
+		_, data, err := conn.Read(ctx)
 		if err != nil {
 			return
 		}
+		client.handleMessage(data)
 	}
 }
 

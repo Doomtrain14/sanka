@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -95,8 +96,11 @@ class SankaInbox(
     private val _banners = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val banners: SharedFlow<String> = _banners
 
-    @Volatile var appInForeground: Boolean = false
-        private set
+    private val _foreground = MutableStateFlow(false)
+    /** True while a Sanka screen is visible. */
+    val foreground: StateFlow<Boolean> = _foreground
+
+    val appInForeground: Boolean get() = _foreground.value
 
     /** The conversation currently on screen (suppresses its notifications and marks it read live). */
     @Volatile var visibleThreadId: String? = null
@@ -114,8 +118,10 @@ class SankaInbox(
     fun start() {
         scope.launch { repo.realtimeEvents.collect { handleEvent(it) } }
         scope.launch { repo.webSocket.connected.collect { c -> _state.update { it.copy(connected = c) } } }
+        // Both loops only run while a screen is visible, so they never wake a phone in a pocket.
         scope.launch {
             while (true) {
+                _foreground.first { it }
                 delay(2_000)
                 val now = System.currentTimeMillis()
                 val typing = _state.value.typingUntil
@@ -129,6 +135,7 @@ class SankaInbox(
         scope.launch {
             var tick = 0
             while (true) {
+                _foreground.first { it }
                 delay(4_000)
                 tick++
                 if (!appInForeground || !signedIn() || _state.value.connected) continue
@@ -153,7 +160,8 @@ class SankaInbox(
     }
 
     fun onAppForegroundChanged(foreground: Boolean) {
-        appInForeground = foreground
+        _foreground.value = foreground
+        repo.webSocket.setBackground(!foreground)
         if (foreground && signedIn()) {
             repo.connectRealtimeIfAuthenticated()
             repo.webSocket.reconnectNow()

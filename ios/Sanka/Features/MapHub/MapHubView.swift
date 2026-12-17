@@ -40,12 +40,6 @@ struct MapHubView: View {
     private let playerHeight: CGFloat = 142
     private let sheetSpring = Animation.spring(response: 0.38, dampingFraction: 0.86)
 
-    private var scrubberCoord: PathCoordinateDto? {
-        let pts = vm.allHistoryPoints
-        guard !pts.isEmpty else { return nil }
-        return pts[min(vm.scrubberIndex, pts.count - 1)].1
-    }
-
     private var focusedMember: GroupMemberLiveDto? {
         guard let id = focusedMemberId else { return nil }
         return vm.displayMembers.first { $0.userId == id }
@@ -314,7 +308,7 @@ struct MapHubView: View {
         withAnimation(sheetSpring) {
             vm.historyMember = member
         }
-        Task { await vm.openMemberHistory(member, days: 1) }
+        Task { await vm.openMemberHistory(member) }
     }
 
     // MARK: - Tablet
@@ -387,7 +381,6 @@ struct MapHubView: View {
             bubbles: vm.bubbles,
             showBubbles: vm.showBubblesOnMap,
             historySegments: vm.historyResponse?.segments ?? [],
-            scrubberPoint: scrubberCoord,
             bubbleDraft: nil,
             cameraTarget: vm.cameraTarget,
             isDark: colorScheme == .dark,

@@ -379,9 +379,18 @@ data class MemberHistoryResponse(
     val segments: List<ActivitySegmentDto> = emptyList(),
     /** Null when the server predates journeys (0.1.18 and older). */
     val timeline: List<TimelineEntryDto>? = null,
-    @SerialName("places_pending") val placesPending: Boolean = false
+    @SerialName("places_pending") val placesPending: Boolean = false,
+    /** How far back this server keeps history (0 from servers before 0.1.27). */
+    @SerialName("history_days") val historyDays: Int = 0
 ) {
     val timelineOrEmpty: List<TimelineEntryDto> get() = timeline.orEmpty()
+
+    /** Days this history covers: the server's setting, or the range it answered with. */
+    val coveredDays: Int
+        get() = historyDays.takeIf { it > 0 } ?: runCatching {
+            val span = java.time.Duration.between(java.time.Instant.parse(from), java.time.Instant.parse(to))
+            ((span.toHours() + 12) / 24).toInt().coerceAtLeast(1)
+        }.getOrDefault(0)
 }
 
 @Serializable

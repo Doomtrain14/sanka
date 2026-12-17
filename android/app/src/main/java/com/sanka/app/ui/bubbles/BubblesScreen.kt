@@ -448,7 +448,6 @@ private fun BubbleStudioView(
                 bubbles = state.bubbles,
                 showBubbles = true,
                 historySegments = emptyList(),
-                scrubberPoint = null,
                 bubbleDraft = draft,
                 cameraTarget = state.cameraTarget,
                 darkTheme = darkTheme,

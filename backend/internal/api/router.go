@@ -132,7 +132,8 @@ func (s *Server) Router() http.Handler {
 			// Locations & Activity Paths
 			r.Post("/locations/batch", s.handleLocationBatch)
 			r.Get("/groups/{groupId}/live", s.handleGroupLive)
-			r.Get("/groups/{groupId}/members/{userId}/history", s.handleMemberHistory)
+			// A month of paths is a large JSON document; it shrinks several times over gzipped.
+			r.With(middleware.Compress(5, "application/json")).Get("/groups/{groupId}/members/{userId}/history", s.handleMemberHistory)
 			r.Post("/places/lookup", s.handleLookupPlaces)
 
 			// Bubble Map Spaces (Geofences)

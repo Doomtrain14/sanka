@@ -27,7 +27,7 @@ Edit `deploy/.env` (`nano .env`):
 - `SANKA_BIND_HOST`: `127.0.0.1` (default — local to the VPS; set to your NetBird peer IP `100.x.x.x` or `0.0.0.0` if NetBird forwards to the NetBird interface)
 - `SANKA_PORT`: any free host port (default `8090` — avoids `80`, `443`, and `8080`; Postgres `5432` and Redis `6379` stay private inside Docker and never bind to your host)
 - `PUBLIC_BASE_URL`: your public NetBird reverse-proxied URL (e.g. `https://sanka.yourdomain.com`), used when generating Admin user-creation invite links
-- `LOCATION_RETENTION_DAYS`: `30` (default 30 days)
+- `LOCATION_RETENTION_DAYS`: `30` (default 30 days; also how far back path history goes in the apps)
 
 ## Step 2 — Launch the Stack
 

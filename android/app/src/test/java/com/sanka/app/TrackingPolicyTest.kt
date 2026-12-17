@@ -113,6 +113,21 @@ class TrackingPolicyTest {
     }
 
     @Test
+    fun stillPhoneOnlyWakesGpsWhenTheRoughFixDisagrees() {
+        val p = TrackingPolicy(highPrecision = false)
+        p.onFix(fix(0, speed = 0.0), motion = "stationary")
+        p.onFix(fix(100_000, speed = 0.0), motion = "stationary")
+        assertEquals(Mode.STILL, p.mode)
+
+        // A 300 m cell fix that still covers the known spot: no GPS needed.
+        assertFalse(p.needsPreciseFix(fix(400_000, latOffsetM = 120.0, acc = 300.0)))
+        // One pointing a kilometre away might mean we left: check with GPS.
+        assertTrue(p.needsPreciseFix(fix(410_000, latOffsetM = 1_000.0, acc = 300.0)))
+        // Good fixes never need it.
+        assertFalse(p.needsPreciseFix(fix(420_000, acc = 20.0)))
+    }
+
+    @Test
     fun classificationBlendsMotionAndSpeed() {
         assertEquals("driving", TrackingPolicy.classify("driving", 0.0))
         assertEquals("driving", TrackingPolicy.classify("walking", 15.0))

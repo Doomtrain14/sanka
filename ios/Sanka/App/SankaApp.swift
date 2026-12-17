@@ -2,41 +2,48 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
+@MainActor
 final class SankaAppDelegate: NSObject, UIApplicationDelegate {
-    var onAPNsToken: ((String) -> Void)?
+    /// Made at launch rather than with the first window: iOS also starts Sanka in the background
+    /// for location events (leaving a place), and tracking and uploads must pick up then too.
+    private(set) lazy var vm = SankaViewModel()
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Set before launch completes so a notification tap that started the app is routed too.
         UNUserNotificationCenter.current().delegate = SankaNotificationManager.shared
+        _ = vm
         return true
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
-        onAPNsToken?(hex)
+        vm.registerAPNsToken(hex)
     }
 }
 
 @main
 struct SankaApp: App {
     @UIApplicationDelegateAdaptor(SankaAppDelegate.self) private var delegate
-    @StateObject private var vm = SankaViewModel()
 
     var body: some Scene {
         WindowGroup {
-            SankaRootShell(vm: vm, inbox: vm.inbox)
-                .font(.sanka(15))
-                .preferredColorScheme(vm.themeMode.colorScheme)
-                .tint(Color(hex: vm.accentColorHex))
-                .onOpenURL { url in
-                    vm.handleDeepLink(url)
-                }
-                .onAppear {
-                    delegate.onAPNsToken = { hex in
-                        vm.registerAPNsToken(hex)
-                    }
-                }
+            SankaAppRoot(vm: delegate.vm)
         }
+    }
+}
+
+/// Observes the view model for the app-wide theme and accent.
+private struct SankaAppRoot: View {
+    @ObservedObject var vm: SankaViewModel
+
+    var body: some View {
+        SankaRootShell(vm: vm, inbox: vm.inbox)
+            .font(.sanka(15))
+            .preferredColorScheme(vm.themeMode.colorScheme)
+            .tint(Color(hex: vm.accentColorHex))
+            .onOpenURL { url in
+                vm.handleDeepLink(url)
+            }
     }
 }
 

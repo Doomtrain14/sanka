@@ -465,11 +465,26 @@ struct MemberHistoryResponse: Codable {
     /// Nil when the server predates journeys (0.1.18 and older).
     var timeline: [TimelineEntryDto]?
     var placesPending: Bool?
+    /// How far back this server keeps history (nil from servers before 0.1.27).
+    var historyDays: Int?
 
     enum CodingKeys: String, CodingKey {
         case from, to, summary, segments, timeline
         case userId = "user_id"
         case placesPending = "places_pending"
+        case historyDays = "history_days"
+    }
+
+    /// Days this history covers: the server's setting, or the range it answered with.
+    var coveredDays: Int {
+        if let days = historyDays, days > 0 { return days }
+        guard let start = SankaFormatting.parseISO(from), let end = SankaFormatting.parseISO(to) else { return 0 }
+        return max(1, Int((end.timeIntervalSince(start) / 86400).rounded()))
+    }
+
+    /// "24 hours", "30 days".
+    static func daysLabel(_ days: Int) -> String {
+        days <= 1 ? "24 hours" : "\(days) days"
     }
 }
 

@@ -9,7 +9,7 @@ enum SankaMapLayers {
         "sanka-bubbles-src", "sanka-bubble-icons-src", "sanka-draft-src",
         "sanka-dim-src", "sanka-glow-src",
         "sanka-drive-src", "sanka-other-src", "sanka-walk-src",
-        "sanka-stops-src", "sanka-scrubber-src", "sanka-replay-current-src",
+        "sanka-stops-src", "sanka-replay-current-src",
         "sanka-replay-trail-src", "sanka-members-src"
     ]
 
@@ -144,21 +144,6 @@ enum SankaMapLayers {
             dot.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#7F848E"))
             dot.circleRadius = NSExpression(forConstantValue: 8.0)
             dot.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
-            dot.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
-            layers.append(dot)
-        }
-
-        if let src = source("sanka-scrubber-src") {
-            let halo = MLNCircleStyleLayer(identifier: "sanka-scrubber-halo", source: src)
-            halo.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#0D9488"))
-            halo.circleRadius = NSExpression(forConstantValue: 16.0)
-            halo.circleOpacity = NSExpression(forConstantValue: 0.28)
-            layers.append(halo)
-
-            let dot = MLNCircleStyleLayer(identifier: "sanka-scrubber-dot", source: src)
-            dot.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#0D9488"))
-            dot.circleRadius = NSExpression(forConstantValue: 8.5)
-            dot.circleStrokeWidth = NSExpression(forConstantValue: 3.0)
             dot.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
             layers.append(dot)
         }

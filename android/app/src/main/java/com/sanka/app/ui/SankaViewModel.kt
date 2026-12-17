@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
@@ -36,6 +37,9 @@ import java.time.temporal.ChronoUnit
 enum class SankaTab { MAP, GROUPS, INBOX, BUBBLES, ADMIN, SETTINGS }
 
 enum class InboxSegment { CHATS, ALERTS }
+
+/** Path history asks for this far back; the server answers with the days its admin keeps. */
+private const val HISTORY_REQUEST_DAYS = 3650L
 
 data class CameraTarget(
     val latitude: Double,
@@ -96,11 +100,9 @@ data class SankaUiState(
 
     // Member Path History
     val historyMember: GroupMemberLiveDto? = null,
-    val historyDays: Int = 1,
     val historyResponse: MemberHistoryResponse? = null,
     /** startedAt of the journey picked in path history; the map and timeline focus on it. */
     val selectedJourneyId: String? = null,
-    val scrubberIndex: Int = 0,
     /** Places along the selected journey, for the replay player's "where now". */
     val journeyPlaces: List<com.sanka.app.ui.history.JourneyPlace> = emptyList(),
 
@@ -137,12 +139,6 @@ data class SankaUiState(
             val j = selectedJourney ?: return emptyList()
             val segs = historyResponse?.segments.orEmpty()
             return j.segments.filter { segs.getOrNull(it) != null }
-        }
-
-    /** Points for the timeline scrubber: the selected journey only, or the whole range. */
-    val allHistoryPoints: List<Pair<String, PathCoordinateDto>>
-        get() = (if (selectedJourney != null) selectedJourneySegments else historyResponse?.segments.orEmpty()).flatMap { seg ->
-            seg.points.map { seg.activityType to it }
         }
 
     /**
@@ -243,15 +239,53 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Keeps the map fresh while it is on screen: realtime events do most of the work, so this only
+     * polls every 15 s when the socket is down (a minute otherwise, to catch anything missed). In
+     * the background nothing is fetched; coming back refreshes right away.
+     */
     private fun startLivePollFallback() {
         viewModelScope.launch {
-            while (true) {
-                delay(15_000L)
-                val s = _state.value
-                if (s.isAuthenticated && s.activeTab == SankaTab.MAP) {
-                    s.selectedGroupId?.let { loadGroupLive(it) }
+            var seen = false
+            var away = false
+            inbox.foreground.collectLatest { visible ->
+                if (!visible) {
+                    away = seen
+                    return@collectLatest
+                }
+                seen = true
+                if (away) {
+                    away = false
+                    refreshLiveNow()
+                }
+                while (true) {
+                    delay(if (inbox.state.value.connected) 60_000L else 15_000L)
+                    if (_state.value.activeTab == SankaTab.MAP) refreshLiveNow()
                 }
             }
+        }
+    }
+
+    private var liveRefreshJob: Job? = null
+    private var lastLiveRefreshMs = 0L
+
+    private fun refreshLiveNow() {
+        val s = _state.value
+        if (!s.isAuthenticated) return
+        lastLiveRefreshMs = System.currentTimeMillis()
+        s.selectedGroupId?.let { loadGroupLive(it) }
+    }
+
+    /**
+     * Someone in the group moved or their phone changed. Moving members report every few seconds,
+     * so these come in bursts: refresh at most every 3 s, and not at all while the app is hidden.
+     */
+    private fun requestLiveRefresh() {
+        if (!inbox.appInForeground || liveRefreshJob?.isActive == true) return
+        val wait = lastLiveRefreshMs + 3_000L - System.currentTimeMillis()
+        liveRefreshJob = viewModelScope.launch {
+            if (wait > 0) delay(wait)
+            refreshLiveNow()
         }
     }
 
@@ -376,10 +410,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.realtimeEvents.collect { ev ->
                 when (ev.type) {
-                    "member.location", "member.device", "member.profile" -> {
-                        val gid = _state.value.selectedGroupId
-                        if (gid != null) loadGroupLive(gid)
-                    }
+                    "member.location", "member.device", "member.profile" -> requestLiveRefresh()
                 }
             }
         }
@@ -996,26 +1027,36 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Path History ----
 
-    fun openMemberHistory(member: GroupMemberLiveDto, days: Int = 1) {
+    /**
+     * Opens everything the server keeps for this member (the retention period its admin set),
+     * arranged into journeys. The map starts on their latest journey.
+     */
+    fun openMemberHistory(member: GroupMemberLiveDto) {
         val gid = _state.value.selectedGroupId ?: return
         placesRefreshJob?.cancel()
         journeyPlacesJob?.cancel()
-        _state.update { it.copy(historyMember = member, historyDays = days, selectedJourneyId = null, scrubberIndex = 0, journeyPlaces = emptyList()) }
+        _state.update { it.copy(historyMember = member, historyResponse = null, selectedJourneyId = null, journeyPlaces = emptyList()) }
         viewModelScope.launch {
+            // Ask for everything: the server clamps it to the days it keeps.
             val to = Instant.now()
-            val from = to.minus(days.toLong(), ChronoUnit.DAYS)
+            val from = to.minus(HISTORY_REQUEST_DAYS, ChronoUnit.DAYS)
             runCatching {
                 repo.apiFor().getMemberHistory(gid, member.userId, from.toString(), to.toString())
             }.onSuccess { hist ->
-                val firstPt = hist.segments.firstOrNull()?.points?.firstOrNull()
+                if (_state.value.historyMember?.userId != member.userId) return@onSuccess
+                val latest = hist.timelineOrEmpty.lastOrNull { it.isJourney } ?: hist.timelineOrEmpty.lastOrNull()
+                val lastPt = hist.segments.lastOrNull()?.points?.lastOrNull()
                 _state.update {
                     it.copy(
                         historyResponse = hist,
-                        scrubberIndex = 0,
-                        cameraTarget = firstPt?.let { p -> CameraTarget(p.latitude, p.longitude, 14.5) } ?: it.cameraTarget
+                        cameraTarget = when {
+                            latest != null -> cameraToFit(entryPoints(hist, latest))
+                            lastPt != null -> CameraTarget(lastPt.latitude, lastPt.longitude, 14.5)
+                            else -> it.cameraTarget
+                        }
                     )
                 }
-                if (hist.placesPending) refreshPendingPlaces(gid, member, days, from.toString(), to.toString())
+                if (hist.placesPending) refreshPendingPlaces(gid, member, from.toString(), to.toString())
             }.onFailure { err ->
                 _state.update { it.copy(errorMessage = err.apiMessage("Unable to load path history")) }
             }
@@ -1025,26 +1066,25 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     private var placesRefreshJob: Job? = null
 
     /** The server is still naming places: fetch the same window again a few times to fill them in. */
-    private fun refreshPendingPlaces(groupId: String, member: GroupMemberLiveDto, days: Int, from: String, to: String) {
+    private fun refreshPendingPlaces(groupId: String, member: GroupMemberLiveDto, from: String, to: String) {
         placesRefreshJob?.cancel()
         placesRefreshJob = viewModelScope.launch {
             repeat(3) {
                 delay(6_000L)
-                val open = _state.value.let { it.historyMember?.userId == member.userId && it.historyDays == days }
-                if (!open) return@launch
+                if (_state.value.historyMember?.userId != member.userId) return@launch
                 val fresh = runCatching { repo.apiFor().getMemberHistory(groupId, member.userId, from, to) }.getOrNull()
                     ?: return@repeat
                 _state.update {
-                    if (it.historyMember?.userId == member.userId && it.historyDays == days) it.copy(historyResponse = fresh) else it
+                    if (it.historyMember?.userId == member.userId) it.copy(historyResponse = fresh) else it
                 }
                 if (!fresh.placesPending) return@launch
             }
         }
     }
 
-    /** Picks a journey: the map highlights its path, the list and scrubber show only it. */
+    /** Picks a journey: the map highlights its path and the list shows only it. */
     fun selectJourney(entry: TimelineEntryDto) {
-        _state.update { it.copy(selectedJourneyId = entry.startedAt, scrubberIndex = 0, journeyPlaces = emptyList()) }
+        _state.update { it.copy(selectedJourneyId = entry.startedAt, journeyPlaces = emptyList()) }
         focusTimelineEntry(entry)
         loadJourneyPlaces(entry)
     }
@@ -1052,7 +1092,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     /** Back from a journey to the whole range: the map shows everything again. */
     fun clearSelectedJourney() {
         journeyPlacesJob?.cancel()
-        _state.update { it.copy(selectedJourneyId = null, scrubberIndex = 0, journeyPlaces = emptyList()) }
+        _state.update { it.copy(selectedJourneyId = null, journeyPlaces = emptyList()) }
         val points = _state.value.historyResponse?.segments.orEmpty().flatMap { seg -> seg.points.map { it.latitude to it.longitude } }
         if (points.isNotEmpty()) _state.update { it.copy(cameraTarget = cameraToFit(points)) }
     }
@@ -1088,33 +1128,21 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     /** Frames a whole journey (or a stay) on the map. */
     fun focusTimelineEntry(entry: TimelineEntryDto) {
         val hist = _state.value.historyResponse ?: return
-        val points = buildList {
-            add(entry.startLat to entry.startLng)
-            add(entry.endLat to entry.endLng)
-            entry.segments.mapNotNull { hist.segments.getOrNull(it) }.forEach { seg ->
-                seg.points.forEach { add(it.latitude to it.longitude) }
-            }
+        _state.update { it.copy(cameraTarget = cameraToFit(entryPoints(hist, entry))) }
+    }
+
+    private fun entryPoints(hist: MemberHistoryResponse, entry: TimelineEntryDto): List<Pair<Double, Double>> = buildList {
+        add(entry.startLat to entry.startLng)
+        add(entry.endLat to entry.endLng)
+        entry.segments.mapNotNull { hist.segments.getOrNull(it) }.forEach { seg ->
+            seg.points.forEach { add(it.latitude to it.longitude) }
         }
-        _state.update { it.copy(cameraTarget = cameraToFit(points)) }
     }
 
     fun closeMemberHistory() {
         placesRefreshJob?.cancel()
         journeyPlacesJob?.cancel()
-        _state.update { it.copy(historyMember = null, historyResponse = null, selectedJourneyId = null, scrubberIndex = 0, journeyPlaces = emptyList()) }
-    }
-
-    fun setScrubberIndex(index: Int) {
-        val pts = _state.value.allHistoryPoints
-        if (pts.isEmpty()) return
-        val clamped = index.coerceIn(0, pts.lastIndex)
-        val pt = pts[clamped].second
-        _state.update {
-            it.copy(
-                scrubberIndex = clamped,
-                cameraTarget = CameraTarget(pt.latitude, pt.longitude, 15.2)
-            )
-        }
+        _state.update { it.copy(historyMember = null, historyResponse = null, selectedJourneyId = null, journeyPlaces = emptyList()) }
     }
 
     // ---- Bubble Map Spaces ----

@@ -17,6 +17,9 @@ final class SankaWebSocketClient: NSObject, URLSessionWebSocketDelegate, @unchec
     private var baseURL: String = ""
     private var shouldRun = false
     private var attempt = 0
+    /// The app isn't on screen: the server then skips live map traffic (see `setBackground`).
+    private var background = false
+    private var openTask: URLSessionWebSocketTask?
 
     var tokenProvider: (() -> String?)?
     var onEvent: ((SankaRealtimeEvent) -> Void)?
@@ -35,11 +38,30 @@ final class SankaWebSocketClient: NSObject, URLSessionWebSocketDelegate, @unchec
         if !alreadyRunning { open() }
     }
 
+    /// Tells the server whether the app is on screen. In the background it stops sending other
+    /// members' moves and battery changes; chats and alerts still arrive.
+    func setBackground(_ inBackground: Bool) {
+        lock.lock()
+        let changed = background != inBackground
+        background = inBackground
+        let ws = openTask
+        lock.unlock()
+        if changed, let ws { sendPresence(ws) }
+    }
+
+    private func sendPresence(_ ws: URLSessionWebSocketTask) {
+        lock.lock()
+        let state = background ? "background" : "foreground"
+        lock.unlock()
+        ws.send(.string("{\"type\":\"presence\",\"payload\":{\"state\":\"\(state)\"}}")) { _ in }
+    }
+
     func disconnect() {
         lock.lock()
         shouldRun = false
         let old = task
         task = nil
+        openTask = nil
         lock.unlock()
         old?.cancel(with: .goingAway, reason: nil)
         onConnectionChange?(false)
@@ -67,6 +89,7 @@ final class SankaWebSocketClient: NSObject, URLSessionWebSocketDelegate, @unchec
         let ws = session.webSocketTask(with: req)
         lock.lock()
         task = ws
+        openTask = nil
         lock.unlock()
         ws.resume()
         receiveLoop(ws)
@@ -123,7 +146,9 @@ final class SankaWebSocketClient: NSObject, URLSessionWebSocketDelegate, @unchec
         guard isCurrent(webSocketTask) else { return }
         lock.lock()
         attempt = 0
+        openTask = webSocketTask
         lock.unlock()
+        sendPresence(webSocketTask)
         onConnectionChange?(true)
         onEvent?(SankaRealtimeEvent(type: Self.connectedEventType, payload: [:]))
     }
