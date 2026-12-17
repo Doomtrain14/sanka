@@ -535,6 +535,9 @@ struct MapLibreView: UIViewRepresentable {
         mapView.setCenter(CLLocationCoordinate2D(latitude: 14.5995, longitude: 120.9842), zoomLevel: 12, animated: false)
         context.coordinator.lastDark = isDark
         context.coordinator.mapView = mapView
+        // Views over the map: pins while they merge or split, then the journey replay marker.
+        context.coordinator.pins.attach(to: mapView)
+        context.coordinator.attachReplayMarker(to: mapView)
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleMapTap(_:)))
         for recognizer in mapView.gestureRecognizers ?? [] where recognizer is UITapGestureRecognizer {
@@ -644,7 +647,7 @@ struct MapLibreView: UIViewRepresentable {
                 continue
             }
             guard seg.points.count >= 2 else { continue }
-            var coords = seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            var coords = PathSmoothing.smooth(seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) })
             if let highlighted = highlightedSegments {
                 guard highlighted.contains(i) else {
                     dimLines.append(MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count)))
@@ -739,9 +742,27 @@ struct MapLibreView: UIViewRepresentable {
         let pins = MemberPinsController()
         var memberSignature: String?
         var layersInstalled = false
-        private var replayActivity: String?
         private var replaySegment: Int?
         private var ghosted = false
+        private var replayMarker: ReplayMarkerView?
+        /// Where the replay marker is, so it follows the map when the camera moves by hand.
+        private var replayAt: CLLocationCoordinate2D?
+
+        func attachReplayMarker(to mapView: MLNMapView) {
+            MainActor.assumeIsolated {
+                guard replayMarker == nil else { return }
+                let marker = ReplayMarkerView(frame: .zero)
+                marker.isHidden = true
+                mapView.addSubview(marker)
+                replayMarker = marker
+            }
+        }
+
+        private func placeReplayMarker(_ mapView: MLNMapView) {
+            guard let at = replayAt else { return }
+            let point = mapView.convert(at, toPointTo: mapView)
+            MainActor.assumeIsolated { replayMarker?.center = point }
+        }
 
         /// While a replay plays the journey's own lines turn a quiet gray and lose their halo, so
         /// only the trail behind the dot is in color.
@@ -761,11 +782,11 @@ struct MapLibreView: UIViewRepresentable {
             self.onCameraIdleCenter = onCameraIdleCenter
         }
 
-        /// Draws (or clears) the replay trail, marker and the glow on the activity being replayed;
-        /// while following, the camera keeps the marker centered. The scrubber hides during a replay.
+        /// Draws (or clears) the replay trail and the glow on the activity being replayed, and moves
+        /// the marker view; while following, the camera keeps the marker centered. The scrubber
+        /// hides during a replay.
         func applyReplay(_ frame: ReplayFrame?, style: MLNStyle, mapView: MLNMapView) {
             let trailSrc = style.source(withIdentifier: "sanka-replay-trail-src") as? MLNShapeSource
-            let dotSrc = style.source(withIdentifier: "sanka-replay-dot-src") as? MLNShapeSource
             let currentSrc = style.source(withIdentifier: "sanka-replay-current-src") as? MLNShapeSource
             setGhost(frame != nil, style: style)
             if let frame {
@@ -777,19 +798,11 @@ struct MapLibreView: UIViewRepresentable {
                     return line
                 }
                 trailSrc?.shape = MLNShapeCollectionFeature(shapes: runs)
-                let pt = MLNPointFeature()
-                pt.coordinate = CLLocationCoordinate2D(latitude: frame.lat, longitude: frame.lng)
-                dotSrc?.shape = pt
-                let bucket = SankaColors.activityBucket(frame.activity)
-                if bucket != replayActivity, let dot = style.layer(withIdentifier: "sanka-replay-dot") as? MLNCircleStyleLayer {
-                    replayActivity = bucket
-                    dot.circleColor = NSExpression(forConstantValue: UIColor(hexString: SankaColors.activityHex(bucket)))
-                }
                 if frame.seg != replaySegment {
                     replaySegment = frame.seg
                     if historySegments.indices.contains(frame.seg), !historySegments[frame.seg].isStop, historySegments[frame.seg].points.count >= 2 {
                         let seg = historySegments[frame.seg]
-                        var coords = seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+                        var coords = PathSmoothing.smooth(seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) })
                         currentSrc?.shape = MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count))
                     } else {
                         currentSrc?.shape = nil
@@ -800,11 +813,20 @@ struct MapLibreView: UIViewRepresentable {
                     let center = SankaGeoMath.centerShowing(latitude: frame.lat, longitude: frame.lng, zoom: mapView.zoomLevel, insets: cameraInsets)
                     mapView.setCenter(center, animated: false)
                 }
+                replayAt = CLLocationCoordinate2D(latitude: frame.lat, longitude: frame.lng)
+                let bucket = SankaColors.activityBucket(frame.activity)
+                let kmh = Int((frame.speedMPS * 3.6).rounded())
+                MainActor.assumeIsolated {
+                    replayMarker?.setActivity(bucket, speedKmh: kmh)
+                    replayMarker?.isHidden = false
+                }
+                placeReplayMarker(mapView)
             } else {
                 trailSrc?.shape = nil
-                dotSrc?.shape = nil
                 currentSrc?.shape = nil
                 replaySegment = nil
+                replayAt = nil
+                MainActor.assumeIsolated { replayMarker?.isHidden = true }
             }
             style.layer(withIdentifier: "sanka-scrubber-dot")?.isVisible = frame == nil
             style.layer(withIdentifier: "sanka-scrubber-halo")?.isVisible = frame == nil
@@ -848,7 +870,6 @@ struct MapLibreView: UIViewRepresentable {
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             styleLoaded = true
             layersInstalled = false
-            replayActivity = nil
             replaySegment = nil
             ghosted = false
             pendingUpdate?(style)
@@ -865,12 +886,14 @@ struct MapLibreView: UIViewRepresentable {
 
         func mapViewRegionIsChanging(_ mapView: MLNMapView) {
             if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
+            placeReplayMarker(mapView)
         }
 
         func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
             let c = mapView.centerCoordinate
             onCameraIdleCenter?(c.latitude, c.longitude)
             if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
+            placeReplayMarker(mapView)
         }
     }
 }

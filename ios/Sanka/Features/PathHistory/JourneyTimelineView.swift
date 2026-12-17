@@ -11,6 +11,14 @@ struct PlaceLabel: Equatable {
     var inBubble: Bool { bubbleIcon != nil }
 }
 
+/// A point sampled along a journey and what the server calls it (nil until known).
+struct JourneyPlace: Equatable {
+    let lat: Double
+    let lng: Double
+    let timeMs: Int64
+    var place: PlaceDto?
+}
+
 enum TimelineLabels {
     static func placeLabel(_ place: PlaceDto?, latitude: Double, longitude: Double, bubbles: [BubbleDto], fallbackName: String? = nil) -> PlaceLabel? {
         if let bubble = MemberPresence.bubbleContaining(latitude: latitude, longitude: longitude, bubbles: bubbles) {
@@ -25,7 +33,8 @@ enum TimelineLabels {
             var parts: [String] = []
             if let first = area ?? street { parts.append(first) }
             if let city, !parts.contains(city) { parts.append(city) }
-            return PlaceLabel(title: name, subtitle: parts.isEmpty ? nil : parts.joined(separator: ", "), kind: place?.kind)
+            let title = place?.isNear == true ? "Near \(name)" : name
+            return PlaceLabel(title: title, subtitle: parts.isEmpty ? nil : parts.joined(separator: ", "), kind: place?.kind)
         }
         if let area { return PlaceLabel(title: area, subtitle: city) }
         if let street { return PlaceLabel(title: street, subtitle: city) }
@@ -40,7 +49,10 @@ enum TimelineLabels {
         let to = end?.title
         if let from {
             if ongoing {
-                if let to, to != from { return "\(from) → now near \(to)" }
+                if let to, to != from {
+                    let landmark = to.hasPrefix("Near ") ? String(to.dropFirst(5)) : to
+                    return "\(from) → now near \(landmark)"
+                }
                 return "Left \(from)"
             }
             if let to { return "\(from) → \(to)" }
@@ -48,6 +60,61 @@ enum TimelineLabels {
         }
         if let to { return "To \(to)" }
         return ongoing ? "On the move" : "Journey"
+    }
+
+    /// Points about every `minSpacingM` (more apart on long journeys) along a time-ordered path,
+    /// ends included, at most `max`.
+    static func samplePath(_ points: [JourneyPlace], max maxCount: Int = 40, minSpacingM: Double = 200) -> [JourneyPlace] {
+        guard points.count > 2 else { return points }
+        func dist(_ a: JourneyPlace, _ b: JourneyPlace) -> Double { MemberPresence.distanceMeters(a.lat, a.lng, b.lat, b.lng) }
+        var total = 0.0
+        for i in 1..<points.count { total += dist(points[i - 1], points[i]) }
+        let spacing = max(minSpacingM, total / Double(maxCount - 1))
+        var out = [points[0]]
+        var since = 0.0
+        for i in 1..<(points.count - 1) {
+            since += dist(points[i - 1], points[i])
+            if since >= spacing && out.count < maxCount - 1 {
+                out.append(points[i])
+                since = 0
+            }
+        }
+        out.append(points[points.count - 1])
+        return out
+    }
+
+    /// The known place nearest a replay position, among the samples just before and after `timeMs`.
+    static func journeyPlace(at samples: [JourneyPlace], lat: Double, lng: Double, timeMs: Int64) -> PlaceDto? {
+        guard !samples.isEmpty else { return nil }
+        let k = max(0, samples.lastIndex { $0.timeMs <= timeMs } ?? 0)
+        return (k - 1...k + 1)
+            .compactMap { samples.indices.contains($0) ? samples[$0] : nil }
+            .filter { $0.place != nil }
+            .min { MemberPresence.distanceMeters($0.lat, $0.lng, lat, lng) < MemberPresence.distanceMeters($1.lat, $1.lng, lat, lng) }?
+            .place
+    }
+
+    /// Where a replay is right now: "At Home" (bubbles first), "Near Jollibee · Katipunan Avenue",
+    /// or the street and area.
+    static func replayLocation(_ place: PlaceDto?, latitude: Double, longitude: Double, bubbles: [BubbleDto]) -> String? {
+        if let bubble = MemberPresence.bubbleContaining(latitude: latitude, longitude: longitude, bubbles: bubbles) {
+            return "At \(bubble.name)"
+        }
+        guard let place else { return nil }
+        func clean(_ s: String?) -> String? {
+            guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+            return t
+        }
+        let name = clean(place.name), street = clean(place.street), area = clean(place.area), city = clean(place.city)
+        func join(_ parts: [String?], _ sep: String) -> String {
+            var out: [String] = []
+            for p in parts.compactMap({ $0 }) where !out.contains(p) { out.append(p) }
+            return out.joined(separator: sep)
+        }
+        if let name { return join([(place.isNear ? "Near " : "At ") + name, street ?? area], " · ") }
+        if let street { return join([street, area ?? city], ", ") }
+        if let area { return join([area, city], ", ") }
+        return city
     }
 
     /// SF Symbol for an OpenStreetMap place kind (amenity / shop value).

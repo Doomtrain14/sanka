@@ -8,21 +8,40 @@ struct PathHistoryView: View {
         VStack(alignment: .leading, spacing: 8) {
             // Compact header: avatar, name, inline date-range chips & close button on one row
             HStack(spacing: 8) {
-                MemberAvatarView(
-                    displayName: member.displayName,
-                    colorHex: member.avatarColor,
-                    avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL),
-                    size: 34
-                )
+                ZStack {
+                    if journey != nil {
+                        // In a journey: the avatar becomes a back button to the whole activity list.
+                        Button(action: backToAllActivity) {
+                            Image(systemName: "chevron.backward")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(SankaColors.brandPrimary)
+                                .frame(width: 34, height: 34)
+                                .background(SankaColors.brandPrimary.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Back to all activity")
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
+                    } else {
+                        MemberAvatarView(
+                            displayName: member.displayName,
+                            colorHex: member.avatarColor,
+                            avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL),
+                            size: 34
+                        )
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
+                    }
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(member.displayName)
                         .font(.sanka(15, weight: .semibold))
                         .lineLimit(1)
-                    Text(journey != nil ? "Journey" : "Path History")
-                        .font(.sanka(11))
-                        .foregroundStyle(SankaColors.muted)
+                    Text(journey != nil ? "Journey · back to all activity" : "Path History")
+                        .font(.sanka(11, weight: journey != nil ? .medium : .regular))
+                        .foregroundStyle(journey != nil ? SankaColors.brandPrimary : SankaColors.muted)
                         .lineLimit(1)
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { if journey != nil { backToAllActivity() } }
                 .layoutPriority(-1)
                 Spacer(minLength: 4)
 
@@ -233,6 +252,13 @@ struct PathHistoryView: View {
 
     private var journey: TimelineEntryDto? { vm.selectedJourney }
 
+    private func backToAllActivity() {
+        SankaHaptics.tap()
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+            vm.clearSelectedJourney()
+        }
+    }
+
     /// Top speed across a journey's moving segments, in whole km/h.
     static func maxKmh(_ segments: [ActivitySegmentDto]) -> Int {
         let top = segments.filter { !$0.isStop }.map { max($0.maxSpeedMPS, $0.points.map(\.speedMPS).max() ?? 0) }.max() ?? 0
@@ -345,6 +371,43 @@ struct JourneyReplayCard: View {
 
 /// The history sheet while a replay plays: just the journey's name and the replay controls, so
 /// the map has room to follow the dot. Pull it up (or tap Activities) for the full list.
+/// Where the replay dot is ("At Home", "Near Jollibee · Katipunan Avenue"); slides to the next
+/// place as the dot moves on.
+private struct ReplayLocationLine: View {
+    @ObservedObject var replay: JourneyReplayController
+    let places: [JourneyPlace]
+    let bubbles: [BubbleDto]
+    let fallback: String
+
+    private var location: String? {
+        guard replay.active, let f = replay.track?.frame(at: replay.progress, withTrail: false) else { return nil }
+        let place = TimelineLabels.journeyPlace(at: places, lat: f.lat, lng: f.lng, timeMs: f.timeMs)
+        return TimelineLabels.replayLocation(place, latitude: f.lat, longitude: f.lng, bubbles: bubbles)
+    }
+
+    var body: some View {
+        let label = location
+        ZStack(alignment: .leading) {
+            HStack(spacing: 3) {
+                if label != nil {
+                    Image(systemName: "mappin.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(hex: PhotoPinRenderer.pinCoralRedHex))
+                }
+                Text(label ?? fallback)
+                    .font(.sanka(12, weight: label == nil ? .regular : .medium))
+                    .foregroundStyle(label == nil ? SankaColors.muted : SankaColors.ink)
+                    .lineLimit(1)
+            }
+            .id(label ?? fallback)
+            .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                    removal: .move(edge: .top).combined(with: .opacity)))
+        }
+        .clipped()
+        .animation(.easeInOut(duration: 0.25), value: label)
+    }
+}
+
 struct ReplayMiniPlayerView: View {
     let member: GroupMemberLiveDto
     @ObservedObject var vm: SankaViewModel
@@ -372,10 +435,12 @@ struct ReplayMiniPlayerView: View {
                         .font(.sanka(14.5, weight: .semibold))
                         .foregroundStyle(SankaColors.ink)
                         .lineLimit(1)
-                    Text("Replaying \(member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName)'s journey")
-                        .font(.sanka(11.5))
-                        .foregroundStyle(SankaColors.muted)
-                        .lineLimit(1)
+                    ReplayLocationLine(
+                        replay: vm.replay,
+                        places: vm.journeyPlaces,
+                        bubbles: vm.bubbles,
+                        fallback: "Replaying \(member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName)'s journey"
+                    )
                 }
                 Spacer(minLength: 6)
                 Button {

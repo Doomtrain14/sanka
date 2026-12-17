@@ -99,6 +99,11 @@ enum PinClustering {
 /// zooming in splits them again. Both changes animate: pins glide into (or out of) the shared pin
 /// while it pops in (or fades away). Moving people's activity badges bob on their own layers.
 /// Used from the map's delegate callbacks, which all run on the main thread.
+///
+/// Changing the map's pin source re-tiles it and re-places every symbol, far too slow to do each
+/// frame, so while pins merge or split the moving ones are image views over the map whose
+/// position, scale, tilt and opacity change each frame; the map takes over again just before the
+/// animation ends.
 final class MemberPinsController: NSObject {
     static let movingBadges = ["walking", "running", "driving"]
 
@@ -117,6 +122,12 @@ final class MemberPinsController: NSObject {
     }
 
     private var images = Set<String>()
+    /// The pictures behind `images`, so animating views can show the same PhotoPin.
+    private var pinImages: [String: UIImage] = [:]
+    /// Views over the map (same frame as the map) for pins that are merging or splitting.
+    private weak var overlay: UIView?
+    private weak var transitionMap: MLNMapView?
+    private var sprites: [UIImageView] = []
     private var members: [GroupMemberLiveDto] = []
     private var serverURL = ""
     private var selfId: String?
@@ -133,11 +144,23 @@ final class MemberPinsController: NSObject {
     private var badgeStart: CFTimeInterval = 0
     private weak var badgeStyle: MLNStyle?
 
+    /// Adds the view the merge and split animations draw in, over the map.
+    func attach(to mapView: MLNMapView) {
+        guard overlay == nil else { return }
+        let host = UIView(frame: mapView.bounds)
+        host.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.isUserInteractionEnabled = false
+        host.backgroundColor = .clear
+        mapView.addSubview(host)
+        overlay = host
+    }
+
     /// The style was replaced: its images and sources are gone.
     func reset() {
         stopTransition()
         stopBadgeLoop()
         images.removeAll()
+        pinImages.removeAll()
         shown = []
         lastZoom = -1
     }
@@ -170,7 +193,7 @@ final class MemberPinsController: NSObject {
         if Set(target.map(\.key)) == Set(from.map(\.key)) {
             commit(style, target)
         } else {
-            animate(style, from: from, to: target)
+            animate(mapView, style, from: from, to: target)
         }
         return missing
     }
@@ -211,14 +234,16 @@ final class MemberPinsController: NSObject {
             let speed = PinClustering.movingSpeedKmh(loc, now: now)
             let iconKey = "sanka-pin-\(m.userId)-\(bucket)-\(isSelf ? "me" : "fr")-\(tag.hashValue)-\(m.displayName.hashValue)-\(speed.map(String.init) ?? "s")"
             if !images.contains(iconKey) {
-                style.setImage(PhotoPinRenderer.renderPin(
+                let image = PhotoPinRenderer.renderPin(
                     avatar: img,
                     displayName: m.displayName,
                     avatarColorHex: m.avatarColor,
                     activityType: bucket,
                     isSelf: isSelf,
                     speedKmh: speed
-                ), forName: iconKey)
+                )
+                style.setImage(image, forName: iconKey)
+                pinImages[iconKey] = image
                 images.insert(iconKey)
             }
             return Pin(key: key, iconKey: iconKey, coordinate: CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude),
@@ -254,7 +279,9 @@ final class MemberPinsController: NSObject {
         let speed = together && speeds.count == group.count ? Int((Double(speeds.reduce(0, +)) / Double(speeds.count)).rounded()) : nil
         let iconKey = "sanka-tog-\(tagKey.hashValue)-\(speed.map(String.init) ?? "s")"
         if !images.contains(iconKey) {
-            style.setImage(PhotoPinRenderer.renderTogetherPin(members: parts, containsSelf: group.contains { $0.userId == selfId }, speedKmh: speed), forName: iconKey)
+            let image = PhotoPinRenderer.renderTogetherPin(members: parts, containsSelf: group.contains { $0.userId == selfId }, speedKmh: speed)
+            style.setImage(image, forName: iconKey)
+            pinImages[iconKey] = image
             images.insert(iconKey)
         }
         let center = CLLocationCoordinate2D(
@@ -306,13 +333,43 @@ final class MemberPinsController: NSObject {
         for key in images where !inUse.contains(key) {
             style.removeImage(forName: key)
             images.remove(key)
+            pinImages.removeValue(forKey: key)
         }
+    }
+
+    /// A PhotoPin drawn as a view over the map, pivoting on its anchor (bottom center) like the symbol.
+    private func makeSprite(_ pin: Pin, in host: UIView) -> UIImageView? {
+        guard let image = pinImages[pin.iconKey] else { return nil }
+        let view = UIImageView(image: image)
+        view.frame = CGRect(origin: .zero, size: image.size)
+        view.layer.anchorPoint = CGPoint(x: 0.5, y: 1)
+        view.isUserInteractionEnabled = false
+        view.alpha = 0
+        host.addSubview(view)
+        sprites.append(view)
+        return view
+    }
+
+    private func place(_ view: UIImageView, at c: CLLocationCoordinate2D, in mapView: MLNMapView, host: UIView,
+                       scale: Double, alpha: Double, rotation: Double = 0) {
+        view.center = mapView.convert(c, toPointTo: host)
+        view.transform = CGAffineTransform(scaleX: scale, y: scale).rotated(by: rotation * .pi / 180)
+        view.alpha = min(1, max(0, alpha))
+    }
+
+    private func clearSprites() {
+        sprites.forEach { $0.removeFromSuperview() }
+        sprites.removeAll()
     }
 
     /// Merging: the pins slide into the shared pin and fade, then it lands with a springy bounce and
     /// a little wobble on its tip. Splitting: the shared pin puffs and fades while each person's pin
     /// flies out to its spot, overshoots a touch and settles, wobbling.
-    private func animate(_ style: MLNStyle, from: [Pin], to: [Pin]) {
+    private func animate(_ mapView: MLNMapView, _ style: MLNStyle, from: [Pin], to: [Pin]) {
+        guard let host = overlay, host.window != nil else {
+            commit(style, to)
+            return
+        }
         let fromKeys = Set(from.map(\.key)), toKeys = Set(to.map(\.key))
         var fromByMember: [String: Pin] = [:], toByMember: [String: Pin] = [:]
         for p in from { for id in p.memberIds { fromByMember[id] = p } }
@@ -336,52 +393,66 @@ final class MemberPinsController: NSObject {
         }
         shown = to
         updateBadgeLoop(style, moving: to.contains { $0.badge != nil })
+        // The map keeps drawing whoever stays put; the pins that move become views for a moment.
+        push(style, staying.map { feature($0, at: $0.coordinate, scale: 1, alpha: 1, withBadge: true) })
+        transitionMap = mapView
+        let exitViews = exiting.compactMap { x in makeSprite(x.pin, in: host).map { (x, $0) } }
+        let enterViews = entering.compactMap { e in makeSprite(e.pin, in: host).map { (e, $0) } }
 
         func lerp(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D, _ t: Double) -> CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: a.latitude + (b.latitude - a.latitude) * t, longitude: a.longitude + (b.longitude - a.longitude) * t)
         }
         let mergeDelay = 0.16
-        transitionFrame = { [weak self, weak style] t in
-            guard let self, let style else { return }
+        var handedOver = false
+        transitionFrame = { [weak self, weak style, weak host] t in
+            guard let self, let style, let host, let mapView = self.transitionMap else { return }
             let s = t * Self.transitionSeconds
-            var features: [MLNPointFeature] = []
-            for x in exiting {
+            for (x, view) in exitViews {
                 if x.absorbed {
                     // Slide (accelerating) into the shared pin and fade as it arrives.
                     let g = min(1, s / mergeDelay)
-                    features.append(self.feature(x.pin, at: lerp(x.pin.coordinate, x.dest, g * g), scale: 1 - 0.25 * g,
-                                                 alpha: max(0, 1 - max(0, s - 0.06) / 0.12), withBadge: false))
+                    self.place(view, at: lerp(x.pin.coordinate, x.dest, g * g), in: mapView, host: host,
+                               scale: 1 - 0.25 * g, alpha: 1 - max(0, s - 0.06) / 0.12)
                 } else {
                     // A shared pin splitting: a quick puff, then gone.
                     let puff = s < 0.06 ? 1 + 0.12 * (s / 0.06) : max(0.6, 1.12 - (s - 0.06) * 4)
-                    features.append(self.feature(x.pin, at: x.pin.coordinate, scale: puff, alpha: max(0, 1 - s / 0.16), withBadge: false))
+                    self.place(view, at: x.pin.coordinate, in: mapView, host: host, scale: puff, alpha: 1 - s / 0.16)
                 }
             }
-            for p in staying {
-                features.append(self.feature(p, at: p.coordinate, scale: 1, alpha: 1, withBadge: true))
-            }
-            for e in entering {
+            for (e, view) in enterViews {
                 let local = e.merged ? s - mergeDelay : s
-                guard local > 0 else { continue }
+                guard local > 0 else {
+                    view.alpha = 0
+                    continue
+                }
                 let spring = PinClustering.spring(local)
                 let position = e.merged ? e.pin.coordinate : lerp(e.origin, e.pin.coordinate, spring)
-                features.append(self.feature(e.pin, at: position, scale: 0.55 + 0.45 * spring, alpha: min(1, local / 0.1),
-                                             rotation: PinClustering.wobble(local, amplitude: e.tilt), withBadge: false))
+                self.place(view, at: position, in: mapView, host: host, scale: 0.55 + 0.45 * spring,
+                           alpha: min(1, local / 0.1), rotation: PinClustering.wobble(local, amplitude: e.tilt))
             }
-            self.push(style, features)
+            // Hand back to the map while the views still cover the pins, so nothing blinks.
+            if !handedOver && s >= Self.transitionSeconds - Self.handoffSeconds {
+                handedOver = true
+                self.commit(style, to)
+            }
         }
         transitionDone = { [weak self, weak style] in
-            guard let self, let style else { return }
-            self.commit(style, to)
+            guard let self else { return }
+            if !handedOver, let style { self.commit(style, to) }
+            self.clearSprites()
         }
         transitionStart = CACurrentMediaTime()
         transitionFrame?(0)
         let link = CADisplayLink(target: self, selector: #selector(stepTransition(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         transition = link
     }
 
+    /// How long before the end the map draws the final pins again under the views.
+    private static let handoffSeconds = 0.2
     private static let transitionSeconds = 0.8
+
     @objc private func stepTransition(_ link: CADisplayLink) {
         let t = min(1, (CACurrentMediaTime() - transitionStart) / Self.transitionSeconds)
         transitionFrame?(t)
@@ -397,6 +468,7 @@ final class MemberPinsController: NSObject {
         transition = nil
         transitionFrame = nil
         transitionDone = nil
+        clearSprites()
     }
 
     // MARK: Moving badges

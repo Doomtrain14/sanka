@@ -384,10 +384,37 @@ struct PlaceDto: Codable, Equatable {
     var street: String?
     var area: String?
     var city: String?
+    /// How far the establishment `name` is, in meters; 0 when the point is at or inside it.
+    var distM: Int? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case name, kind, street, area, city
+        case distM = "dist_m"
+    }
+
+    static let nearThresholdM = 90
+
+    /// The establishment is a landmark nearby rather than where the point is.
+    var isNear: Bool { (distM ?? 0) > Self.nearThresholdM }
 
     var isEmpty: Bool {
         [name, street, area, city].allSatisfy { ($0 ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
     }
+}
+
+struct LatLngDto: Codable, Equatable {
+    let lat: Double
+    let lng: Double
+}
+
+struct PlaceLookupRequest: Codable {
+    let points: [LatLngDto]
+}
+
+/// One entry per requested point (nil while unknown); `pending` while the server is still looking.
+struct PlaceLookupResponse: Codable {
+    var places: [PlaceDto?]
+    var pending: Bool
 }
 
 /// A stay at one place, or a journey from one place to another made of activity segments

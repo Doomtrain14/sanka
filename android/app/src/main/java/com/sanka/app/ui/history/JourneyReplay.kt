@@ -29,6 +29,28 @@ data class ReplayPoint(
     val seg: Int = -1
 )
 
+/**
+ * Rounds a path's corners (Chaikin corner cutting) so GPS points joined by straight lines read as
+ * smooth curves; the ends stay put. Long paths are left alone (they are dense already).
+ */
+internal fun smoothLine(points: List<Pair<Double, Double>>, rounds: Int = 2): List<Pair<Double, Double>> {
+    if (points.size < 3 || points.size > 4000) return points
+    var cur = points
+    repeat(rounds) {
+        val next = ArrayList<Pair<Double, Double>>(cur.size * 2)
+        next += cur.first()
+        for (i in 0 until cur.lastIndex) {
+            val (aLat, aLng) = cur[i]
+            val (bLat, bLng) = cur[i + 1]
+            next += (aLat + (bLat - aLat) * 0.25) to (aLng + (bLng - aLng) * 0.25)
+            next += (aLat + (bLat - aLat) * 0.75) to (aLng + (bLng - aLng) * 0.75)
+        }
+        next += cur.last()
+        cur = next
+    }
+    return cur
+}
+
 /** Part of the covered path done with one activity (walk, run or drive). */
 data class TrailRun(val activity: String, val points: List<Pair<Double, Double>>)
 
@@ -130,8 +152,32 @@ class ReplayTrack(val points: List<ReplayPoint>) {
             }.sortedBy { it.timeMs }
             if (raw.size < 2) return null
             // Squeeze waits on the raw points (where stops are recognisable), then round the corners.
-            return ReplayTrack(smooth(withVirtualTime(raw)))
+            return ReplayTrack(withDisplaySpeed(smooth(withVirtualTime(raw))))
         }
+
+        /**
+         * The speed shown on the replay dot: GPS speeds averaged over neighbouring points of the same
+         * activity (or distance over time where the phone reported none), so it doesn't flicker.
+         */
+        internal fun withDisplaySpeed(points: List<ReplayPoint>, window: Int = 8): List<ReplayPoint> =
+            points.mapIndexed { i, p ->
+                val bucket = SankaColors.activityBucket(p.activity)
+                if (bucket == "stationary") return@mapIndexed p.copy(speedMps = 0.0)
+                val near = (max(0, i - window)..min(points.lastIndex, i + window))
+                    .filter { SankaColors.activityBucket(points[it].activity) == bucket }
+                val reported = near.map { points[it].speedMps }.filter { it > 0.2 }
+                val speed = if (reported.isNotEmpty() && reported.size * 2 >= near.size) {
+                    reported.average()
+                } else {
+                    var dist = 0.0
+                    for (k in near.first() until near.last()) {
+                        dist += TrackingPolicy.distanceMeters(points[k].lat, points[k].lng, points[k + 1].lat, points[k + 1].lng)
+                    }
+                    val seconds = (points[near.last()].timeMs - points[near.first()].timeMs) / 1000.0
+                    if (seconds >= 1.0) dist / seconds else p.speedMps
+                }
+                p.copy(speedMps = speed)
+            }
 
         /** Two rounds of Chaikin corner cutting; times, virtual times and speeds blend the same way. */
         internal fun smooth(points: List<ReplayPoint>, rounds: Int = 2): List<ReplayPoint> {
@@ -257,5 +303,5 @@ fun rememberJourneyReplayController(): JourneyReplayController {
     return controller
 }
 
-private fun parseIsoMs(iso: String): Long =
+internal fun parseIsoMs(iso: String): Long =
     runCatching { java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli() }.getOrDefault(0L)

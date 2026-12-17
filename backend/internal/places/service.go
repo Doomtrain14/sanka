@@ -17,8 +17,12 @@ type Config struct {
 	UserAgent    string
 }
 
-// refreshAfter re-resolves cached cells now and then, since shops open and close.
-const refreshAfter = 60 * 24 * time.Hour
+const (
+	// refreshAfter re-resolves cached cells now and then, since shops open and close.
+	refreshAfter = 60 * 24 * time.Hour
+	// refreshUnnamedAfter retries cells that had no establishment sooner (map data improves).
+	refreshUnnamedAfter = 7 * 24 * time.Hour
+)
 
 // Service resolves coordinates through the Postgres cache, looking up missing cells within a
 // request's time budget and leaving the rest to a background worker.
@@ -40,15 +44,15 @@ func NewService(pool *pgxpool.Pool, cfg Config) *Service {
 	if ua == "" {
 		ua = "Sanka (self-hosted; https://github.com/Doomtrain14/sanka)"
 	}
-	var providers chain
+	r := &osmResolver{}
 	if u := normalizeURL(cfg.PhotonURL); u != "" {
-		providers = append(providers, &photonProvider{base: u, http: newHTTPGetter(ua, 700*time.Millisecond)})
+		r.photon = &photonProvider{base: u, http: newHTTPGetter(ua, 700*time.Millisecond)}
 	}
 	if u := normalizeURL(cfg.NominatimURL); u != "" {
-		providers = append(providers, &nominatimProvider{base: u, http: newHTTPGetter(ua, 1100*time.Millisecond)})
+		r.nominatim = &nominatimProvider{base: u, http: newHTTPGetter(ua, 1100*time.Millisecond)}
 	}
-	if len(providers) > 0 {
-		s.provider = providers
+	if r.photon != nil || r.nominatim != nil {
+		s.provider = r
 	}
 	return s
 }
@@ -115,7 +119,7 @@ func (s *Service) Resolve(ctx context.Context, coords []LatLng, budget time.Dura
 	cached := map[string]bool{}
 	if s.pool != nil {
 		rows, err := s.pool.Query(ctx, `
-			SELECT cell, name, kind, street, area, city, resolved_at
+			SELECT cell, name, kind, street, area, city, dist_m, resolved_at
 			FROM place_cache WHERE cell = ANY($1)
 		`, keys)
 		if err == nil {
@@ -123,14 +127,15 @@ func (s *Service) Resolve(ctx context.Context, coords []LatLng, budget time.Dura
 				var key string
 				var p Place
 				var resolvedAt time.Time
-				if err := rows.Scan(&key, &p.Name, &p.Kind, &p.Street, &p.Area, &p.City, &resolvedAt); err != nil {
+				if err := rows.Scan(&key, &p.Name, &p.Kind, &p.Street, &p.Area, &p.City, &p.DistM, &resolvedAt); err != nil {
 					continue
 				}
 				cached[key] = true
 				if !p.IsEmpty() {
 					out[key] = &p
 				}
-				if time.Since(resolvedAt) > refreshAfter {
+				age := time.Since(resolvedAt)
+				if age > refreshAfter || (p.Name == "" && age > refreshUnnamedAfter) {
 					s.enqueue(key)
 				}
 			}
@@ -195,12 +200,12 @@ func (s *Service) resolveAndStore(ctx context.Context, key string) (*Place, erro
 	}
 	if s.pool != nil {
 		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `
-			INSERT INTO place_cache (cell, name, kind, street, area, city, resolved_at)
-			VALUES ($1, $2, $3, $4, $5, $6, NOW())
+			INSERT INTO place_cache (cell, name, kind, street, area, city, dist_m, resolved_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
 			ON CONFLICT (cell) DO UPDATE SET
 				name = EXCLUDED.name, kind = EXCLUDED.kind, street = EXCLUDED.street,
-				area = EXCLUDED.area, city = EXCLUDED.city, resolved_at = NOW()
-		`, key, p.Name, p.Kind, p.Street, p.Area, p.City)
+				area = EXCLUDED.area, city = EXCLUDED.city, dist_m = EXCLUDED.dist_m, resolved_at = NOW()
+		`, key, p.Name, p.Kind, p.Street, p.Area, p.City, p.DistM)
 	}
 	return p, nil
 }

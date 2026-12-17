@@ -56,7 +56,9 @@ data class BubbleDraft(
     val centerLng: Double = 120.9842,
     val radiusM: Double = 200.0,
     val triggerOnEnter: Boolean = true,
-    val triggerOnExit: Boolean = true
+    val triggerOnExit: Boolean = true,
+    /** Only a bubble's owner may change who sees it. */
+    val canChangeSharing: Boolean = true
 )
 
 data class SankaUiState(
@@ -97,6 +99,8 @@ data class SankaUiState(
     /** startedAt of the journey picked in path history; the map and timeline focus on it. */
     val selectedJourneyId: String? = null,
     val scrubberIndex: Int = 0,
+    /** Places along the selected journey, for the replay player's "where now". */
+    val journeyPlaces: List<com.sanka.app.ui.history.JourneyPlace> = emptyList(),
 
     // Bubbles
     val bubbles: List<BubbleDto> = emptyList(),
@@ -971,7 +975,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun openMemberHistory(member: GroupMemberLiveDto, days: Int = 1) {
         val gid = _state.value.selectedGroupId ?: return
         placesRefreshJob?.cancel()
-        _state.update { it.copy(historyMember = member, historyDays = days, selectedJourneyId = null, scrubberIndex = 0) }
+        journeyPlacesJob?.cancel()
+        _state.update { it.copy(historyMember = member, historyDays = days, selectedJourneyId = null, scrubberIndex = 0, journeyPlaces = emptyList()) }
         viewModelScope.launch {
             val to = Instant.now()
             val from = to.minus(days.toLong(), ChronoUnit.DAYS)
@@ -1015,12 +1020,45 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Picks a journey: the map highlights its path, the list and scrubber show only it. */
     fun selectJourney(entry: TimelineEntryDto) {
-        _state.update { it.copy(selectedJourneyId = entry.startedAt, scrubberIndex = 0) }
+        _state.update { it.copy(selectedJourneyId = entry.startedAt, scrubberIndex = 0, journeyPlaces = emptyList()) }
         focusTimelineEntry(entry)
+        loadJourneyPlaces(entry)
     }
 
+    /** Back from a journey to the whole range: the map shows everything again. */
     fun clearSelectedJourney() {
-        _state.update { it.copy(selectedJourneyId = null, scrubberIndex = 0) }
+        journeyPlacesJob?.cancel()
+        _state.update { it.copy(selectedJourneyId = null, scrubberIndex = 0, journeyPlaces = emptyList()) }
+        val points = _state.value.historyResponse?.segments.orEmpty().flatMap { seg -> seg.points.map { it.latitude to it.longitude } }
+        if (points.isNotEmpty()) _state.update { it.copy(cameraTarget = cameraToFit(points)) }
+    }
+
+    private var journeyPlacesJob: Job? = null
+
+    /**
+     * Names points along a journey so the replay can say where it is. The server answers from its
+     * cache right away and looks up the rest in the background, so ask again while it is pending.
+     */
+    private fun loadJourneyPlaces(entry: TimelineEntryDto) {
+        journeyPlacesJob?.cancel()
+        val hist = _state.value.historyResponse ?: return
+        val path = entry.segments.mapNotNull { hist.segments.getOrNull(it) }
+            .flatMap { seg -> seg.points.map { com.sanka.app.ui.history.JourneyPlace(it.latitude, it.longitude, com.sanka.app.ui.history.parseIsoMs(it.recordedAt), null) } }
+            .sortedBy { it.timeMs }
+        val samples = com.sanka.app.ui.history.samplePath(path)
+        if (samples.isEmpty()) return
+        journeyPlacesJob = viewModelScope.launch {
+            var known = samples
+            repeat(8) {
+                val res = runCatching {
+                    repo.apiFor().lookupPlaces(PlaceLookupRequest(samples.map { LatLngDto(it.lat, it.lng) }))
+                }.getOrNull() ?: return@launch
+                known = known.mapIndexed { i, s -> res.places.getOrNull(i)?.let { p -> s.copy(place = p) } ?: s }
+                _state.update { if (it.selectedJourneyId == entry.startedAt) it.copy(journeyPlaces = known) else it }
+                if (!res.pending || _state.value.selectedJourneyId != entry.startedAt) return@launch
+                delay(5_000L)
+            }
+        }
     }
 
     /** Frames a whole journey (or a stay) on the map. */
@@ -1038,7 +1076,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeMemberHistory() {
         placesRefreshJob?.cancel()
-        _state.update { it.copy(historyMember = null, historyResponse = null, selectedJourneyId = null, scrubberIndex = 0) }
+        journeyPlacesJob?.cancel()
+        _state.update { it.copy(historyMember = null, historyResponse = null, selectedJourneyId = null, scrubberIndex = 0, journeyPlaces = emptyList()) }
     }
 
     fun setScrubberIndex(index: Int) {
@@ -1117,7 +1156,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     centerLng = bubble.centerLng,
                     radiusM = bubble.radiusM,
                     triggerOnEnter = bubble.triggerOnEnter,
-                    triggerOnExit = bubble.triggerOnExit
+                    triggerOnExit = bubble.triggerOnExit,
+                    canChangeSharing = bubble.ownerUserId == it.currentUser?.id
                 ),
                 cameraTarget = CameraTarget(bubble.centerLat, bubble.centerLng, 15.2)
             )
@@ -1141,6 +1181,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     repo.apiFor().updateBubble(
                         editId,
                         UpdateBubbleRequest(
+                            scope = if (draft.canChangeSharing) draft.scope else null,
+                            groupId = if (draft.canChangeSharing && draft.scope == "group") draft.groupId else null,
                             name = draft.name.trim(),
                             icon = draft.icon,
                             color = draft.color,

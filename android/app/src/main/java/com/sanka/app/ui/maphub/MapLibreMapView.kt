@@ -2,6 +2,9 @@ package com.sanka.app.ui.maphub
 
 import android.graphics.Color
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,6 +30,7 @@ import com.sanka.app.data.model.PathCoordinateDto
 import com.sanka.app.ui.BubbleDraft
 import com.sanka.app.ui.CameraTarget
 import com.sanka.app.ui.history.JourneyReplayController
+import com.sanka.app.ui.history.smoothLine
 import com.sanka.app.service.TrackingPolicy
 import com.sanka.app.ui.theme.SankaColors
 import org.maplibre.android.camera.CameraPosition
@@ -53,6 +57,7 @@ import org.maplibre.geojson.Polygon
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val STYLE_LIGHT = "https://tiles.openfreemap.org/styles/liberty"
@@ -66,7 +71,7 @@ private const val SRC_PATHS_DRIVE = "sanka-paths-drive-src"
 private const val SRC_STOPS = "sanka-stops-src"
 private const val SRC_SCRUBBER = "sanka-scrubber-src"
 private const val SRC_REPLAY_TRAIL = "sanka-replay-trail-src"
-private const val SRC_REPLAY_DOT = "sanka-replay-dot-src"
+
 private const val SRC_REPLAY_CURRENT = "sanka-replay-current-src"
 
 /** Screen-space insets (px) covered by floating UI, so camera moves center targets in the visible map area. */
@@ -108,6 +113,24 @@ fun MapLibreMapView(
     val registeredPins = remember { mutableSetOf<String>() }
     val density = context.resources.displayMetrics.density
     val pins = remember { MemberPinsController(density) }
+    // Views over the map: pins while they merge or split, and the journey replay marker. They
+    // move every frame without touching the map's sources.
+    val replayMarker = remember { ReplayMarkerView(context).apply { visibility = View.GONE } }
+    val replayAt = remember { mutableStateOf<LatLng?>(null) }
+    val container = remember {
+        val overlay = FrameLayout(context)
+        pins.overlay = overlay
+        FrameLayout(context).apply {
+            addView(mapView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(replayMarker, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+    fun placeReplayMarker(map: MapLibreMap) {
+        val at = replayAt.value ?: return
+        val pt = map.projection.toScreenLocation(at)
+        replayMarker.moveTo(pt.x, pt.y)
+    }
 
     DisposableEffect(lifecycleOwner, mapView) {
         val observer = LifecycleEventObserver { _, event ->
@@ -193,8 +216,8 @@ fun MapLibreMapView(
         }
     }
 
-    // Journey replay: trail, marker and the current activity's glow change every frame, so only
-    // their sources are touched. While following, the camera keeps the marker centered.
+    // Journey replay: the trail and the current activity's glow change every frame, so only their
+    // sources are touched; the marker is a view. While following, the camera keeps it centered.
     LaunchedEffect(replay, styleReady.value) {
         val controller = replay ?: return@LaunchedEffect
         if (!styleReady.value) return@LaunchedEffect
@@ -215,13 +238,7 @@ fun MapLibreMapView(
                     addStringProperty("color", SankaColors.activityHex(run.activity))
                 }
             }
-            val dot = if (frame != null) {
-                listOf(Feature.fromGeometry(Point.fromLngLat(frame.lng, frame.lat)).apply {
-                    addStringProperty("color", SankaColors.activityHex(frame.activity))
-                })
-            } else emptyList()
             style.getSourceAs<GeoJsonSource>(SRC_REPLAY_TRAIL)?.setGeoJson(FeatureCollection.fromFeatures(trail))
-            style.getSourceAs<GeoJsonSource>(SRC_REPLAY_DOT)?.setGeoJson(FeatureCollection.fromFeatures(dot))
 
             // A soft neutral halo runs along the activity being replayed, so you see where this
             // walk or drive goes without coloring it before the dot gets there.
@@ -230,7 +247,8 @@ fun MapLibreMapView(
                 lastSeg = seg
                 val s = latestSegments.value.getOrNull(seg)
                 val current = if (s != null && !s.isStop && s.points.size >= 2) {
-                    listOf(Feature.fromGeometry(LineString.fromLngLats(s.points.map { Point.fromLngLat(it.longitude, it.latitude) })))
+                    val line = smoothLine(s.points.map { it.latitude to it.longitude })
+                    listOf(Feature.fromGeometry(LineString.fromLngLats(line.map { Point.fromLngLat(it.second, it.first) })))
                 } else emptyList()
                 style.getSourceAs<GeoJsonSource>(SRC_REPLAY_CURRENT)?.setGeoJson(FeatureCollection.fromFeatures(current))
             }
@@ -245,6 +263,17 @@ fun MapLibreMapView(
                             .build()
                     )
                 )
+            }
+
+            if (frame != null) {
+                replayMarker.activity = SankaColors.activityBucket(frame.activity)
+                replayMarker.speedKmh = (frame.speedMps * 3.6).roundToInt().takeIf { it >= 1 }
+                replayAt.value = LatLng(frame.lat, frame.lng)
+                placeReplayMarker(map)
+                replayMarker.visibility = View.VISIBLE
+            } else {
+                replayAt.value = null
+                replayMarker.visibility = View.GONE
             }
         }
     }
@@ -282,6 +311,7 @@ fun MapLibreMapView(
                 }
                 map.addOnCameraMoveListener {
                     map.style?.takeIf { it.isFullyLoaded }?.let { pins.onCameraMove(map, it) }
+                    placeReplayMarker(map)
                 }
                 // Dragging or pinching the map during a replay stops following the marker.
                 map.addOnCameraMoveStartedListener { reason ->
@@ -310,7 +340,7 @@ fun MapLibreMapView(
                 }
                 mapRef.value = map
             }
-            mapView
+            container
         },
         modifier = modifier
     )
@@ -384,9 +414,9 @@ private fun applyReplayGhost(style: Style, on: Boolean, dark: Boolean) {
 
 private fun setupLayers(style: Style, density: Float, dark: Boolean) {
     // Same physical size as the iOS PhotoPin (112 pt tall) on every screen density.
-    val pinIconSize = (112f * density / (212f * PhotoPinRenderer.PIN_RENDER_SCALE)).coerceIn(0.5f, 1.4f)
+    val pinIconSize = pinIconSizeFor(density)
     val bubbleIconSize = (46f * density / 120f).coerceIn(0.75f, 1.50f)
-    listOf(SRC_BUBBLES, SRC_BUBBLE_ICONS, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_REPLAY_CURRENT, SRC_REPLAY_TRAIL, SRC_REPLAY_DOT, SRC_MEMBERS).forEach { id ->
+    listOf(SRC_BUBBLES, SRC_BUBBLE_ICONS, SRC_DRAFT_BUBBLE, SRC_PATHS_WALK, SRC_PATHS_DRIVE, SRC_STOPS, SRC_SCRUBBER, SRC_REPLAY_CURRENT, SRC_REPLAY_TRAIL, SRC_MEMBERS).forEach { id ->
         if (style.getSource(id) == null) {
             style.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
         }
@@ -439,8 +469,8 @@ private fun setupLayers(style: Style, density: Float, dark: Boolean) {
             style.addLayer(
                 LineLayer(id, src).withProperties(
                     PropertyFactory.lineColor(Expression.get("color")),
-                    PropertyFactory.lineWidth(14f),
-                    PropertyFactory.lineBlur(6f),
+                    PropertyFactory.lineWidth(10f),
+                    PropertyFactory.lineBlur(4.5f),
                     PropertyFactory.lineOpacity(0.35f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
@@ -454,7 +484,7 @@ private fun setupLayers(style: Style, density: Float, dark: Boolean) {
         style.addLayer(
             LineLayer("sanka-paths-drive-line", SRC_PATHS_DRIVE).withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
-                PropertyFactory.lineWidth(byHighlight(3.5f, 5f, 7f)),
+                PropertyFactory.lineWidth(byHighlight(2.6f, 3.8f, 5f)),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                 PropertyFactory.lineOpacity(DRIVE_OPACITY)
@@ -467,7 +497,7 @@ private fun setupLayers(style: Style, density: Float, dark: Boolean) {
         style.addLayer(
             LineLayer("sanka-paths-walk-line", SRC_PATHS_WALK).withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
-                PropertyFactory.lineWidth(byHighlight(3f, 4.2f, 5.6f)),
+                PropertyFactory.lineWidth(byHighlight(2.4f, 3.4f, 4.4f)),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineDasharray(arrayOf(1.6f, 1.8f)),
                 PropertyFactory.lineOpacity(WALK_OPACITY)
@@ -489,14 +519,14 @@ private fun setupLayers(style: Style, density: Float, dark: Boolean) {
         )
     }
 
-    // Journey replay: a soft neutral halo along the activity being replayed, the covered trail in
-    // each activity's color, and a marker in the current activity's color
+    // Journey replay: a soft neutral halo along the activity being replayed and the covered trail
+    // in each activity's color (the marker itself is a view, see ReplayMarkerView)
     if (style.getLayer("sanka-replay-trail") == null) {
         style.addLayer(
             LineLayer("sanka-replay-current", SRC_REPLAY_CURRENT).withProperties(
                 PropertyFactory.lineColor(if (dark) "#E2E8F0" else "#475569"),
-                PropertyFactory.lineWidth(16f),
-                PropertyFactory.lineBlur(5f),
+                PropertyFactory.lineWidth(12f),
+                PropertyFactory.lineBlur(4f),
                 PropertyFactory.lineOpacity(if (dark) 0.16f else 0.18f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
@@ -505,8 +535,8 @@ private fun setupLayers(style: Style, density: Float, dark: Boolean) {
         style.addLayer(
             LineLayer("sanka-replay-trail-glow", SRC_REPLAY_TRAIL).withProperties(
                 PropertyFactory.lineColor("#FFFFFF"),
-                PropertyFactory.lineWidth(11f),
-                PropertyFactory.lineBlur(3f),
+                PropertyFactory.lineWidth(8.5f),
+                PropertyFactory.lineBlur(2.5f),
                 PropertyFactory.lineOpacity(0.7f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
@@ -515,25 +545,9 @@ private fun setupLayers(style: Style, density: Float, dark: Boolean) {
         style.addLayer(
             LineLayer("sanka-replay-trail", SRC_REPLAY_TRAIL).withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
-                PropertyFactory.lineWidth(6f),
+                PropertyFactory.lineWidth(4.4f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
-            )
-        )
-        style.addLayer(
-            CircleLayer("sanka-replay-halo", SRC_REPLAY_DOT).withProperties(
-                PropertyFactory.circleColor(Expression.get("color")),
-                PropertyFactory.circleRadius(20f),
-                PropertyFactory.circleBlur(0.6f),
-                PropertyFactory.circleOpacity(0.35f)
-            )
-        )
-        style.addLayer(
-            CircleLayer("sanka-replay-dot", SRC_REPLAY_DOT).withProperties(
-                PropertyFactory.circleColor(Expression.get("color")),
-                PropertyFactory.circleRadius(9f),
-                PropertyFactory.circleStrokeWidth(3.5f),
-                PropertyFactory.circleStrokeColor("#FFFFFF")
             )
         )
     }
@@ -681,7 +695,8 @@ private fun updateGeoJson(
         if (seg.isStop) {
             stopFeatures.add(Feature.fromGeometry(Point.fromLngLat(seg.centerLng, seg.centerLat)).apply { addNumberProperty("hl", hl) })
         } else if (seg.points.size >= 2) {
-            val line = LineString.fromLngLats(seg.points.map { Point.fromLngLat(it.longitude, it.latitude) })
+            val smooth = smoothLine(seg.points.map { it.latitude to it.longitude })
+            val line = LineString.fromLngLats(smooth.map { Point.fromLngLat(it.second, it.first) })
             val feat = Feature.fromGeometry(line).apply {
                 addStringProperty("color", SankaColors.activityHex(seg.activityType))
                 addNumberProperty("hl", hl)

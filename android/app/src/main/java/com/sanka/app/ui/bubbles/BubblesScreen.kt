@@ -52,6 +52,32 @@ fun BubblesScreen(
     }
 
     var showEventsTab by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<com.sanka.app.data.model.BubbleDto?>(null) }
+
+    confirmDelete?.let { doomed ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Delete ${doomed.name}?") },
+            text = {
+                Text(
+                    if (doomed.scope == "group") "It disappears for everyone in ${bubbleGroupName(doomed, state)} and its alerts stop. This can't be undone."
+                    else "Its arrival and departure alerts stop. This can't be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDelete = null
+                        vm.deleteBubble(doomed.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                SankaSecondaryButton(text = "Cancel", onClick = { confirmDelete = null })
+            }
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(top = 16.dp),
@@ -130,7 +156,7 @@ fun BubblesScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(b.name, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "${if (b.scope == "personal") "Personal Private" else "Shared Group"} • ${b.radiusM.toInt()}m radius",
+                                        "${if (b.scope == "personal") "Only you" else "Shared with ${bubbleGroupName(b, state)}"} • ${b.radiusM.toInt()}m radius",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -149,7 +175,7 @@ fun BubblesScreen(
                                         tint = if (b.muted) MaterialTheme.colorScheme.onSurfaceVariant else tint
                                     )
                                 }
-                                IconButton(onClick = { vm.deleteBubble(b.id) }) {
+                                IconButton(onClick = { confirmDelete = b }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete bubble", tint = MaterialTheme.colorScheme.error)
                                 }
                             }
@@ -201,6 +227,57 @@ fun BubblesScreen(
                 }
             }
         }
+    }
+}
+
+/** Name of the group a shared bubble belongs to ("your group" if it isn't loaded). */
+private fun bubbleGroupName(b: com.sanka.app.data.model.BubbleDto, state: SankaUiState): String =
+    state.groups.firstOrNull { it.id == b.groupId }?.name ?: "your group"
+
+/**
+ * Who sees a bubble: only you, or exactly one of your groups (its members only). Only the
+ * bubble's owner can change it; group admins editing someone's bubble see who it's shared with.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BubbleSharingPicker(state: SankaUiState, vm: SankaViewModel) {
+    val draft = state.bubbleDraft
+    val group = state.groups.firstOrNull { it.id == draft.groupId }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Who sees it", style = MaterialTheme.typography.labelLarge)
+        if (!draft.canChangeSharing) {
+            Text(
+                "Shared with ${group?.name ?: "a group"}. Only the person who made it can change this.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            return@Column
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = draft.scope == "personal",
+                onClick = { vm.updateBubbleDraft { it.copy(scope = "personal", groupId = null) } },
+                label = { Text("Only me") },
+                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            )
+            state.groups.forEach { g ->
+                FilterChip(
+                    selected = draft.scope == "group" && draft.groupId == g.id,
+                    onClick = { vm.updateBubbleDraft { it.copy(scope = "group", groupId = g.id) } },
+                    label = { Text(g.name, maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                )
+            }
+        }
+        Text(
+            if (draft.scope == "group" && group != null) "Everyone in ${group.name} sees this bubble and can get its alerts. Nobody outside the group does."
+            else "Only you see this bubble and get its alerts.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -294,24 +371,7 @@ private fun BubbleStudioView(
                 }
             }
 
-            // Personal Private vs Shared Group scope (shown when creating new bubble)
-            if (!isEditing) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = draft.scope == "personal",
-                        onClick = { vm.updateBubbleDraft { it.copy(scope = "personal") } },
-                        label = { Text("Personal Private") },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = draft.scope == "group",
-                        enabled = state.groups.isNotEmpty(),
-                        onClick = { vm.updateBubbleDraft { it.copy(scope = "group", groupId = state.selectedGroupId ?: state.groups.firstOrNull()?.id) } },
-                        label = { Text("Shared with Group") },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+            BubbleSharingPicker(state = state, vm = vm)
 
             // Bubble Color Swatches
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

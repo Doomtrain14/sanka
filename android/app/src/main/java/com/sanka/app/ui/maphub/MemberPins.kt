@@ -3,6 +3,10 @@ package com.sanka.app.ui.maphub
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +27,10 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 internal const val SRC_MEMBERS = "sanka-members-src"
+
+/** Icon size that shows a PhotoPin bitmap 112 dp tall, like the iOS pin. */
+internal fun pinIconSizeFor(density: Float): Float =
+    (112f * density / (PhotoPinRenderer.PIN_DESIGN_HEIGHT * PhotoPinRenderer.PIN_RENDER_SCALE)).coerceIn(0.5f, 1.4f)
 
 /** Activities whose badge is animated on its own layer while someone moves. */
 internal val MOVING_BADGES = listOf("walking", "running", "driving")
@@ -122,6 +130,11 @@ internal fun movingSpeedKmh(loc: LiveLocationDto?, nowMs: Long = System.currentT
  * Draws the members' PhotoPins. Pins that would touch on screen merge into one shared pin; zooming
  * in splits them again. Both changes animate: pins glide into (or out of) the shared pin while it
  * pops in (or fades away).
+ *
+ * The map draws pins from a GeoJSON source, and changing that source re-tiles it and re-places
+ * every symbol, far too slow to do each frame. So while pins merge or split, the moving ones are
+ * plain views over the map whose position, scale, tilt and opacity change each frame (cheap
+ * RenderThread properties); the map takes over again just before the animation ends.
  */
 internal class MemberPinsController(private val density: Float) {
     private class Pin(
@@ -140,6 +153,11 @@ internal class MemberPinsController(private val density: Float) {
     )
 
     private val images = mutableSetOf<String>()
+    /** The pictures behind [images], so animating views can show the same PhotoPin. */
+    private val bitmaps = HashMap<String, Bitmap>()
+    /** Views drawn over the map while pins merge or split (same size and position as the map). */
+    var overlay: FrameLayout? = null
+    private val sprites = ArrayList<View>()
     private var members: List<GroupMemberLiveDto> = emptyList()
     private var serverUrl = ""
     private var selfId: String? = null
@@ -157,7 +175,9 @@ internal class MemberPinsController(private val density: Float) {
     fun reset() {
         animator?.cancel()
         animator = null
+        clearSprites()
         images.clear()
+        bitmaps.clear()
         shown = emptyList()
         hasMovingBadge = false
         lastZoom = -1.0
@@ -194,7 +214,7 @@ internal class MemberPinsController(private val density: Float) {
         if (target.map { it.key }.toSet() == from.map { it.key }.toSet()) {
             commit(style, target)
         } else {
-            animate(style, from, target)
+            animate(map, style, from, target)
         }
     }
 
@@ -241,18 +261,17 @@ internal class MemberPinsController(private val density: Float) {
             val tag = if (bmp != null) (fullUrl ?: "img") else "init"
             val iconKey = "sanka-pin-${m.userId}-$bucket-${if (isSelf) "me" else "fr"}-${tag.hashCode()}-${m.displayName.hashCode()}-${speed ?: "s"}"
             if (images.add(iconKey)) {
-                style.addImage(
-                    iconKey,
-                    PhotoPinRenderer.drawPhotoPinBitmap(
-                        avatar = bmp,
-                        displayName = m.displayName,
-                        avatarColorHex = m.avatarColor,
-                        activityColorHex = SankaColors.activityHex(loc.activityType),
-                        isSelf = isSelf,
-                        activityType = bucket,
-                        speedKmh = speed
-                    )
+                val pinBitmap = PhotoPinRenderer.drawPhotoPinBitmap(
+                    avatar = bmp,
+                    displayName = m.displayName,
+                    avatarColorHex = m.avatarColor,
+                    activityColorHex = SankaColors.activityHex(loc.activityType),
+                    isSelf = isSelf,
+                    activityType = bucket,
+                    speedKmh = speed
                 )
+                bitmaps[iconKey] = pinBitmap
+                style.addImage(iconKey, pinBitmap)
             }
             return Pin(key, iconKey, loc.latitude, loc.longitude, m.userId, listOf(m.userId), if (speed != null) bucket else null, null)
         }
@@ -276,22 +295,21 @@ internal class MemberPinsController(private val density: Float) {
             "${m.userId}:${SankaColors.activityBucket(m.location!!.activityType)}:${tag.hashCode()}:${m.displayName.hashCode()}"
         }.hashCode() + "-${speed ?: "s"}"
         if (images.add(iconKey)) {
-            style.addImage(
-                iconKey,
-                PhotoPinRenderer.drawTogetherPinBitmap(
-                    parts.map { (m, bmp, _) ->
-                        PhotoPinRenderer.TogetherMember(
-                            avatar = bmp,
-                            label = if (m.userId == selfId) "You" else m.displayName.trim().substringBefore(' ').ifBlank { m.displayName },
-                            displayName = m.displayName,
-                            avatarColorHex = m.avatarColor,
-                            activityType = SankaColors.activityBucket(m.location!!.activityType)
-                        )
-                    },
-                    containsSelf = group.any { it.userId == selfId },
-                    speedKmh = speed
-                )
+            val pinBitmap = PhotoPinRenderer.drawTogetherPinBitmap(
+                parts.map { (m, bmp, _) ->
+                    PhotoPinRenderer.TogetherMember(
+                        avatar = bmp,
+                        label = if (m.userId == selfId) "You" else m.displayName.trim().substringBefore(' ').ifBlank { m.displayName },
+                        displayName = m.displayName,
+                        avatarColorHex = m.avatarColor,
+                        activityType = SankaColors.activityBucket(m.location!!.activityType)
+                    )
+                },
+                containsSelf = group.any { it.userId == selfId },
+                speedKmh = speed
             )
+            bitmaps[iconKey] = pinBitmap
+            style.addImage(iconKey, pinBitmap)
         }
         return Pin(
             key = key,
@@ -333,7 +351,45 @@ internal class MemberPinsController(private val density: Float) {
         images.filter { it !in inUse }.forEach { key ->
             runCatching { style.removeImage(key) }
             images.remove(key)
+            bitmaps.remove(key)
         }
+    }
+
+    /** A PhotoPin drawn as a view over the map, pivoting on its anchor (bottom center) like the symbol. */
+    private inner class Sprite(host: FrameLayout, bitmap: Bitmap) {
+        private val iconScale = pinIconSizeFor(density)
+        val w = bitmap.width * iconScale
+        val h = bitmap.height * iconScale
+        val view = ImageView(host.context).apply {
+            setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.FIT_XY
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            pivotX = w / 2f
+            pivotY = h
+            alpha = 0f
+        }
+
+        init {
+            host.addView(view, FrameLayout.LayoutParams(w.roundToInt(), h.roundToInt()))
+            sprites += view
+        }
+
+        fun place(map: MapLibreMap, lat: Double, lng: Double, scale: Float, alpha: Float, rotation: Float = 0f) {
+            val pt = map.projection.toScreenLocation(LatLng(lat, lng))
+            view.translationX = pt.x - w / 2f
+            view.translationY = pt.y - h
+            view.scaleX = scale
+            view.scaleY = scale
+            view.rotation = rotation
+            view.alpha = alpha.coerceIn(0f, 1f)
+        }
+    }
+
+    private fun clearSprites() {
+        sprites.forEach { v -> (v.parent as? FrameLayout)?.removeView(v) }
+        sprites.clear()
     }
 
     /**
@@ -341,7 +397,13 @@ internal class MemberPinsController(private val density: Float) {
      * a little wobble on its tip. Splitting: the shared pin puffs and fades while each person's pin
      * flies out to its spot, overshoots a touch and settles, wobbling.
      */
-    private fun animate(style: Style, from: List<Pin>, to: List<Pin>) {
+    private fun animate(map: MapLibreMap, style: Style, from: List<Pin>, to: List<Pin>) {
+        clearSprites()
+        val host = overlay
+        if (host == null || !host.isAttachedToWindow) {
+            commit(style, to)
+            return
+        }
         class Entering(val pin: Pin, val originLat: Double, val originLng: Double, val merged: Boolean, val tilt: Double)
         class Exiting(val pin: Pin, val destLat: Double, val destLng: Double, val absorbed: Boolean)
 
@@ -366,62 +428,74 @@ internal class MemberPinsController(private val density: Float) {
         }
         shown = to
         hasMovingBadge = to.any { it.badge != null }
-        val a = ValueAnimator.ofFloat(0f, 1f).setDuration((TRANSITION_SECONDS * 1000).toLong())
-        a.interpolator = android.view.animation.LinearInterpolator()
-        var cancelled = false
-        a.addUpdateListener { anim ->
-            if (!style.isFullyLoaded) return@addUpdateListener
-            val s = (anim.animatedValue as Float) * TRANSITION_SECONDS
-            val features = ArrayList<Feature>(exiting.size + staying.size + entering.size)
-            exiting.forEach { x ->
+        // The map keeps drawing whoever stays put; the pins that move become views for a moment.
+        push(style, staying.map { feature(it, it.lat, it.lng, 1f, 1f, withBadge = true) })
+        val exitSprites = exiting.mapNotNull { x -> bitmaps[x.pin.iconKey]?.let { x to Sprite(host, it) } }
+        val enterSprites = entering.mapNotNull { e -> bitmaps[e.pin.iconKey]?.let { e to Sprite(host, it) } }
+        var handedOver = false
+        fun frame(s: Double) {
+            exitSprites.forEach { (x, sprite) ->
                 if (x.absorbed) {
                     // Slide (accelerating) into the shared pin and fade as it arrives.
                     val g = (s / MERGE_DELAY).coerceAtMost(1.0)
                     val e = (g * g).toFloat()
                     val alpha = (1 - ((s - 0.06).coerceAtLeast(0.0) / 0.12)).coerceAtLeast(0.0).toFloat()
-                    features += feature(x.pin, lerp(x.pin.lat, x.destLat, e), lerp(x.pin.lng, x.destLng, e), 1f - 0.25f * g.toFloat(), alpha, withBadge = false)
+                    sprite.place(map, lerp(x.pin.lat, x.destLat, e), lerp(x.pin.lng, x.destLng, e), 1f - 0.25f * g.toFloat(), alpha)
                 } else {
                     // A shared pin splitting: a quick puff, then gone.
                     val puff = if (s < 0.06) 1 + 0.12 * (s / 0.06) else (1.12 - (s - 0.06) * 4).coerceAtLeast(0.6)
-                    features += feature(x.pin, x.pin.lat, x.pin.lng, puff.toFloat(), (1 - s / 0.16).coerceAtLeast(0.0).toFloat(), withBadge = false)
+                    sprite.place(map, x.pin.lat, x.pin.lng, puff.toFloat(), (1 - s / 0.16).coerceAtLeast(0.0).toFloat())
                 }
             }
-            staying.forEach { features += feature(it, it.lat, it.lng, 1f, 1f, withBadge = true) }
-            entering.forEach { en ->
+            enterSprites.forEach { (en, sprite) ->
                 val local = if (en.merged) s - MERGE_DELAY else s
-                if (local <= 0) return@forEach
+                if (local <= 0) {
+                    sprite.view.alpha = 0f
+                    return@forEach
+                }
                 val spring = pinSpring(local).toFloat()
                 val lat = if (en.merged) en.pin.lat else lerp(en.originLat, en.pin.lat, spring)
                 val lng = if (en.merged) en.pin.lng else lerp(en.originLng, en.pin.lng, spring)
-                features += feature(
-                    en.pin, lat, lng,
+                sprite.place(
+                    map, lat, lng,
                     scale = 0.55f + 0.45f * spring,
                     alpha = (local / 0.1).coerceAtMost(1.0).toFloat(),
-                    withBadge = false,
                     rotation = pinWobble(local, en.tilt).toFloat()
                 )
             }
-            push(style, features)
+            // Hand back to the map while the views still cover the pins, so nothing blinks.
+            if (!handedOver && s >= TRANSITION_SECONDS - HANDOFF_SECONDS && style.isFullyLoaded) {
+                handedOver = true
+                commit(style, to)
+            }
         }
+        frame(0.0)
+        val a = ValueAnimator.ofFloat(0f, 1f).setDuration((TRANSITION_SECONDS * 1000).toLong())
+        a.interpolator = android.view.animation.LinearInterpolator()
+        var cancelled = false
+        a.addUpdateListener { anim -> frame((anim.animatedValue as Float) * TRANSITION_SECONDS) }
         a.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationCancel(animation: Animator) {
                 cancelled = true
             }
 
             override fun onAnimationEnd(animation: Animator) {
-                if (!cancelled && style.isFullyLoaded) commit(style, to)
+                if (!cancelled && !handedOver && style.isFullyLoaded) commit(style, to)
+                clearSprites()
                 if (animator === a) animator = null
             }
         })
         animator = a
         a.start()
     }
-    private fun lerp(a: Double, b: Double, t: Float) = a + (b - a) * t
 
+    private fun lerp(a: Double, b: Double, t: Float) = a + (b - a) * t
 
     companion object {
         private const val TRANSITION_SECONDS = 0.8
         private const val MERGE_DELAY = 0.16
+        /** How long before the end the map draws the final pins again under the views. */
+        private const val HANDOFF_SECONDS = 0.2
 
         /**
          * People within this distance are really together (one shared speed; tapping opens a friend).

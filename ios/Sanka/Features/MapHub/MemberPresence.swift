@@ -139,7 +139,7 @@ struct MemberActivityPlace: View {
                     Image(systemName: TimelineLabels.kindSymbol(loc.place?.kind))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(SankaColors.muted)
-                    Text("\(loc.activityType == "stationary" ? "at" : "near") \(establishment)")
+                    Text("\(loc.activityType == "stationary" && loc.place?.isNear != true ? "at" : "near") \(establishment)")
                         .font(.sanka(12, weight: .medium))
                         .foregroundStyle(SankaColors.muted)
                         .truncationMode(.tail)

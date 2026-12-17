@@ -38,12 +38,12 @@
 ### Semantic Activity Palette (Map Polylines, Timeline Pills & Avatar Badges)
 | Activity | Color | Map Style |
 |---|---|---|
-| **Walk** | `#10B981` (Emerald) | Crisp dashed line (`[2, 2]`, width 4) |
-| **Run** | `#F59E0B` (Amber) | Solid dynamic line (width 4.5) |
-| **Drive** (any vehicle, including bikes and transit) | `#6366F1` (Indigo) | Smooth bold route line (width 5.5) |
+| **Walk** | `#10B981` (Emerald) | Fine dashed line (width ~3.3) |
+| **Run** | `#F59E0B` (Amber) | Solid line (width ~3.5) |
+| **Drive** (any vehicle, including bikes and transit) | `#6366F1` (Indigo) | Solid route line (width ~3.8) |
 | **Stop** | `#7F848E` (Slate) | Circular dwell badge showing stop duration |
 
-Activity badges draw the activity's glyph (walk, run, car, pause) in white on its color with a white ring, so the status reads without relying on color. A selected journey gets a halo; the rest of the range dims to a faint gray line.
+Activity badges draw the activity's glyph (walk, run, car, pause) in white on its color with a white ring, so the status reads without relying on color. Path corners are rounded (Chaikin smoothing) so routes read as curves. A selected journey gets a halo; the rest of the range dims to a faint gray line.
 
 ### Device & Battery Semantics
 - Battery > 50%: `#10B981` (Emerald)
@@ -65,7 +65,8 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 - **Sheet & Panel Springs**: Snappy, zero-jank spring (`response: 0.34, dampingFraction: 0.84` on iOS; `Spring.DampingRatioNoBouncy, StiffnessMediumLow` on Android).
 - **Friend Map Markers**: Smooth coordinate interpolation between updates + subtle breathing pulse ring when actively moving.
 - **Pin Merge / Split Recoil**: Damped spring (2.4 Hz, damping 0.42, ~23% overshoot) for scale and position over 0.8 s, plus a decaying ±8–10° wobble pivoting on the pin's tip.
-- **Journey Replay**: The path dims to gray and fills in with activity colors behind the moving dot; the sheet collapses to a compact player while it plays.
+- **Journey Replay**: The path dims to gray and fills in with activity colors behind the moving dot, which is the animated activity badge with a live speed chip; the sheet collapses to a compact player whose location line slides to each new place.
+- **Map Animations Off the Style**: Anything that moves every frame (merging/splitting pins, the replay marker) is a native view over the map, never a per-frame GeoJSON update.
 - **Activity Badge Morph**: Animated crossfade + scale transition when a member transitions between stationary, walking, and driving.
 - **Bubble Map Studio**: Translucent radar circle smoothly interpolates radius in real time with slider changes + tactile haptic ticks.
 - **Path Timeline Scrubber**: Smooth animated cursor glides across color-coded segments updating timestamp, speed, and activity pill live.

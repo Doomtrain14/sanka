@@ -20,6 +20,7 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/inbox"
 	"github.com/Doomtrain14/sanka/backend/internal/locations"
 	"github.com/Doomtrain14/sanka/backend/internal/notify"
+	"github.com/Doomtrain14/sanka/backend/internal/places"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
 	"github.com/Doomtrain14/sanka/backend/internal/realtime"
 	"github.com/Doomtrain14/sanka/backend/internal/version"
@@ -132,6 +133,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/locations/batch", s.handleLocationBatch)
 			r.Get("/groups/{groupId}/live", s.handleGroupLive)
 			r.Get("/groups/{groupId}/members/{userId}/history", s.handleMemberHistory)
+			r.Post("/places/lookup", s.handleLookupPlaces)
 
 			// Bubble Map Spaces (Geofences)
 			r.Post("/bubbles", s.handleCreateBubble)
@@ -1072,6 +1074,34 @@ func (s *Server) handleGroupLive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"group_id": gid, "members": members})
+}
+
+// handleLookupPlaces names up to 40 points (public map data only: nothing about any member).
+func (s *Server) handleLookupPlaces(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Points []struct {
+			Lat float64 `json:"lat"`
+			Lng float64 `json:"lng"`
+		} `json:"points"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if len(body.Points) > locations.MaxPlaceLookups {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("at most %d points per request", locations.MaxPlaceLookups))
+		return
+	}
+	coords := make([]places.LatLng, 0, len(body.Points))
+	for _, p := range body.Points {
+		if p.Lat < -90 || p.Lat > 90 || p.Lng < -180 || p.Lng > 180 {
+			writeErr(w, http.StatusBadRequest, "invalid coordinates")
+			return
+		}
+		coords = append(coords, places.LatLng{Lat: p.Lat, Lng: p.Lng})
+	}
+	found, pending := s.locations.LookupPlaces(r.Context(), coords)
+	writeJSON(w, http.StatusOK, map[string]any{"places": found, "pending": pending})
 }
 
 func (s *Server) handleMemberHistory(w http.ResponseWriter, r *http.Request) {

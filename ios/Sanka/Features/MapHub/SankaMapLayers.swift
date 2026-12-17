@@ -10,7 +10,7 @@ enum SankaMapLayers {
         "sanka-dim-src", "sanka-glow-src",
         "sanka-drive-src", "sanka-other-src", "sanka-walk-src",
         "sanka-stops-src", "sanka-scrubber-src", "sanka-replay-current-src",
-        "sanka-replay-trail-src", "sanka-replay-dot-src", "sanka-members-src"
+        "sanka-replay-trail-src", "sanka-members-src"
     ]
 
     /// Journey lines while a replay plays: they only take their activity color behind the dot.
@@ -95,7 +95,7 @@ enum SankaMapLayers {
             let line = MLNLineStyleLayer(identifier: "sanka-dim-line", source: src)
             line.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#94A3B8"))
             line.lineOpacity = NSExpression(forConstantValue: 0.5)
-            line.lineWidth = NSExpression(forConstantValue: 3.4)
+            line.lineWidth = NSExpression(forConstantValue: 2.6)
             round(line)
             layers.append(line)
         }
@@ -105,24 +105,24 @@ enum SankaMapLayers {
             let outer = MLNLineStyleLayer(identifier: "sanka-glow-outer", source: src)
             outer.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#448AFF"))
             outer.lineOpacity = NSExpression(forConstantValue: 0.24)
-            outer.lineWidth = NSExpression(forConstantValue: 17.0)
-            outer.lineBlur = NSExpression(forConstantValue: 5.0)
+            outer.lineWidth = NSExpression(forConstantValue: 12.5)
+            outer.lineBlur = NSExpression(forConstantValue: 4.0)
             round(outer)
             layers.append(outer)
 
             let line = MLNLineStyleLayer(identifier: "sanka-glow-line", source: src)
             line.lineColor = NSExpression(forConstantValue: UIColor.white)
             line.lineOpacity = NSExpression(forConstantValue: 0.95)
-            line.lineWidth = NSExpression(forConstantValue: 9.5)
+            line.lineWidth = NSExpression(forConstantValue: 7.0)
             round(line)
             layers.append(line)
         }
 
         // Driving (any vehicle), running and walking paths
         let paths: [(id: String, src: String, width: Double, dashed: Bool)] = [
-            ("sanka-drive-line", "sanka-drive-src", 5.2, false),
-            ("sanka-other-line", "sanka-other-src", 4.6, false),
-            ("sanka-walk-line", "sanka-walk-src", 4.2, true)
+            ("sanka-drive-line", "sanka-drive-src", 3.8, false),
+            ("sanka-other-line", "sanka-other-src", 3.5, false),
+            ("sanka-walk-line", "sanka-walk-src", 3.3, true)
         ]
         for p in paths {
             guard let src = source(p.src) else { continue }
@@ -163,14 +163,14 @@ enum SankaMapLayers {
             layers.append(dot)
         }
 
-        // Journey replay: a soft halo along the activity being replayed, the covered trail in each
-        // activity's color, and a marker in the current activity's color
+        // Journey replay: a soft halo along the activity being replayed and the covered trail in
+        // each activity's color (the marker itself is a view, see ReplayMarkerView)
         if let src = source("sanka-replay-current-src") {
             let halo = MLNLineStyleLayer(identifier: "sanka-replay-current", source: src)
             halo.lineColor = NSExpression(forConstantValue: currentHaloColor(dark: dark))
             halo.lineOpacity = NSExpression(forConstantValue: dark ? 0.16 : 0.18)
-            halo.lineWidth = NSExpression(forConstantValue: 16.0)
-            halo.lineBlur = NSExpression(forConstantValue: 5.0)
+            halo.lineWidth = NSExpression(forConstantValue: 12.0)
+            halo.lineBlur = NSExpression(forConstantValue: 4.0)
             round(halo)
             layers.append(halo)
         }
@@ -178,33 +178,17 @@ enum SankaMapLayers {
             let casing = MLNLineStyleLayer(identifier: "sanka-replay-trail-casing", source: src)
             casing.lineColor = NSExpression(forConstantValue: UIColor.white)
             casing.lineOpacity = NSExpression(forConstantValue: 0.8)
-            casing.lineWidth = NSExpression(forConstantValue: 10.0)
-            casing.lineBlur = NSExpression(forConstantValue: 2.5)
+            casing.lineWidth = NSExpression(forConstantValue: 7.5)
+            casing.lineBlur = NSExpression(forConstantValue: 2.0)
             round(casing)
             layers.append(casing)
 
             let line = MLNLineStyleLayer(identifier: "sanka-replay-trail", source: src)
             line.lineColor = activityColorExpression("act")
-            line.lineWidth = NSExpression(forConstantValue: 6.0)
+            line.lineWidth = NSExpression(forConstantValue: 4.4)
             round(line)
             layers.append(line)
         }
-        if let src = source("sanka-replay-dot-src") {
-            let halo = MLNCircleStyleLayer(identifier: "sanka-replay-halo", source: src)
-            halo.circleColor = NSExpression(forConstantValue: UIColor(hexString: PhotoPinRenderer.pinCoralRedHex))
-            halo.circleRadius = NSExpression(forConstantValue: 18.0)
-            halo.circleOpacity = NSExpression(forConstantValue: 0.3)
-            halo.circleBlur = NSExpression(forConstantValue: 0.6)
-            layers.append(halo)
-
-            let dot = MLNCircleStyleLayer(identifier: "sanka-replay-dot", source: src)
-            dot.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#7F848E"))
-            dot.circleRadius = NSExpression(forConstantValue: 9.0)
-            dot.circleStrokeWidth = NSExpression(forConstantValue: 3.5)
-            dot.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
-            layers.append(dot)
-        }
-
         if let src = source("sanka-members-src") {
             let alpha = NSExpression(forKeyPath: "pin_alpha")
             let anchor = MLNCircleStyleLayer(identifier: "sanka-members-anchor", source: src)

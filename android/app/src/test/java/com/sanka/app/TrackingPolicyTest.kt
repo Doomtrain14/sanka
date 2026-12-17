@@ -258,3 +258,78 @@ class ComfortTest {
         assertEquals(0.0, com.sanka.app.ui.maphub.pinWobble(3.0, 10.0), 0.01)
     }
 }
+
+class JourneyPlacesTest {
+    private val h = com.sanka.app.ui.history.ReplayTrack
+
+    @Test
+    fun drawnPathsRoundTheirCornersButKeepTheirEnds() {
+        val corner = listOf(14.60 to 121.00, 14.61 to 121.00, 14.61 to 121.01)
+        val smooth = com.sanka.app.ui.history.smoothLine(corner)
+        assertEquals(corner.first(), smooth.first())
+        assertEquals(corner.last(), smooth.last())
+        assertTrue(smooth.size > corner.size * 2)
+        // The sharp corner itself is cut off.
+        assertFalse(smooth.contains(14.61 to 121.00))
+        val straight = listOf(14.6 to 121.0, 14.7 to 121.0)
+        assertEquals(straight, com.sanka.app.ui.history.smoothLine(straight))
+    }
+
+    @Test
+    fun replayDotSpeedComesFromGpsOrDistanceOverTime() {
+        fun pt(lat: Double, sec: Long, act: String, mps: Double) =
+            com.sanka.app.ui.history.ReplayPoint(lat, 121.0, sec * 1000, act, mps)
+        // No GPS speeds: ~111 m every 10 s is ~11.1 m/s.
+        val drive = h.withDisplaySpeed((0..6).map { pt(14.60 + it * 0.001, it * 10L, "driving", 0.0) })
+        assertEquals(11.1, drive[3].speedMps, 0.3)
+        val reported = h.withDisplaySpeed((0..6).map { pt(14.60 + it * 0.0001, it * 10L, "walking", 1.4) })
+        assertEquals(1.4, reported[3].speedMps, 1e-9)
+        val stop = h.withDisplaySpeed(listOf(pt(14.6, 0, "stationary", 0.4), pt(14.6, 60, "stationary", 0.3)))
+        assertEquals(0.0, stop[0].speedMps, 1e-9)
+    }
+
+    @Test
+    fun journeysAreSampledEvenlyWithTheirEnds() {
+        // ~5.5 km north in 100 points: samples every ~200 m, ends included, capped at 40.
+        val path = (0..99).map { com.sanka.app.ui.history.JourneyPlace(14.60 + it * 0.0005, 121.0, it * 1000L, null) }
+        val samples = com.sanka.app.ui.history.samplePath(path)
+        assertEquals(path.first(), samples.first())
+        assertEquals(path.last(), samples.last())
+        assertTrue(samples.size in 20..30)
+        val long = (0..999).map { com.sanka.app.ui.history.JourneyPlace(14.60 + it * 0.0005, 121.0, it * 1000L, null) }
+        assertTrue(com.sanka.app.ui.history.samplePath(long).size <= 40)
+    }
+
+    @Test
+    fun replayLocationPrefersBubblesThenSaysAtOrNear() {
+        val home = com.sanka.app.data.model.BubbleDto(
+            id = "b1", ownerUserId = "u", scope = "personal", name = "Home", icon = "home",
+            centerLat = 14.6, centerLng = 121.0, radiusM = 120.0
+        )
+        val at = com.sanka.app.data.model.PlaceDto(name = "Jollibee", street = "Katipunan Avenue", area = "Loyola Heights")
+        val near = at.copy(distM = 180)
+        val street = com.sanka.app.data.model.PlaceDto(street = "Katipunan Avenue", area = "Loyola Heights")
+        fun label(p: com.sanka.app.data.model.PlaceDto?, lat: Double) =
+            com.sanka.app.ui.history.replayLocationLabel(p, lat, 121.0, listOf(home))
+        assertEquals("At Home", label(at, 14.6002))
+        assertEquals("At Jollibee · Katipunan Avenue", label(at, 14.65))
+        assertEquals("Near Jollibee · Katipunan Avenue", label(near, 14.65))
+        assertEquals("Katipunan Avenue, Loyola Heights", label(street, 14.65))
+        assertNull(label(null, 14.65))
+        assertEquals("Near Jollibee", com.sanka.app.ui.history.placeLabel(near, 14.65, 121.0, emptyList())?.title)
+    }
+
+    @Test
+    fun replayPicksTheClosestKnownSampleAroundTheMoment() {
+        val a = com.sanka.app.data.model.PlaceDto(name = "A")
+        val b = com.sanka.app.data.model.PlaceDto(name = "B")
+        val samples = listOf(
+            com.sanka.app.ui.history.JourneyPlace(14.600, 121.0, 0, a),
+            com.sanka.app.ui.history.JourneyPlace(14.602, 121.0, 60_000, null),
+            com.sanka.app.ui.history.JourneyPlace(14.604, 121.0, 120_000, b)
+        )
+        assertEquals(a, com.sanka.app.ui.history.journeyPlaceAt(samples, 14.6005, 121.0, 10_000))
+        assertEquals(b, com.sanka.app.ui.history.journeyPlaceAt(samples, 14.6035, 121.0, 100_000))
+        assertNull(com.sanka.app.ui.history.journeyPlaceAt(emptyList(), 14.6, 121.0, 0))
+    }
+}

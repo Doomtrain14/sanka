@@ -315,8 +315,27 @@ data class PlaceDto(
     val kind: String? = null,
     val street: String? = null,
     val area: String? = null,
-    val city: String? = null
-)
+    val city: String? = null,
+    /** How far the establishment [name] is, in meters; 0 when the point is at or inside it. */
+    @SerialName("dist_m") val distM: Int = 0
+) {
+    /** The establishment is a landmark nearby rather than where the point is. */
+    val isNear: Boolean get() = distM > NEAR_THRESHOLD_M
+
+    companion object {
+        const val NEAR_THRESHOLD_M = 90
+    }
+}
+
+@Serializable
+data class LatLngDto(val lat: Double, val lng: Double)
+
+@Serializable
+data class PlaceLookupRequest(val points: List<LatLngDto>)
+
+/** One entry per requested point, null while unknown; [pending] while the server is still looking. */
+@Serializable
+data class PlaceLookupResponse(val places: List<PlaceDto?> = emptyList(), val pending: Boolean = false)
 
 /** A stay at one place, or a journey from one place to another made of activity segments. */
 @Serializable
@@ -404,6 +423,9 @@ data class CreateBubbleRequest(
 
 @Serializable
 data class UpdateBubbleRequest(
+    /** "personal" or "group" to change who sees the bubble (owner only); null leaves it. */
+    val scope: String? = null,
+    @SerialName("group_id") val groupId: String? = null,
     val name: String,
     val icon: String,
     val color: String,

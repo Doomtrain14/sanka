@@ -57,6 +57,9 @@ type CreateBubbleInput struct {
 }
 
 type UpdateBubbleInput struct {
+	// Scope and GroupID move the bubble between "only me" and a group (owner only).
+	Scope          *string     `json:"scope"`
+	GroupID        *uuid.UUID  `json:"group_id"`
 	Name           *string     `json:"name"`
 	Icon           *string     `json:"icon"`
 	Color          *string     `json:"color"`
@@ -324,6 +327,22 @@ func (s *Service) Update(ctx context.Context, actorID, bubbleID uuid.UUID, in Up
 		}
 	}
 
+	if in.Scope != nil {
+		newScope, newGroup, err := s.resolveSharing(ctx, ownerID, actorID, *in.Scope, in.GroupID)
+		if err != nil {
+			return nil, err
+		}
+		if newScope != scope || !sameGroup(newGroup, groupID) {
+			if _, err := s.pool.Exec(ctx, `UPDATE bubbles SET scope = $2, group_id = $3, updated_at = NOW() WHERE id = $1`, bubbleID, newScope, newGroup); err != nil {
+				return nil, err
+			}
+			// Watch lists and per-member alert settings belong to the old audience.
+			_, _ = s.pool.Exec(ctx, `DELETE FROM personal_bubble_targets WHERE bubble_id = $1`, bubbleID)
+			_, _ = s.pool.Exec(ctx, `DELETE FROM bubble_subscriptions WHERE bubble_id = $1 AND subscriber_user_id <> $2`, bubbleID, ownerID)
+			scope, groupID = newScope, newGroup
+		}
+	}
+
 	if in.Name != nil {
 		n := strings.TrimSpace(*in.Name)
 		if len(n) < 1 || len(n) > 64 {
@@ -376,6 +395,39 @@ func (s *Service) Update(ctx context.Context, actorID, bubbleID uuid.UUID, in Up
 		}
 	}
 	return nil, ErrNotFound
+}
+
+// resolveSharing validates a change of who sees a bubble: only its owner may change it, and only
+// to "personal" or to a group the owner belongs to.
+func (s *Service) resolveSharing(ctx context.Context, ownerID, actorID uuid.UUID, scope string, groupID *uuid.UUID) (string, *uuid.UUID, error) {
+	if ownerID != actorID {
+		return "", nil, ErrForbidden
+	}
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "personal":
+		return "personal", nil, nil
+	case "group":
+		if groupID == nil {
+			return "", nil, fmt.Errorf("%w: group_id required for group bubbles", ErrInvalidInput)
+		}
+		ok, err := s.privacy.IsGroupMember(ctx, actorID, *groupID)
+		if err != nil {
+			return "", nil, err
+		}
+		if !ok {
+			return "", nil, ErrForbidden
+		}
+		return "group", groupID, nil
+	default:
+		return "", nil, fmt.Errorf("%w: scope must be 'personal' or 'group'", ErrInvalidInput)
+	}
+}
+
+func sameGroup(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func (s *Service) Delete(ctx context.Context, actorID, bubbleID uuid.UUID) error {

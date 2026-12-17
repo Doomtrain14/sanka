@@ -1,6 +1,7 @@
 // Package places turns coordinates into human place names ("Jollibee, Loyola Heights") for the
-// activity timeline. Lookups go to OpenStreetMap geocoders (Photon, with Nominatim as fallback),
-// are rate limited per provider, and cached in Postgres by ~55 m grid cell.
+// activity timeline. Photon supplies the address and nearby establishments; when it finds none
+// close by, Nominatim's POI layer is asked too (the approach Piks uses for photo places). Lookups
+// are rate limited per provider and cached in Postgres by ~55 m grid cell.
 package places
 
 import (
@@ -26,6 +27,8 @@ type Place struct {
 	Street string `json:"street,omitempty"`
 	Area   string `json:"area,omitempty"`
 	City   string `json:"city,omitempty"`
+	// DistM is how far the establishment is from the point, in meters; 0 means at or inside it.
+	DistM int `json:"dist_m,omitempty"`
 }
 
 // IsEmpty reports whether nothing useful is known about the place.
@@ -70,8 +73,13 @@ type Provider interface {
 	Reverse(ctx context.Context, lat, lng float64) (*Place, error)
 }
 
-// poiMaxDistanceM is how far an establishment may be from the point and still be "at"/"near" it.
-const poiMaxDistanceM = 120.0
+const (
+	// atDistanceM: an establishment this close (or whose area contains the point) is where the
+	// person is, so no second geocoder is asked.
+	atDistanceM = 120.0
+	// nearDistanceM: the farthest an establishment may be to still name the spot ("near X").
+	nearDistanceM = 350.0
+)
 
 var poiKeys = map[string]bool{
 	"amenity": true, "shop": true, "tourism": true, "leisure": true, "office": true,
@@ -121,11 +129,26 @@ type photonFeature struct {
 		City     string `json:"city"`
 		County   string `json:"county"`
 		State    string `json:"state"`
+		// Extent of areas (malls, campuses, parks): [minLon, maxLat, maxLon, minLat].
+		Extent []float64 `json:"extent"`
 	} `json:"properties"`
 }
 
-// ParsePhoton picks the nearest named establishment within reach and the area of the nearest
-// feature from a Photon /reverse response.
+// extentContains reports whether a Photon extent covers the point; the smaller the area, the
+// more specific it is (a shop inside a mall beats the mall).
+func extentContains(ext []float64, lat, lng float64) (bool, float64) {
+	if len(ext) != 4 {
+		return false, 0
+	}
+	minLon, maxLat, maxLon, minLat := ext[0], ext[1], ext[2], ext[3]
+	if lat < minLat || lat > maxLat || lng < minLon || lng > maxLon {
+		return false, 0
+	}
+	return true, (maxLat - minLat) * (maxLon - minLon)
+}
+
+// ParsePhoton picks the establishment the point is inside of, or else the nearest named one
+// within nearDistanceM, and the address of the nearest feature from a Photon /reverse response.
 func ParsePhoton(body []byte, lat, lng float64) (*Place, error) {
 	var res struct {
 		Features []photonFeature `json:"features"`
@@ -147,11 +170,25 @@ func ParsePhoton(body []byte, lat, lng float64) (*Place, error) {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].dist < items[j].dist })
 
 	p := &Place{}
+	// Inside a mall, campus or park: that is the place, wherever its center is.
+	bestArea := math.Inf(1)
 	for _, it := range items {
 		pr := it.f.Properties
-		if p.Name == "" && pr.Name != "" && it.dist <= poiMaxDistanceM && IsEstablishment(pr.OSMKey, pr.OSMValue) {
+		if pr.Name == "" || !IsEstablishment(pr.OSMKey, pr.OSMValue) {
+			continue
+		}
+		if inside, area := extentContains(pr.Extent, lat, lng); inside && area < bestArea {
+			bestArea = area
 			p.Name = strings.TrimSpace(pr.Name)
 			p.Kind = pr.OSMValue
+		}
+	}
+	for _, it := range items {
+		pr := it.f.Properties
+		if p.Name == "" && pr.Name != "" && it.dist <= nearDistanceM && IsEstablishment(pr.OSMKey, pr.OSMValue) {
+			p.Name = strings.TrimSpace(pr.Name)
+			p.Kind = pr.OSMValue
+			p.DistM = int(math.Round(it.dist))
 		}
 		if p.Street == "" {
 			if pr.Street != "" {
@@ -184,8 +221,8 @@ func (p *photonProvider) Reverse(ctx context.Context, lat, lng float64) (*Place,
 	q := url.Values{}
 	q.Set("lat", fmt.Sprintf("%.6f", lat))
 	q.Set("lon", fmt.Sprintf("%.6f", lng))
-	q.Set("limit", "12")
-	q.Set("radius", "0.15")
+	q.Set("limit", "20")
+	q.Set("radius", "0.35")
 	body, err := p.http.get(ctx, p.base+"/reverse?"+q.Encode())
 	if err != nil {
 		return nil, err
@@ -195,14 +232,53 @@ func (p *photonProvider) Reverse(ctx context.Context, lat, lng float64) (*Place,
 
 // ---- Nominatim ----
 
-// ParseNominatim reads a Nominatim jsonv2 /reverse response.
-func ParseNominatim(body []byte) (*Place, error) {
+// nominatimAddressKeys name the establishment a point belongs to when the result itself is
+// unnamed (an entrance, a parking aisle): Nominatim lists the enclosing shop, mall or school in
+// the address. Checked in this order.
+var nominatimAddressKeys = []string{
+	"amenity", "shop", "mall", "tourism", "leisure", "healthcare", "office", "historic",
+	"club", "craft", "aeroway", "railway", "building",
+}
+
+var genericNames = map[string]bool{"yes": true, "no": true, "building": true, "unnamed": true, "unknown": true}
+
+// usableName rejects bare house numbers, placeholder values and names that are really the
+// street or the town.
+func usableName(v string, exclude map[string]bool) string {
+	v = strings.TrimSpace(v)
+	if len([]rune(v)) < 2 {
+		return ""
+	}
+	lower := strings.ToLower(v)
+	if genericNames[lower] || exclude[lower] {
+		return ""
+	}
+	digits := 0
+	for _, r := range v {
+		if r >= '0' && r <= '9' {
+			digits++
+		}
+	}
+	if digits >= len([]rune(v))-1 {
+		return ""
+	}
+	return v
+}
+
+// ParseNominatim reads a Nominatim jsonv2 /reverse response for the point (lat, lng). An
+// establishment is kept only when the point lies inside its bounding box or within
+// nearDistanceM of it; when the result has no usable name, the enclosing one from the address
+// is used.
+func ParseNominatim(body []byte, lat, lng float64) (*Place, error) {
 	var res struct {
-		Category string            `json:"category"`
-		Type     string            `json:"type"`
-		Name     string            `json:"name"`
-		Error    string            `json:"error"`
-		Address  map[string]string `json:"address"`
+		Category    string            `json:"category"`
+		Type        string            `json:"type"`
+		Name        string            `json:"name"`
+		Error       string            `json:"error"`
+		Lat         string            `json:"lat"`
+		Lon         string            `json:"lon"`
+		BoundingBox []string          `json:"boundingbox"`
+		Address     map[string]string `json:"address"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
 		return nil, fmt.Errorf("decode nominatim: %w", err)
@@ -211,16 +287,66 @@ func ParseNominatim(body []byte) (*Place, error) {
 	if res.Error != "" {
 		return p, nil
 	}
-	if res.Name != "" && IsEstablishment(res.Category, res.Type) {
-		p.Name = strings.TrimSpace(res.Name)
-		p.Kind = res.Type
-	}
 	a := res.Address
 	p.Street = firstNonEmpty(a["road"], a["pedestrian"], a["footway"])
 	p.Area = firstNonEmpty(a["neighbourhood"], a["quarter"], a["suburb"], a["village"], a["hamlet"], a["city_district"])
 	p.City = firstNonEmpty(a["city"], a["town"], a["municipality"], a["county"], a["state"])
 	if p.Area == p.City {
 		p.Area = ""
+	}
+
+	exclude := map[string]bool{}
+	for _, v := range []string{p.Street, p.Area, p.City, a["state"], a["region"], a["country"], a["postcode"], a["house_number"]} {
+		if v != "" {
+			exclude[strings.ToLower(strings.TrimSpace(v))] = true
+		}
+	}
+	name, kind := "", ""
+	if IsEstablishment(res.Category, res.Type) {
+		name, kind = usableName(res.Name, exclude), res.Type
+	}
+	if name == "" {
+		for _, key := range nominatimAddressKeys {
+			if v := usableName(a[key], exclude); v != "" {
+				name, kind = v, key
+				if key == res.Category {
+					kind = res.Type
+				}
+				break
+			}
+		}
+	}
+	if name == "" {
+		return p, nil
+	}
+
+	// Inside the establishment's bounding box: it is where the person is.
+	if len(res.BoundingBox) == 4 {
+		var south, north, west, east float64
+		_, e1 := fmt.Sscan(res.BoundingBox[0], &south)
+		_, e2 := fmt.Sscan(res.BoundingBox[1], &north)
+		_, e3 := fmt.Sscan(res.BoundingBox[2], &west)
+		_, e4 := fmt.Sscan(res.BoundingBox[3], &east)
+		if e1 == nil && e2 == nil && e3 == nil && e4 == nil && lat >= south && lat <= north && lng >= west && lng <= east {
+			p.Name, p.Kind = name, kind
+			return p, nil
+		}
+	}
+	var pLat, pLng float64
+	if _, err := fmt.Sscan(res.Lat, &pLat); err != nil {
+		// No coordinates to check against: trust the geocoder.
+		p.Name, p.Kind = name, kind
+		return p, nil
+	}
+	if _, err := fmt.Sscan(res.Lon, &pLng); err != nil {
+		p.Name, p.Kind = name, kind
+		return p, nil
+	}
+	if d := haversineMeters(lat, lng, pLat, pLng); d <= nearDistanceM {
+		p.Name, p.Kind = name, kind
+		if d > 25 {
+			p.DistM = int(math.Round(d))
+		}
 	}
 	return p, nil
 }
@@ -230,20 +356,81 @@ type nominatimProvider struct {
 	http *httpGetter
 }
 
-func (p *nominatimProvider) Name() string { return "nominatim" }
-
-func (p *nominatimProvider) Reverse(ctx context.Context, lat, lng float64) (*Place, error) {
+// lookup asks Nominatim's POI layer (nearest shop, cafe, school...) or, with poi false, the
+// plain address lookup.
+func (p *nominatimProvider) lookup(ctx context.Context, lat, lng float64, poi bool) (*Place, error) {
 	q := url.Values{}
 	q.Set("format", "jsonv2")
 	q.Set("lat", fmt.Sprintf("%.6f", lat))
 	q.Set("lon", fmt.Sprintf("%.6f", lng))
 	q.Set("zoom", "18")
 	q.Set("addressdetails", "1")
+	q.Set("accept-language", "en")
+	if poi {
+		q.Set("layer", "poi")
+	}
 	body, err := p.http.get(ctx, p.base+"/reverse?"+q.Encode())
 	if err != nil {
 		return nil, err
 	}
-	return ParseNominatim(body)
+	return ParseNominatim(body, lat, lng)
+}
+
+// osmResolver combines the two geocoders: Photon for the address and close-by establishments,
+// then Nominatim's POI layer when Photon found nothing right there (or is unavailable).
+type osmResolver struct {
+	photon    *photonProvider
+	nominatim *nominatimProvider
+}
+
+func (r *osmResolver) Name() string { return "osm" }
+
+func (r *osmResolver) Reverse(ctx context.Context, lat, lng float64) (*Place, error) {
+	var place *Place
+	var lastErr error
+	if r.photon != nil {
+		p, err := r.photon.Reverse(ctx, lat, lng)
+		if err != nil {
+			lastErr = err
+		} else {
+			place = p
+		}
+	}
+	if place != nil && place.Name != "" && float64(place.DistM) <= atDistanceM {
+		return place, nil
+	}
+	if r.nominatim == nil {
+		if place == nil {
+			return nil, lastErr
+		}
+		return place, nil
+	}
+
+	poi, err := r.nominatim.lookup(ctx, lat, lng, true)
+	if err != nil {
+		lastErr = err
+	}
+	switch {
+	case place != nil:
+		if poi != nil && poi.Name != "" && (place.Name == "" || poi.DistM < place.DistM) {
+			place.Name, place.Kind, place.DistM = poi.Name, poi.Kind, poi.DistM
+		}
+		return place, nil
+	case poi != nil && poi.Name != "":
+		return poi, nil
+	case lastErr != nil && poi == nil:
+		return nil, lastErr
+	}
+	// Photon is unavailable and no establishment is near: the plain address lookup still
+	// names the street and area.
+	addr, err := r.nominatim.lookup(ctx, lat, lng, false)
+	if err != nil {
+		if poi != nil {
+			return poi, nil
+		}
+		return nil, err
+	}
+	return addr, nil
 }
 
 // ---- Shared HTTP plumbing ----
@@ -318,31 +505,6 @@ func (g *httpGetter) backoff(d time.Duration) {
 	g.mu.Lock()
 	g.downUntil = time.Now().Add(d)
 	g.mu.Unlock()
-}
-
-// chain tries providers in order and returns the first non-empty answer.
-type chain []Provider
-
-func (c chain) Name() string { return "chain" }
-
-func (c chain) Reverse(ctx context.Context, lat, lng float64) (*Place, error) {
-	var lastErr error
-	var empty *Place
-	for _, p := range c {
-		place, err := p.Reverse(ctx, lat, lng)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if !place.IsEmpty() {
-			return place, nil
-		}
-		empty = place
-	}
-	if empty != nil {
-		return empty, nil
-	}
-	return nil, lastErr
 }
 
 func firstNonEmpty(values ...string) string {

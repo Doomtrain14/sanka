@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Work
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.sanka.app.data.model.BubbleDto
 import com.sanka.app.data.model.PlaceDto
+import com.sanka.app.service.TrackingPolicy
 import com.sanka.app.ui.maphub.bubbleContaining
 
 /** How a place reads in the timeline: a bubble name wins, then an establishment, then the area. */
@@ -42,7 +43,11 @@ fun placeLabel(
     val city = place?.city?.takeIf { it.isNotBlank() }
     val street = place?.street?.takeIf { it.isNotBlank() }
     return when {
-        name != null -> PlaceLabel(name, listOfNotNull(area ?: street, city).distinct().joinToString(", ").ifBlank { null }, kind = place.kind)
+        name != null -> PlaceLabel(
+            if (place.isNear) "Near $name" else name,
+            listOfNotNull(area ?: street, city).distinct().joinToString(", ").ifBlank { null },
+            kind = place.kind
+        )
         area != null -> PlaceLabel(area, city)
         street != null -> PlaceLabel(street, city)
         city != null -> PlaceLabel(city)
@@ -56,12 +61,60 @@ fun journeyTitle(start: PlaceLabel?, end: PlaceLabel?, ongoing: Boolean): String
     val from = start?.title
     val to = end?.title
     return when {
-        ongoing && from != null -> if (to != null && to != from) "$from → now near $to" else "Left $from"
+        ongoing && from != null -> if (to != null && to != from) "$from → now near ${to.removePrefix("Near ")}" else "Left $from"
         from != null && to != null -> "$from → $to"
         from != null -> "From $from"
         to != null -> "To $to"
         ongoing -> "On the move"
         else -> "Journey"
+    }
+}
+
+/** A point sampled along a journey and what the server calls it (null until known). */
+data class JourneyPlace(val lat: Double, val lng: Double, val timeMs: Long, val place: PlaceDto?)
+
+/** Points about every [minSpacingM] (more apart on long journeys) along a time-ordered path, ends included, at most [max]. */
+fun samplePath(points: List<JourneyPlace>, max: Int = 40, minSpacingM: Double = 200.0): List<JourneyPlace> {
+    if (points.size <= 2) return points
+    var total = 0.0
+    for (i in 1 until points.size) total += TrackingPolicy.distanceMeters(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng)
+    val spacing = maxOf(minSpacingM, total / (max - 1))
+    val out = arrayListOf(points.first())
+    var since = 0.0
+    for (i in 1 until points.lastIndex) {
+        since += TrackingPolicy.distanceMeters(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng)
+        if (since >= spacing && out.size < max - 1) {
+            out += points[i]
+            since = 0.0
+        }
+    }
+    out += points.last()
+    return out
+}
+
+/** The known place nearest a replay position, among the samples just before and after [timeMs]. */
+fun journeyPlaceAt(samples: List<JourneyPlace>, lat: Double, lng: Double, timeMs: Long): PlaceDto? {
+    if (samples.isEmpty()) return null
+    val k = samples.indexOfLast { it.timeMs <= timeMs }.coerceAtLeast(0)
+    return (k - 1..k + 1).mapNotNull { samples.getOrNull(it) }
+        .filter { it.place != null }
+        .minByOrNull { TrackingPolicy.distanceMeters(it.lat, it.lng, lat, lng) }
+        ?.place
+}
+
+/** Where a replay is right now: "At Home" (bubbles first), "Near Jollibee · Katipunan Avenue", or the street and area. */
+fun replayLocationLabel(place: PlaceDto?, lat: Double, lng: Double, bubbles: List<BubbleDto>): String? {
+    bubbleContaining(lat, lng, bubbles)?.let { return "At ${it.name}" }
+    place ?: return null
+    val name = place.name?.takeIf { it.isNotBlank() }
+    val street = place.street?.takeIf { it.isNotBlank() }
+    val area = place.area?.takeIf { it.isNotBlank() }
+    val city = place.city?.takeIf { it.isNotBlank() }
+    return when {
+        name != null -> listOfNotNull((if (place.isNear) "Near " else "At ") + name, street ?: area).distinct().joinToString(" · ")
+        street != null -> listOfNotNull(street, area ?: city).distinct().joinToString(", ")
+        area != null -> listOfNotNull(area, city).distinct().joinToString(", ")
+        else -> city
     }
 }
 

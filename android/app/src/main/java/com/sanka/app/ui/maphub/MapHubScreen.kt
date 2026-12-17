@@ -236,6 +236,8 @@ private fun PhoneMapHub(
         // After a replay the camera is wherever the dot ended; frame the whole journey again.
         val reframeJourney: () -> Unit = { state.selectedJourney?.let { vm.focusTimelineEntry(it) } }
         sheet.onUserSettle = { target -> if (replayFocus && target > playerPx + 1f) replayFocus = false }
+        // Back from the compact replay player brings the journey's activities back first.
+        androidx.activity.compose.BackHandler(enabled = replayFocus, onBack = exitReplayFocus)
 
         LaunchedEffect(bottomPx, maxPx) {
             if (sheet.targetPx < bottomPx || sheet.targetPx > maxPx) sheet.animateTo(sheet.targetPx.coerceIn(bottomPx, maxPx))
@@ -432,6 +434,7 @@ private fun PhoneMapHub(
                                 journey = state.selectedJourney,
                                 bubbles = state.bubbles,
                                 replay = replay,
+                                places = state.journeyPlaces,
                                 onExpand = exitReplayFocus,
                                 onEnd = {
                                     replay.stop()

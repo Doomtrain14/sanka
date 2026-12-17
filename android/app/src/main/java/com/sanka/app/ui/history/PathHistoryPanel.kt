@@ -5,6 +5,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
@@ -72,6 +74,11 @@ fun PathHistoryPanel(
     listBottomPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val activeSegment by remember(replay) { derivedStateOf { replay?.activeSegment } }
+    val journeyMode = selectedJourneyId != null && history?.timelineOrEmpty?.any { it.startedAt == selectedJourneyId } == true
+    // Back (gesture or button) leaves the journey for the whole list, then closes the history.
+    androidx.activity.compose.BackHandler {
+        if (journeyMode) onClearJourney() else onClose()
+    }
     Column(
         modifier = modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -87,13 +94,45 @@ fun PathHistoryPanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                MemberAvatar(
-                    displayName = member.displayName,
-                    colorHex = member.avatarColor,
-                    avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
-                    size = 40.dp
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                androidx.compose.animation.AnimatedContent(
+                    targetState = journeyMode,
+                    transitionSpec = {
+                        (fadeIn(androidx.compose.animation.core.tween(200)) + androidx.compose.animation.scaleIn(initialScale = 0.7f)) togetherWith
+                            (fadeOut(androidx.compose.animation.core.tween(120)) + androidx.compose.animation.scaleOut(targetScale = 0.7f))
+                    },
+                    label = "historyBack"
+                ) { inJourney ->
+                    if (inJourney) {
+                        // In a journey: the avatar becomes a back button to the whole activity list.
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                .clickable(onClick = onClearJourney),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to all activity",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    } else {
+                        MemberAvatar(
+                            displayName = member.displayName,
+                            colorHex = member.avatarColor,
+                            avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
+                            size = 40.dp
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (journeyMode) Modifier.clickable(onClick = onClearJourney) else Modifier)
+                ) {
                     Text(
                         member.displayName,
                         style = MaterialTheme.typography.titleMedium,
@@ -101,15 +140,14 @@ fun PathHistoryPanel(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        if (selectedJourneyId != null) "Journey" else "Path History",
+                        if (journeyMode) "Journey · back to all activity" else "Path History",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (journeyMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            val journeyMode = selectedJourneyId != null && history?.timelineOrEmpty?.any { it.startedAt == selectedJourneyId } == true
             Spacer(Modifier.width(8.dp))
             RangeSelector(
                 selectedDays = selectedDays,
@@ -422,8 +460,16 @@ fun ReplayMiniPlayer(
     replay: JourneyReplayController,
     onExpand: () -> Unit,
     onEnd: () -> Unit,
+    places: List<JourneyPlace> = emptyList(),
     modifier: Modifier = Modifier
 ) {
+    // Where the dot is: a bubble first, then the nearest establishment, then the street. Only
+    // recomposes when the label itself changes, not on every frame.
+    val location by remember(places, bubbles) {
+        derivedStateOf {
+            replay.frame?.let { f -> replayLocationLabel(journeyPlaceAt(places, f.lat, f.lng, f.timeMs), f.lat, f.lng, bubbles) }
+        }
+    }
     Column(
         modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 2.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -443,13 +489,33 @@ fun ReplayMiniPlayer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    "Replaying ${member.displayName.trim().substringBefore(' ')}'s journey",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                androidx.compose.animation.AnimatedContent(
+                    targetState = location,
+                    transitionSpec = {
+                        (fadeIn(androidx.compose.animation.core.tween(220)) + androidx.compose.animation.slideInVertically { it / 2 }) togetherWith
+                            (fadeOut(androidx.compose.animation.core.tween(160)) + androidx.compose.animation.slideOutVertically { -it / 2 })
+                    },
+                    label = "replayLocation"
+                ) { where ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (where != null) {
+                            Icon(
+                                Icons.Rounded.Place,
+                                contentDescription = null,
+                                tint = SankaColors.PhotoPinRed,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                        }
+                        Text(
+                            where ?: "Replaying ${member.displayName.trim().substringBefore(' ')}'s journey",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (where != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
             Spacer(Modifier.width(6.dp))
             Row(

@@ -14,6 +14,29 @@ struct ReplayPoint: Equatable {
     var seg: Int = -1
 }
 
+enum PathSmoothing {
+    /// Rounds a path's corners (Chaikin corner cutting) so GPS points joined by straight lines read
+    /// as smooth curves; the ends stay put. Long paths are left alone (they are dense already).
+    static func smooth(_ coords: [CLLocationCoordinate2D], rounds: Int = 2) -> [CLLocationCoordinate2D] {
+        guard coords.count >= 3, coords.count <= 4000 else { return coords }
+        var cur = coords
+        for _ in 0..<rounds {
+            var next: [CLLocationCoordinate2D] = [cur[0]]
+            next.reserveCapacity(cur.count * 2)
+            for i in 0..<(cur.count - 1) {
+                let a = cur[i], b = cur[i + 1]
+                next.append(CLLocationCoordinate2D(latitude: a.latitude + (b.latitude - a.latitude) * 0.25,
+                                                   longitude: a.longitude + (b.longitude - a.longitude) * 0.25))
+                next.append(CLLocationCoordinate2D(latitude: a.latitude + (b.latitude - a.latitude) * 0.75,
+                                                   longitude: a.longitude + (b.longitude - a.longitude) * 0.75))
+            }
+            next.append(cur[cur.count - 1])
+            cur = next
+        }
+        return cur
+    }
+}
+
 /// Part of the covered path done with one activity (walk, run or drive).
 struct TrailRun {
     let activity: String
@@ -125,7 +148,36 @@ struct ReplayTrack {
         }.sorted { $0.timeMs < $1.timeMs }
         guard raw.count >= 2 else { return nil }
         // Squeeze waits on the raw points (where stops are recognisable), then round the corners.
-        return ReplayTrack(points: smooth(withVirtualTime(raw)))
+        return ReplayTrack(points: withDisplaySpeed(smooth(withVirtualTime(raw))))
+    }
+
+    /// The speed shown on the replay dot: GPS speeds averaged over neighbouring points of the same
+    /// activity (or distance over time where the phone reported none), so it doesn't flicker.
+    static func withDisplaySpeed(_ points: [ReplayPoint], window: Int = 8) -> [ReplayPoint] {
+        var out = points
+        for i in points.indices {
+            let bucket = SankaColors.activityBucket(points[i].activity)
+            if bucket == "stationary" {
+                out[i].speedMPS = 0
+                continue
+            }
+            let near = (max(0, i - window)...min(points.count - 1, i + window))
+                .filter { SankaColors.activityBucket(points[$0].activity) == bucket }
+            let reported = near.map { points[$0].speedMPS }.filter { $0 > 0.2 }
+            if !reported.isEmpty && reported.count * 2 >= near.count {
+                out[i].speedMPS = reported.reduce(0, +) / Double(reported.count)
+            } else if let first = near.first, let last = near.last {
+                var dist = 0.0
+                if first < last {
+                    for k in first..<last {
+                        dist += MemberPresence.distanceMeters(points[k].lat, points[k].lng, points[k + 1].lat, points[k + 1].lng)
+                    }
+                }
+                let seconds = Double(points[last].timeMs - points[first].timeMs) / 1000
+                if seconds >= 1 { out[i].speedMPS = dist / seconds }
+            }
+        }
+        return out
     }
 
     /// Two rounds of Chaikin corner cutting; times, virtual times and speeds blend the same way.

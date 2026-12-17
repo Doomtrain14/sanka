@@ -502,6 +502,62 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	if cleared.Deleted != 1 {
 		t.Fatalf("expected scope=all to delete the remaining invite, got %d", cleared.Deleted)
 	}
+
+	// Sharing a bubble: Bob moves his personal bubble to the roadtrip group; only its members see
+	// it, only Bob may change who sees it, and only to a group he is in.
+	visible := func(token string) bool {
+		var list struct {
+			Bubbles []bubbles.Bubble `json:"bubbles"`
+		}
+		doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/bubbles", token, nil, http.StatusOK, &list)
+		for _, b := range list.Bubbles {
+			if b.ID == bubble.ID {
+				return true
+			}
+		}
+		return false
+	}
+	if visible(alicePair.AccessToken) {
+		t.Fatalf("a personal bubble must stay private to its owner")
+	}
+	var shared bubbles.Bubble
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/bubbles/"+bubble.ID.String(), bobPair.AccessToken, map[string]any{
+		"scope": "group", "group_id": privGroup.ID.String(),
+	}, http.StatusOK, &shared)
+	if shared.Scope != "group" || shared.GroupID == nil || *shared.GroupID != privGroup.ID {
+		t.Fatalf("expected the bubble to be shared with the roadtrip group, got %+v", shared)
+	}
+	if !visible(alicePair.AccessToken) || visible(adminPair.AccessToken) {
+		t.Fatalf("a group bubble must be visible to the group's members only")
+	}
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/bubbles/"+bubble.ID.String(), alicePair.AccessToken, map[string]any{
+		"name": "Roadtrip Coffee",
+	}, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/bubbles/"+bubble.ID.String(), alicePair.AccessToken, map[string]any{
+		"scope": "personal",
+	}, http.StatusForbidden, nil)
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/bubbles/"+bubble.ID.String(), bobPair.AccessToken, map[string]any{
+		"scope": "group", "group_id": "00000000-0000-0000-0000-000000000001",
+	}, http.StatusForbidden, nil)
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/bubbles/"+bubble.ID.String(), bobPair.AccessToken, map[string]any{
+		"scope": "personal",
+	}, http.StatusOK, nil)
+	if visible(alicePair.AccessToken) {
+		t.Fatalf("a bubble made personal again must disappear for the group")
+	}
+
+	// Place lookups for points along a journey (no geocoder configured: nothing known, nothing pending).
+	var lookup struct {
+		Places  []any `json:"places"`
+		Pending bool  `json:"pending"`
+	}
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/places/lookup", bobPair.AccessToken, map[string]any{
+		"points": []map[string]float64{{"lat": 14.6, "lng": 121.0}, {"lat": 14.61, "lng": 121.01}},
+	}, http.StatusOK, &lookup)
+	if len(lookup.Places) != 2 || lookup.Pending {
+		t.Fatalf("expected one (empty) entry per point, got %+v", lookup)
+	}
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/places/lookup", "", map[string]any{"points": []any{}}, http.StatusUnauthorized, nil)
 }
 
 func doJSON(t *testing.T, client *http.Client, method, url, bearer string, body any, wantStatus int, out any) {

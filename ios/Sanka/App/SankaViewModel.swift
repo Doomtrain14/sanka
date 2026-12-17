@@ -64,6 +64,8 @@ struct BubbleDraft: Equatable {
     var radiusM: Double = 200.0
     var triggerOnEnter: Bool = true
     var triggerOnExit: Bool = true
+    /// Only a bubble's owner may change who sees it.
+    var canChangeSharing: Bool = true
 }
 
 @MainActor
@@ -111,6 +113,8 @@ final class SankaViewModel: ObservableObject {
     /// startedAt of the journey picked in path history; the map and timeline focus on it.
     @Published var selectedJourneyId: String?
     @Published var scrubberIndex: Int = 0
+    /// Places along the selected journey, for the replay player's "where now".
+    @Published var journeyPlaces: [JourneyPlace] = []
     /// Time-lapse replay of the selected journey (observed only by the replay controls).
     let replay = JourneyReplayController()
     /// The map takes the whole screen (tab bar hidden) while a replay plays in its compact player.
@@ -860,6 +864,8 @@ final class SankaViewModel: ObservableObject {
     func openMemberHistory(_ member: GroupMemberLiveDto, days: Int = 1) async {
         guard let gid = selectedGroupId else { return }
         placesRefreshTask?.cancel()
+        journeyPlacesTask?.cancel()
+        journeyPlaces = []
         historyMember = member
         historyDays = days
         selectedJourneyId = nil
@@ -901,6 +907,8 @@ final class SankaViewModel: ObservableObject {
 
     func closeMemberHistory() {
         placesRefreshTask?.cancel()
+        journeyPlacesTask?.cancel()
+        journeyPlaces = []
         historyMember = nil
         historyResponse = nil
         selectedJourneyId = nil
@@ -914,12 +922,58 @@ final class SankaViewModel: ObservableObject {
         scrubberIndex = 0
         replay.load(ReplayTrack.fromSegments(selectedJourneySegments, indexes: selectedJourneySegmentIndexes))
         focusTimelineEntry(entry)
+        loadJourneyPlaces(entry)
     }
 
+    /// Back from a journey to the whole range: the map shows everything again.
     func clearSelectedJourney() {
+        journeyPlacesTask?.cancel()
+        journeyPlaces = []
         selectedJourneyId = nil
         scrubberIndex = 0
         replay.load(nil)
+        let points = (historyResponse?.segments ?? []).flatMap { seg in seg.points.map { ($0.latitude, $0.longitude) } }
+        if !points.isEmpty {
+            let fit = SankaGeoMath.cameraToFit(points)
+            cameraTarget = CameraTarget(latitude: fit.latitude, longitude: fit.longitude, zoom: fit.zoom)
+        }
+    }
+
+    private var journeyPlacesTask: Task<Void, Never>?
+
+    /// Names points along a journey so the replay can say where it is. The server answers from its
+    /// cache right away and looks up the rest in the background, so ask again while it is pending.
+    private func loadJourneyPlaces(_ entry: TimelineEntryDto) {
+        journeyPlacesTask?.cancel()
+        journeyPlaces = []
+        guard let hist = historyResponse else { return }
+        let path = entry.segments
+            .filter { hist.segments.indices.contains($0) }
+            .flatMap { idx in
+                hist.segments[idx].points.map {
+                    JourneyPlace(lat: $0.latitude, lng: $0.longitude,
+                                 timeMs: Int64((SankaFormatting.parseISO($0.recordedAt)?.timeIntervalSince1970 ?? 0) * 1000), place: nil)
+                }
+            }
+            .sorted { $0.timeMs < $1.timeMs }
+        let samples = TimelineLabels.samplePath(path)
+        guard !samples.isEmpty else { return }
+        let journeyId = entry.startedAt
+        journeyPlacesTask = Task { [weak self] in
+            var known = samples
+            for _ in 0..<8 {
+                guard let self, !Task.isCancelled else { return }
+                let body = PlaceLookupRequest(points: samples.map { LatLngDto(lat: $0.lat, lng: $0.lng) })
+                guard let res: PlaceLookupResponse = try? await self.api.request("POST", path: "/api/v1/places/lookup", body: body),
+                      !Task.isCancelled, self.selectedJourneyId == journeyId else { return }
+                for i in known.indices {
+                    if res.places.indices.contains(i), let place = res.places[i] { known[i].place = place }
+                }
+                self.journeyPlaces = known
+                if !res.pending { return }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
     }
 
     func toggleBubbleRadius() {
@@ -985,7 +1039,8 @@ final class SankaViewModel: ObservableObject {
             centerLng: bubble.centerLng,
             radiusM: bubble.radiusM,
             triggerOnEnter: bubble.triggerOnEnter,
-            triggerOnExit: bubble.triggerOnExit
+            triggerOnExit: bubble.triggerOnExit,
+            canChangeSharing: bubble.ownerUserId == currentUser?.id
         )
         cameraTarget = CameraTarget(latitude: bubble.centerLat, longitude: bubble.centerLng, zoom: 15.2)
     }
@@ -999,6 +1054,9 @@ final class SankaViewModel: ObservableObject {
         do {
             if let editId = bubbleDraft.editingBubbleId {
                 struct PatchReq: Encodable {
+                    /// Who sees it ("personal" or "group"); left out unless the owner edits it.
+                    let scope: String?
+                    let group_id: String?
                     let name, icon, color: String
                     let center_lat, center_lng, radius_m: Double
                     let trigger_on_enter, trigger_on_exit: Bool
@@ -1006,6 +1064,8 @@ final class SankaViewModel: ObservableObject {
                 let updated: BubbleDto = try await api.request(
                     "PATCH", path: "/api/v1/bubbles/\(editId)",
                     body: PatchReq(
+                        scope: bubbleDraft.canChangeSharing ? bubbleDraft.scope : nil,
+                        group_id: bubbleDraft.canChangeSharing && bubbleDraft.scope == "group" ? bubbleDraft.groupId : nil,
                         name: name,
                         icon: bubbleDraft.icon,
                         color: bubbleDraft.color,

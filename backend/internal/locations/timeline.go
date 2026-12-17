@@ -317,6 +317,23 @@ func segmentWantsPlace(s ActivitySegment) bool {
 	return true
 }
 
+// MaxPlaceLookups caps one LookupPlaces request.
+const MaxPlaceLookups = 40
+
+// LookupPlaces names arbitrary points (e.g. along a journey being replayed), in input order; nil
+// where nothing is known yet. pending is true while some are still being looked up.
+func (s *Service) LookupPlaces(ctx context.Context, coords []places.LatLng) ([]*places.Place, bool) {
+	out := make([]*places.Place, len(coords))
+	if s.places == nil || len(coords) == 0 {
+		return out, false
+	}
+	found, pending := s.places.Resolve(ctx, coords, placeLookupBudget)
+	for i, c := range coords {
+		out[i] = found[places.CellKey(c.Lat, c.Lng)]
+	}
+	return out, pending
+}
+
 func (s *Service) annotatePlaces(ctx context.Context, hist *MemberHistoryResponse) {
 	if s.places == nil || len(hist.Timeline) == 0 {
 		return

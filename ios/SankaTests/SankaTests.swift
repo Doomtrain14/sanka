@@ -1,3 +1,4 @@
+import CoreLocation
 import CoreTelephony
 import UIKit
 import XCTest
@@ -186,6 +187,67 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(late.trail.map(\.activity), ["driving", "walking"])
         XCTAssertEqual(late.trail[0].coordinates.last!.latitude, late.trail[1].coordinates.first!.latitude, accuracy: 1e-12)
         XCTAssertTrue(track.frame(at: 0.5, withTrail: false)!.trail.isEmpty)
+    }
+
+    func testDrawnPathsRoundTheirCornersButKeepTheirEnds() {
+        let corner = [CLLocationCoordinate2D(latitude: 14.60, longitude: 121.00),
+                      CLLocationCoordinate2D(latitude: 14.61, longitude: 121.00),
+                      CLLocationCoordinate2D(latitude: 14.61, longitude: 121.01)]
+        let smooth = PathSmoothing.smooth(corner)
+        XCTAssertEqual(smooth.first!.latitude, 14.60, accuracy: 1e-12)
+        XCTAssertEqual(smooth.last!.longitude, 121.01, accuracy: 1e-12)
+        XCTAssertGreaterThan(smooth.count, corner.count * 2)
+        XCTAssertFalse(smooth.contains { $0.latitude == 14.61 && $0.longitude == 121.00 }, "the sharp corner is cut off")
+        XCTAssertEqual(PathSmoothing.smooth(Array(corner.prefix(2))).count, 2)
+    }
+
+    func testReplayDotSpeedComesFromGpsOrDistanceOverTime() {
+        func pt(_ lat: Double, _ sec: Int64, _ act: String, _ mps: Double) -> ReplayPoint {
+            ReplayPoint(lat: lat, lng: 121, timeMs: sec * 1000, activity: act, speedMPS: mps)
+        }
+        // No GPS speeds: ~111 m every 10 s is ~11.1 m/s.
+        let drive = ReplayTrack.withDisplaySpeed((0...6).map { pt(14.60 + Double($0) * 0.001, Int64($0) * 10, "driving", 0) })
+        XCTAssertEqual(drive[3].speedMPS, 11.1, accuracy: 0.3)
+        let walk = ReplayTrack.withDisplaySpeed((0...6).map { pt(14.60 + Double($0) * 0.0001, Int64($0) * 10, "walking", 1.4) })
+        XCTAssertEqual(walk[3].speedMPS, 1.4, accuracy: 1e-9)
+        XCTAssertEqual(ReplayTrack.withDisplaySpeed([pt(14.6, 0, "stationary", 0.4), pt(14.6, 60, "stationary", 0.3)])[0].speedMPS, 0)
+    }
+
+    func testJourneysAreSampledEvenlyWithTheirEnds() {
+        // ~5.5 km north in 100 points: samples every ~200 m, ends included, capped at 40.
+        let path = (0..<100).map { JourneyPlace(lat: 14.60 + Double($0) * 0.0005, lng: 121, timeMs: Int64($0) * 1000, place: nil) }
+        let samples = TimelineLabels.samplePath(path)
+        XCTAssertEqual(samples.first, path.first)
+        XCTAssertEqual(samples.last, path.last)
+        XCTAssertTrue((20...30).contains(samples.count), "got \(samples.count)")
+        let long = (0..<1000).map { JourneyPlace(lat: 14.60 + Double($0) * 0.0005, lng: 121, timeMs: Int64($0) * 1000, place: nil) }
+        XCTAssertLessThanOrEqual(TimelineLabels.samplePath(long).count, 40)
+    }
+
+    func testReplayLocationPrefersBubblesThenSaysAtOrNear() throws {
+        let home = BubbleDto(id: "b1", ownerUserId: "u", scope: "personal", groupId: nil, name: "Home", icon: "home", color: "#448AFF",
+                             centerLat: 14.6, centerLng: 121.0, radiusM: 120, triggerOnEnter: true, triggerOnExit: true,
+                             cooldownSec: 120, isActive: true, muted: false)
+        let at = PlaceDto(name: "Jollibee", kind: "fast_food", street: "Katipunan Avenue", area: "Loyola Heights", city: nil)
+        let near = try JSONDecoder().decode(PlaceDto.self, from: Data(#"{"name":"Jollibee","street":"Katipunan Avenue","area":"Loyola Heights","dist_m":180}"#.utf8))
+        XCTAssertTrue(near.isNear)
+        func label(_ p: PlaceDto?, _ lat: Double) -> String? {
+            TimelineLabels.replayLocation(p, latitude: lat, longitude: 121, bubbles: [home])
+        }
+        XCTAssertEqual(label(at, 14.6002), "At Home")
+        XCTAssertEqual(label(at, 14.65), "At Jollibee · Katipunan Avenue")
+        XCTAssertEqual(label(near, 14.65), "Near Jollibee · Katipunan Avenue")
+        XCTAssertEqual(label(PlaceDto(street: "Katipunan Avenue", area: "Loyola Heights"), 14.65), "Katipunan Avenue, Loyola Heights")
+        XCTAssertNil(label(nil, 14.65))
+        XCTAssertEqual(TimelineLabels.placeLabel(near, latitude: 14.65, longitude: 121, bubbles: [])?.title, "Near Jollibee")
+
+        let samples = [
+            JourneyPlace(lat: 14.600, lng: 121, timeMs: 0, place: PlaceDto(name: "A")),
+            JourneyPlace(lat: 14.602, lng: 121, timeMs: 60_000, place: nil),
+            JourneyPlace(lat: 14.604, lng: 121, timeMs: 120_000, place: PlaceDto(name: "B"))
+        ]
+        XCTAssertEqual(TimelineLabels.journeyPlace(at: samples, lat: 14.6005, lng: 121, timeMs: 10_000)?.name, "A")
+        XCTAssertEqual(TimelineLabels.journeyPlace(at: samples, lat: 14.6035, lng: 121, timeMs: 100_000)?.name, "B")
     }
 
     func testGeodesicCircleRingClosesCleanly() {

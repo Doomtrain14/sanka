@@ -5,6 +5,7 @@ struct BubblesView: View {
     let isTablet: Bool
     @Environment(\.colorScheme) private var colorScheme
     @State private var showEventsTab: Bool = false
+    @State private var confirmDelete: BubbleDto?
 
     private let palette = ["#0D9488", "#4F46E5", "#10B981", "#F59E0B", "#E11D48", "#06B6D4"]
     private let bubbleIcons = ["home", "work", "school", "cafe", "gym", "pin"]
@@ -62,7 +63,7 @@ struct BubblesView: View {
                                                 .background(tint.opacity(0.14), in: Circle())
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(b.name).font(.sanka(15, weight: .semibold))
-                                                Text("\(b.scope == "personal" ? "Personal Private" : "Shared Group") • \(Int(b.radiusM))m radius")
+                                                Text("\(b.scope == "personal" ? "Only you" : "Shared with \(groupName(b.groupId))") • \(Int(b.radiusM))m radius")
                                                     .font(.sanka(11.5))
                                                     .foregroundStyle(SankaColors.muted)
                                             }
@@ -84,7 +85,7 @@ struct BubblesView: View {
                                             }
                                             Button(role: .destructive) {
                                                 SankaHaptics.tap()
-                                                Task { await vm.deleteBubble(b.id) }
+                                                confirmDelete = b
                                             } label: {
                                                 Image(systemName: "trash")
                                             }
@@ -128,7 +129,76 @@ struct BubblesView: View {
             }
             .padding(16)
             .background(SankaColors.bgCanvas.ignoresSafeArea())
+            .alert(
+                "Delete \(confirmDelete?.name ?? "bubble")?",
+                isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                presenting: confirmDelete
+            ) { doomed in
+                Button("Delete", role: .destructive) {
+                    SankaHaptics.tap()
+                    Task { await vm.deleteBubble(doomed.id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { doomed in
+                Text(doomed.scope == "group"
+                     ? "It disappears for everyone in \(groupName(doomed.groupId)) and its alerts stop. This can't be undone."
+                     : "Its arrival and departure alerts stop. This can't be undone.")
+            }
         }
+    }
+
+    private func groupName(_ id: String?) -> String {
+        vm.groups.first { $0.id == id }?.name ?? "your group"
+    }
+
+    /// Who sees a bubble: only you, or exactly one of your groups (its members only). Only the
+    /// bubble's owner can change it; group admins editing someone's bubble see who it's shared with.
+    private var sharingPicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Who sees it").font(.subheadline.weight(.semibold))
+            if !vm.bubbleDraft.canChangeSharing {
+                Text("Shared with \(groupName(vm.bubbleDraft.groupId)). Only the person who made it can change this.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        sharingChip("Only me", symbol: "lock.fill", selected: vm.bubbleDraft.scope == "personal") {
+                            vm.bubbleDraft.scope = "personal"
+                            vm.bubbleDraft.groupId = nil
+                        }
+                        ForEach(vm.groups) { g in
+                            sharingChip(g.name, symbol: "person.3.fill", selected: vm.bubbleDraft.scope == "group" && vm.bubbleDraft.groupId == g.id) {
+                                vm.bubbleDraft.scope = "group"
+                                vm.bubbleDraft.groupId = g.id
+                            }
+                        }
+                    }
+                }
+                Text(vm.bubbleDraft.scope == "group"
+                     ? "Everyone in \(groupName(vm.bubbleDraft.groupId)) sees this bubble and can get its alerts. Nobody outside the group does."
+                     : "Only you see this bubble and get its alerts.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func sharingChip(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            SankaHaptics.tick()
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { action() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.sanka(13, weight: .semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .foregroundStyle(selected ? .white : SankaColors.ink)
+            .background(selected ? SankaColors.brandPrimary : SankaColors.bgElevated, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private var bubbleStudio: some View {
@@ -221,13 +291,7 @@ struct BubblesView: View {
                     }
                 }
 
-                if !isEditing {
-                    Picker("Scope", selection: $vm.bubbleDraft.scope) {
-                        Text("Personal Private").tag("personal")
-                        Text("Shared Group").tag("group")
-                    }
-                    .pickerStyle(.segmented)
-                }
+                sharingPicker
 
                 HStack(spacing: 12) {
                     ForEach(palette, id: \.self) { hex in
