@@ -57,7 +57,8 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 - **Typography**: Outfit for every text style on both platforms (Android sets all 15 Material styles, so none fall back to Roboto).
 - **Grid**: Strict 4pt/8pt scale (`xs=4`, `sm=8`, `md=12`, `lg=16`, `xl=24`, `xxl=32`).
 - **Primary & Secondary Buttons**: Uniform `48pt` (`48dp`) height, `14pt` (`14dp`) corner radius, `16pt` horizontal padding, strictly vertically centered icon + label (`gap = 8pt`), and equal-width paired actions (`weight(1f)` / `frame(maxWidth: .infinity)`) in dialogs and bottom sheets.
-- **Floating Map Buttons**: `44×44` circular/squircle translucent frosted controls aligned along a single vertical axis with consistent `10pt` spacing and `16pt` safe-area margin.
+- **Floating Map Buttons**: `44×44` circular/squircle translucent frosted controls aligned along a single vertical axis with consistent `10pt` spacing and `16pt` safe-area margin. The tool rail folds to one button while the map is moved by hand.
+- **Off-screen People**: `46` photo chips (30 photo, white ring, coral-red `#EA4335` border and direction notch) on the edge of the visible map; overlapping chips merge with a dark "+N" badge and pop in with a spring.
 - **Cards & Sheets**: `20pt` corner radius, `16pt` internal padding, `1pt` subtle border for visual sharpness in both light and dark modes.
 
 ## Motion & Animations

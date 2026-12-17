@@ -42,7 +42,8 @@ enum SankaGeoMath {
     }
 
     /// Center and zoom that fit all `points` into roughly 240 points of the visible map.
-    static func cameraToFit(_ points: [(Double, Double)]) -> (latitude: Double, longitude: Double, zoom: Double) {
+    /// Frames `points`; `minZoom` keeps journeys at city level, people anywhere may need a wider view.
+    static func cameraToFit(_ points: [(Double, Double)], minZoom: Double = 10) -> (latitude: Double, longitude: Double, zoom: Double) {
         guard let first = points.first else { return (0, 0, 2) }
         var minLat = first.0, maxLat = first.0, minLng = first.1, maxLng = first.1
         for p in points {
@@ -55,7 +56,7 @@ enum SankaGeoMath {
         let spanM = max((maxLat - minLat) * 111_320, (maxLng - minLng) * 111_320 * cosLat)
         if spanM < 60 { return (lat, lng, 16) }
         let zoom = log2(40_075_016 * cosLat * 240 / (512 * spanM))
-        return (lat, lng, min(16.5, max(10, zoom)))
+        return (lat, lng, min(16.5, max(minZoom, zoom)))
     }
 }
 
@@ -515,6 +516,10 @@ struct MapLibreView: UIViewRepresentable {
     /// Indexes of history segments to highlight (a selected journey); the rest of the path is dimmed.
     var highlightedSegments: Set<Int>? = nil
     var replay: JourneyReplayController? = nil
+    /// Told about every camera change (for views over the map).
+    var viewport: MapViewportModel? = nil
+    /// Called with true when the user starts moving the map by hand, false once it settles.
+    var onUserMoving: ((Bool) -> Void)? = nil
 
     private static let lightStyleURL = URL(string: "https://tiles.openfreemap.org/styles/liberty")!
     private static let darkStyleURL = URL(string: "https://tiles.openfreemap.org/styles/fiord")!
@@ -535,6 +540,7 @@ struct MapLibreView: UIViewRepresentable {
         mapView.setCenter(CLLocationCoordinate2D(latitude: 14.5995, longitude: 120.9842), zoomLevel: 12, animated: false)
         context.coordinator.lastDark = isDark
         context.coordinator.mapView = mapView
+        viewport?.mapView = mapView
         // Views over the map: pins while they merge or split, then the journey replay marker.
         context.coordinator.pins.attach(to: mapView)
         context.coordinator.attachReplayMarker(to: mapView)
@@ -553,6 +559,9 @@ struct MapLibreView: UIViewRepresentable {
         context.coordinator.cameraInsets = cameraInsets
         context.coordinator.historySegments = historySegments
         context.coordinator.replay = replay
+        context.coordinator.viewport = viewport
+        context.coordinator.onUserMoving = onUserMoving
+        if viewport?.mapView !== mapView { viewport?.mapView = mapView }
         if let replay {
             replay.frameSink = { [weak coordinator = context.coordinator, weak mapView] frame in
                 guard let coordinator, coordinator.styleLoaded, let mapView, let style = mapView.style else { return }
@@ -737,6 +746,8 @@ struct MapLibreView: UIViewRepresentable {
         var onMemberTap: ((String) -> Void)?
         weak var mapView: MLNMapView?
         weak var replay: JourneyReplayController?
+        weak var viewport: MapViewportModel?
+        var onUserMoving: ((Bool) -> Void)?
         var cameraInsets: UIEdgeInsets = .zero
         var historySegments: [ActivitySegmentDto] = []
         let pins = MemberPinsController()
@@ -878,7 +889,9 @@ struct MapLibreView: UIViewRepresentable {
         /// Dragging or pinching the map during a replay stops following the marker.
         func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
             let gestures: MLNCameraChangeReason = [.gesturePan, .gesturePinch, .gestureRotate, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom, .gestureTilt]
-            guard !reason.intersection(gestures).isEmpty, let replay else { return }
+            guard !reason.intersection(gestures).isEmpty else { return }
+            onUserMoving?(true)
+            guard let replay else { return }
             MainActor.assumeIsolated {
                 if replay.active { replay.follow = false }
             }
@@ -887,6 +900,7 @@ struct MapLibreView: UIViewRepresentable {
         func mapViewRegionIsChanging(_ mapView: MLNMapView) {
             if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
             placeReplayMarker(mapView)
+            viewport?.changed()
         }
 
         func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
@@ -894,6 +908,8 @@ struct MapLibreView: UIViewRepresentable {
             onCameraIdleCenter?(c.latitude, c.longitude)
             if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
             placeReplayMarker(mapView)
+            viewport?.changed()
+            onUserMoving?(false)
         }
     }
 }

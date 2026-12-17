@@ -250,6 +250,30 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(TimelineLabels.journeyPlace(at: samples, lat: 14.6035, lng: 121, timeMs: 100_000)?.name, "B")
     }
 
+    func testOffscreenPeopleGetAChipOnTheEdgeTowardsThem() {
+        let visible = CGRect(x: 0, y: 100, width: 1000, height: 1400)
+        let chips = EdgeIndicators.place([("in", CGPoint(x: 400, y: 600)), ("east", CGPoint(x: 3000, y: 800)), ("north", CGPoint(x: 500, y: -1000))],
+                                         visible: visible, inset: 30, mergeDistance: 40)
+        XCTAssertEqual(Set(chips.flatMap(\.memberIds)), ["east", "north"])
+        let east = chips.first { $0.key == "east" }!
+        XCTAssertEqual(east.point.x, 970, accuracy: 0.01)
+        XCTAssertEqual(east.point.y, 800, accuracy: 0.01)
+        XCTAssertEqual(east.angle, 0, accuracy: 0.5)
+        let north = chips.first { $0.key == "north" }!
+        XCTAssertEqual(north.point.y, 130, accuracy: 0.01)
+        XCTAssertEqual(north.angle, -90, accuracy: 0.5)
+
+        // People in the same direction share a chip.
+        let shared = EdgeIndicators.place([("ana", CGPoint(x: 3000, y: 820)), ("ben", CGPoint(x: 3000, y: 790))], visible: visible, inset: 30, mergeDistance: 40)
+        XCTAssertEqual(shared.count, 1)
+        XCTAssertEqual(shared[0].memberIds.sorted(), ["ana", "ben"])
+
+        // Chips slide past floating buttons.
+        let rail = CGRect(x: 900, y: 700, width: 100, height: 200)
+        let moved = EdgeIndicators.place([("east", CGPoint(x: 3000, y: 800))], visible: visible, inset: 30, mergeDistance: 40, avoid: [rail])
+        XCTAssertEqual(moved.first?.point.y ?? 0, 930, accuracy: 0.01)
+    }
+
     func testGeodesicCircleRingClosesCleanly() {
         let ring = SankaGeoMath.geodesicCircleCoordinates(latDeg: 14.5995, lngDeg: 120.9842, radiusMeters: 250, vertices: 32)
         XCTAssertEqual(ring.count, 33)

@@ -117,6 +117,13 @@ final class SankaViewModel: ObservableObject {
     @Published var journeyPlaces: [JourneyPlace] = []
     /// Time-lapse replay of the selected journey (observed only by the replay controls).
     let replay = JourneyReplayController()
+    /// Camera changes for the views over the map (off-screen indicators); not published here.
+    let mapViewport = MapViewportModel()
+    /// The user is dragging or pinching the map (the tool rail folds meanwhile).
+    @Published var mapUserMoving = false
+    /// The map was just centered on you (until it moves): the locate button then shows everyone.
+    @Published var centeredOnMe = false
+    private var centerOnNextFix = false
     /// The map takes the whole screen (tab bar hidden) while a replay plays in its compact player.
     @Published var mapImmersive = false
 
@@ -278,8 +285,9 @@ final class SankaViewModel: ObservableObject {
                 )
                 self.ownLocation = live
                 self.ownDevice = self.deviceMonitor.collect(deviceID: self.store.deviceID, authStatus: self.locationTracker.authorizationStatus)
-                if self.cameraTarget == nil {
-                    self.cameraTarget = CameraTarget(latitude: live.latitude, longitude: live.longitude, zoom: 15.2)
+                if self.cameraTarget == nil || self.centerOnNextFix {
+                    self.cameraTarget = CameraTarget(latitude: live.latitude, longitude: live.longitude, zoom: self.centerOnNextFix ? 15.8 : 15.2)
+                    self.centerOnNextFix = false
                 }
                 await self.enqueueAndFlushLocation(point)
                 if UIApplication.shared.applicationState != .active {
@@ -314,8 +322,41 @@ final class SankaViewModel: ObservableObject {
     func locateMe() {
         if let loc = ownLocation ?? displayMembers.first(where: { $0.userId == currentUser?.id })?.location {
             cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.8)
+        } else {
+            // Nothing known yet: center as soon as the fix below arrives.
+            centerOnNextFix = true
         }
+        centeredOnMe = true
         locationTracker.requestOneShotFix()
+    }
+
+    /// Fits everyone in the group who shares a location on the map.
+    func showEveryone() {
+        fitMembers(displayMembers.filter(\.sharingVisible))
+    }
+
+    /// Fits these people on the map (one person: centers on them).
+    func fitMembers(_ members: [GroupMemberLiveDto]) {
+        let points = members.compactMap { m in m.location.map { ($0.latitude, $0.longitude) } }
+        guard let first = points.first else { return }
+        if points.count == 1 {
+            cameraTarget = CameraTarget(latitude: first.0, longitude: first.1, zoom: 15.5)
+        } else {
+            let fit = SankaGeoMath.cameraToFit(points, minZoom: 2)
+            cameraTarget = CameraTarget(latitude: fit.latitude, longitude: fit.longitude, zoom: fit.zoom)
+        }
+        centeredOnMe = false
+        centerOnNextFix = false
+    }
+
+    /// Called as the user starts and stops moving the map by hand.
+    func setMapUserMoving(_ moving: Bool) {
+        guard mapUserMoving != moving else { return }
+        mapUserMoving = moving
+        if moving {
+            if centeredOnMe { centeredOnMe = false }
+            centerOnNextFix = false
+        }
     }
 
     func handleDeepLink(_ url: URL) {
@@ -691,6 +732,8 @@ final class SankaViewModel: ObservableObject {
     func focusOnMember(_ m: GroupMemberLiveDto) {
         guard let loc = m.location else { return }
         cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.5)
+        centeredOnMe = false
+        centerOnNextFix = false
     }
 
     func createGroup(name: String, icon: String = "people", accentColor: String = "#0D9488") async {

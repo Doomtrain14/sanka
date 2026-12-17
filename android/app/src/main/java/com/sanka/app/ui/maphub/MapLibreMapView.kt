@@ -97,6 +97,8 @@ fun MapLibreMapView(
     cameraInsets: () -> MapCameraInsets = { MapCameraInsets() },
     attributionMarginsPx: MapCameraInsets? = null,
     onMemberTap: ((String) -> Unit)? = null,
+    /** Told about every camera change and whether the user is moving the map by hand. */
+    viewport: MapViewport? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -106,6 +108,7 @@ fun MapLibreMapView(
     val latestInsets = rememberUpdatedState(cameraInsets)
     val latestMemberTap = rememberUpdatedState(onMemberTap)
     val latestReplay = rememberUpdatedState(replay)
+    val latestViewport = rememberUpdatedState(viewport)
     val latestSegments = rememberUpdatedState(historySegments)
     val latestDark = rememberUpdatedState(darkTheme)
     val mapRef = remember { mutableStateOf<MapLibreMap?>(null) }
@@ -289,6 +292,11 @@ fun MapLibreMapView(
         map.easeCamera(CameraUpdateFactory.newCameraPosition(position), 550)
     }
 
+    LaunchedEffect(viewport, mapRef.value) {
+        viewport?.map = mapRef.value
+        viewport?.changed()
+    }
+
     LaunchedEffect(attributionMarginsPx, mapRef.value) {
         val map = mapRef.value ?: return@LaunchedEffect
         val m = attributionMarginsPx ?: return@LaunchedEffect
@@ -308,15 +316,21 @@ fun MapLibreMapView(
                         onCameraIdleCenter?.invoke(center.latitude, center.longitude)
                     }
                     map.style?.takeIf { it.isFullyLoaded }?.let { pins.onCameraMove(map, it) }
+                    latestViewport.value?.let {
+                        it.userMoving = false
+                        it.changed()
+                    }
                 }
                 map.addOnCameraMoveListener {
                     map.style?.takeIf { it.isFullyLoaded }?.let { pins.onCameraMove(map, it) }
                     placeReplayMarker(map)
+                    latestViewport.value?.changed()
                 }
                 // Dragging or pinching the map during a replay stops following the marker.
                 map.addOnCameraMoveStartedListener { reason ->
                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                         latestReplay.value?.takeIf { it.active }?.follow = false
+                        latestViewport.value?.userMoving = true
                     }
                 }
                 map.addOnMapClickListener { latLng ->

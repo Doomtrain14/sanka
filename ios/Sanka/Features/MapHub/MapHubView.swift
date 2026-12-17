@@ -14,6 +14,11 @@ struct MapHubView: View {
     @State private var dragIsVertical: Bool?
     /// A replay is playing: the sheet shrinks to a compact player so the map gets the screen.
     @State private var replayFocus = false
+    /// The tool rail folds while the map is moved by hand.
+    @State private var railFolded = false
+    /// Screen frames of the floating buttons, so off-screen indicators stay clear of them.
+    @State private var railFrame: CGRect?
+    @State private var locateFrame: CGRect?
 
     private enum SheetDetent { case peek, mid, full }
 
@@ -78,6 +83,17 @@ struct MapHubView: View {
         .onChange(of: replayFocus) { _, on in
             vm.mapImmersive = on
         }
+        .onChange(of: vm.mapUserMoving) { _, moving in
+            if moving {
+                withAnimation(sheetSpring) { railFolded = true }
+            } else if railFolded {
+                // Bring the tools back once the map has settled for a moment.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    guard !vm.mapUserMoving else { return }
+                    withAnimation(sheetSpring) { railFolded = false }
+                }
+            }
+        }
         .onReceive(vm.replay.$playing.removeDuplicates()) { playing in
             guard !isTablet else { return }
             if playing {
@@ -130,9 +146,18 @@ struct MapHubView: View {
         let inHistory = vm.historyMember != nil
         let showFocusCard = focusedMember != nil && !expanded && !inHistory
 
+        // The map not covered by floating UI, in the map's full-screen coordinates.
+        let mapTop = safe.top + 60
+        let mapBottom = geo.size.height + safe.top - height - (showFocusCard ? 96 : 0)
+        let visible = CGRect(x: 0, y: mapTop, width: geo.size.width + safe.leading + safe.trailing, height: max(0, mapBottom - mapTop))
+
         return ZStack(alignment: .top) {
             mapLayer(insets: UIEdgeInsets(top: safe.top + 64, left: 0, bottom: height + safe.bottom, right: 0), topInset: safe.top)
                 .ignoresSafeArea()
+
+            if !inHistory {
+                offscreenIndicators(visible: visible)
+            }
 
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
@@ -296,9 +321,17 @@ struct MapHubView: View {
 
     private func tabletLayout(_ geo: GeometryProxy) -> some View {
         let panelWidth: CGFloat = vm.historyMember != nil ? 420 : 372
+        let safe = geo.safeAreaInsets
+        let visible = CGRect(x: panelWidth + 32, y: safe.top + 8,
+                             width: max(0, geo.size.width + safe.leading + safe.trailing - panelWidth - 32),
+                             height: max(0, geo.size.height - 16))
         return ZStack(alignment: .topLeading) {
             mapLayer(insets: UIEdgeInsets(top: 24, left: panelWidth + 32, bottom: 24, right: 72), topInset: 0)
                 .ignoresSafeArea()
+
+            if vm.historyMember == nil {
+                offscreenIndicators(visible: visible)
+            }
 
             VStack(spacing: 0) {
                 if let member = vm.historyMember {
@@ -368,8 +401,31 @@ struct MapHubView: View {
             },
             showBubbleRadius: vm.showBubbleRadius,
             highlightedSegments: vm.selectedJourney.map { Set($0.segments) },
-            replay: vm.replay
+            replay: vm.replay,
+            viewport: vm.mapViewport,
+            onUserMoving: { moving in vm.setMapUserMoving(moving) }
         )
+    }
+
+    /// Photo chips on the map's edge for people whose pins are off screen; tap to go to them.
+    private func offscreenIndicators(visible: CGRect) -> some View {
+        OffscreenIndicatorsView(
+            viewport: vm.mapViewport,
+            members: vm.displayMembers,
+            serverURL: vm.serverURL,
+            selfId: vm.currentUser?.id,
+            visible: visible,
+            avoid: [railFrame, locateFrame].compactMap { $0 },
+            onTap: { people in
+                if people.count == 1 {
+                    focus(people[0])
+                } else {
+                    SankaHaptics.tap()
+                    vm.fitMembers(people)
+                }
+            }
+        )
+        .ignoresSafeArea()
     }
 
     // MARK: - Floating controls
@@ -451,16 +507,57 @@ struct MapHubView: View {
         }
     }
 
+    /// The live sharing switch: "Share" starts it; "Live" (or "Ghost") opens a menu, so sharing is
+    /// never switched off by an accidental tap.
+    @ViewBuilder
     private var statusPill: some View {
         let ghost = vm.currentUser?.globalSharingEnabled == false
-        return Button {
-            SankaHaptics.tap()
-            if !vm.trackingEnabled {
-                vm.setTrackingEnabled(true)
-            } else {
-                vm.locateMe()
+        if vm.trackingEnabled || ghost {
+            Menu {
+                if vm.trackingEnabled {
+                    Button {
+                        vm.locateMe()
+                    } label: {
+                        Label("Center on me", systemImage: "location.fill")
+                    }
+                }
+                if ghost {
+                    Button {
+                        Task { await vm.updateGlobalSharing(enabled: true) }
+                    } label: {
+                        Label("Turn off Ghost mode", systemImage: "eye")
+                    }
+                }
+                if vm.trackingEnabled {
+                    Button(role: .destructive) {
+                        SankaHaptics.tap()
+                        vm.setTrackingEnabled(false)
+                    } label: {
+                        Label("Stop live sharing", systemImage: "location.slash")
+                    }
+                } else {
+                    Button {
+                        vm.setTrackingEnabled(true)
+                    } label: {
+                        Label("Start live sharing", systemImage: "location.fill")
+                    }
+                }
+            } label: {
+                statusPillLabel(ghost: ghost)
             }
-        } label: {
+            .buttonStyle(.plain)
+        } else {
+            Button {
+                SankaHaptics.tap()
+                vm.setTrackingEnabled(true)
+            } label: {
+                statusPillLabel(ghost: ghost)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func statusPillLabel(ghost: Bool) -> some View {
             HStack(spacing: 7) {
                 if ghost {
                     Image(systemName: "eye.slash.fill")
@@ -476,38 +573,48 @@ struct MapHubView: View {
                 Text(ghost ? "Ghost" : (vm.trackingEnabled ? "Live" : "Share"))
                     .font(.sanka(13.5, weight: .semibold))
                     .foregroundStyle(ghost ? .white : SankaColors.ink)
+                if vm.trackingEnabled || ghost {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(ghost ? .white : SankaColors.muted)
+                }
             }
             .padding(.horizontal, 14)
             .frame(height: 46)
             .background(ghost ? SankaColors.ghostViolet : Color.clear, in: Capsule())
             .sankaGlass(Capsule(), interactive: true)
-        }
-        .buttonStyle(.plain)
     }
 
     private var controlRail: some View {
         VStack(spacing: 0) {
-            railButton(systemName: "dot.radiowaves.left.and.right", active: vm.showBubblesOnMap) {
-                vm.showBubblesOnMap.toggle()
-            }
-            if vm.showBubblesOnMap {
-                railButton(systemName: vm.showBubbleRadius ? "circle.dashed.inset.filled" : "circle.dashed", active: vm.showBubbleRadius) {
-                    vm.toggleBubbleRadius()
+            if railFolded {
+                // Folded while the map is being moved: one small button brings the tools back.
+                railButton(systemName: "square.3.layers.3d", active: false) {
+                    withAnimation(sheetSpring) { railFolded = false }
                 }
-                .accessibilityLabel(vm.showBubbleRadius ? "Hide bubble circles" : "Show bubble circles")
-                .transition(.scale.combined(with: .opacity))
-            }
-            Divider().frame(width: 26)
-            railButton(systemName: "mappin.and.ellipse", active: false) {
-                vm.startBubbleStudio(lat: mapCenter.0, lng: mapCenter.1)
-            }
-            Divider().frame(width: 26)
-            railButton(systemName: vm.trackingEnabled ? "location.fill" : "location.slash", active: vm.trackingEnabled) {
-                vm.setTrackingEnabled(!vm.trackingEnabled)
+                .accessibilityLabel("Show map tools")
+                .transition(.opacity)
+            } else {
+                railButton(systemName: "dot.radiowaves.left.and.right", active: vm.showBubblesOnMap) {
+                    vm.showBubblesOnMap.toggle()
+                }
+                if vm.showBubblesOnMap {
+                    railButton(systemName: vm.showBubbleRadius ? "circle.dashed.inset.filled" : "circle.dashed", active: vm.showBubbleRadius) {
+                        vm.toggleBubbleRadius()
+                    }
+                    .accessibilityLabel(vm.showBubbleRadius ? "Hide bubble circles" : "Show bubble circles")
+                    .transition(.scale.combined(with: .opacity))
+                }
+                Divider().frame(width: 26)
+                railButton(systemName: "mappin.and.ellipse", active: false) {
+                    vm.startBubbleStudio(lat: mapCenter.0, lng: mapCenter.1)
+                }
             }
         }
         .sankaGlass(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .animation(sheetSpring, value: vm.showBubblesOnMap)
+        .animation(sheetSpring, value: railFolded)
+        .reportGlobalFrame { railFrame = $0 }
     }
 
     private func railButton(systemName: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -526,18 +633,27 @@ struct MapHubView: View {
         .buttonStyle(.plain)
     }
 
+    /// Centers on you; tapped again (before the map is moved) it zooms out to everyone in the
+    /// group, so it always does something visible. The icon shows what the next tap does.
     private var locateButton: some View {
         Button {
             SankaHaptics.tap()
-            vm.locateMe()
+            if vm.centeredOnMe {
+                vm.showEveryone()
+            } else {
+                vm.locateMe()
+            }
         } label: {
-            Image(systemName: "location.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(vm.ownLocation != nil ? SankaColors.brandPrimary : SankaColors.ink)
+            Image(systemName: vm.centeredOnMe ? "person.3.fill" : "location.fill")
+                .font(.system(size: vm.centeredOnMe ? 14 : 17, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(vm.centeredOnMe || vm.ownLocation != nil ? SankaColors.brandPrimary : SankaColors.ink)
                 .frame(width: 48, height: 48)
                 .sankaGlass(Circle(), interactive: true)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(vm.centeredOnMe ? "Show everyone" : "Center on me")
+        .reportGlobalFrame { locateFrame = $0 }
     }
 
     private var activityLegend: some View {
@@ -854,5 +970,22 @@ private struct MemberListRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture(perform: onFocus)
+    }
+}
+
+private struct GlobalFrameKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        value = nextValue() ?? value
+    }
+}
+
+private extension View {
+    /// Reports this view's frame in screen coordinates whenever it changes.
+    func reportGlobalFrame(_ update: @escaping (CGRect) -> Void) -> some View {
+        background(GeometryReader { g in
+            Color.clear.preference(key: GlobalFrameKey.self, value: g.frame(in: .global))
+        })
+        .onPreferenceChange(GlobalFrameKey.self) { if let r = $0 { update(r) } }
     }
 }

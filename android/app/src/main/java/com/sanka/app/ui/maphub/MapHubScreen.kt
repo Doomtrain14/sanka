@@ -2,6 +2,9 @@ package com.sanka.app.ui.maphub
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -34,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -216,9 +222,24 @@ private fun PhoneMapHub(
     }
     LaunchedEffect(replayFocus) { navState.hidden = replayFocus }
     DisposableEffect(Unit) { onDispose { navState.hidden = false } }
+    val viewport = rememberMapViewport()
+    // Moving the map by hand folds the tool rail out of the way; it comes back once the map settles.
+    var railFolded by remember { mutableStateOf(false) }
+    LaunchedEffect(viewport.userMoving) {
+        if (viewport.userMoving) {
+            railFolded = true
+            vm.mapMovedByUser()
+        } else if (railFolded) {
+            delay(1200L)
+            railFolded = false
+        }
+    }
+    var railRect by remember { mutableStateOf<Rect?>(null) }
+    var locateRect by remember { mutableStateOf<Rect?>(null) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val totalPx = constraints.maxHeight.toFloat()
+        val widthPx = constraints.maxWidth.toFloat()
         val topReservePx = with(density) { (statusTop + 70.dp).toPx() }
         val peekPx = with(density) { (PeekContentHeight + clearance).toPx() }.coerceAtMost(totalPx * 0.6f)
         val playerPx = with(density) { (ReplayPlayerHeight + clearance).toPx() }.coerceAtMost(totalPx * 0.5f)
@@ -296,8 +317,27 @@ private fun PhoneMapHub(
                 MapCameraInsets(left = 14.dp.roundToPx(), top = (statusTop + 66.dp).roundToPx())
             },
             onMemberTap = { uid -> state.displayMembers.firstOrNull { it.userId == uid }?.let(focusMember) },
+            viewport = viewport,
             modifier = Modifier.fillMaxSize().then(LocalMapHaze.current?.let { Modifier.haze(it) } ?: Modifier)
         )
+
+        // People whose pins are off screen: small photo chips on the edge, pointing their way
+        if (!inHistory) {
+            val topBarPx = with(density) { (statusTop + 60.dp).toPx() }
+            val cardGapPx = with(density) { 10.dp.toPx() }
+            OffscreenMemberIndicators(
+                viewport = viewport,
+                members = state.displayMembers,
+                serverUrl = state.serverUrl,
+                selfId = state.currentUser?.id,
+                visible = {
+                    val card = if (focusedMemberId != null && sheet.heightPx <= expandThresholdPx) focusCardHeightPx + cardGapPx else 0f
+                    Rect(0f, topBarPx, widthPx, totalPx - sheet.heightPx - card)
+                },
+                avoid = { listOfNotNull(railRect, locateRect) },
+                onTap = { people -> if (people.size == 1) focusMember(people[0]) else vm.fitMembers(people) }
+            )
+        }
 
         // Top: group switcher + live sharing status
         Row(
@@ -318,10 +358,12 @@ private fun PhoneMapHub(
             vm = vm,
             darkTheme = darkTheme,
             onAddBubble = { vm.startBubbleStudio(mapCenter.first, mapCenter.second) },
-            onRequestStartTracking = onRequestStartTracking,
+            folded = railFolded,
+            onUnfold = { railFolded = false },
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = statusTop + 66.dp, end = 12.dp)
+                .onGloballyPositioned { railRect = it.boundsInRoot() }
         )
 
         // Activity legend rides on top of the sheet while path history is open
@@ -367,12 +409,11 @@ private fun PhoneMapHub(
         val cardVisible = focusedMember != null && !expanded && !inHistory
 
         // Locate-me button rides above the sheet (and the focused card when shown)
-        GlassCircleButton(
-            icon = Icons.Rounded.MyLocation,
-            contentDescription = "Center on me",
+        LocateButton(
+            state = state,
+            vm = vm,
             darkTheme = darkTheme,
-            active = state.ownLocation != null,
-            onClick = { if (!vm.locateMe()) onRequestStartTracking() },
+            onRequestStartTracking = onRequestStartTracking,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .offset {
@@ -380,6 +421,7 @@ private fun PhoneMapHub(
                     IntOffset(0, -(sheet.heightPx.roundToInt() + extra))
                 }
                 .padding(end = 12.dp, bottom = 12.dp)
+                .onGloballyPositioned { locateRect = it.boundsInRoot() }
         )
 
         // Draggable member sheet
@@ -507,8 +549,23 @@ private fun TabletMapHub(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "tabletPanelWidth"
     )
+    val viewport = rememberMapViewport()
+    var railFolded by remember { mutableStateOf(false) }
+    LaunchedEffect(viewport.userMoving) {
+        if (viewport.userMoving) {
+            railFolded = true
+            vm.mapMovedByUser()
+        } else if (railFolded) {
+            delay(1200L)
+            railFolded = false
+        }
+    }
+    var controlsRect by remember { mutableStateOf<Rect?>(null) }
+    var locateRect by remember { mutableStateOf<Rect?>(null) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widthPx = constraints.maxWidth.toFloat()
+        val heightPx = constraints.maxHeight.toFloat()
         MapLibreMapView(
             serverUrl = state.serverUrl,
             currentUserId = state.currentUser?.id,
@@ -534,8 +591,28 @@ private fun TabletMapHub(
                 focusedMemberId = uid
                 state.displayMembers.firstOrNull { it.userId == uid }?.let { vm.focusOnMember(it) }
             },
+            viewport = viewport,
             modifier = Modifier.fillMaxSize().then(LocalMapHaze.current?.let { Modifier.haze(it) } ?: Modifier)
         )
+
+        if (state.historyMember == null) {
+            OffscreenMemberIndicators(
+                viewport = viewport,
+                members = state.displayMembers,
+                serverUrl = state.serverUrl,
+                selfId = state.currentUser?.id,
+                visible = {
+                    with(density) {
+                        Rect((panelWidth + 32.dp).toPx(), (statusTop + 8.dp).toPx(), widthPx, heightPx - (clearance + 4.dp).toPx())
+                    }
+                },
+                avoid = { listOfNotNull(controlsRect, locateRect) },
+                onTap = { people ->
+                    if (people.size == 1) focusedMemberId = people[0].userId
+                    vm.fitMembers(people)
+                }
+            )
+        }
 
         // Floating glass side panel keeps the map edge-to-edge behind it
         Surface(
@@ -610,7 +687,9 @@ private fun TabletMapHub(
                 vm = vm,
                 darkTheme = darkTheme,
                 onAddBubble = { vm.startBubbleStudio(mapCenter.first, mapCenter.second) },
-                onRequestStartTracking = onRequestStartTracking
+                folded = railFolded,
+                onUnfold = { railFolded = false },
+                modifier = Modifier.onGloballyPositioned { controlsRect = it.boundsInRoot() }
             )
         }
 
@@ -622,13 +701,48 @@ private fun TabletMapHub(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AnimatedVisibility(visible = state.historyMember != null) { ActivityLegend(darkTheme) }
-            GlassCircleButton(
-                icon = Icons.Rounded.MyLocation,
-                contentDescription = "Center on me",
+            LocateButton(
+                state = state,
+                vm = vm,
                 darkTheme = darkTheme,
-                active = state.ownLocation != null,
-                onClick = { if (!vm.locateMe()) onRequestStartTracking() }
+                onRequestStartTracking = onRequestStartTracking,
+                modifier = Modifier.onGloballyPositioned { locateRect = it.boundsInRoot() }
             )
+        }
+    }
+}
+
+/**
+ * Centers on you; tapped again (before the map is moved) it zooms out to everyone in the group,
+ * so it always does something visible. The icon shows what the next tap does.
+ */
+@Composable
+private fun LocateButton(
+    state: SankaUiState,
+    vm: SankaViewModel,
+    darkTheme: Boolean,
+    onRequestStartTracking: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val showEveryone = state.centeredOnMe
+    Surface(
+        onClick = {
+            if (showEveryone) vm.showEveryone()
+            else if (!vm.locateMe()) onRequestStartTracking()
+        },
+        modifier = modifier.size(48.dp).sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
+        shape = CircleShape,
+        color = Color.Transparent,
+    ) {
+        Crossfade(targetState = showEveryone, label = "locateIcon") { everyone ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    if (everyone) Icons.Rounded.Groups else Icons.Rounded.MyLocation,
+                    contentDescription = if (everyone) "Show everyone" else "Center on me",
+                    tint = if (everyone || state.ownLocation != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     }
 }
@@ -807,15 +921,19 @@ private fun LiveStatusPill(
     onRequestStartTracking: () -> Unit
 ) {
     val ghost = state.currentUser?.globalSharingEnabled == false
+    // The pill is the live sharing switch: "Share" starts it; "Live" (or "Ghost") opens a menu, so
+    // sharing is never switched off by an accidental tap.
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
     Surface(
-        onClick = { if (!state.trackingEnabled) onRequestStartTracking() else vm.locateMe() },
+        onClick = { if (!state.trackingEnabled && !ghost) onRequestStartTracking() else menuOpen = true },
         shape = CircleShape,
         color = if (ghost) SankaColors.GhostViolet else Color.Transparent,
         border = if (ghost) BorderStroke(1.dp, glassHairline(darkTheme)) else null,
         modifier = if (ghost) Modifier else Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
     ) {
         Row(
-            modifier = Modifier.height(46.dp).padding(horizontal = 14.dp),
+            modifier = Modifier.height(46.dp).padding(start = 14.dp, end = if (state.trackingEnabled || ghost) 10.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
@@ -834,7 +952,57 @@ private fun LiveStatusPill(
                 fontWeight = FontWeight.SemiBold,
                 color = if (ghost) Color.White else MaterialTheme.colorScheme.onSurface
             )
+            if (state.trackingEnabled || ghost) {
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    contentDescription = "Sharing options",
+                    tint = if (ghost) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp).offset(x = (-3).dp)
+                )
+            }
         }
+    }
+    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, shape = RoundedCornerShape(16.dp)) {
+        if (state.trackingEnabled) {
+            DropdownMenuItem(
+                text = { Text("Center on me") },
+                leadingIcon = { Icon(Icons.Rounded.MyLocation, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    vm.locateMe()
+                }
+            )
+        }
+        if (ghost) {
+            DropdownMenuItem(
+                text = { Text("Turn off Ghost mode") },
+                leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    vm.updateGlobalSharing(true)
+                }
+            )
+        }
+        if (state.trackingEnabled) {
+            DropdownMenuItem(
+                text = { Text("Stop live sharing", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = { Icon(Icons.Rounded.GpsOff, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    menuOpen = false
+                    vm.setTrackingEnabled(false)
+                }
+            )
+        } else {
+            DropdownMenuItem(
+                text = { Text("Start live sharing") },
+                leadingIcon = { Icon(Icons.Rounded.GpsFixed, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onRequestStartTracking()
+                }
+            )
+        }
+    }
     }
 }
 
@@ -844,7 +1012,8 @@ private fun MapControlRail(
     vm: SankaViewModel,
     darkTheme: Boolean,
     onAddBubble: () -> Unit,
-    onRequestStartTracking: () -> Unit,
+    folded: Boolean,
+    onUnfold: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -853,6 +1022,20 @@ private fun MapControlRail(
         color = Color.Transparent,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Folded while the map is being moved: one small button that brings the tools back.
+            AnimatedVisibility(
+                visible = folded,
+                enter = fadeIn(tween(160)) + expandVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)),
+                exit = fadeOut(tween(120)) + shrinkVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+            ) {
+                RailButton(icon = Icons.Rounded.Layers, contentDescription = "Show map tools", active = false, onClick = onUnfold)
+            }
+            AnimatedVisibility(
+                visible = !folded,
+                enter = fadeIn(tween(200, delayMillis = 60)) + expandVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
+                exit = fadeOut(tween(120)) + shrinkVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium))
+            ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
             RailButton(
                 icon = Icons.Rounded.Radar,
                 contentDescription = "Show bubbles",
@@ -874,13 +1057,8 @@ private fun MapControlRail(
                 active = false,
                 onClick = onAddBubble
             )
-            HorizontalDivider(modifier = Modifier.width(26.dp), color = glassHairline(darkTheme))
-            RailButton(
-                icon = if (state.trackingEnabled) Icons.Rounded.GpsFixed else Icons.Rounded.GpsOff,
-                contentDescription = "Toggle live tracking",
-                active = state.trackingEnabled,
-                onClick = { if (state.trackingEnabled) vm.setTrackingEnabled(false) else onRequestStartTracking() }
-            )
+            }
+            }
         }
     }
 }

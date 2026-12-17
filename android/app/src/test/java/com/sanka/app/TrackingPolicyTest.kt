@@ -333,3 +333,41 @@ class JourneyPlacesTest {
         assertNull(com.sanka.app.ui.history.journeyPlaceAt(emptyList(), 14.6, 121.0, 0))
     }
 }
+
+class EdgeIndicatorTest {
+    private val visible = androidx.compose.ui.geometry.Rect(0f, 100f, 1000f, 1500f)
+    private fun at(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x, y)
+
+    @Test
+    fun onlyOffscreenPeopleGetAChipOnTheEdgeTowardsThem() {
+        val chips = com.sanka.app.ui.maphub.edgeIndicators(
+            listOf("in" to at(400f, 600f), "east" to at(3000f, 800f), "north" to at(500f, -1000f)),
+            visible, inset = 30f, mergeDistance = 40f
+        )
+        assertEquals(setOf("east", "north"), chips.flatMap { it.memberIds }.toSet())
+        val east = chips.first { it.key == "east" }
+        assertEquals(970f, east.x, 0.01f)
+        assertEquals(800f, east.y, 0.01f)
+        assertEquals(0f, east.angleDeg, 0.5f)
+        val north = chips.first { it.key == "north" }
+        assertEquals(130f, north.y, 0.01f)
+        assertEquals(-90f, north.angleDeg, 0.5f)
+    }
+
+    @Test
+    fun peopleInTheSameDirectionShareAChip() {
+        val chips = com.sanka.app.ui.maphub.edgeIndicators(
+            listOf("ana" to at(3000f, 820f), "ben" to at(3000f, 790f)), visible, inset = 30f, mergeDistance = 40f
+        )
+        assertEquals(1, chips.size)
+        assertEquals(listOf("ana", "ben"), chips[0].memberIds.sorted())
+    }
+
+    @Test
+    fun chipsSlidePastFloatingButtons() {
+        val rail = androidx.compose.ui.geometry.Rect(900f, 700f, 1000f, 900f)
+        val chip = com.sanka.app.ui.maphub.edgeIndicators(listOf("east" to at(3000f, 800f)), visible, 30f, 40f, avoid = listOf(rail)).single()
+        assertEquals(970f, chip.x, 0.01f)
+        assertEquals(930f, chip.y, 0.01f)
+    }
+}

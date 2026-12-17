@@ -91,6 +91,8 @@ data class SankaUiState(
     val showBubblesOnMap: Boolean = true,
     val showBubbleRadius: Boolean = true,
     val cameraTarget: CameraTarget? = null,
+    /** The map was just centered on you (until it moves): the locate button then shows everyone. */
+    val centeredOnMe: Boolean = false,
 
     // Member Path History
     val historyMember: GroupMemberLiveDto? = null,
@@ -341,11 +343,33 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         if (!hasLocationPermission()) return false
         val existing = _state.value.ownLocation
             ?: _state.value.displayMembers.firstOrNull { it.userId == _state.value.currentUser?.id }?.location
-        if (existing != null) {
-            _state.update { it.copy(cameraTarget = CameraTarget(existing.latitude, existing.longitude, 15.8)) }
+        _state.update {
+            it.copy(
+                cameraTarget = existing?.let { e -> CameraTarget(e.latitude, e.longitude, 15.8) } ?: it.cameraTarget,
+                centeredOnMe = true
+            )
         }
+        // A fresh fix re-centers the map once it arrives (or centers it the first time).
         fetchOwnLocationOnce(centerCamera = true, uploadToServer = true)
         return true
+    }
+
+    /** Fits everyone in the group who shares a location on the map. */
+    fun showEveryone() {
+        fitMembers(_state.value.displayMembers.filter { it.sharingVisible })
+    }
+
+    /** Fits these people on the map (one person: centers on them). */
+    fun fitMembers(members: List<GroupMemberLiveDto>) {
+        val points = members.mapNotNull { m -> m.location?.let { it.latitude to it.longitude } }
+        if (points.isEmpty()) return
+        val target = if (points.size == 1) CameraTarget(points[0].first, points[0].second, 15.5) else cameraToFit(points, minZoom = 2.0)
+        _state.update { it.copy(cameraTarget = target, centeredOnMe = false) }
+    }
+
+    /** The user moved the map: the locate button goes back to "center on me". */
+    fun mapMovedByUser() {
+        if (_state.value.centeredOnMe) _state.update { it.copy(centeredOnMe = false) }
     }
 
     private fun observeRealtimeEvents() {
@@ -789,7 +813,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun focusOnMember(member: GroupMemberLiveDto) {
         val loc = member.location ?: return
-        _state.update { it.copy(cameraTarget = CameraTarget(loc.latitude, loc.longitude, 15.5)) }
+        _state.update { it.copy(cameraTarget = CameraTarget(loc.latitude, loc.longitude, 15.5), centeredOnMe = false) }
     }
 
     fun focusOnCoordinate(lat: Double, lng: Double, zoom: Double = 15.0) {
@@ -1324,7 +1348,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 /** Camera centred on [points] and zoomed so their extent fits the visible part of the map. */
-internal fun cameraToFit(points: List<Pair<Double, Double>>): CameraTarget {
+/** Frames [points]; [minZoom] keeps journeys at city level, people anywhere may need a wider view. */
+internal fun cameraToFit(points: List<Pair<Double, Double>>, minZoom: Double = 10.0): CameraTarget {
     if (points.isEmpty()) return CameraTarget(0.0, 0.0, 2.0)
     val minLat = points.minOf { it.first }
     val maxLat = points.maxOf { it.first }
@@ -1337,5 +1362,5 @@ internal fun cameraToFit(points: List<Pair<Double, Double>>): CameraTarget {
     if (spanM < 60) return CameraTarget(lat, lng, 16.0)
     // MapLibre: 512 dp per world at zoom 0; leave the span about 240 dp wide above the history sheet.
     val zoom = kotlin.math.log2(40_075_016.0 * cosLat * 240.0 / (512.0 * spanM))
-    return CameraTarget(lat, lng, zoom.coerceIn(10.0, 16.5))
+    return CameraTarget(lat, lng, zoom.coerceIn(minZoom, 16.5))
 }
