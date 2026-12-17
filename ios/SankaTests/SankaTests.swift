@@ -107,6 +107,24 @@ final class SankaTests: XCTestCase {
         )
     }
 
+    func testEveryMapLayerBuilds() {
+        // A malformed style expression throws while the layer is built; the map builds these right
+        // after its style loads, so this guards against crashing on launch.
+        let ids = SankaMapLayers.validationLayerIdentifiers()
+        XCTAssertTrue(ids.contains("sanka-replay-trail"))
+        XCTAssertTrue(ids.contains("sanka-members-photopin"))
+        XCTAssertTrue(ids.contains("sanka-badge-pulse"))
+        XCTAssertEqual(Set(ids).count, ids.count)
+    }
+
+    func testMergeSpringOvershootsThenSettles() {
+        XCTAssertEqual(PinClustering.spring(0), 0)
+        let peak = stride(from: 0.0, through: 0.6, by: 0.01).map { PinClustering.spring($0) }.max() ?? 0
+        XCTAssertGreaterThan(peak, 1.1, "the pin should bounce past its size")
+        XCTAssertEqual(PinClustering.spring(0.8), 1, accuracy: 0.03)
+        XCTAssertEqual(PinClustering.wobble(0.8, amplitude: 10), 0, accuracy: 0.2)
+    }
+
     func testPinsMergeOnlyWhenTheyWouldTouchOnScreen() {
         func pin(_ id: String, _ x: CGFloat, _ y: CGFloat) -> ScreenPin { ScreenPin(id: id, x: x, y: y) }
         let groups = PinClustering.clusterOnScreen([pin("ana", 100, 100), pin("me", 130, 110), pin("ben", 400, 100), pin("cara", 100, 300)])

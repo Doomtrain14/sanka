@@ -342,3 +342,72 @@ struct JourneyReplayCard: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: replay.follow)
     }
 }
+
+/// The history sheet while a replay plays: just the journey's name and the replay controls, so
+/// the map has room to follow the dot. Pull it up (or tap Activities) for the full list.
+struct ReplayMiniPlayerView: View {
+    let member: GroupMemberLiveDto
+    @ObservedObject var vm: SankaViewModel
+    let onExpand: () -> Void
+    let onEnd: () -> Void
+
+    private var title: String {
+        guard let j = vm.selectedJourney else { return "Journey" }
+        let start = TimelineLabels.placeLabel(j.startPlace, latitude: j.startLat, longitude: j.startLng, bubbles: vm.bubbles)
+        let end = TimelineLabels.placeLabel(j.endPlace, latitude: j.endLat, longitude: j.endLng, bubbles: vm.bubbles)
+        return TimelineLabels.journeyTitle(start: start, end: end, ongoing: j.isOngoing)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                MemberAvatarView(
+                    displayName: member.displayName,
+                    colorHex: member.avatarColor,
+                    avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL),
+                    size: 32
+                )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.sanka(14.5, weight: .semibold))
+                        .foregroundStyle(SankaColors.ink)
+                        .lineLimit(1)
+                    Text("Replaying \(member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName)'s journey")
+                        .font(.sanka(11.5))
+                        .foregroundStyle(SankaColors.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Button {
+                    SankaHaptics.tap()
+                    onExpand()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.up").font(.system(size: 11, weight: .bold))
+                        Text("Activities").font(.sanka(12.5, weight: .semibold))
+                    }
+                    .foregroundStyle(SankaColors.brandPrimary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(SankaColors.brandPrimary.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                Button {
+                    SankaHaptics.tap()
+                    onEnd()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(SankaColors.muted)
+                        .frame(width: 30, height: 30)
+                        .background(SankaColors.bgElevated, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("End replay")
+            }
+            JourneyReplayCard(replay: vm.replay)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 2)
+    }
+}

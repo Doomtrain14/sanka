@@ -20,7 +20,6 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
 import java.time.OffsetDateTime
 import kotlin.math.max
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 internal const val SRC_MEMBERS = "sanka-members-src"
@@ -92,6 +91,20 @@ internal fun clusterOnScreen(
         a.moving = false
     }
     return clusters.map { it.ids }
+}
+
+/** Damped spring from 0 to 1, [seconds] after release: overshoots ~20% and wobbles back. */
+internal fun pinSpring(seconds: Double, frequency: Double = 2.4, damping: Double = 0.42): Double {
+    if (seconds <= 0) return 0.0
+    val w = 2 * Math.PI * frequency
+    val wd = w * kotlin.math.sqrt(1 - damping * damping)
+    return 1 - kotlin.math.exp(-damping * w * seconds) * (kotlin.math.cos(wd * seconds) + damping * w / wd * kotlin.math.sin(wd * seconds))
+}
+
+/** Decaying side-to-side tilt (degrees) a pin does after it lands, pivoting on its tip. */
+internal fun pinWobble(seconds: Double, amplitude: Double): Double {
+    if (seconds <= 0) return 0.0
+    return amplitude * kotlin.math.exp(-5.5 * seconds) * kotlin.math.sin(2 * Math.PI * 2.6 * seconds)
 }
 
 /** Current speed in km/h when the person is walking, running or driving right now, else null. */
@@ -293,12 +306,13 @@ internal class MemberPinsController(private val density: Float) {
         )
     }
 
-    private fun feature(pin: Pin, lat: Double, lng: Double, scale: Float, alpha: Float, withBadge: Boolean) =
+    private fun feature(pin: Pin, lat: Double, lng: Double, scale: Float, alpha: Float, withBadge: Boolean, rotation: Float = 0f) =
         Feature.fromGeometry(Point.fromLngLat(lng, lat)).apply {
             addStringProperty("pin_icon", pin.iconKey)
             addStringProperty("user_id", pin.tapId)
             addNumberProperty("pin_scale", scale)
             addNumberProperty("pin_alpha", alpha)
+            addNumberProperty("pin_rot", rotation)
             pin.zoomTo?.let { pts -> addStringProperty("zoom_to", pts.joinToString(";") { "${it.latitude},${it.longitude}" }) }
             if (withBadge && pin.badge != null) {
                 addStringProperty("badge", pin.badge)
@@ -323,39 +337,69 @@ internal class MemberPinsController(private val density: Float) {
     }
 
     /**
-     * Pins that join slide toward the shared pin and fade, while the shared pin pops in from the
-     * first person's spot; splitting runs the other way.
+     * Merging: the pins slide into the shared pin and fade, then it lands with a springy bounce and
+     * a little wobble on its tip. Splitting: the shared pin puffs and fades while each person's pin
+     * flies out to its spot, overshoots a touch and settles, wobbling.
      */
     private fun animate(style: Style, from: List<Pin>, to: List<Pin>) {
+        class Entering(val pin: Pin, val originLat: Double, val originLng: Double, val merged: Boolean, val tilt: Double)
+        class Exiting(val pin: Pin, val destLat: Double, val destLng: Double, val absorbed: Boolean)
+
         val fromKeys = from.map { it.key }.toSet()
         val toKeys = to.map { it.key }.toSet()
         val fromByMember = from.flatMap { p -> p.memberIds.map { it to p } }.toMap()
         val toByMember = to.flatMap { p -> p.memberIds.map { it to p } }.toMap()
         val staying = to.filter { it.key in fromKeys }
-        val entering = to.filter { it.key !in fromKeys }.map { p ->
+        val entering = to.filter { it.key !in fromKeys }.mapIndexed { i, p ->
+            val sources = p.memberIds.mapNotNull { fromByMember[it]?.key }.toSet()
             val origin = fromByMember[p.memberIds.first()]
-            Triple(p, origin?.lat ?: p.lat, origin?.lng ?: p.lng)
+            val oLat = origin?.lat ?: p.lat
+            val oLng = origin?.lng ?: p.lng
+            // Tilt away from where it came from so a split looks like the pins spring apart.
+            val tilt = if (sources.size > 1) (if (i % 2 == 0) 10.0 else -10.0) else (if (p.lng >= oLng) 8.0 else -8.0)
+            Entering(p, oLat, oLng, merged = sources.size > 1, tilt = tilt)
         }
         val exiting = from.filter { it.key !in toKeys }.map { p ->
+            val targets = p.memberIds.mapNotNull { toByMember[it]?.key }.toSet()
             val dest = toByMember[p.memberIds.first()]
-            Triple(p, dest?.lat ?: p.lat, dest?.lng ?: p.lng)
+            Exiting(p, dest?.lat ?: p.lat, dest?.lng ?: p.lng, absorbed = targets.size == 1)
         }
         shown = to
         hasMovingBadge = to.any { it.badge != null }
-        val a = ValueAnimator.ofFloat(0f, 1f).setDuration(380L)
+        val a = ValueAnimator.ofFloat(0f, 1f).setDuration((TRANSITION_SECONDS * 1000).toLong())
+        a.interpolator = android.view.animation.LinearInterpolator()
         var cancelled = false
         a.addUpdateListener { anim ->
             if (!style.isFullyLoaded) return@addUpdateListener
-            val t = anim.animatedValue as Float
-            val glide = 1f - (1f - t).pow(3)
-            val pop = easeOutBack(t)
+            val s = (anim.animatedValue as Float) * TRANSITION_SECONDS
             val features = ArrayList<Feature>(exiting.size + staying.size + entering.size)
-            exiting.forEach { (p, lat, lng) ->
-                features += feature(p, lerp(p.lat, lat, glide), lerp(p.lng, lng, glide), 1f - 0.3f * glide, (1f - t * 1.5f).coerceAtLeast(0f), withBadge = false)
+            exiting.forEach { x ->
+                if (x.absorbed) {
+                    // Slide (accelerating) into the shared pin and fade as it arrives.
+                    val g = (s / MERGE_DELAY).coerceAtMost(1.0)
+                    val e = (g * g).toFloat()
+                    val alpha = (1 - ((s - 0.06).coerceAtLeast(0.0) / 0.12)).coerceAtLeast(0.0).toFloat()
+                    features += feature(x.pin, lerp(x.pin.lat, x.destLat, e), lerp(x.pin.lng, x.destLng, e), 1f - 0.25f * g.toFloat(), alpha, withBadge = false)
+                } else {
+                    // A shared pin splitting: a quick puff, then gone.
+                    val puff = if (s < 0.06) 1 + 0.12 * (s / 0.06) else (1.12 - (s - 0.06) * 4).coerceAtLeast(0.6)
+                    features += feature(x.pin, x.pin.lat, x.pin.lng, puff.toFloat(), (1 - s / 0.16).coerceAtLeast(0.0).toFloat(), withBadge = false)
+                }
             }
             staying.forEach { features += feature(it, it.lat, it.lng, 1f, 1f, withBadge = true) }
-            entering.forEach { (p, lat, lng) ->
-                features += feature(p, lerp(lat, p.lat, glide), lerp(lng, p.lng, glide), 0.55f + 0.45f * pop, (t * 1.8f).coerceAtMost(1f), withBadge = false)
+            entering.forEach { en ->
+                val local = if (en.merged) s - MERGE_DELAY else s
+                if (local <= 0) return@forEach
+                val spring = pinSpring(local).toFloat()
+                val lat = if (en.merged) en.pin.lat else lerp(en.originLat, en.pin.lat, spring)
+                val lng = if (en.merged) en.pin.lng else lerp(en.originLng, en.pin.lng, spring)
+                features += feature(
+                    en.pin, lat, lng,
+                    scale = 0.55f + 0.45f * spring,
+                    alpha = (local / 0.1).coerceAtMost(1.0).toFloat(),
+                    withBadge = false,
+                    rotation = pinWobble(local, en.tilt).toFloat()
+                )
             }
             push(style, features)
         }
@@ -372,17 +416,13 @@ internal class MemberPinsController(private val density: Float) {
         animator = a
         a.start()
     }
-
     private fun lerp(a: Double, b: Double, t: Float) = a + (b - a) * t
 
-    private fun easeOutBack(t: Float): Float {
-        val c1 = 1.70158f
-        val c3 = c1 + 1f
-        val u = t - 1f
-        return 1f + c3 * u * u * u + c1 * u * u
-    }
 
     companion object {
+        private const val TRANSITION_SECONDS = 0.8
+        private const val MERGE_DELAY = 0.16
+
         /**
          * People within this distance are really together (one shared speed; tapping opens a friend).
          * Shared pins spread wider only merged because of the zoom, so tapping zooms in to split them.

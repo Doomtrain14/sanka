@@ -229,6 +229,14 @@ final class JourneyReplayController: NSObject, ObservableObject {
         push()
     }
 
+    /// Ends the replay: the dot disappears and the journey shows normally again.
+    func stop() {
+        stopLink()
+        playing = false
+        progress = 0
+        push()
+    }
+
     /// Jumps to a moment (from the seek bar) and brings the dot back into view.
     func seek(_ value: Double) {
         progress = min(1, max(0, value))

@@ -112,6 +112,14 @@ private fun rememberPlaceLabel(place: PlaceDto?, lat: Double, lng: Double, bubbl
     return placeLabel(place, lat, lng, bubbles, fallback)
 }
 
+/** "Home → Office" for a journey, naming places the same way the timeline does. */
+@Composable
+internal fun rememberJourneyTitle(entry: TimelineEntryDto, bubbles: List<BubbleDto>): String {
+    val start = rememberPlaceLabel(entry.startPlace, entry.startLat, entry.startLng, bubbles)
+    val end = rememberPlaceLabel(entry.endPlace, entry.endLat, entry.endLng, bubbles)
+    return journeyTitle(start, end, entry.ongoing)
+}
+
 private sealed interface TimelineRow {
     data class Day(val title: String) : TimelineRow
     data class Entry(val index: Int, val entry: TimelineEntryDto) : TimelineRow

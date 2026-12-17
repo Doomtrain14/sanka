@@ -69,6 +69,8 @@ import com.sanka.app.ui.components.sankaGlass
 /** Shared state for the floating tab bar so screens (e.g. the map sheet) can minimize/restore it. */
 class FloatingNavState {
     var minimized by mutableStateOf(false)
+    /** Hidden entirely, e.g. while a journey replay plays so the map gets the screen. */
+    var hidden by mutableStateOf(false)
 }
 
 val LocalFloatingNav = staticCompositionLocalOf { FloatingNavState() }

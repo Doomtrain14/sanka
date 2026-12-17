@@ -113,6 +113,8 @@ final class SankaViewModel: ObservableObject {
     @Published var scrubberIndex: Int = 0
     /// Time-lapse replay of the selected journey (observed only by the replay controls).
     let replay = JourneyReplayController()
+    /// The map takes the whole screen (tab bar hidden) while a replay plays in its compact player.
+    @Published var mapImmersive = false
 
     @Published var bubbles: [BubbleDto] = []
     @Published var bubbleEvents: [BubbleEventDto] = []

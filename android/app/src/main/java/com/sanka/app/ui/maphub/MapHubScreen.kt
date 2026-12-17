@@ -62,6 +62,7 @@ import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
 import com.sanka.app.ui.history.PathHistoryPanel
+import com.sanka.app.ui.history.ReplayMiniPlayer
 import com.sanka.app.ui.history.ReplayTrack
 import com.sanka.app.ui.history.rememberJourneyReplayController
 import com.sanka.app.ui.navigation.LocalBottomBarClearance
@@ -69,6 +70,7 @@ import com.sanka.app.ui.navigation.LocalFloatingNav
 import com.sanka.app.ui.theme.SankaColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -76,6 +78,9 @@ import kotlin.math.roundToInt
 
 /** Height of the collapsed sheet content (handle + header + avatar strip), excluding tab bar clearance. */
 private val PeekContentHeight = 170.dp
+
+/** Sheet height of the compact replay player (handle + journey name + controls). */
+private val ReplayPlayerHeight = 154.dp
 
 /**
  * Draggable map bottom sheet with three detents. Drags on the handle/header/strip resize it directly,
@@ -87,6 +92,8 @@ private class MapSheetController(private val scope: CoroutineScope, initialPx: F
     var targetPx: Float = initialPx
         private set
     var anchors: List<Float> = listOf(initialPx)
+    /** Called when a drag or fling of the user's settles, with where the sheet is heading. */
+    var onUserSettle: ((Float) -> Unit)? = null
     private var job: Job? = null
 
     val minPx: Float get() = anchors.first()
@@ -119,6 +126,7 @@ private class MapSheetController(private val scope: CoroutineScope, initialPx: F
             else -> anchors.minByOrNull { abs(it - cur) } ?: minPx
         }
         animateTo(target)
+        onUserSettle?.invoke(target)
     }
 
     val nestedScroll = object : NestedScrollConnection {
@@ -196,20 +204,54 @@ private fun PhoneMapHub(
         replay.load(if (state.selectedJourneyId != null) ReplayTrack.fromSegments(journeySegments, state.selectedJourneySegmentIndexes) else null)
     }
     val focusedMember = state.displayMembers.firstOrNull { it.userId == focusedMemberId }
+    // While a replay plays, the sheet shrinks to a compact player and the tab bar hides, so the
+    // map gets the screen to follow the dot. Pulling the sheet up shows the activities again.
+    var replayFocus by remember { mutableStateOf(false) }
+    val replayFinished by remember(replay) { derivedStateOf { !replay.playing && replay.progress >= 1f } }
+    LaunchedEffect(replay.playing) {
+        if (replay.playing && state.selectedJourneyId != null) replayFocus = true
+    }
+    LaunchedEffect(inHistory, state.selectedJourneyId) {
+        if (!inHistory || state.selectedJourneyId == null) replayFocus = false
+    }
+    LaunchedEffect(replayFocus) { navState.hidden = replayFocus }
+    DisposableEffect(Unit) { onDispose { navState.hidden = false } }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val totalPx = constraints.maxHeight.toFloat()
         val topReservePx = with(density) { (statusTop + 70.dp).toPx() }
         val peekPx = with(density) { (PeekContentHeight + clearance).toPx() }.coerceAtMost(totalPx * 0.6f)
-        val maxPx = (totalPx - topReservePx).coerceAtLeast(peekPx + 2f)
-        val midPx = (totalPx * if (inHistory) 0.62f else 0.50f).coerceIn(peekPx + 1f, maxPx - 1f)
+        val playerPx = with(density) { (ReplayPlayerHeight + clearance).toPx() }.coerceAtMost(totalPx * 0.5f)
+        val bottomPx = if (replayFocus) playerPx else peekPx
+        val maxPx = (totalPx - topReservePx).coerceAtLeast(bottomPx + 2f)
+        val midPx = (totalPx * if (inHistory) 0.62f else 0.50f).coerceIn(bottomPx + 1f, maxPx - 1f)
         val sheet = remember { MapSheetController(scope, peekPx) }
-        sheet.anchors = listOf(peekPx, midPx, maxPx)
+        sheet.anchors = listOf(bottomPx, midPx, maxPx)
         val expandThresholdPx = peekPx + with(density) { 56.dp.toPx() }
         val expanded by remember(expandThresholdPx) { derivedStateOf { sheet.heightPx > expandThresholdPx } }
+        val exitReplayFocus: () -> Unit = {
+            replayFocus = false
+            sheet.animateTo(midPx)
+        }
+        // After a replay the camera is wherever the dot ended; frame the whole journey again.
+        val reframeJourney: () -> Unit = { state.selectedJourney?.let { vm.focusTimelineEntry(it) } }
+        sheet.onUserSettle = { target -> if (replayFocus && target > playerPx + 1f) replayFocus = false }
 
-        LaunchedEffect(peekPx, maxPx) {
-            if (sheet.heightPx < peekPx || sheet.heightPx > maxPx) sheet.animateTo(sheet.heightPx.coerceIn(peekPx, maxPx))
+        LaunchedEffect(bottomPx, maxPx) {
+            if (sheet.targetPx < bottomPx || sheet.targetPx > maxPx) sheet.animateTo(sheet.targetPx.coerceIn(bottomPx, maxPx))
+        }
+        // Re-run when the player height settles (it changes as the tab bar hides).
+        LaunchedEffect(replayFocus, playerPx) {
+            if (replayFocus) sheet.animateTo(playerPx)
+        }
+        LaunchedEffect(replayFinished) {
+            if (replayFinished && replayFocus) {
+                delay(900L)
+                if (!replay.playing && replayFocus) {
+                    exitReplayFocus()
+                    reframeJourney()
+                }
+            }
         }
         LaunchedEffect(inHistory) {
             if (inHistory) {
@@ -361,7 +403,11 @@ private fun PhoneMapHub(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 SheetHandle(onClick = {
-                    if (sheet.heightPx > peekPx + 1f) sheet.animateTo(peekPx) else sheet.animateTo(midPx)
+                    when {
+                        replayFocus -> exitReplayFocus()
+                        sheet.heightPx > peekPx + 1f -> sheet.animateTo(peekPx)
+                        else -> sheet.animateTo(midPx)
+                    }
                 })
                 AnimatedContent(
                     targetState = state.historyMember,
@@ -372,6 +418,28 @@ private fun PhoneMapHub(
                     label = "sheetHistorySwap"
                 ) { histMember ->
                     if (histMember != null) {
+                        AnimatedContent(
+                            targetState = replayFocus,
+                            transitionSpec = {
+                                (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(260)) { it / 8 }) togetherWith fadeOut(tween(120))
+                            },
+                            label = "replayFocusSwap"
+                        ) { focus ->
+                        if (focus) {
+                            ReplayMiniPlayer(
+                                serverUrl = state.serverUrl,
+                                member = histMember,
+                                journey = state.selectedJourney,
+                                bubbles = state.bubbles,
+                                replay = replay,
+                                onExpand = exitReplayFocus,
+                                onEnd = {
+                                    replay.stop()
+                                    exitReplayFocus()
+                                    reframeJourney()
+                                }
+                            )
+                        } else {
                         PathHistoryPanel(
                             serverUrl = state.serverUrl,
                             member = histMember,
@@ -390,6 +458,8 @@ private fun PhoneMapHub(
                             replay = replay,
                             listBottomPadding = clearance
                         )
+                        }
+                        }
                     } else {
                         MembersSheetContent(
                             state = state,

@@ -89,6 +89,8 @@ struct SankaRootShell: View {
                                 tabView(for: tab, isTablet: false)
                             }
                             .toolbar(.hidden, for: .navigationBar)
+                            .toolbar(tab == .map && vm.mapImmersive ? .hidden : .visible, for: .tabBar)
+                            .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.mapImmersive)
                         }
                         .tabItem {
                             Label(tab.rawValue, systemImage: vm.activeTab == tab ? tab.symbol : tab.outlinedSymbol)

@@ -218,9 +218,11 @@ class JourneyReplayController {
         follow = true
     }
 
+    /** Ends the replay: the dot disappears and the journey shows normally again. */
     fun stop() {
         playing = false
         progress = 0f
+        follow = true
     }
 
     fun cycleSpeed() {

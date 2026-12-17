@@ -254,7 +254,7 @@ fun SankaAppShell(
     } else {
         // Floating glass tab bar that minimizes on scroll down and restores on scroll up (Reddit-style)
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val barHidden = state.bubbleDraft.active
+        val barHidden = state.bubbleDraft.active || (navState.hidden && state.activeTab == SankaTab.MAP)
         val shellHaze = remember { HazeState() }
         val clearance = if (barHidden) navInset + 12.dp else navInset + FloatingNavBarHeight + FloatingNavBarBottomMargin + 12.dp
         Box(

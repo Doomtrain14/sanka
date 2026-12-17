@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Map-first hub: the map fills the screen, controls float on glass, and people live in a draggable sheet
@@ -11,6 +12,8 @@ struct MapHubView: View {
     @State private var detent: SheetDetent = .peek
     @State private var dragTranslation: CGFloat = 0
     @State private var dragIsVertical: Bool?
+    /// A replay is playing: the sheet shrinks to a compact player so the map gets the screen.
+    @State private var replayFocus = false
 
     private enum SheetDetent { case peek, mid, full }
 
@@ -29,6 +32,7 @@ struct MapHubView: View {
     }
 
     private let peekHeight: CGFloat = 172
+    private let playerHeight: CGFloat = 142
     private let sheetSpring = Animation.spring(response: 0.38, dampingFraction: 0.86)
 
     private var scrubberCoord: PathCoordinateDto? {
@@ -56,6 +60,7 @@ struct MapHubView: View {
         }
         .onChange(of: vm.historyMember?.userId) { _, newValue in
             withAnimation(sheetSpring) {
+                replayFocus = false
                 if newValue != nil {
                     focusedMemberId = nil
                     detent = .mid
@@ -65,15 +70,56 @@ struct MapHubView: View {
                 dragTranslation = 0
             }
         }
+        .onChange(of: vm.selectedJourneyId) { _, id in
+            if id == nil && replayFocus {
+                withAnimation(sheetSpring) { replayFocus = false }
+            }
+        }
+        .onChange(of: replayFocus) { _, on in
+            vm.mapImmersive = on
+        }
+        .onReceive(vm.replay.$playing.removeDuplicates()) { playing in
+            guard !isTablet else { return }
+            if playing {
+                guard vm.selectedJourneyId != nil, !replayFocus else { return }
+                withAnimation(sheetSpring) {
+                    replayFocus = true
+                    detent = .peek
+                    dragTranslation = 0
+                }
+            } else if replayFocus && vm.replay.progress >= 1 {
+                // Finished: bring the journey's activities back after a beat.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                    guard replayFocus, !vm.replay.playing else { return }
+                    exitReplayFocus()
+                    reframeJourney()
+                }
+            }
+        }
+        .onDisappear { vm.mapImmersive = false }
+    }
+
+    private func exitReplayFocus() {
+        withAnimation(sheetSpring) {
+            replayFocus = false
+            detent = .mid
+            dragTranslation = 0
+        }
+    }
+
+    /** After a replay the camera is wherever the dot ended; frame the whole journey again. */
+    private func reframeJourney() {
+        if let journey = vm.selectedJourney { vm.focusTimelineEntry(journey) }
     }
 
     // MARK: - Phone
 
     private func heights(_ size: CGSize) -> SheetHeights {
-        let full = max(peekHeight + 2, size.height - 70)
+        let peek = replayFocus ? playerHeight : peekHeight
+        let full = max(peek + 2, size.height - 70)
         let ratio: CGFloat = vm.historyMember != nil ? 0.60 : 0.46
-        let mid = min(max(size.height * ratio, peekHeight + 1), full - 1)
-        return SheetHeights(peek: peekHeight, mid: mid, full: full)
+        let mid = min(max(size.height * ratio, peek + 1), full - 1)
+        return SheetHeights(peek: peek, mid: mid, full: full)
     }
 
     private func phoneLayout(_ geo: GeometryProxy) -> some View {
@@ -146,8 +192,17 @@ struct MapHubView: View {
             .simultaneousGesture(sheetDrag(hts: hts))
 
             if let member = vm.historyMember {
-                PathHistoryView(member: member, vm: vm)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                if replayFocus {
+                    ReplayMiniPlayerView(member: member, vm: vm, onExpand: exitReplayFocus, onEnd: {
+                        vm.replay.stop()
+                        exitReplayFocus()
+                        reframeJourney()
+                    })
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else {
+                    PathHistoryView(member: member, vm: vm)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             } else if expanded && !vm.groups.isEmpty {
                 memberList
                     .transition(.opacity)
@@ -196,6 +251,8 @@ struct MapHubView: View {
                 let options: [(SheetDetent, CGFloat)] = [(.peek, hts.peek), (.mid, hts.mid), (.full, hts.full)]
                 let next = options.min { abs($0.1 - projected) < abs($1.1 - projected) }?.0 ?? .peek
                 withAnimation(sheetSpring) {
+                    // Pulling the compact player up shows the activities again (the replay keeps going).
+                    if replayFocus && next != .peek { replayFocus = false }
                     detent = next
                     dragTranslation = 0
                 }
@@ -205,6 +262,10 @@ struct MapHubView: View {
 
     private func toggleSheet() {
         SankaHaptics.tap()
+        if replayFocus {
+            exitReplayFocus()
+            return
+        }
         withAnimation(sheetSpring) {
             detent = detent == .peek ? .mid : .peek
             dragTranslation = 0

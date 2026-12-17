@@ -72,6 +72,20 @@ enum PinClustering {
         return clusters.map(\.ids)
     }
 
+    /// Damped spring from 0 to 1 at `seconds` after release: overshoots ~20% and wobbles back.
+    static func spring(_ seconds: Double, frequency: Double = 2.4, damping: Double = 0.42) -> Double {
+        guard seconds > 0 else { return 0 }
+        let w = 2 * Double.pi * frequency
+        let wd = w * (1 - damping * damping).squareRoot()
+        return 1 - exp(-damping * w * seconds) * (cos(wd * seconds) + damping * w / wd * sin(wd * seconds))
+    }
+
+    /// Decaying side-to-side tilt (degrees) a pin does after it lands, pivoting on its tip.
+    static func wobble(_ seconds: Double, amplitude: Double) -> Double {
+        guard seconds > 0 else { return 0 }
+        return amplitude * exp(-5.5 * seconds) * sin(2 * .pi * 2.6 * seconds)
+    }
+
     /// Current speed in km/h when the person is walking, running or driving right now, else nil.
     static func movingSpeedKmh(_ loc: LiveLocationDto?, now: Date = Date()) -> Int? {
         guard let loc, SankaColors.activityBucket(loc.activityType) != "stationary" else { return nil }
@@ -259,14 +273,15 @@ final class MemberPinsController: NSObject {
         )
     }
 
-    private func feature(_ pin: Pin, at c: CLLocationCoordinate2D, scale: Double, alpha: Double, withBadge: Bool) -> MLNPointFeature {
+    private func feature(_ pin: Pin, at c: CLLocationCoordinate2D, scale: Double, alpha: Double, rotation: Double = 0, withBadge: Bool) -> MLNPointFeature {
         let pt = MLNPointFeature()
         pt.coordinate = c
         var attrs: [String: Any] = [
             "pin_icon": pin.iconKey,
             "user_id": pin.tapId,
             "pin_scale": scale,
-            "pin_alpha": alpha
+            "pin_alpha": alpha,
+            "pin_rot": rotation
         ]
         if let pts = pin.zoomTo {
             attrs["zoom_to"] = pts.map { "\($0.latitude),\($0.longitude)" }.joined(separator: ";")
@@ -294,39 +309,64 @@ final class MemberPinsController: NSObject {
         }
     }
 
-    /// Pins that join slide toward the shared pin and fade while the shared pin pops in from the
-    /// first person's spot; splitting runs the other way.
+    /// Merging: the pins slide into the shared pin and fade, then it lands with a springy bounce and
+    /// a little wobble on its tip. Splitting: the shared pin puffs and fades while each person's pin
+    /// flies out to its spot, overshoots a touch and settles, wobbling.
     private func animate(_ style: MLNStyle, from: [Pin], to: [Pin]) {
         let fromKeys = Set(from.map(\.key)), toKeys = Set(to.map(\.key))
         var fromByMember: [String: Pin] = [:], toByMember: [String: Pin] = [:]
         for p in from { for id in p.memberIds { fromByMember[id] = p } }
         for p in to { for id in p.memberIds { toByMember[id] = p } }
         let staying = to.filter { fromKeys.contains($0.key) }
-        let entering = to.filter { !fromKeys.contains($0.key) }.map { p in (p, fromByMember[p.memberIds[0]]?.coordinate ?? p.coordinate) }
-        let exiting = from.filter { !toKeys.contains($0.key) }.map { p in (p, toByMember[p.memberIds[0]]?.coordinate ?? p.coordinate) }
+
+        struct Entering { let pin: Pin; let origin: CLLocationCoordinate2D; let merged: Bool; let tilt: Double }
+        struct Exiting { let pin: Pin; let dest: CLLocationCoordinate2D; let absorbed: Bool }
+        let entering: [Entering] = to.filter { !fromKeys.contains($0.key) }.enumerated().map { i, p in
+            let sources = Set(p.memberIds.compactMap { fromByMember[$0]?.key })
+            let origin = fromByMember[p.memberIds[0]]?.coordinate ?? p.coordinate
+            // Tilt away from where it came from so a split looks like the pins spring apart.
+            let dx = p.coordinate.longitude - origin.longitude
+            let tilt = sources.count > 1 ? (i % 2 == 0 ? 10.0 : -10.0) : (dx >= 0 ? 8.0 : -8.0)
+            return Entering(pin: p, origin: origin, merged: sources.count > 1, tilt: tilt)
+        }
+        let exiting: [Exiting] = from.filter { !toKeys.contains($0.key) }.map { p in
+            let targets = Set(p.memberIds.compactMap { toByMember[$0]?.key })
+            let dest = toByMember[p.memberIds[0]]?.coordinate ?? p.coordinate
+            return Exiting(pin: p, dest: dest, absorbed: targets.count == 1)
+        }
         shown = to
         updateBadgeLoop(style, moving: to.contains { $0.badge != nil })
 
         func lerp(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D, _ t: Double) -> CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: a.latitude + (b.latitude - a.latitude) * t, longitude: a.longitude + (b.longitude - a.longitude) * t)
         }
-        func easeOutBack(_ t: Double) -> Double {
-            let c1 = 1.70158, c3 = c1 + 1, u = t - 1
-            return 1 + c3 * u * u * u + c1 * u * u
-        }
+        let mergeDelay = 0.16
         transitionFrame = { [weak self, weak style] t in
             guard let self, let style else { return }
-            let glide = 1 - pow(1 - t, 3)
-            let pop = easeOutBack(t)
+            let s = t * Self.transitionSeconds
             var features: [MLNPointFeature] = []
-            for (p, dest) in exiting {
-                features.append(self.feature(p, at: lerp(p.coordinate, dest, glide), scale: 1 - 0.3 * glide, alpha: max(0, 1 - t * 1.5), withBadge: false))
+            for x in exiting {
+                if x.absorbed {
+                    // Slide (accelerating) into the shared pin and fade as it arrives.
+                    let g = min(1, s / mergeDelay)
+                    features.append(self.feature(x.pin, at: lerp(x.pin.coordinate, x.dest, g * g), scale: 1 - 0.25 * g,
+                                                 alpha: max(0, 1 - max(0, s - 0.06) / 0.12), withBadge: false))
+                } else {
+                    // A shared pin splitting: a quick puff, then gone.
+                    let puff = s < 0.06 ? 1 + 0.12 * (s / 0.06) : max(0.6, 1.12 - (s - 0.06) * 4)
+                    features.append(self.feature(x.pin, at: x.pin.coordinate, scale: puff, alpha: max(0, 1 - s / 0.16), withBadge: false))
+                }
             }
             for p in staying {
                 features.append(self.feature(p, at: p.coordinate, scale: 1, alpha: 1, withBadge: true))
             }
-            for (p, origin) in entering {
-                features.append(self.feature(p, at: lerp(origin, p.coordinate, glide), scale: 0.55 + 0.45 * pop, alpha: min(1, t * 1.8), withBadge: false))
+            for e in entering {
+                let local = e.merged ? s - mergeDelay : s
+                guard local > 0 else { continue }
+                let spring = PinClustering.spring(local)
+                let position = e.merged ? e.pin.coordinate : lerp(e.origin, e.pin.coordinate, spring)
+                features.append(self.feature(e.pin, at: position, scale: 0.55 + 0.45 * spring, alpha: min(1, local / 0.1),
+                                             rotation: PinClustering.wobble(local, amplitude: e.tilt), withBadge: false))
             }
             self.push(style, features)
         }
@@ -341,8 +381,9 @@ final class MemberPinsController: NSObject {
         transition = link
     }
 
+    private static let transitionSeconds = 0.8
     @objc private func stepTransition(_ link: CADisplayLink) {
-        let t = min(1, (CACurrentMediaTime() - transitionStart) / 0.38)
+        let t = min(1, (CACurrentMediaTime() - transitionStart) / Self.transitionSeconds)
         transitionFrame?(t)
         if t >= 1 {
             let done = transitionDone
@@ -396,45 +437,6 @@ final class MemberPinsController: NSObject {
         if let pulse = style.layer(withIdentifier: "sanka-badge-pulse") as? MLNCircleStyleLayer {
             pulse.circleRadius = NSExpression(forConstantValue: 11 + 13 * phase)
             pulse.circleStrokeOpacity = NSExpression(forConstantValue: 0.8 * (1 - phase))
-        }
-    }
-
-    /// Layers for the animated badges and their sonar ring, above the PhotoPins.
-    static func addBadgeLayers(_ style: MLNStyle, source: MLNSource) {
-        let activityColor = NSExpression(
-            format: "MGL_MATCH(badge, 'walking', %@, 'running', %@, %@)",
-            UIColor(hexString: SankaColors.activityHex("walking")),
-            UIColor(hexString: SankaColors.activityHex("running")),
-            UIColor(hexString: SankaColors.activityHex("driving"))
-        )
-        if style.layer(withIdentifier: "sanka-badge-pulse") == nil {
-            let pulse = MLNCircleStyleLayer(identifier: "sanka-badge-pulse", source: source)
-            pulse.predicate = NSPredicate(format: "badge != nil")
-            pulse.circleOpacity = NSExpression(forConstantValue: 0)
-            pulse.circleRadius = NSExpression(forConstantValue: 11)
-            pulse.circleStrokeColor = activityColor
-            pulse.circleStrokeWidth = NSExpression(forConstantValue: 2.2)
-            pulse.circleStrokeOpacity = NSExpression(forConstantValue: 0.6)
-            pulse.circleTranslation = NSExpression(forConstantValue: NSValue(cgVector: PhotoPinRenderer.badgeOffset))
-            pulse.circleTranslationAnchor = NSExpression(forConstantValue: "viewport")
-            style.addLayer(pulse)
-        }
-        for bucket in movingBadges {
-            let imageName = "sanka-badge-img-\(bucket)"
-            if style.image(forName: imageName) == nil {
-                style.setImage(PhotoPinRenderer.renderActivityBadge(bucket), forName: imageName)
-            }
-            let id = "sanka-badge-\(bucket)"
-            guard style.layer(withIdentifier: id) == nil else { continue }
-            let layer = MLNSymbolStyleLayer(identifier: id, source: source)
-            layer.predicate = NSPredicate(format: "badge == %@", bucket)
-            layer.iconImageName = NSExpression(forConstantValue: imageName)
-            layer.iconAnchor = NSExpression(forConstantValue: "center")
-            layer.iconTranslation = NSExpression(forConstantValue: NSValue(cgVector: PhotoPinRenderer.badgeOffset))
-            layer.iconTranslationAnchor = NSExpression(forConstantValue: "viewport")
-            layer.iconAllowsOverlap = NSExpression(forConstantValue: true)
-            layer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
-            style.addLayer(layer)
         }
     }
 }

@@ -560,6 +560,7 @@ struct MapLibreView: UIViewRepresentable {
         if context.coordinator.lastDark != isDark {
             context.coordinator.lastDark = isDark
             context.coordinator.styleLoaded = false
+            context.coordinator.layersInstalled = false
             context.coordinator.registeredPins.removeAll()
             context.coordinator.pins.reset()
             context.coordinator.memberSignature = nil
@@ -586,7 +587,7 @@ struct MapLibreView: UIViewRepresentable {
     }
 
     private func applyData(to style: MLNStyle, coordinator: Coordinator) {
-        ensureLayers(style)
+        ensureLayers(style, coordinator: coordinator)
 
         // 1. Bubbles (polygons + center icon badges)
         var bubbleShapes: [MLNPolygonFeature] = []
@@ -711,231 +712,18 @@ struct MapLibreView: UIViewRepresentable {
         return s
     }
 
-    private func ensureLayers(_ style: MLNStyle) {
-        let sourceIDs = [
-            "sanka-bubbles-src", "sanka-bubble-icons-src", "sanka-draft-src",
-            "sanka-dim-src", "sanka-glow-src",
-            "sanka-drive-src", "sanka-other-src", "sanka-walk-src",
-            "sanka-stops-src", "sanka-scrubber-src", "sanka-replay-current-src",
-            "sanka-replay-trail-src", "sanka-replay-dot-src", "sanka-members-src"
-        ]
-        for id in sourceIDs where style.source(withIdentifier: id) == nil {
+    private func ensureLayers(_ style: MLNStyle, coordinator: Coordinator) {
+        guard !coordinator.layersInstalled else { return }
+        for id in SankaMapLayers.sourceIDs where style.source(withIdentifier: id) == nil {
             style.addSource(MLNShapeSource(identifier: id, features: [], options: nil))
         }
-
-        if style.layer(withIdentifier: "sanka-bubbles-fill") == nil,
-           let src = style.source(withIdentifier: "sanka-bubbles-src") {
-            let fill = MLNFillStyleLayer(identifier: "sanka-bubbles-fill", source: src)
-            fill.fillColor = NSExpression(forConstantValue: UIColor(hexString: "#448AFF"))
-            fill.fillOpacity = NSExpression(forConstantValue: 0.16)
-            style.addLayer(fill)
-
-            let stroke = MLNLineStyleLayer(identifier: "sanka-bubbles-stroke", source: src)
-            stroke.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#448AFF"))
-            stroke.lineWidth = NSExpression(forConstantValue: 2.4)
-            style.addLayer(stroke)
+        SankaMapLayers.registerImages(style)
+        for layer in SankaMapLayers.makeLayers(dark: coordinator.lastDark, source: { style.source(withIdentifier: $0) })
+        where style.layer(withIdentifier: layer.identifier) == nil {
+            style.addLayer(layer)
         }
-
-        if style.layer(withIdentifier: "sanka-bubbles-icons") == nil,
-           let src = style.source(withIdentifier: "sanka-bubble-icons-src") {
-            let symbol = MLNSymbolStyleLayer(identifier: "sanka-bubbles-icons", source: src)
-            symbol.iconImageName = NSExpression(forKeyPath: "bubble_icon")
-            symbol.iconAnchor = NSExpression(forConstantValue: "center")
-            symbol.iconAllowsOverlap = NSExpression(forConstantValue: true)
-            symbol.iconIgnoresPlacement = NSExpression(forConstantValue: true)
-            style.addLayer(symbol)
-        }
-
-        if style.layer(withIdentifier: "sanka-draft-fill") == nil,
-           let src = style.source(withIdentifier: "sanka-draft-src") {
-            let fill = MLNFillStyleLayer(identifier: "sanka-draft-fill", source: src)
-            fill.fillColor = NSExpression(forConstantValue: UIColor(hexString: "#0D9488"))
-            fill.fillOpacity = NSExpression(forConstantValue: 0.24)
-            style.addLayer(fill)
-
-            let stroke = MLNLineStyleLayer(identifier: "sanka-draft-stroke", source: src)
-            stroke.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#0D9488"))
-            stroke.lineWidth = NSExpression(forConstantValue: 3.0)
-            stroke.lineDashPattern = NSExpression(forConstantValue: [2.5, 1.8])
-            style.addLayer(stroke)
-        }
-
-        // The rest of the range while a journey is selected: faint, so the journey stands out
-        if style.layer(withIdentifier: "sanka-dim-line") == nil,
-           let src = style.source(withIdentifier: "sanka-dim-src") {
-            let line = MLNLineStyleLayer(identifier: "sanka-dim-line", source: src)
-            line.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#94A3B8"))
-            line.lineOpacity = NSExpression(forConstantValue: 0.5)
-            line.lineWidth = NSExpression(forConstantValue: 3.4)
-            line.lineCap = NSExpression(forConstantValue: "round")
-            line.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(line)
-        }
-
-        // Halo under the selected journey
-        if style.layer(withIdentifier: "sanka-glow-line") == nil,
-           let src = style.source(withIdentifier: "sanka-glow-src") {
-            let outer = MLNLineStyleLayer(identifier: "sanka-glow-outer", source: src)
-            outer.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#448AFF"))
-            outer.lineOpacity = NSExpression(forConstantValue: 0.24)
-            outer.lineWidth = NSExpression(forConstantValue: 17.0)
-            outer.lineBlur = NSExpression(forConstantValue: 5.0)
-            outer.lineCap = NSExpression(forConstantValue: "round")
-            outer.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(outer)
-
-            let line = MLNLineStyleLayer(identifier: "sanka-glow-line", source: src)
-            line.lineColor = NSExpression(forConstantValue: UIColor.white)
-            line.lineOpacity = NSExpression(forConstantValue: 0.95)
-            line.lineWidth = NSExpression(forConstantValue: 9.5)
-            line.lineCap = NSExpression(forConstantValue: "round")
-            line.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(line)
-        }
-
-        if style.layer(withIdentifier: "sanka-drive-line") == nil,
-           let src = style.source(withIdentifier: "sanka-drive-src") {
-            let line = MLNLineStyleLayer(identifier: "sanka-drive-line", source: src)
-            line.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#6366F1"))
-            line.lineWidth = NSExpression(forConstantValue: 5.2)
-            line.lineCap = NSExpression(forConstantValue: "round")
-            line.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(line)
-        }
-
-        if style.layer(withIdentifier: "sanka-other-line") == nil,
-           let src = style.source(withIdentifier: "sanka-other-src") {
-            // Running
-            let line = MLNLineStyleLayer(identifier: "sanka-other-line", source: src)
-            line.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#F59E0B"))
-            line.lineWidth = NSExpression(forConstantValue: 4.6)
-            line.lineCap = NSExpression(forConstantValue: "round")
-            line.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(line)
-        }
-
-        if style.layer(withIdentifier: "sanka-walk-line") == nil,
-           let src = style.source(withIdentifier: "sanka-walk-src") {
-            let line = MLNLineStyleLayer(identifier: "sanka-walk-line", source: src)
-            line.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#10B981"))
-            line.lineWidth = NSExpression(forConstantValue: 4.2)
-            line.lineCap = NSExpression(forConstantValue: "round")
-            line.lineDashPattern = NSExpression(forConstantValue: [1.6, 1.8])
-            style.addLayer(line)
-        }
-
-        if style.layer(withIdentifier: "sanka-stops-dot") == nil,
-           let src = style.source(withIdentifier: "sanka-stops-src") {
-            let dot = MLNCircleStyleLayer(identifier: "sanka-stops-dot", source: src)
-            dot.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#7F848E"))
-            dot.circleRadius = NSExpression(forConstantValue: 8.0)
-            dot.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
-            dot.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
-            style.addLayer(dot)
-        }
-
-        if style.layer(withIdentifier: "sanka-scrubber-dot") == nil,
-           let src = style.source(withIdentifier: "sanka-scrubber-src") {
-            let halo = MLNCircleStyleLayer(identifier: "sanka-scrubber-halo", source: src)
-            halo.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#0D9488"))
-            halo.circleRadius = NSExpression(forConstantValue: 16.0)
-            halo.circleOpacity = NSExpression(forConstantValue: 0.28)
-            style.addLayer(halo)
-
-            let dot = MLNCircleStyleLayer(identifier: "sanka-scrubber-dot", source: src)
-            dot.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#0D9488"))
-            dot.circleRadius = NSExpression(forConstantValue: 8.5)
-            dot.circleStrokeWidth = NSExpression(forConstantValue: 3.0)
-            dot.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
-            style.addLayer(dot)
-        }
-
-        // Journey replay: the activity being replayed glows, the covered trail is drawn in each
-        // activity's color, and the marker takes the current activity's color
-        if style.layer(withIdentifier: "sanka-replay-current") == nil,
-           let src = style.source(withIdentifier: "sanka-replay-current-src") {
-            let glow = MLNLineStyleLayer(identifier: "sanka-replay-current", source: src)
-            glow.lineColor = NSExpression(forConstantValue: UIColor(hexString: "#6366F1"))
-            glow.lineOpacity = NSExpression(forConstantValue: 0.5)
-            glow.lineWidth = NSExpression(forConstantValue: 20.0)
-            glow.lineBlur = NSExpression(forConstantValue: 7.0)
-            glow.lineCap = NSExpression(forConstantValue: "round")
-            glow.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(glow)
-        }
-        if style.layer(withIdentifier: "sanka-replay-trail") == nil,
-           let src = style.source(withIdentifier: "sanka-replay-trail-src") {
-            let casing = MLNLineStyleLayer(identifier: "sanka-replay-trail-casing", source: src)
-            casing.lineColor = NSExpression(forConstantValue: UIColor.white)
-            casing.lineOpacity = NSExpression(forConstantValue: 0.8)
-            casing.lineWidth = NSExpression(forConstantValue: 10.0)
-            casing.lineBlur = NSExpression(forConstantValue: 2.5)
-            casing.lineCap = NSExpression(forConstantValue: "round")
-            casing.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(casing)
-
-            let line = MLNLineStyleLayer(identifier: "sanka-replay-trail", source: src)
-            line.lineColor = NSExpression(
-                format: "MGL_MATCH(act, 'walking', %@, 'running', %@, 'driving', %@, %@)",
-                UIColor(hexString: SankaColors.activityHex("walking")),
-                UIColor(hexString: SankaColors.activityHex("running")),
-                UIColor(hexString: SankaColors.activityHex("driving")),
-                UIColor(hexString: SankaColors.activityHex("stationary"))
-            )
-            line.lineWidth = NSExpression(forConstantValue: 6.0)
-            line.lineCap = NSExpression(forConstantValue: "round")
-            line.lineJoin = NSExpression(forConstantValue: "round")
-            style.addLayer(line)
-        }
-        if style.layer(withIdentifier: "sanka-replay-dot") == nil,
-           let src = style.source(withIdentifier: "sanka-replay-dot-src") {
-            let halo = MLNCircleStyleLayer(identifier: "sanka-replay-halo", source: src)
-            halo.circleColor = NSExpression(forConstantValue: UIColor(hexString: PhotoPinRenderer.pinCoralRedHex))
-            halo.circleRadius = NSExpression(forConstantValue: 18.0)
-            halo.circleOpacity = NSExpression(forConstantValue: 0.3)
-            halo.circleBlur = NSExpression(forConstantValue: 0.6)
-            style.addLayer(halo)
-
-            let dot = MLNCircleStyleLayer(identifier: "sanka-replay-dot", source: src)
-            dot.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#7F848E"))
-            dot.circleRadius = NSExpression(forConstantValue: 9.0)
-            dot.circleStrokeWidth = NSExpression(forConstantValue: 3.5)
-            dot.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
-            style.addLayer(dot)
-        }
-
-        if style.layer(withIdentifier: "sanka-members-anchor") == nil,
-           let src = style.source(withIdentifier: "sanka-members-src") {
-            let anchor = MLNCircleStyleLayer(identifier: "sanka-members-anchor", source: src)
-            anchor.circleColor = NSExpression(forConstantValue: UIColor(hexString: "#EA4335"))
-            anchor.circleRadius = NSExpression(forConstantValue: 5.0)
-            anchor.circleOpacity = NSExpression(format: "0.42 * pin_alpha")
-            anchor.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
-            anchor.circleStrokeWidth = NSExpression(forConstantValue: 1.5)
-            anchor.circleStrokeOpacity = NSExpression(forKeyPath: "pin_alpha")
-            style.addLayer(anchor)
-        }
-
-        if style.layer(withIdentifier: "sanka-members-photopin") == nil,
-           let src = style.source(withIdentifier: "sanka-members-src") {
-            // Pure icon-only SymbolLayer so OpenFreeMap font glyphs never block PhotoPin rendering
-            let symbol = MLNSymbolStyleLayer(identifier: "sanka-members-photopin", source: src)
-            symbol.iconImageName = NSExpression(forKeyPath: "pin_icon")
-            symbol.iconAnchor = NSExpression(forConstantValue: "bottom")
-            // Merging and splitting animate each pin's scale and opacity.
-            symbol.iconScale = NSExpression(forKeyPath: "pin_scale")
-            symbol.iconOpacity = NSExpression(forKeyPath: "pin_alpha")
-            symbol.iconAllowsOverlap = NSExpression(forConstantValue: true)
-            symbol.iconIgnoresPlacement = NSExpression(forConstantValue: true)
-            style.addLayer(symbol)
-        }
-
-        // Moving people: a sonar ring and an animated activity badge sitting on the pin's speed chip
-        if let src = style.source(withIdentifier: "sanka-members-src") {
-            MemberPinsController.addBadgeLayers(style, source: src)
-        }
+        coordinator.layersInstalled = true
     }
-
     final class Coordinator: NSObject, MLNMapViewDelegate {
         var lastDark: Bool = false
         var styleLoaded: Bool = false
@@ -950,8 +738,24 @@ struct MapLibreView: UIViewRepresentable {
         var historySegments: [ActivitySegmentDto] = []
         let pins = MemberPinsController()
         var memberSignature: String?
+        var layersInstalled = false
         private var replayActivity: String?
         private var replaySegment: Int?
+        private var ghosted = false
+
+        /// While a replay plays the journey's own lines turn a quiet gray and lose their halo, so
+        /// only the trail behind the dot is in color.
+        private func setGhost(_ on: Bool, style: MLNStyle) {
+            guard on != ghosted else { return }
+            ghosted = on
+            for entry in SankaMapLayers.pathLayerColors {
+                guard let line = style.layer(withIdentifier: entry.id) as? MLNLineStyleLayer else { continue }
+                line.lineColor = NSExpression(forConstantValue: on ? SankaMapLayers.ghostColor(dark: lastDark) : UIColor(hexString: entry.hex))
+                line.lineOpacity = NSExpression(forConstantValue: on ? 0.6 : 1.0)
+            }
+            style.layer(withIdentifier: "sanka-glow-outer")?.isVisible = !on
+            style.layer(withIdentifier: "sanka-glow-line")?.isVisible = !on
+        }
 
         init(onCameraIdleCenter: ((Double, Double) -> Void)?) {
             self.onCameraIdleCenter = onCameraIdleCenter
@@ -963,6 +767,7 @@ struct MapLibreView: UIViewRepresentable {
             let trailSrc = style.source(withIdentifier: "sanka-replay-trail-src") as? MLNShapeSource
             let dotSrc = style.source(withIdentifier: "sanka-replay-dot-src") as? MLNShapeSource
             let currentSrc = style.source(withIdentifier: "sanka-replay-current-src") as? MLNShapeSource
+            setGhost(frame != nil, style: style)
             if let frame {
                 let runs: [MLNPolylineFeature] = frame.trail.compactMap { run in
                     guard run.coordinates.count >= 2 else { return nil }
@@ -986,8 +791,6 @@ struct MapLibreView: UIViewRepresentable {
                         let seg = historySegments[frame.seg]
                         var coords = seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
                         currentSrc?.shape = MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count))
-                        (style.layer(withIdentifier: "sanka-replay-current") as? MLNLineStyleLayer)?.lineColor =
-                            NSExpression(forConstantValue: UIColor(hexString: SankaColors.activityHex(seg.activityType)))
                     } else {
                         currentSrc?.shape = nil
                     }
@@ -1044,8 +847,10 @@ struct MapLibreView: UIViewRepresentable {
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             styleLoaded = true
+            layersInstalled = false
             replayActivity = nil
             replaySegment = nil
+            ghosted = false
             pendingUpdate?(style)
         }
 

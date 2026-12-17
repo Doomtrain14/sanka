@@ -233,3 +233,28 @@ class TogetherAndReplayTest {
         assertTrue(track.frameAt(0.5f, withTrail = false)!!.trail.isEmpty())
     }
 }
+
+class ComfortTest {
+    @Test
+    fun narrowPhoneIsScaledTowardIphoneProportions() {
+        // POCO F3: 1080 px across at 440 dpi (density 2.75) ≈ 393 dp; the panel is ~6.9 cm wide.
+        val scale = com.sanka.app.ui.theme.comfortableDensityScale(1080, 2.75f, 395f, 395f, 440)
+        assertTrue("scale was $scale", scale in 0.89f..0.94f)
+    }
+
+    @Test
+    fun tabletsAndBucketReportedDpiStaySafe() {
+        assertEquals(1f, com.sanka.app.ui.theme.comfortableDensityScale(1600, 2f, 280f, 280f, 320), 0.0001f)
+        // xdpi equal to the bucket means the panel size is unknown: fall back to a 412 dp target.
+        val fallback = com.sanka.app.ui.theme.comfortableDensityScale(1080, 2.75f, 440f, 440f, 440)
+        assertEquals(392.7f / 412f, fallback, 0.01f)
+    }
+
+    @Test
+    fun mergeSpringOvershootsThenSettles() {
+        val samples = (1..120).map { com.sanka.app.ui.maphub.pinSpring(it / 100.0) }
+        assertTrue(samples.max() > 1.1)
+        assertEquals(1.0, com.sanka.app.ui.maphub.pinSpring(1.2), 0.03)
+        assertEquals(0.0, com.sanka.app.ui.maphub.pinWobble(3.0, 10.0), 0.01)
+    }
+}

@@ -102,6 +102,7 @@ fun MapLibreMapView(
     val latestMemberTap = rememberUpdatedState(onMemberTap)
     val latestReplay = rememberUpdatedState(replay)
     val latestSegments = rememberUpdatedState(historySegments)
+    val latestDark = rememberUpdatedState(darkTheme)
     val mapRef = remember { mutableStateOf<MapLibreMap?>(null) }
     val styleReady = remember { mutableStateOf(false) }
     val registeredPins = remember { mutableSetOf<String>() }
@@ -133,7 +134,7 @@ fun MapLibreMapView(
         pins.reset()
         val styleUrl = if (darkTheme) STYLE_DARK else STYLE_LIGHT
         map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
-            setupLayers(style, density)
+            setupLayers(style, density, darkTheme)
             styleReady.value = true
         }
     }
@@ -198,10 +199,17 @@ fun MapLibreMapView(
         val controller = replay ?: return@LaunchedEffect
         if (!styleReady.value) return@LaunchedEffect
         var lastSeg = Int.MIN_VALUE
+        var ghosted = false
         snapshotFlow { controller.frame to controller.follow }.collect { (frame, follow) ->
             val map = mapRef.value ?: return@collect
             val style = map.style ?: return@collect
             if (!style.isFullyLoaded) return@collect
+            // While replaying, the journey's own lines turn a quiet gray: only the trail behind
+            // the dot is in color.
+            if ((frame != null) != ghosted) {
+                ghosted = frame != null
+                applyReplayGhost(style, ghosted, latestDark.value)
+            }
             val trail = frame?.trail.orEmpty().filter { it.points.size >= 2 }.map { run ->
                 Feature.fromGeometry(LineString.fromLngLats(run.points.map { Point.fromLngLat(it.second, it.first) })).apply {
                     addStringProperty("color", SankaColors.activityHex(run.activity))
@@ -215,15 +223,14 @@ fun MapLibreMapView(
             style.getSourceAs<GeoJsonSource>(SRC_REPLAY_TRAIL)?.setGeoJson(FeatureCollection.fromFeatures(trail))
             style.getSourceAs<GeoJsonSource>(SRC_REPLAY_DOT)?.setGeoJson(FeatureCollection.fromFeatures(dot))
 
-            // The whole activity being replayed glows, so you see where this walk or drive goes.
+            // A soft neutral halo runs along the activity being replayed, so you see where this
+            // walk or drive goes without coloring it before the dot gets there.
             val seg = frame?.seg ?: -1
             if (seg != lastSeg) {
                 lastSeg = seg
                 val s = latestSegments.value.getOrNull(seg)
                 val current = if (s != null && !s.isStop && s.points.size >= 2) {
-                    listOf(Feature.fromGeometry(LineString.fromLngLats(s.points.map { Point.fromLngLat(it.longitude, it.latitude) })).apply {
-                        addStringProperty("color", SankaColors.activityHex(s.activityType))
-                    })
+                    listOf(Feature.fromGeometry(LineString.fromLngLats(s.points.map { Point.fromLngLat(it.longitude, it.latitude) })))
                 } else emptyList()
                 style.getSourceAs<GeoJsonSource>(SRC_REPLAY_CURRENT)?.setGeoJson(FeatureCollection.fromFeatures(current))
             }
@@ -352,7 +359,30 @@ private fun zoomToSplit(map: MapLibreMap, encoded: String, insets: MapCameraInse
     map.easeCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(camera).zoom(zoom).build()), 650)
 }
 
-private fun setupLayers(style: Style, density: Float) {
+/** "hl" on path features: 2 = selected journey (bold with a glow), 1 = normal, 0 = dimmed. */
+private fun byHighlight(dim: Float, normal: Float, selected: Float) = Expression.interpolate(
+    Expression.linear(), Expression.get("hl"),
+    Expression.stop(0, dim), Expression.stop(1, normal), Expression.stop(2, selected)
+)
+
+private val DRIVE_OPACITY get() = byHighlight(0.2f, 0.92f, 1f)
+private val WALK_OPACITY get() = byHighlight(0.22f, 0.95f, 1f)
+
+/** Ghosts (or restores) the activity paths and their glow for a journey replay. */
+private fun applyReplayGhost(style: Style, on: Boolean, dark: Boolean) {
+    val ghost = if (dark) "#7B8494" else "#A9B1BD"
+    listOf("sanka-paths-drive-line" to DRIVE_OPACITY, "sanka-paths-walk-line" to WALK_OPACITY).forEach { (id, opacity) ->
+        (style.getLayer(id) as? LineLayer)?.setProperties(
+            if (on) PropertyFactory.lineColor(ghost) else PropertyFactory.lineColor(Expression.get("color")),
+            PropertyFactory.lineOpacity(if (on) byHighlight(0.2f, 0.6f, 0.6f) else opacity)
+        )
+    }
+    listOf("$SRC_PATHS_DRIVE-glow", "$SRC_PATHS_WALK-glow").forEach { id ->
+        style.getLayer(id)?.setProperties(PropertyFactory.visibility(if (on) Property.NONE else Property.VISIBLE))
+    }
+}
+
+private fun setupLayers(style: Style, density: Float, dark: Boolean) {
     // Same physical size as the iOS PhotoPin (112 pt tall) on every screen density.
     val pinIconSize = (112f * density / (212f * PhotoPinRenderer.PIN_RENDER_SCALE)).coerceIn(0.5f, 1.4f)
     val bubbleIconSize = (46f * density / 120f).coerceIn(0.75f, 1.50f)
@@ -403,11 +433,6 @@ private fun setupLayers(style: Style, density: Float) {
         )
     }
 
-    // "hl" on path features: 2 = selected journey (bold with a glow), 1 = normal, 0 = dimmed.
-    fun byHighlight(dim: Float, normal: Float, selected: Float) = Expression.interpolate(
-        Expression.linear(), Expression.get("hl"),
-        Expression.stop(0, dim), Expression.stop(1, normal), Expression.stop(2, selected)
-    )
     listOf(SRC_PATHS_DRIVE, SRC_PATHS_WALK).forEach { src ->
         val id = "$src-glow"
         if (style.getLayer(id) == null) {
@@ -432,7 +457,7 @@ private fun setupLayers(style: Style, density: Float) {
                 PropertyFactory.lineWidth(byHighlight(3.5f, 5f, 7f)),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                PropertyFactory.lineOpacity(byHighlight(0.2f, 0.92f, 1f))
+                PropertyFactory.lineOpacity(DRIVE_OPACITY)
             )
         )
     }
@@ -445,7 +470,7 @@ private fun setupLayers(style: Style, density: Float) {
                 PropertyFactory.lineWidth(byHighlight(3f, 4.2f, 5.6f)),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineDasharray(arrayOf(1.6f, 1.8f)),
-                PropertyFactory.lineOpacity(byHighlight(0.22f, 0.95f, 1f))
+                PropertyFactory.lineOpacity(WALK_OPACITY)
             )
         )
     }
@@ -464,15 +489,15 @@ private fun setupLayers(style: Style, density: Float) {
         )
     }
 
-    // Journey replay: the current activity glows, the covered trail is drawn in each activity's
-    // color, and the marker takes the current activity's color
+    // Journey replay: a soft neutral halo along the activity being replayed, the covered trail in
+    // each activity's color, and a marker in the current activity's color
     if (style.getLayer("sanka-replay-trail") == null) {
         style.addLayer(
             LineLayer("sanka-replay-current", SRC_REPLAY_CURRENT).withProperties(
-                PropertyFactory.lineColor(Expression.get("color")),
-                PropertyFactory.lineWidth(20f),
-                PropertyFactory.lineBlur(7f),
-                PropertyFactory.lineOpacity(0.5f),
+                PropertyFactory.lineColor(if (dark) "#E2E8F0" else "#475569"),
+                PropertyFactory.lineWidth(16f),
+                PropertyFactory.lineBlur(5f),
+                PropertyFactory.lineOpacity(if (dark) 0.16f else 0.18f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -553,6 +578,8 @@ private fun setupLayers(style: Style, density: Float) {
                 // Merging and splitting animate each pin's scale and opacity.
                 PropertyFactory.iconSize(Expression.product(Expression.literal(pinIconSize), Expression.coalesce(Expression.get("pin_scale"), Expression.literal(1f)))),
                 PropertyFactory.iconOpacity(pinAlpha),
+                PropertyFactory.iconRotate(Expression.coalesce(Expression.get("pin_rot"), Expression.literal(0f))),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true)
             )

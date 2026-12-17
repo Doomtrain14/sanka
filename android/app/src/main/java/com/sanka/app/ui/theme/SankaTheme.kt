@@ -8,13 +8,19 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sanka.app.R
@@ -127,15 +133,75 @@ val OutfitFontFamily = FontFamily(
     Font(resId = R.font.outfit_variable, weight = FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
 )
 
-private val SankaTypography = Typography(
-    headlineMedium = TextStyle(fontFamily = OutfitFontFamily, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
-    titleLarge = TextStyle(fontFamily = OutfitFontFamily, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp),
-    titleMedium = TextStyle(fontFamily = OutfitFontFamily, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontFamily = OutfitFontFamily, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
-    bodyMedium = TextStyle(fontFamily = OutfitFontFamily, fontSize = 13.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
-    labelLarge = TextStyle(fontFamily = OutfitFontFamily, fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
-    labelSmall = TextStyle(fontFamily = OutfitFontFamily, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
+// Every style is Outfit, sized like the iOS app (styles left out would fall back to Roboto).
+private fun outfit(size: Float, line: Float, weight: FontWeight, tracking: Float = 0f) = TextStyle(
+    fontFamily = OutfitFontFamily,
+    fontSize = size.sp,
+    lineHeight = line.sp,
+    fontWeight = weight,
+    letterSpacing = tracking.sp
 )
+
+private val SankaTypography = Typography(
+    displayLarge = outfit(44f, 52f, FontWeight.Bold, -0.8f),
+    displayMedium = outfit(36f, 44f, FontWeight.Bold, -0.6f),
+    displaySmall = outfit(30f, 38f, FontWeight.Bold, -0.5f),
+    headlineLarge = outfit(28f, 34f, FontWeight.Bold, -0.5f),
+    headlineMedium = outfit(24f, 30f, FontWeight.Bold, -0.4f),
+    headlineSmall = outfit(20f, 26f, FontWeight.Bold, -0.3f),
+    titleLarge = outfit(18f, 24f, FontWeight.Bold, -0.25f),
+    titleMedium = outfit(15f, 20f, FontWeight.SemiBold),
+    titleSmall = outfit(14.5f, 19f, FontWeight.SemiBold),
+    bodyLarge = outfit(15f, 22f, FontWeight.Normal),
+    bodyMedium = outfit(13.5f, 20f, FontWeight.Normal),
+    bodySmall = outfit(12f, 17f, FontWeight.Normal),
+    labelLarge = outfit(13.5f, 18f, FontWeight.SemiBold),
+    labelMedium = outfit(12.5f, 16f, FontWeight.SemiBold),
+    labelSmall = outfit(11f, 14f, FontWeight.Medium)
+)
+
+/** iPhones lay out about this many points per physical inch (460 ppi / 3 on the Pro Max). */
+private const val IOS_POINTS_PER_INCH = 156f
+
+/**
+ * How much to scale the UI so a phone gets the room an iPhone of the same size has. Android picks
+ * a density bucket per model: the POCO F3's 6.67" screen runs at 440 dpi, which leaves only 393 dp
+ * across, while a same-size iPhone 14 Pro Max lays out 430 pt. Each dp is then ~7% bigger than an
+ * iOS point and there are ~9% fewer of them, so everything looks cramped. Scaling down by at most
+ * 12% gives the same layout the same physical size as on iOS. Tablets are left alone.
+ */
+internal fun comfortableDensityScale(shortSidePx: Int, density: Float, xdpi: Float, ydpi: Float, densityDpi: Int): Float {
+    if (density <= 0f || shortSidePx <= 0) return 1f
+    val widthDp = shortSidePx / density
+    if (widthDp >= 600f) return 1f
+    val panelDpi = (xdpi + ydpi) / 2f
+    // Some phones report the density bucket instead of the panel's real pixels per inch.
+    val panelKnown = panelDpi in 200f..800f && kotlin.math.abs(panelDpi - densityDpi) > 3f
+    val targetDp = if (panelKnown) (shortSidePx / panelDpi * IOS_POINTS_PER_INCH).coerceIn(360f, 440f) else 412f
+    return (widthDp / targetDp).coerceIn(0.88f, 1f)
+}
+
+/** Applies [comfortableDensityScale] to everything drawn by Compose (the map keeps its own scale). */
+@Composable
+private fun ProvideComfortableDensity(content: @Composable () -> Unit) {
+    val base = LocalDensity.current
+    val config = LocalConfiguration.current
+    val metrics = LocalContext.current.resources.displayMetrics
+    val scale = remember(base.density, config.screenWidthDp, config.screenHeightDp, metrics.xdpi, metrics.ydpi) {
+        comfortableDensityScale(
+            shortSidePx = minOf(metrics.widthPixels, metrics.heightPixels),
+            density = metrics.density,
+            xdpi = metrics.xdpi,
+            ydpi = metrics.ydpi,
+            densityDpi = metrics.densityDpi
+        )
+    }
+    if (scale >= 0.999f) {
+        content()
+    } else {
+        CompositionLocalProvider(LocalDensity provides Density(base.density * scale, base.fontScale), content = content)
+    }
+}
 
 // Exact Piks crisp radii
 private val SankaShapes = Shapes(
@@ -202,7 +268,8 @@ fun SankaTheme(
     MaterialTheme(
         colorScheme = scheme,
         typography = SankaTypography,
-        shapes = SankaShapes,
-        content = content
-    )
+        shapes = SankaShapes
+    ) {
+        ProvideComfortableDensity(content)
+    }
 }

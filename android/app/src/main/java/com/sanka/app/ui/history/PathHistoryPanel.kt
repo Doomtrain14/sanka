@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Pause
@@ -408,9 +409,80 @@ fun journeyMaxKmh(segments: List<ActivitySegmentDto>): Int =
 
 private val replayClock = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
 
+/**
+ * The history sheet while a replay plays: just the journey's name and the replay controls, so
+ * the map has room to follow the dot. Pull it up (or tap Activities) for the full list.
+ */
+@Composable
+fun ReplayMiniPlayer(
+    serverUrl: String,
+    member: GroupMemberLiveDto,
+    journey: com.sanka.app.data.model.TimelineEntryDto?,
+    bubbles: List<com.sanka.app.data.model.BubbleDto>,
+    replay: JourneyReplayController,
+    onExpand: () -> Unit,
+    onEnd: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MemberAvatar(
+                displayName = member.displayName,
+                colorHex = member.avatarColor,
+                avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
+                size = 32.dp
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    journey?.let { rememberJourneyTitle(it, bubbles) } ?: "Journey",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "Replaying ${member.displayName.trim().substringBefore(' ')}'s journey",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                    .clickable(onClick = onExpand)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("Activities", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(onClick = onEnd),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "End replay", modifier = Modifier.size(16.dp))
+            }
+        }
+        JourneyReplayCard(replay)
+    }
+}
+
 /** Time-lapse controls: play/pause, seek, the moment being shown, and playback speed. */
 @Composable
-private fun JourneyReplayCard(replay: JourneyReplayController) {
+internal fun JourneyReplayCard(replay: JourneyReplayController) {
     val frame = replay.track?.frameAt(replay.progress, withTrail = false)
     Surface(
         shape = RoundedCornerShape(14.dp),

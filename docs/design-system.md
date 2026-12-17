@@ -54,6 +54,7 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 
 ## Spacing, Alignment & Button Standards
 
+- **Typography**: Outfit for every text style on both platforms (Android sets all 15 Material styles, so none fall back to Roboto).
 - **Grid**: Strict 4pt/8pt scale (`xs=4`, `sm=8`, `md=12`, `lg=16`, `xl=24`, `xxl=32`).
 - **Primary & Secondary Buttons**: Uniform `48pt` (`48dp`) height, `14pt` (`14dp`) corner radius, `16pt` horizontal padding, strictly vertically centered icon + label (`gap = 8pt`), and equal-width paired actions (`weight(1f)` / `frame(maxWidth: .infinity)`) in dialogs and bottom sheets.
 - **Floating Map Buttons**: `44×44` circular/squircle translucent frosted controls aligned along a single vertical axis with consistent `10pt` spacing and `16pt` safe-area margin.
@@ -63,6 +64,8 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 
 - **Sheet & Panel Springs**: Snappy, zero-jank spring (`response: 0.34, dampingFraction: 0.84` on iOS; `Spring.DampingRatioNoBouncy, StiffnessMediumLow` on Android).
 - **Friend Map Markers**: Smooth coordinate interpolation between updates + subtle breathing pulse ring when actively moving.
+- **Pin Merge / Split Recoil**: Damped spring (2.4 Hz, damping 0.42, ~23% overshoot) for scale and position over 0.8 s, plus a decaying ±8–10° wobble pivoting on the pin's tip.
+- **Journey Replay**: The path dims to gray and fills in with activity colors behind the moving dot; the sheet collapses to a compact player while it plays.
 - **Activity Badge Morph**: Animated crossfade + scale transition when a member transitions between stationary, walking, and driving.
 - **Bubble Map Studio**: Translucent radar circle smoothly interpolates radius in real time with slider changes + tactile haptic ticks.
 - **Path Timeline Scrubber**: Smooth animated cursor glides across color-coded segments updating timestamp, speed, and activity pill live.
