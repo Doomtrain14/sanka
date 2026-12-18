@@ -117,6 +117,10 @@ final class SankaViewModel: ObservableObject {
     @Published var selectedJourneyId: String?
     /// Places along the selected journey, for the replay player's "where now".
     @Published var journeyPlaces: [JourneyPlace] = []
+    /// Hangouts and near misses with the open member (not on your own page).
+    @Published var encounters: EncounterStatsDto?
+    /// How long it takes to get to the open member.
+    @Published var memberEta: MemberEta?
     /// Time-lapse replay of the selected journey (observed only by the replay controls).
     let replay = JourneyReplayController()
     /// Camera changes for the views over the map (off-screen indicators); not published here.
@@ -1035,6 +1039,8 @@ final class SankaViewModel: ObservableObject {
         historyResponse = cached?.history
         historyError = nil
         selectedJourneyId = nil
+        encounters = nil
+        if memberEta?.userId != member.userId { memberEta = nil }
         replay.load(nil)
         centeredOnMe = false
         centerOnNextFix = false
@@ -1047,6 +1053,7 @@ final class SankaViewModel: ObservableObject {
             historyError = "\(first) has paused sharing, so their journeys are hidden."
             return
         }
+        if member.userId != currentUser?.id { loadEncounters(groupId: gid, memberId: member.userId) }
         if let cached, Date().timeIntervalSince(cached.at) < 30 { return }
 
         // Ask for everything: the server clamps it to the days it keeps.
@@ -1095,12 +1102,71 @@ final class SankaViewModel: ObservableObject {
     func closeMemberHistory() {
         placesRefreshTask?.cancel()
         journeyPlacesTask?.cancel()
+        encountersTask?.cancel()
+        etaTask?.cancel()
         journeyPlaces = []
         historyMember = nil
         historyResponse = nil
         historyError = nil
         selectedJourneyId = nil
+        encounters = nil
         replay.load(nil)
+    }
+
+    private var encountersTask: Task<Void, Never>?
+
+    /// How often you and the member were together or nearly met; asked again while places are named.
+    private func loadEncounters(groupId: String, memberId: String) {
+        encountersTask?.cancel()
+        encountersTask = Task { [weak self] in
+            for _ in 0..<3 {
+                // Older servers don't know encounters: the page just doesn't show them.
+                guard let self,
+                      let stats: EncounterStatsDto = try? await self.api.request("GET", path: "/api/v1/groups/\(groupId)/members/\(memberId)/encounters"),
+                      !Task.isCancelled, self.historyMember?.userId == memberId else { return }
+                self.encounters = stats
+                if stats.placesPending != true { return }
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+            }
+        }
+    }
+
+    private var etaTask: Task<Void, Never>?
+
+    /// Works out how long it takes to get to `member` from where you are, with Apple Maps' live
+    /// traffic (the server's router, then a rough guess, if Apple Maps can't route).
+    func refreshMemberEta(_ member: GroupMemberLiveDto) {
+        guard let meId = currentUser?.id, member.userId != meId,
+              let here = ownLocation ?? displayMembers.first(where: { $0.userId == meId })?.location,
+              let there = member.location else { return }
+        let now = Date()
+        if let prev = memberEta, prev.userId == member.userId, !prev.estimated, now.timeIntervalSince(prev.at) < 300,
+           MemberPresence.distanceMeters(prev.fromLat, prev.fromLng, here.latitude, here.longitude) < 150,
+           MemberPresence.distanceMeters(prev.toLat, prev.toLng, there.latitude, there.longitude) < 150 {
+            return
+        }
+        let straight = MemberPresence.distanceMeters(here.latitude, here.longitude, there.latitude, there.longitude)
+        let walking = straight < TravelTime.walkUnderM
+        func eta(_ seconds: Double, estimated: Bool) -> MemberEta {
+            MemberEta(userId: member.userId, seconds: seconds, walking: walking, estimated: estimated,
+                      fromLat: here.latitude, fromLng: here.longitude, toLat: there.latitude, toLng: there.longitude, at: now)
+        }
+        etaTask?.cancel()
+        if memberEta?.userId != member.userId || memberEta?.walking != walking {
+            memberEta = eta(walking ? TravelTime.walkSeconds(straight) : TravelTime.guessDriveSeconds(straight), estimated: true)
+        }
+        let from = CLLocationCoordinate2D(latitude: here.latitude, longitude: here.longitude)
+        let to = CLLocationCoordinate2D(latitude: there.latitude, longitude: there.longitude)
+        etaTask = Task { [weak self] in
+            var seconds = await TravelTime.appleETA(from: from, to: to, walking: walking)
+            if seconds == nil, !walking, let self {
+                let path = "/api/v1/routes/eta?from=\(TravelTime.coords(here.latitude, here.longitude))&to=\(TravelTime.coords(there.latitude, there.longitude))"
+                let route: RouteEtaDto? = try? await self.api.request("GET", path: path)
+                seconds = route?.durationSec
+            }
+            guard let self, let seconds, !Task.isCancelled, self.historyMember?.userId == member.userId else { return }
+            self.memberEta = eta(seconds, estimated: false)
+        }
     }
 
     /// Picks a journey: the map highlights its path and the list shows only it.

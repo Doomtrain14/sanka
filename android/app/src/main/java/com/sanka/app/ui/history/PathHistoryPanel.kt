@@ -9,9 +9,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,7 +34,12 @@ import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.NearMe
+import androidx.compose.material.icons.rounded.Directions
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -60,6 +71,8 @@ import com.sanka.app.data.model.ActivitySegmentDto
 import com.sanka.app.data.model.GroupMemberLiveDto
 import com.sanka.app.data.model.MemberHistoryResponse
 import com.sanka.app.data.model.BubbleDto
+import com.sanka.app.data.model.EncounterStatsDto
+import com.sanka.app.data.model.PlaceDto
 import com.sanka.app.data.model.LiveLocationDto
 import com.sanka.app.data.model.TimelineEntryDto
 import com.sanka.app.ui.components.*
@@ -94,10 +107,17 @@ fun MemberPage(
     replay: JourneyReplayController? = null,
     onMessage: (() -> Unit)? = null,
     showMessageButton: Boolean = true,
+    encounters: EncounterStatsDto? = null,
+    eta: MemberEta? = null,
+    onNeedEta: () -> Unit = {},
     modifier: Modifier = Modifier,
     listBottomPadding: Dp = 0.dp
 ) {
     val activeSegment by remember(replay) { derivedStateOf { replay?.activeSegment } }
+    // Travel time follows both of you (about every 100 m moved).
+    val hereKey = myLocation?.let { "%.3f,%.3f".format(java.util.Locale.US, it.latitude, it.longitude) }
+    val thereKey = member.location?.let { "%.3f,%.3f".format(java.util.Locale.US, it.latitude, it.longitude) }
+    LaunchedEffect(member.userId, hereKey, thereKey) { if (!isSelf) onNeedEta() }
     val journey = history?.timelineOrEmpty?.firstOrNull { it.isJourney && it.startedAt == selectedJourneyId }
     // Back (gesture or button) leaves the journey for the whole page, then closes the page.
     androidx.activity.compose.BackHandler {
@@ -138,7 +158,7 @@ fun MemberPage(
                             item(key = "journey-stats") { JourneyStats(journey, journeySegs) }
                             if (replay != null && replay.track != null) item(key = "journey-replay") { JourneyReplayCard(replay) }
                         } else {
-                            item(key = "overview") { MemberOverview(member, isSelf, myLocation, history) }
+                            item(key = "overview") { MemberOverview(member, isSelf, myLocation, history, eta, encounters) }
                             item(key = "journeys-title") { JourneysTitle(history) }
                         }
                     }
@@ -149,7 +169,7 @@ fun MemberPage(
                     contentPadding = PaddingValues(bottom = bottom),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    item(key = "overview") { MemberOverview(member, isSelf, myLocation, history) }
+                    item(key = "overview") { MemberOverview(member, isSelf, myLocation, history, eta, encounters) }
                     item(key = "status") {
                         when {
                             historyError != null -> PageNotice(historyError)
@@ -293,7 +313,15 @@ private fun MemberPageHeader(
     }
 }
 
-private data class StatCellSpec(val icon: ImageVector, val value: String, val caption: String, val tint: Color, val valueLines: Int = 1)
+private data class StatCellSpec(
+    val icon: ImageVector,
+    val value: String,
+    val caption: String,
+    val tint: Color,
+    val valueLines: Int = 1,
+    val captionIcon: ImageVector? = null,
+    val onClick: (() -> Unit)? = null
+)
 
 private val WifiBlue = Color(0xFF3B82F6)
 private val CellTeal = Color(0xFF14B8A6)
@@ -302,12 +330,21 @@ private val AccuracyCyan = Color(0xFF06B6D4)
 
 /** Battery, connection, phone, last update and distance (or accuracy) in one colored row, then the numbers. */
 @Composable
-private fun MemberOverview(member: GroupMemberLiveDto, isSelf: Boolean, myLocation: LiveLocationDto?, history: MemberHistoryResponse?) {
+private fun MemberOverview(
+    member: GroupMemberLiveDto,
+    isSelf: Boolean,
+    myLocation: LiveLocationDto?,
+    history: MemberHistoryResponse?,
+    eta: MemberEta?,
+    encounters: EncounterStatsDto?
+) {
+    var directions by remember { mutableStateOf(false) }
+    val firstName = member.displayName.substringBefore(' ')
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!member.sharingVisible) {
-            PageNotice("${if (isSelf) "You have" else member.displayName.substringBefore(' ') + " has"} paused location sharing.", icon = Icons.Rounded.VisibilityOff, tint = SankaColors.GhostViolet)
+            PageNotice("${if (isSelf) "You have" else "$firstName has"} paused location sharing.", icon = Icons.Rounded.VisibilityOff, tint = SankaColors.GhostViolet)
         } else {
-            val cells = memberStatCells(member, isSelf, myLocation)
+            val cells = memberStatCells(member, isSelf, myLocation, eta) { directions = true }
             if (cells.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     cells.forEach { StatCell(it, Modifier.weight(1f).fillMaxHeight()) }
@@ -315,10 +352,176 @@ private fun MemberOverview(member: GroupMemberLiveDto, isSelf: Boolean, myLocati
             }
         }
         history?.let { PeriodStatsCard(it) }
+        if (!isSelf && member.sharingVisible) encounters?.let { EncountersCard(it, firstName) }
+    }
+    val loc = member.location
+    if (directions && loc != null) {
+        val distance = myLocation?.let { formatDistance(com.sanka.app.ui.maphub.distanceMeters(it.latitude, it.longitude, loc.latitude, loc.longitude)) }
+        DirectionsDialog(
+            name = firstName,
+            lat = loc.latitude,
+            lng = loc.longitude,
+            summary = listOfNotNull(distance?.let { "$it away" }, eta?.label?.let { "about ${it.removePrefix("~")}" }).joinToString(" · "),
+            walking = eta?.walking == true,
+            onDismiss = { directions = false }
+        )
     }
 }
 
-private fun memberStatCells(member: GroupMemberLiveDto, isSelf: Boolean, myLocation: LiveLocationDto?): List<StatCellSpec> = buildList {
+/** Opens Google Maps or Waze with directions to where someone is. */
+@Composable
+private fun DirectionsDialog(name: String, lat: Double, lng: Double, summary: String, walking: Boolean, onDismiss: () -> Unit) {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    fun open(url: String) {
+        runCatching { uri.openUri(url) }
+        onDismiss()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Directions to $name", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (summary.isNotBlank()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                NavAppButton(Icons.Rounded.Map, GoogleGreen, "Google Maps", "Route with live traffic") { open(TravelTime.googleMapsUrl(lat, lng, walking)) }
+                NavAppButton(Icons.Rounded.Navigation, WazeBlue, "Waze", "Start driving there now") { open(TravelTime.wazeUrl(lat, lng)) }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+private val GoogleGreen = Color(0xFF34A853)
+private val WazeBlue = Color(0xFF33CCFF)
+
+@Composable
+private fun NavAppButton(icon: ImageVector, tint: Color, title: String, subtitle: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = tint.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.28f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).background(tint, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+private val HangoutPink = Color(0xFFEC4899)
+private val NearMissAmber = Color(0xFFF59E0B)
+
+/** How often you and they were together, and how often you nearly were. */
+@Composable
+private fun EncountersCard(stats: EncounterStatsDto, firstName: String) {
+    val today = LocalDate.now()
+    val zone = ZoneId.systemDefault()
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("You & $firstName", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (stats.days > 0) Text("last ${daysLabel(stats.days)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EncounterTile(
+                    Icons.Rounded.Groups, HangoutPink, stats.togetherCount,
+                    if (stats.togetherCount == 1) "Hangout" else "Hangouts",
+                    if (stats.togetherSec > 0) "${formatDuration(stats.togetherSec)} together" else "None yet",
+                    Modifier.weight(1f).fillMaxHeight()
+                )
+                EncounterTile(
+                    Icons.Rounded.TrackChanges, NearMissAmber, stats.nearMissCount,
+                    if (stats.nearMissCount == 1) "Near miss" else "Near misses",
+                    stats.lastNearMiss?.let { "last ${encounterWhen(it.startedAt, today, zone)}" } ?: "None yet",
+                    Modifier.weight(1f).fillMaxHeight()
+                )
+            }
+            stats.lastTogether?.let { e ->
+                EncounterLine(
+                    Icons.Rounded.Groups, HangoutPink, "Last hangout",
+                    listOfNotNull(encounterPlaceName(e.place), encounterWhen(e.startedAt, today, zone), formatDuration(e.durationSec)).joinToString(" · ")
+                )
+            }
+            stats.lastNearMiss?.let { e ->
+                val place = encounterPlaceName(e.place)
+                val what = if (e.minutesApart > 0) "Missed by ${e.minutesApart} min" + (place?.let { " at $it" } ?: "")
+                else "${e.distanceM} m apart" + (place?.let { " near $it" } ?: "")
+                EncounterLine(Icons.Rounded.TrackChanges, NearMissAmber, "Last near miss", "$what · ${encounterWhen(e.startedAt, today, zone)}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun EncounterTile(icon: ImageVector, tint: Color, count: Int, label: String, detail: String, modifier: Modifier = Modifier) {
+    Surface(modifier = modifier, shape = RoundedCornerShape(14.dp), color = tint.copy(alpha = 0.11f), border = BorderStroke(1.dp, tint.copy(alpha = 0.22f))) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).background(tint.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("$count", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(5.dp))
+                    Text(label, fontSize = 12.sp, color = tint, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(bottom = 3.dp))
+                }
+                Text(detail, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EncounterLine(icon: ImageVector, tint: Color, label: String, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(label) }
+                append("  ")
+                append(text)
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+internal fun encounterPlaceName(place: PlaceDto?): String? =
+    listOf(place?.name, place?.area, place?.city).firstOrNull { !it.isNullOrBlank() }
+
+/** "today 3:10 PM", "yesterday", "Sat", then "Dec 3". */
+internal fun encounterWhen(iso: String, today: LocalDate, zone: ZoneId): String {
+    val at = runCatching { Instant.parse(iso).atZone(zone) }.getOrNull() ?: return ""
+    val day = at.toLocalDate()
+    return when {
+        day == today -> "today ${timeFmt.withZone(zone).format(at)}"
+        day == today.minusDays(1) -> "yesterday"
+        day.isAfter(today.minusDays(7)) -> DateTimeFormatter.ofPattern("EEE").format(at)
+        else -> DateTimeFormatter.ofPattern("MMM d").format(at)
+    }
+}
+
+private fun memberStatCells(
+    member: GroupMemberLiveDto,
+    isSelf: Boolean,
+    myLocation: LiveLocationDto?,
+    eta: MemberEta?,
+    onDirections: () -> Unit
+): List<StatCellSpec> = buildList {
     val d = member.device
     if (d != null && d.batteryLevel >= 0) {
         val icon = when {
@@ -365,7 +568,17 @@ private fun memberStatCells(member: GroupMemberLiveDto, isSelf: Boolean, myLocat
     member.location?.let { l ->
         if (!isSelf && myLocation != null) {
             val dist = com.sanka.app.ui.maphub.distanceMeters(myLocation.latitude, myLocation.longitude, l.latitude, l.longitude)
-            add(StatCellSpec(Icons.Rounded.NearMe, formatDistance(dist), "From you", SankaColors.ActivityDriving))
+            // Tapping it offers directions there.
+            add(
+                StatCellSpec(
+                    Icons.Rounded.Directions,
+                    formatDistance(dist),
+                    eta?.let { (if (it.estimated) "~" else "") + TravelTime.label(it.seconds) } ?: "From you",
+                    SankaColors.ActivityDriving,
+                    captionIcon = eta?.let { if (it.walking) Icons.AutoMirrored.Rounded.DirectionsWalk else Icons.Rounded.DirectionsCar },
+                    onClick = onDirections
+                )
+            )
         } else if (l.accuracyM > 0) {
             add(StatCellSpec(Icons.Rounded.GpsFixed, "±${l.accuracyM.roundToInt()} m", "Accuracy", AccuracyCyan))
         }
@@ -374,32 +587,43 @@ private fun memberStatCells(member: GroupMemberLiveDto, isSelf: Boolean, myLocat
 
 @Composable
 private fun StatCell(spec: StatCellSpec, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = spec.tint.copy(alpha = 0.11f),
-        border = BorderStroke(1.dp, spec.tint.copy(alpha = 0.22f))
+    val shape = RoundedCornerShape(14.dp)
+    val fill = spec.tint.copy(alpha = 0.11f)
+    val border = BorderStroke(1.dp, spec.tint.copy(alpha = 0.22f))
+    if (spec.onClick != null) {
+        Surface(onClick = spec.onClick, modifier = modifier, shape = shape, color = fill, border = border) { StatCellContent(spec) }
+    } else {
+        Surface(modifier = modifier, shape = shape, color = fill, border = border) { StatCellContent(spec) }
+    }
+}
+
+@Composable
+private fun StatCellContent(spec: StatCellSpec) {
+    Column(
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(spec.icon, contentDescription = null, tint = spec.tint, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.height(5.dp))
-            Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {
-                Text(
-                    spec.value,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontSize = if (spec.valueLines > 1) 11.5.sp else 13.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = spec.valueLines,
-                    overflow = TextOverflow.Ellipsis
-                )
+        Icon(spec.icon, contentDescription = null, tint = spec.tint, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.height(5.dp))
+        Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {
+            Text(
+                spec.value,
+                style = MaterialTheme.typography.labelLarge,
+                fontSize = if (spec.valueLines > 1) 11.5.sp else 13.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = spec.valueLines,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            spec.captionIcon?.let {
+                Icon(it, contentDescription = null, tint = spec.tint, modifier = Modifier.size(11.dp))
+                Spacer(Modifier.width(2.dp))
             }
-            Spacer(Modifier.height(2.dp))
             Text(
                 spec.caption,
                 fontSize = 10.5.sp,

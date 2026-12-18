@@ -395,6 +395,41 @@ data class MemberHistoryResponse(
         }.getOrDefault(0)
 }
 
+/** One hangout or near miss with the person whose page is open. */
+@Serializable
+data class EncounterDto(
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String = "",
+    @SerialName("duration_sec") val durationSec: Long = 0,
+    val lat: Double = 0.0,
+    val lng: Double = 0.0,
+    /** Near misses: how close they came at the same moment, or... */
+    @SerialName("distance_m") val distanceM: Int = 0,
+    /** ...how many minutes apart they were at the same spot. */
+    @SerialName("minutes_apart") val minutesApart: Int = 0,
+    val place: PlaceDto? = null
+)
+
+/** How often you and someone were together ("hangouts") or nearly met, over the history period. */
+@Serializable
+data class EncounterStatsDto(
+    val days: Int = 0,
+    @SerialName("together_count") val togetherCount: Int = 0,
+    @SerialName("together_sec") val togetherSec: Long = 0,
+    @SerialName("near_miss_count") val nearMissCount: Int = 0,
+    @SerialName("last_together") val lastTogether: EncounterDto? = null,
+    @SerialName("last_near_miss") val lastNearMiss: EncounterDto? = null,
+    @SerialName("places_pending") val placesPending: Boolean = false
+)
+
+/** A drive between two points from the server's router (no traffic). */
+@Serializable
+data class RouteEtaDto(
+    @SerialName("distance_m") val distanceM: Double = 0.0,
+    @SerialName("duration_sec") val durationSec: Double = 0.0,
+    val source: String = ""
+)
+
 @Serializable
 data class BubbleDto(
     val id: String,

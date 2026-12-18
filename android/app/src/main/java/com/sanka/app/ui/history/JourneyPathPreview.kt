@@ -1,12 +1,24 @@
 package com.sanka.app.ui.history
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -49,7 +61,10 @@ internal fun fitPathToBox(lines: List<List<Pair<Double, Double>>>, width: Float,
 /** True when the journey has a route to draw (not only stops). */
 fun hasPreviewPath(segments: List<ActivitySegmentDto>): Boolean = segments.any { !it.isStop && it.points.size >= 2 }
 
-/** A small drawing of a journey's route, each part in its activity's color, from start to the red end dot. */
+/**
+ * A small map of a journey's route, each part in its activity's color, from start to the red end
+ * dot. Without a map (offline) the route is drawn on its own.
+ */
 @Composable
 fun JourneyPathPreview(segments: List<ActivitySegmentDto>, modifier: Modifier = Modifier) {
     val lines = remember(segments) {
@@ -57,21 +72,47 @@ fun JourneyPathPreview(segments: List<ActivitySegmentDto>, modifier: Modifier = 
             .map { seg -> smoothLine(seg.points.map { it.latitude to it.longitude }) to seg.activityType }
     }
     val casing = MaterialTheme.colorScheme.surface
-    Canvas(modifier.semantics { contentDescription = "Route preview" }) {
-        if (lines.isEmpty()) return@Canvas
-        val fitted = fitPathToBox(lines.map { it.first }, size.width, size.height, 8.dp.toPx())
-        fun path(points: List<Offset>) = Path().apply {
-            points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
+    val dark = casing.luminance() < 0.5f
+    val context = LocalContext.current
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(12.dp)).semantics { contentDescription = "Route preview" }) {
+        val w = maxWidth.value
+        val h = maxHeight.value
+        val camera = remember(lines, w, h) { previewCamera(lines.flatMap { it.first }, w, h, padding = 10f) }
+        val key = remember(segments, w, h, dark) {
+            val first = segments.firstOrNull()?.startedAt.orEmpty()
+            val last = segments.lastOrNull()?.endedAt.orEmpty()
+            "$first|$last|${segments.size}|${w.toInt()}x${h.toInt()}|$dark"
         }
-        val casingStroke = Stroke(width = 4.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val lineStroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        fitted.forEach { drawPath(path(it), casing, style = casingStroke) }
-        fitted.forEachIndexed { i, pts -> drawPath(path(pts), SankaColors.activityColor(lines[i].second), style = lineStroke) }
-        val start = fitted.first().first()
-        val end = fitted.last().last()
-        drawCircle(casing, radius = 3.8.dp.toPx(), center = start)
-        drawCircle(SankaColors.activityColor(lines.first().second), radius = 2.4.dp.toPx(), center = start)
-        drawCircle(casing, radius = 4.4.dp.toPx(), center = end)
-        drawCircle(SankaColors.PhotoPinRed, radius = 3.dp.toPx(), center = end)
+        var map by remember(key) { mutableStateOf(JourneyMapSnapshots.cached(key)) }
+        LaunchedEffect(key) {
+            if (map == null && camera != null && w >= 1f && h >= 1f) {
+                map = JourneyMapSnapshots.render(context, key, camera, w.toInt(), h.toInt(), dark)
+            }
+        }
+        map?.let { bmp ->
+            Image(bmp.asImageBitmap(), contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.matchParentSize())
+        }
+        Canvas(Modifier.matchParentSize()) {
+            if (lines.isEmpty()) return@Canvas
+            val fitted = if (map != null && camera != null) {
+                val k = size.width / w
+                lines.map { (pts, _) -> projectToPreview(pts, camera, w, h).map { Offset(it.x * k, it.y * k) } }
+            } else {
+                fitPathToBox(lines.map { it.first }, size.width, size.height, 8.dp.toPx())
+            }
+            fun path(points: List<Offset>) = Path().apply {
+                points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
+            }
+            val casingStroke = Stroke(width = 4.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val lineStroke = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            fitted.forEach { drawPath(path(it), casing, style = casingStroke) }
+            fitted.forEachIndexed { i, pts -> drawPath(path(pts), SankaColors.activityColor(lines[i].second), style = lineStroke) }
+            val start = fitted.first().first()
+            val end = fitted.last().last()
+            drawCircle(casing, radius = 3.8.dp.toPx(), center = start)
+            drawCircle(SankaColors.activityColor(lines.first().second), radius = 2.4.dp.toPx(), center = start)
+            drawCircle(casing, radius = 4.4.dp.toPx(), center = end)
+            drawCircle(SankaColors.PhotoPinRed, radius = 3.dp.toPx(), center = end)
+        }
     }
 }

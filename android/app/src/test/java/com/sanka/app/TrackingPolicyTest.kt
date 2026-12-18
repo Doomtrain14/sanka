@@ -515,3 +515,52 @@ class MemberPageTest {
         assertNull(com.sanka.app.ui.history.stillSince(hist(atOffice, entry("journey", "2026-12-18T04:56:00Z", "2026-12-18T04:59:00Z")), now))
     }
 }
+
+class TravelAndMapPreviewTest {
+    @Test
+    fun previewCameraFitsTheRouteInsideThePaddingAndProjectsBackOntoIt() {
+        val route = listOf(14.5560 to 121.0230, 14.5500 to 121.0400, 14.5454 to 121.0537)
+        val cam = com.sanka.app.ui.history.previewCamera(route, 68f, 68f, padding = 10f)!!
+        val pts = com.sanka.app.ui.history.projectToPreview(route, cam, 68f, 68f)
+        pts.forEach { p ->
+            assertTrue("$p inside", p.x in 9.9f..58.1f && p.y in 9.9f..58.1f)
+        }
+        // The longer side just fits: the route spans the box less its padding.
+        val span = maxOf(pts.maxOf { it.x } - pts.minOf { it.x }, pts.maxOf { it.y } - pts.minOf { it.y })
+        assertEquals(48f, span, 0.5f)
+        // North is up and east is right.
+        assertTrue(pts[0].y < pts[2].y && pts[0].x < pts[2].x)
+        // A walk round the block isn't blown up past street level.
+        val tiny = com.sanka.app.ui.history.previewCamera(listOf(14.556 to 121.023, 14.5561 to 121.0231), 68f, 68f, 10f)!!
+        assertEquals(16.5, tiny.zoom, 1e-9)
+    }
+
+    @Test
+    fun travelTimesReadNaturallyAndLinksKeepDotsInAnyLanguage() {
+        assertEquals("1 min", com.sanka.app.ui.history.TravelTime.label(20.0))
+        assertEquals("12 min", com.sanka.app.ui.history.TravelTime.label(725.0))
+        assertEquals("1 h 5 min", com.sanka.app.ui.history.TravelTime.label(3_900.0))
+        val saved = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            assertEquals(
+                "https://www.google.com/maps/dir/?api=1&destination=14.545400,121.053700&travelmode=driving",
+                com.sanka.app.ui.history.TravelTime.googleMapsUrl(14.5454, 121.0537, walking = false)
+            )
+            assertEquals("https://waze.com/ul?ll=14.545400,121.053700&navigate=yes", com.sanka.app.ui.history.TravelTime.wazeUrl(14.5454, 121.0537))
+        } finally {
+            java.util.Locale.setDefault(saved)
+        }
+        val eta = com.sanka.app.ui.history.MemberEta("u", 600.0, walking = false, estimated = true, 0.0, 0.0, 0.0, 0.0, 0L)
+        assertEquals("~10 min drive", eta.label)
+    }
+
+    @Test
+    fun encounterDatesSayTodayYesterdayOrTheDay() {
+        val zone = java.time.ZoneId.of("Asia/Manila")
+        val today = java.time.LocalDate.of(2026, 12, 18)
+        assertEquals("today 3:10 PM", com.sanka.app.ui.history.encounterWhen("2026-12-18T07:10:00Z", today, zone))
+        assertEquals("yesterday", com.sanka.app.ui.history.encounterWhen("2026-12-17T07:10:00Z", today, zone))
+        assertEquals("Dec 1", com.sanka.app.ui.history.encounterWhen("2026-12-01T07:10:00Z", today, zone))
+    }
+}

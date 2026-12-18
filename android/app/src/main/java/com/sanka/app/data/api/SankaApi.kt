@@ -129,6 +129,13 @@ interface SankaApi {
     @POST("api/v1/places/lookup")
     suspend fun lookupPlaces(@Body body: PlaceLookupRequest): PlaceLookupResponse
 
+    @GET("api/v1/groups/{groupId}/members/{userId}/encounters")
+    suspend fun getMemberEncounters(@Path("groupId") groupId: String, @Path("userId") userId: String): EncounterStatsDto
+
+    /** [from] and [to] are "lat,lng". */
+    @GET("api/v1/routes/eta")
+    suspend fun getRouteEta(@Query("from") from: String, @Query("to") to: String): RouteEtaDto
+
     @PATCH("api/v1/bubbles/{bubbleId}")
     suspend fun updateBubble(@Path("bubbleId") bubbleId: String, @Body body: UpdateBubbleRequest): BubbleDto
 

@@ -8,6 +8,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Doomtrain14/sanka/backend/internal/devices"
@@ -110,13 +111,16 @@ type Service struct {
 	privacy     *privacy.Service
 	places      PlaceResolver
 	historyDays int
+
+	encMu    sync.Mutex
+	encCache map[string]cachedEncounters
 }
 
 // maxHistoryPoints bounds one history response; the newest points are kept.
 const maxHistoryPoints = 50000
 
 func NewService(pool *pgxpool.Pool, priv *privacy.Service) *Service {
-	return &Service{pool: pool, privacy: priv, historyDays: 30}
+	return &Service{pool: pool, privacy: priv, historyDays: 30, encCache: map[string]cachedEncounters{}}
 }
 
 // SetHistoryDays sets how many days of history members can look back on (the retention period).
@@ -602,7 +606,28 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 	}
 
 	from, to = HistoryWindow(from, to, time.Now().UTC(), s.historyDays)
+	pts, err := s.loadPoints(ctx, subjectID, from, to)
+	if err != nil {
+		return nil, err
+	}
 
+	segments, summary := BuildActivitySegments(pts)
+	hist := &MemberHistoryResponse{
+		UserID:      subjectID,
+		From:        from,
+		To:          to,
+		Summary:     summary,
+		Segments:    segments,
+		Timeline:    BuildTimeline(segments, time.Now().UTC()),
+		HistoryDays: s.historyDays,
+	}
+	s.annotatePlaces(ctx, hist)
+	return hist, nil
+}
+
+// loadPoints reads someone's points between from and to in time order (the newest
+// maxHistoryPoints of them).
+func (s *Service) loadPoints(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]PointInput, error) {
 	// Newest first so a very active member loses their oldest days, not today.
 	rows, err := s.pool.Query(ctx, `
 		SELECT latitude, longitude, accuracy_m, altitude_m, speed_mps, heading_deg, activity_type, activity_confidence, recorded_at
@@ -614,7 +639,7 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 			LIMIT $4
 		) recent
 		ORDER BY recorded_at ASC
-	`, subjectID, from, to, maxHistoryPoints)
+	`, userID, from, to, maxHistoryPoints)
 	if err != nil {
 		return nil, err
 	}
@@ -633,19 +658,7 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-
-	segments, summary := BuildActivitySegments(pts)
-	hist := &MemberHistoryResponse{
-		UserID:      subjectID,
-		From:        from,
-		To:          to,
-		Summary:     summary,
-		Segments:    segments,
-		Timeline:    BuildTimeline(segments, time.Now().UTC()),
-		HistoryDays: s.historyDays,
-	}
-	s.annotatePlaces(ctx, hist)
-	return hist, nil
+	return pts, nil
 }
 
 func (s *Service) DeleteOwnHistory(ctx context.Context, userID uuid.UUID, before *time.Time) (int64, error) {

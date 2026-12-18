@@ -9,6 +9,9 @@ struct MemberPageView: View {
     /// The sheet is up far enough for the floating message button.
     var showMessageButton: Bool = true
 
+    @State private var showDirections = false
+    @Environment(\.openURL) private var openURL
+
     private var journey: TimelineEntryDto? { vm.selectedJourney }
     private var isSelf: Bool { member.userId == vm.currentUser?.id }
     private var firstName: String { member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName }
@@ -48,6 +51,47 @@ struct MemberPageView: View {
         }
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.selectedJourneyId)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showFab)
+        // Travel time follows both of you (about every 100 m moved).
+        .task(id: etaKey) {
+            if !isSelf { vm.refreshMemberEta(member) }
+        }
+        .confirmationDialog("Directions to \(firstName)", isPresented: $showDirections, titleVisibility: .visible) {
+            if let l = member.location {
+                Button("Google Maps") {
+                    openURL(TravelTime.googleMapsURL(lat: l.latitude, lng: l.longitude, walking: currentEta?.walking == true))
+                }
+                Button("Waze") {
+                    openURL(TravelTime.wazeURL(lat: l.latitude, lng: l.longitude))
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(directionsSummary)
+        }
+    }
+
+    private var myLocation: LiveLocationDto? {
+        vm.ownLocation ?? vm.displayMembers.first(where: { $0.userId == vm.currentUser?.id })?.location
+    }
+
+    private var currentEta: MemberEta? {
+        vm.memberEta.flatMap { $0.userId == member.userId ? $0 : nil }
+    }
+
+    private var etaKey: String {
+        let round = { (l: LiveLocationDto?) in l.map { String(format: "%.3f,%.3f", $0.latitude, $0.longitude) } ?? "-" }
+        return "\(member.userId)|\(round(myLocation))|\(round(member.location))"
+    }
+
+    private var directionsSummary: String {
+        var parts: [String] = []
+        if let me = myLocation, let l = member.location {
+            parts.append("\(SankaFormatting.distance(MemberPresence.distanceMeters(me.latitude, me.longitude, l.latitude, l.longitude))) away")
+        }
+        if let eta = currentEta {
+            parts.append("about \(TravelTime.label(eta.seconds))\(eta.walking ? " walk" : " drive")")
+        }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: - Header
@@ -153,6 +197,8 @@ struct MemberPageView: View {
         let caption: String
         let tint: Color
         var valueLines = 1
+        var captionSymbol: String? = nil
+        var action: (() -> Void)? = nil
         var id: String { symbol + caption }
     }
 
@@ -196,9 +242,14 @@ struct MemberPageView: View {
             cells.append(StatCell(symbol: "clock.arrow.circlepath", value: value, caption: "Updated", tint: tint))
         }
         if let l = member.location {
-            if !isSelf, let me = vm.ownLocation {
+            if !isSelf, let me = myLocation {
                 let meters = MemberPresence.distanceMeters(me.latitude, me.longitude, l.latitude, l.longitude)
-                cells.append(StatCell(symbol: "location.north.fill", value: SankaFormatting.distance(meters), caption: "From you", tint: SankaColors.activityDriving))
+                // Tapping it offers directions there.
+                let eta = currentEta
+                cells.append(StatCell(symbol: "arrow.triangle.turn.up.right.diamond.fill", value: SankaFormatting.distance(meters),
+                                      caption: eta?.short ?? "From you", tint: SankaColors.activityDriving,
+                                      captionSymbol: eta.map { $0.walking ? "figure.walk" : "car.fill" },
+                                      action: { showDirections = true }))
             } else if l.accuracyM > 0 {
                 cells.append(StatCell(symbol: "scope", value: "±\(Int(l.accuracyM.rounded())) m", caption: "Accuracy", tint: Self.accuracyCyan))
             }
@@ -223,9 +274,27 @@ struct MemberPageView: View {
         if let hist = vm.historyResponse {
             periodStats(hist)
         }
+        if !isSelf, member.sharingVisible, let stats = vm.encounters {
+            encountersCard(stats)
+        }
     }
 
+    @ViewBuilder
     private func cellView(_ cell: StatCell) -> some View {
+        if let action = cell.action {
+            Button {
+                SankaHaptics.tap()
+                action()
+            } label: {
+                cellContent(cell)
+            }
+            .buttonStyle(.plain)
+        } else {
+            cellContent(cell)
+        }
+    }
+
+    private func cellContent(_ cell: StatCell) -> some View {
         VStack(spacing: 4) {
             Image(systemName: cell.symbol)
                 .font(.system(size: 15, weight: .semibold))
@@ -238,11 +307,16 @@ struct MemberPageView: View {
                 .lineLimit(cell.valueLines)
                 .minimumScaleFactor(0.85)
                 .frame(maxHeight: .infinity)
-            Text(cell.caption)
-                .font(.sanka(10.5, weight: .medium))
-                .foregroundStyle(cell.tint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            HStack(spacing: 2) {
+                if let symbol = cell.captionSymbol {
+                    Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
+                }
+                Text(cell.caption)
+                    .font(.sanka(10.5, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(cell.tint)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 9)
@@ -328,6 +402,98 @@ struct MemberPageView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(SankaColors.bgElevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    // MARK: - You & them
+
+    private static let hangoutPink = Color(hex: "#EC4899")
+    private static let nearMissAmber = Color(hex: "#F59E0B")
+
+    /// How often you and they were together, and how often you nearly were.
+    private func encountersCard(_ stats: EncounterStatsDto) -> some View {
+        let together = stats.togetherCount ?? 0
+        let misses = stats.nearMissCount ?? 0
+        let now = Date()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("You & \(firstName)")
+                    .font(.sanka(15, weight: .semibold))
+                    .foregroundStyle(SankaColors.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if let days = stats.days, days > 0 {
+                    Text("last \(MemberHistoryResponse.daysLabel(days))")
+                        .font(.sanka(11))
+                        .foregroundStyle(SankaColors.muted)
+                }
+            }
+            HStack(spacing: 8) {
+                encounterTile(symbol: "person.2.fill", tint: Self.hangoutPink, count: together,
+                              label: together == 1 ? "Hangout" : "Hangouts",
+                              detail: (stats.togetherSec ?? 0) > 0 ? "\(SankaFormatting.duration(stats.togetherSec ?? 0)) together" : "None yet")
+                encounterTile(symbol: "scope", tint: Self.nearMissAmber, count: misses,
+                              label: misses == 1 ? "Near miss" : "Near misses",
+                              detail: stats.lastNearMiss.map { "last \(MemberPageMath.encounterWhen($0.startedAt, now: now, calendar: .current))" } ?? "None yet")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if let e = stats.lastTogether {
+                encounterLine(symbol: "person.2.fill", tint: Self.hangoutPink, label: "Last hangout",
+                              text: [MemberPageMath.encounterPlaceName(e.place), MemberPageMath.encounterWhen(e.startedAt, now: now, calendar: .current),
+                                     SankaFormatting.duration(e.durationSec ?? 0)].compactMap { $0 }.joined(separator: " · "))
+            }
+            if let e = stats.lastNearMiss {
+                encounterLine(symbol: "scope", tint: Self.nearMissAmber, label: "Last near miss",
+                              text: MemberPageMath.nearMissText(e) + " · " + MemberPageMath.encounterWhen(e.startedAt, now: now, calendar: .current))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(SankaColors.bgElevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func encounterTile(symbol: String, tint: Color, count: Int, label: String, detail: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 34, height: 34)
+                .background(tint.opacity(0.18), in: Circle())
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text("\(count)")
+                        .font(.sanka(21, weight: .bold))
+                        .foregroundStyle(SankaColors.ink)
+                    Text(label)
+                        .font(.sanka(12, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Text(detail)
+                    .font(.sanka(11))
+                    .foregroundStyle(SankaColors.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(tint.opacity(0.22), lineWidth: 1))
+    }
+
+    private func encounterLine(symbol: String, tint: Color, label: String, text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+            (Text(label).fontWeight(.semibold) + Text("  " + text))
+                .font(.sanka(12))
+                .foregroundStyle(SankaColors.muted)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
     }
 
     // MARK: - Journeys
@@ -498,6 +664,39 @@ enum MemberPageMath {
         guard let last = history?.timeline?.last, !last.isJourney,
               let end = SankaFormatting.parseISO(last.endedAt) else { return nil }
         return last.isOngoing || now.timeIntervalSince(end) < 20 * 60 ? last.startedAt : nil
+    }
+
+    /// What a near miss was: "180 m apart near Jollibee" or "Missed by 12 min at SM Aura".
+    static func nearMissText(_ e: EncounterDto) -> String {
+        let place = encounterPlaceName(e.place)
+        if let apart = e.minutesApart, apart > 0 {
+            return "Missed by \(apart) min" + (place.map { " at \($0)" } ?? "")
+        }
+        return "\(e.distanceM ?? 0) m apart" + (place.map { " near \($0)" } ?? "")
+    }
+
+    static func encounterPlaceName(_ place: PlaceDto?) -> String? {
+        [place?.name, place?.area, place?.city].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    /// "today 3:10 PM", "yesterday", "Sat", then "Dec 3".
+    static func encounterWhen(_ iso: String, now: Date, calendar: Calendar) -> String {
+        guard let at = SankaFormatting.parseISO(iso) else { return "" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = calendar.timeZone
+        if calendar.isDate(at, inSameDayAs: now) {
+            f.dateFormat = "h:mm a"
+            return "today \(f.string(from: at))"
+        }
+        let startOfToday = calendar.startOfDay(for: now)
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday), at >= yesterday { return "yesterday" }
+        if let week = calendar.date(byAdding: .day, value: -6, to: startOfToday), at >= week {
+            f.dateFormat = "EEE"
+            return f.string(from: at)
+        }
+        f.dateFormat = "MMM d"
+        return f.string(from: at)
     }
 
     /// "Since 2:58 PM" today; "Since yesterday 2:58 PM", "Since Mon 2:58 PM", then "Since Dec 3".

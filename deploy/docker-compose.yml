@@ -28,6 +28,8 @@ services:
       GEOCODER_OVERPASS_URL: ${GEOCODER_OVERPASS_URL:-}
       GEOCODER_NOMINATIM_URL: ${GEOCODER_NOMINATIM_URL:-https://nominatim.openstreetmap.org}
       GEOCODER_USER_AGENT: ${GEOCODER_USER_AGENT:-}
+      ROUTER_ENABLED: ${ROUTER_ENABLED:-true}
+      ROUTER_OSRM_URL: ${ROUTER_OSRM_URL:-https://router.project-osrm.org}
     volumes:
       - ./secrets:/run/secrets:ro
     depends_on:

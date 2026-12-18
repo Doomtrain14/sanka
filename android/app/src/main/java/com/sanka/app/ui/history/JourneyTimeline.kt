@@ -250,7 +250,7 @@ private fun JourneyCard(
                 if (hasPreviewPath(segments)) {
                     JourneyPathPreview(
                         segments,
-                        Modifier.size(58.dp).background(tint.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                        Modifier.size(68.dp).background(tint.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
                     )
                 } else {
                     Box(

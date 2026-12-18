@@ -472,6 +472,9 @@ private fun PhoneMapHub(
                             onClearJourney = { vm.clearSelectedJourney() },
                             replay = replay,
                             onMessage = if (isSelf) null else ({ vm.openChatWith(live.userId) }),
+                            encounters = state.encounters,
+                            eta = state.memberEta?.takeIf { it.userId == live.userId },
+                            onNeedEta = { vm.refreshMemberEta(live) },
                             // Out of the way while the sheet is down to its header.
                             showMessageButton = expanded,
                             listBottomPadding = clearance
@@ -616,6 +619,9 @@ private fun TabletMapHub(
                         onClearJourney = { vm.clearSelectedJourney() },
                         replay = replay,
                         onMessage = if (isSelf) null else ({ vm.openChatWith(live.userId) }),
+                        encounters = state.encounters,
+                        eta = state.memberEta?.takeIf { it.userId == live.userId },
+                        onNeedEta = { vm.refreshMemberEta(live) },
                         listBottomPadding = 12.dp
                     )
                 } else {
@@ -698,6 +704,7 @@ private fun LocateButton(
         modifier = modifier.size(48.dp).sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
         shape = CircleShape,
         color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Crossfade(targetState = showEveryone, label = "locateIcon") { everyone ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -753,6 +760,7 @@ private fun GlassCircleButton(
         modifier = modifier.size(48.dp).sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
         shape = CircleShape,
         color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -783,6 +791,7 @@ private fun GroupSwitcherPill(
             onClick = { if (state.groups.isEmpty()) vm.selectTab(SankaTab.GROUPS) else menuOpen = true },
             shape = RoundedCornerShape(24.dp),
             color = if (elevated) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             border = if (elevated) null else BorderStroke(1.dp, glassHairline(darkTheme)),
             modifier = if (elevated) Modifier.sankaGlass(LocalMapHaze.current, RoundedCornerShape(24.dp), darkTheme) else Modifier
         ) {
@@ -894,6 +903,7 @@ private fun LiveStatusPill(
         onClick = { if (!state.trackingEnabled && !ghost) onRequestStartTracking() else menuOpen = true },
         shape = CircleShape,
         color = if (ghost) SankaColors.GhostViolet else Color.Transparent,
+        contentColor = if (ghost) Color.White else MaterialTheme.colorScheme.onSurface,
         border = if (ghost) BorderStroke(1.dp, glassHairline(darkTheme)) else null,
         modifier = if (ghost) Modifier else Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
     ) {
@@ -985,6 +995,7 @@ private fun MapControlRail(
         modifier = modifier.sankaGlass(LocalMapHaze.current, RoundedCornerShape(18.dp), darkTheme),
         shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             // Folded while the map is being moved: one small button that brings the tools back.
@@ -1060,6 +1071,7 @@ private fun ActivityLegend(darkTheme: Boolean) {
     Surface(
         shape = CircleShape,
         color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
     ) {
         Row(

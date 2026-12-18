@@ -23,6 +23,7 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/places"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
 	"github.com/Doomtrain14/sanka/backend/internal/realtime"
+	"github.com/Doomtrain14/sanka/backend/internal/routing"
 	"github.com/Doomtrain14/sanka/backend/internal/version"
 	"github.com/Doomtrain14/sanka/backend/internal/web"
 	"github.com/go-chi/chi/v5"
@@ -42,6 +43,12 @@ type Server struct {
 	notifier  *notify.Dispatcher
 	inbox     *inbox.Service
 	chat      *chat.Service
+	routing   *routing.Service
+}
+
+// SetRouting enables travel times (optional).
+func (s *Server) SetRouting(r *routing.Service) {
+	s.routing = r
 }
 
 func NewServer(
@@ -134,7 +141,9 @@ func (s *Server) Router() http.Handler {
 			r.Get("/groups/{groupId}/live", s.handleGroupLive)
 			// A month of paths is a large JSON document; it shrinks several times over gzipped.
 			r.With(middleware.Compress(5, "application/json")).Get("/groups/{groupId}/members/{userId}/history", s.handleMemberHistory)
+			r.Get("/groups/{groupId}/members/{userId}/encounters", s.handleMemberEncounters)
 			r.Post("/places/lookup", s.handleLookupPlaces)
+			r.Get("/routes/eta", s.handleRouteETA)
 
 			// Bubble Map Spaces (Geofences)
 			r.Post("/bubbles", s.handleCreateBubble)
@@ -1146,6 +1155,70 @@ func (s *Server) handleMemberHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, hist)
+}
+
+// handleMemberEncounters says how often the caller and a member were together, or nearly.
+func (s *Server) handleMemberEncounters(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	gid, err := uuid.Parse(chi.URLParam(r, "groupId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+	subjectID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	stats, err := s.locations.GetEncounters(r.Context(), claims.UserID, gid, subjectID)
+	if err != nil {
+		switch {
+		case errors.Is(err, locations.ErrInvalid):
+			writeErr(w, http.StatusBadRequest, "pick someone other than yourself")
+		case errors.Is(err, locations.ErrForbidden):
+			writeErr(w, http.StatusForbidden, "location history is private or sharing is paused")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to compare histories")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+// handleRouteETA estimates the drive between two points (?from=lat,lng&to=lat,lng). Only the
+// two points reach the router; nothing says whose they are.
+func (s *Server) handleRouteETA(w http.ResponseWriter, r *http.Request) {
+	parse := func(v string) (float64, float64, bool) {
+		parts := strings.Split(v, ",")
+		if len(parts) != 2 {
+			return 0, 0, false
+		}
+		lat, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		lng, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		if err1 != nil || err2 != nil || lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+			return 0, 0, false
+		}
+		return lat, lng, true
+	}
+	fromLat, fromLng, ok1 := parse(r.URL.Query().Get("from"))
+	toLat, toLng, ok2 := parse(r.URL.Query().Get("to"))
+	if !ok1 || !ok2 {
+		writeErr(w, http.StatusBadRequest, "from and to must be lat,lng")
+		return
+	}
+	eta, err := s.routing.Drive(r.Context(), fromLat, fromLng, toLat, toLng)
+	if err != nil {
+		switch {
+		case errors.Is(err, routing.ErrDisabled):
+			writeErr(w, http.StatusNotImplemented, "travel times are turned off on this server")
+		case errors.Is(err, routing.ErrNoRoute):
+			writeErr(w, http.StatusNotFound, "no route between these points")
+		default:
+			writeErr(w, http.StatusBadGateway, "the router is unavailable")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, eta)
 }
 
 func (s *Server) handleCreateBubble(w http.ResponseWriter, r *http.Request) {

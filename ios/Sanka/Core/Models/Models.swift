@@ -404,6 +404,61 @@ struct PlaceDto: Codable, Equatable {
     }
 }
 
+/// One hangout or near miss with the person whose page is open.
+struct EncounterDto: Codable, Equatable {
+    var startedAt: String
+    var endedAt: String?
+    var durationSec: Int64?
+    var lat: Double?
+    var lng: Double?
+    /// Near misses: how close they came at the same moment, or...
+    var distanceM: Int?
+    /// ...how many minutes apart they were at the same spot.
+    var minutesApart: Int?
+    var place: PlaceDto?
+
+    enum CodingKeys: String, CodingKey {
+        case startedAt = "started_at"
+        case endedAt = "ended_at"
+        case durationSec = "duration_sec"
+        case lat, lng, place
+        case distanceM = "distance_m"
+        case minutesApart = "minutes_apart"
+    }
+}
+
+/// How often you and someone were together ("hangouts") or nearly met, over the history period.
+struct EncounterStatsDto: Codable, Equatable {
+    var days: Int?
+    var togetherCount: Int?
+    var togetherSec: Int64?
+    var nearMissCount: Int?
+    var lastTogether: EncounterDto?
+    var lastNearMiss: EncounterDto?
+    var placesPending: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case days
+        case togetherCount = "together_count"
+        case togetherSec = "together_sec"
+        case nearMissCount = "near_miss_count"
+        case lastTogether = "last_together"
+        case lastNearMiss = "last_near_miss"
+        case placesPending = "places_pending"
+    }
+}
+
+/// A drive between two points from the server's router (no traffic).
+struct RouteEtaDto: Codable, Equatable {
+    var distanceM: Double
+    var durationSec: Double
+
+    enum CodingKeys: String, CodingKey {
+        case distanceM = "distance_m"
+        case durationSec = "duration_sec"
+    }
+}
+
 struct LatLngDto: Codable, Equatable {
     let lat: Double
     let lng: Double

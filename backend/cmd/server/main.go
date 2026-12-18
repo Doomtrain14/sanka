@@ -23,6 +23,7 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/places"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
 	"github.com/Doomtrain14/sanka/backend/internal/realtime"
+	"github.com/Doomtrain14/sanka/backend/internal/routing"
 	"github.com/Doomtrain14/sanka/backend/internal/version"
 	"github.com/redis/go-redis/v9"
 )
@@ -89,6 +90,7 @@ func main() {
 	locSvc.SetPlaceResolver(placeSvc)
 
 	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier, inbox.NewService(pool), chat.NewService(pool))
+	srv.SetRouting(routing.NewService(cfg.RouterEnabled, cfg.RouterOSRMURL, geocoderUserAgent(cfg.GeocoderUserAgent)))
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Router(),

@@ -276,7 +276,7 @@ struct JourneyTimelineView: View {
             HStack(spacing: 10) {
                 if JourneyPathPreview.hasPath(segs) {
                     JourneyPathPreview(segments: segs)
-                        .frame(width: 58, height: 58)
+                        .frame(width: 68, height: 68)
                         .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 } else {
                     Image(systemName: SankaColors.activitySymbol(e.primaryActivity))

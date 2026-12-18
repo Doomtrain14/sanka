@@ -30,6 +30,8 @@ type Config struct {
 	GeocoderOverpassURL    string
 	GeocoderNominatimURL   string
 	GeocoderUserAgent      string
+	RouterEnabled          bool
+	RouterOSRMURL          string
 }
 
 func Load() (*Config, error) {
@@ -55,6 +57,8 @@ func Load() (*Config, error) {
 		GeocoderOverpassURL:    getEnv("GEOCODER_OVERPASS_URL", ""),
 		GeocoderNominatimURL:   getEnv("GEOCODER_NOMINATIM_URL", "https://nominatim.openstreetmap.org"),
 		GeocoderUserAgent:      getEnv("GEOCODER_USER_AGENT", ""),
+		RouterEnabled:          getEnvBool("ROUTER_ENABLED", true),
+		RouterOSRMURL:          getEnv("ROUTER_OSRM_URL", "https://router.project-osrm.org"),
 	}
 
 	if len(cfg.JWTSecret) < 16 {

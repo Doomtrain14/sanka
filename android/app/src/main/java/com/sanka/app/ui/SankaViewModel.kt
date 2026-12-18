@@ -107,6 +107,10 @@ data class SankaUiState(
     val selectedJourneyId: String? = null,
     /** Places along the selected journey, for the replay player's "where now". */
     val journeyPlaces: List<com.sanka.app.ui.history.JourneyPlace> = emptyList(),
+    /** Hangouts and near misses with the open member (not on your own page). */
+    val encounters: EncounterStatsDto? = null,
+    /** How long it takes to get to the open member. */
+    val memberEta: com.sanka.app.ui.history.MemberEta? = null,
 
     // Bubbles
     val bubbles: List<BubbleDto> = emptyList(),
@@ -1053,6 +1057,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 historyError = null,
                 selectedJourneyId = null,
                 journeyPlaces = emptyList(),
+                encounters = null,
+                memberEta = it.memberEta?.takeIf { eta -> eta.userId == member.userId },
                 centeredOnMe = false,
                 cameraTarget = member.location?.let { l -> CameraTarget(l.latitude, l.longitude, 15.5) } ?: it.cameraTarget
             )
@@ -1061,6 +1067,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(historyResponse = null, historyError = "${member.displayName.substringBefore(' ')} has paused sharing, so their journeys are hidden.") }
             return
         }
+        if (member.userId != _state.value.currentUser?.id) loadEncounters(gid, member)
         if (cached != null && now - cached.atMs < 30_000L) return
         viewModelScope.launch {
             // Ask for everything: the server clamps it to the days it keeps.
@@ -1179,7 +1186,73 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun closeMemberHistory() {
         placesRefreshJob?.cancel()
         journeyPlacesJob?.cancel()
-        _state.update { it.copy(historyMember = null, historyResponse = null, historyError = null, selectedJourneyId = null, journeyPlaces = emptyList()) }
+        encountersJob?.cancel()
+        etaJob?.cancel()
+        _state.update {
+            it.copy(
+                historyMember = null, historyResponse = null, historyError = null, selectedJourneyId = null,
+                journeyPlaces = emptyList(), encounters = null
+            )
+        }
+    }
+
+    private var encountersJob: Job? = null
+
+    /** How often you and [member] were together or nearly met; asked again while places are being named. */
+    private fun loadEncounters(groupId: String, member: GroupMemberLiveDto) {
+        encountersJob?.cancel()
+        encountersJob = viewModelScope.launch {
+            repeat(3) {
+                // Older servers don't know encounters: the page just doesn't show them.
+                val stats = runCatching { repo.apiFor().getMemberEncounters(groupId, member.userId) }.getOrNull() ?: return@launch
+                if (_state.value.historyMember?.userId != member.userId) return@launch
+                _state.update { it.copy(encounters = stats) }
+                if (!stats.placesPending) return@launch
+                delay(6_000L)
+            }
+        }
+    }
+
+    private var etaJob: Job? = null
+
+    /**
+     * Works out how long it takes to get to [member] from where you are: a walk when close, else a
+     * drive from the server's router (a rough guess shows until it answers, or if it can't).
+     */
+    fun refreshMemberEta(member: GroupMemberLiveDto) {
+        val s = _state.value
+        val meId = s.currentUser?.id ?: return
+        if (member.userId == meId) return
+        val here = s.ownLocation ?: s.displayMembers.firstOrNull { it.userId == meId }?.location ?: return
+        val there = member.location ?: return
+        fun dist(aLat: Double, aLng: Double, bLat: Double, bLng: Double) =
+            com.sanka.app.service.TrackingPolicy.distanceMeters(aLat, aLng, bLat, bLng)
+        val prev = s.memberEta
+        val now = System.currentTimeMillis()
+        if (prev != null && prev.userId == member.userId && !prev.estimated && now - prev.atMs < 5 * 60_000L &&
+            dist(prev.fromLat, prev.fromLng, here.latitude, here.longitude) < 150.0 &&
+            dist(prev.toLat, prev.toLng, there.latitude, there.longitude) < 150.0
+        ) return
+        val straight = dist(here.latitude, here.longitude, there.latitude, there.longitude)
+        fun eta(seconds: Double, walking: Boolean, estimated: Boolean) = com.sanka.app.ui.history.MemberEta(
+            member.userId, seconds, walking, estimated, here.latitude, here.longitude, there.latitude, there.longitude, now
+        )
+        etaJob?.cancel()
+        if (straight < com.sanka.app.ui.history.TravelTime.WALK_UNDER_M) {
+            _state.update { it.copy(memberEta = eta(com.sanka.app.ui.history.TravelTime.walkSeconds(straight), walking = true, estimated = false)) }
+            return
+        }
+        if (prev == null || prev.userId != member.userId || prev.walking) {
+            _state.update { it.copy(memberEta = eta(com.sanka.app.ui.history.TravelTime.guessDriveSeconds(straight), walking = false, estimated = true)) }
+        }
+        etaJob = viewModelScope.launch {
+            val route = runCatching {
+                fun at(lat: Double, lng: Double) = String.format(java.util.Locale.US, "%.6f,%.6f", lat, lng)
+                repo.apiFor().getRouteEta(at(here.latitude, here.longitude), at(there.latitude, there.longitude))
+            }.getOrNull() ?: return@launch
+            if (_state.value.historyMember?.userId != member.userId) return@launch
+            _state.update { it.copy(memberEta = eta(route.durationSec, walking = false, estimated = false)) }
+        }
     }
 
     // ---- Bubble Map Spaces ----

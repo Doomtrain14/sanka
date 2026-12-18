@@ -154,6 +154,8 @@ fun SankaFloatingNavBar(
                 },
                 shape = CircleShape,
                 color = Color.Transparent,
+                // A transparent surface would otherwise inherit black text, unreadable on dark glass.
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.sankaGlass(LocalShellHaze.current, CircleShape, darkTheme)
             ) {
                 Row(
@@ -191,6 +193,7 @@ fun SankaFloatingNavBar(
             Surface(
                 shape = RoundedCornerShape(30.dp),
                 color = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()

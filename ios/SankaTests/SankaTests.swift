@@ -485,4 +485,42 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(ChatLogic.dayLabel(ChatLogic.date("2026-12-15T01:00:00Z")!, now: now, calendar: utc), "Today")
         XCTAssertEqual(ChatLogic.dayLabel(ChatLogic.date("2026-12-14T23:00:00Z")!, now: now, calendar: utc), "Yesterday")
     }
+
+    func testPreviewCameraFitsTheRouteAndProjectsBackOntoIt() {
+        let route = [(14.5560, 121.0230), (14.5500, 121.0400), (14.5454, 121.0537)]
+        let size = CGSize(width: 68, height: 68)
+        let cam = JourneyMapSnapshots.camera(fitting: route, size: size, padding: 10)!
+        let pts = JourneyMapSnapshots.project(route, camera: cam, size: size)
+        for p in pts {
+            XCTAssertTrue((9.9...58.1).contains(p.x) && (9.9...58.1).contains(p.y), "\(p) inside")
+        }
+        let span = max(pts.map(\.x).max()! - pts.map(\.x).min()!, pts.map(\.y).max()! - pts.map(\.y).min()!)
+        XCTAssertEqual(span, 48, accuracy: 0.5)
+        XCTAssertTrue(pts[0].y < pts[2].y && pts[0].x < pts[2].x, "north up, east right")
+        let tiny = JourneyMapSnapshots.camera(fitting: [(14.556, 121.023), (14.5561, 121.0231)], size: size, padding: 10)!
+        XCTAssertEqual(tiny.zoom, 16.5, accuracy: 1e-9)
+    }
+
+    func testTravelTimesAndNavigationLinks() {
+        XCTAssertEqual(TravelTime.label(20), "1 min")
+        XCTAssertEqual(TravelTime.label(725), "12 min")
+        XCTAssertEqual(TravelTime.label(3_900), "1 h 5 min")
+        XCTAssertEqual(TravelTime.googleMapsURL(lat: 14.5454, lng: 121.0537, walking: true).absoluteString,
+                       "https://www.google.com/maps/dir/?api=1&destination=14.545400,121.053700&travelmode=walking")
+        XCTAssertEqual(TravelTime.wazeURL(lat: 14.5454, lng: 121.0537).absoluteString, "https://waze.com/ul?ll=14.545400,121.053700&navigate=yes")
+        let eta = MemberEta(userId: "u", seconds: 600, walking: false, estimated: true, fromLat: 0, fromLng: 0, toLat: 0, toLng: 0, at: Date())
+        XCTAssertEqual(eta.label, "~10 min drive")
+    }
+
+    func testEncounterWording() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Manila")!
+        let now = SankaFormatting.parseISO("2026-12-18T08:00:00Z")!
+        XCTAssertEqual(MemberPageMath.encounterWhen("2026-12-18T07:10:00Z", now: now, calendar: cal), "today 3:10 PM")
+        XCTAssertEqual(MemberPageMath.encounterWhen("2026-12-17T07:10:00Z", now: now, calendar: cal), "yesterday")
+        XCTAssertEqual(MemberPageMath.encounterWhen("2026-12-01T07:10:00Z", now: now, calendar: cal), "Dec 1")
+        let jollibee = PlaceDto(name: "Jollibee")
+        XCTAssertEqual(MemberPageMath.nearMissText(EncounterDto(startedAt: "", distanceM: 180, place: jollibee)), "180 m apart near Jollibee")
+        XCTAssertEqual(MemberPageMath.nearMissText(EncounterDto(startedAt: "", minutesApart: 12, place: PlaceDto(name: "SM Aura"))), "Missed by 12 min at SM Aura")
+    }
 }

@@ -35,9 +35,16 @@ struct SankaApp: App {
 /// Observes the view model for the app-wide theme and accent.
 private struct SankaAppRoot: View {
     @ObservedObject var vm: SankaViewModel
+    /// The animated logo plays once as the app opens (not with Reduce Motion on).
+    @State private var splashDone = UIAccessibility.isReduceMotionEnabled
 
     var body: some View {
-        SankaRootShell(vm: vm, inbox: vm.inbox)
+        ZStack {
+            SankaRootShell(vm: vm, inbox: vm.inbox)
+            if !splashDone {
+                SankaSplashOverlay { splashDone = true }
+            }
+        }
             .font(.sanka(15))
             .preferredColorScheme(vm.themeMode.colorScheme)
             .tint(Color(hex: vm.accentColorHex))
