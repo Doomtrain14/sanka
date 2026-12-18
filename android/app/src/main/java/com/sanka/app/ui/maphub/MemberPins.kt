@@ -166,6 +166,8 @@ internal class MemberPinsController(private val density: Float) {
     private var lastZoom = -1.0
     private var lastBearing = -1.0
     private var lastTilt = -1.0
+    /** Where everyone's pins went while a journey replay plays (into the replay pin), or null. */
+    private var gatheredAt: LatLng? = null
 
     /** True while a moving member's badge is on screen (drives the badge animation loop). */
     var hasMovingBadge by mutableStateOf(false)
@@ -181,6 +183,7 @@ internal class MemberPinsController(private val density: Float) {
         shown = emptyList()
         hasMovingBadge = false
         lastZoom = -1.0
+        gatheredAt = null
     }
 
     fun update(map: MapLibreMap, style: Style, members: List<GroupMemberLiveDto>, serverUrl: String, selfId: String?) {
@@ -197,8 +200,41 @@ internal class MemberPinsController(private val density: Float) {
         refresh(map, style, dataChanged = false)
     }
 
-    private fun refresh(map: MapLibreMap, style: Style, dataChanged: Boolean) {
+    /**
+     * Hides every pin into the replay pin at [at], the way pins merge into a shared pin: they glide
+     * into it and fade. Until [release], updates and zooming leave them hidden.
+     */
+    fun gather(map: MapLibreMap, style: Style, at: LatLng) {
+        if (gatheredAt != null) return
+        gatheredAt = at
         if (!style.isFullyLoaded) return
+        animator?.cancel()
+        animator = null
+        animate(map, style, shown, emptyList(), gatherPoint = at)
+    }
+
+    /**
+     * Brings the pins back out of the replay pin at [at] (where they were gathered if null), the
+     * way a shared pin splits: each flies out to its spot, overshoots a touch and wobbles.
+     */
+    fun release(map: MapLibreMap, style: Style, at: LatLng?) {
+        val origin = at ?: gatheredAt ?: return
+        if (gatheredAt == null) return
+        gatheredAt = null
+        if (!style.isFullyLoaded) return
+        map.cameraPosition.let {
+            lastZoom = it.zoom
+            lastBearing = it.bearing
+            lastTilt = it.tilt
+        }
+        val target = cluster(map).map { buildPin(style, it) }
+        animator?.cancel()
+        animator = null
+        animate(map, style, emptyList(), target, gatherPoint = origin)
+    }
+
+    private fun refresh(map: MapLibreMap, style: Style, dataChanged: Boolean) {
+        if (!style.isFullyLoaded || gatheredAt != null) return
         map.cameraPosition.let {
             lastZoom = it.zoom
             lastBearing = it.bearing
@@ -395,9 +431,10 @@ internal class MemberPinsController(private val density: Float) {
     /**
      * Merging: the pins slide into the shared pin and fade, then it lands with a springy bounce and
      * a little wobble on its tip. Splitting: the shared pin puffs and fades while each person's pin
-     * flies out to its spot, overshoots a touch and settles, wobbling.
+     * flies out to its spot, overshoots a touch and settles, wobbling. With a [gatherPoint], pins
+     * leaving without a new pin to go to merge into that point, and new pins split out of it.
      */
-    private fun animate(map: MapLibreMap, style: Style, from: List<Pin>, to: List<Pin>) {
+    private fun animate(map: MapLibreMap, style: Style, from: List<Pin>, to: List<Pin>, gatherPoint: LatLng? = null) {
         clearSprites()
         val host = overlay
         if (host == null || !host.isAttachedToWindow) {
@@ -415,8 +452,8 @@ internal class MemberPinsController(private val density: Float) {
         val entering = to.filter { it.key !in fromKeys }.mapIndexed { i, p ->
             val sources = p.memberIds.mapNotNull { fromByMember[it]?.key }.toSet()
             val origin = fromByMember[p.memberIds.first()]
-            val oLat = origin?.lat ?: p.lat
-            val oLng = origin?.lng ?: p.lng
+            val oLat = origin?.lat ?: gatherPoint?.latitude ?: p.lat
+            val oLng = origin?.lng ?: gatherPoint?.longitude ?: p.lng
             // Tilt away from where it came from so a split looks like the pins spring apart.
             val tilt = if (sources.size > 1) (if (i % 2 == 0) 10.0 else -10.0) else (if (p.lng >= oLng) 8.0 else -8.0)
             Entering(p, oLat, oLng, merged = sources.size > 1, tilt = tilt)
@@ -424,7 +461,12 @@ internal class MemberPinsController(private val density: Float) {
         val exiting = from.filter { it.key !in toKeys }.map { p ->
             val targets = p.memberIds.mapNotNull { toByMember[it]?.key }.toSet()
             val dest = toByMember[p.memberIds.first()]
-            Exiting(p, dest?.lat ?: p.lat, dest?.lng ?: p.lng, absorbed = targets.size == 1)
+            Exiting(
+                p,
+                dest?.lat ?: gatherPoint?.latitude ?: p.lat,
+                dest?.lng ?: gatherPoint?.longitude ?: p.lng,
+                absorbed = targets.size == 1 || (targets.isEmpty() && gatherPoint != null)
+            )
         }
         shown = to
         hasMovingBadge = to.any { it.badge != null }

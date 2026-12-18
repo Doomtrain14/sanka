@@ -386,6 +386,7 @@ struct MapHubView: View {
             // Routes show only for a picked journey; a member's page alone keeps the map clear.
             highlightedSegments: vm.selectedJourney.map { Set($0.segments) } ?? [],
             replay: vm.replay,
+            replayMember: vm.historyMember.map { h in vm.displayMembers.first { $0.userId == h.userId } ?? h },
             viewport: vm.mapViewport,
             onUserMoving: { moving in vm.setMapUserMoving(moving) }
         )

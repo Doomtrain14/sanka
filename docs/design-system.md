@@ -69,7 +69,7 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 - **Sheet & Panel Springs**: Snappy, zero-jank spring (`response: 0.34, dampingFraction: 0.84` on iOS; `Spring.DampingRatioNoBouncy, StiffnessMediumLow` on Android).
 - **Friend Map Markers**: Smooth coordinate interpolation between updates + subtle breathing pulse ring when actively moving.
 - **Pin Merge / Split Recoil**: Damped spring (2.4 Hz, damping 0.42, ~23% overshoot) for scale and position over 0.8 s, plus a decaying ±8–10° wobble pivoting on the pin's tip.
-- **Journey Replay**: The path dims to gray and fills in with activity colors behind the moving dot, which is the animated activity badge with a live speed chip; the sheet collapses to a compact player whose location line slides to each new place.
+- **Journey Replay**: The path dims to gray and fills in with activity colors behind the moving marker, which is the person's PhotoPin with a 20 activity badge (stepping, rolling) and a dark speed capsule on the head's upper-right rim; the other pins merge into it while it plays and split back out when it pauses or stops; the sheet collapses to a compact player whose location line slides to each new place.
 - **Map Animations Off the Style**: Anything that moves every frame (merging/splitting pins, the replay marker) is a native view over the map, never a per-frame GeoJSON update.
 - **Activity Badge Morph**: Animated crossfade + scale transition when a member transitions between stationary, walking, and driving.
 - **Bubble Map Studio**: Translucent radar circle smoothly interpolates radius in real time with slider changes + tactile haptic ticks.

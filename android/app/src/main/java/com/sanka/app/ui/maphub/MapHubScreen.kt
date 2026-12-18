@@ -307,6 +307,7 @@ private fun PhoneMapHub(
             // Routes show only for a picked journey; a member's page alone keeps the map clear.
             highlightedSegments = state.selectedJourney?.segments?.toSet() ?: emptySet(),
             replay = replay,
+            replayMember = state.historyMember?.let { h -> state.displayMembers.firstOrNull { it.userId == h.userId } ?: h },
             bubbleDraft = null,
             cameraTarget = state.cameraTarget,
             darkTheme = darkTheme,
@@ -551,6 +552,7 @@ private fun TabletMapHub(
             // Routes show only for a picked journey; a member's page alone keeps the map clear.
             highlightedSegments = state.selectedJourney?.segments?.toSet() ?: emptySet(),
             replay = replay,
+            replayMember = state.historyMember?.let { h -> state.displayMembers.firstOrNull { it.userId == h.userId } ?: h },
             bubbleDraft = null,
             cameraTarget = state.cameraTarget,
             darkTheme = darkTheme,

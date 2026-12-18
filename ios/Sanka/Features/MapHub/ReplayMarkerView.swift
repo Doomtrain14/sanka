@@ -1,11 +1,21 @@
 import UIKit
 
-/// The dot of a journey replay: the activity badge (walk, run, drive, stop) stepping or rolling
-/// with a sonar pulse, and the speed at that moment in a chip beside it. A view over the map, so it
-/// moves every frame without touching the map's sources; its `center` is the badge center.
+/// The person being replayed: their PhotoPin, the same size as on the map, with what they were doing
+/// at that moment in a small badge on the head's upper-right rim (stepping, rolling or still) and
+/// the speed in a capsule beside it, and a sonar pulse round the head while they move. A view over
+/// the map, so it moves every frame without touching the map's sources; its `center` is the pin's
+/// tip (like the map's pins).
 final class ReplayMarkerView: UIView {
-    private let radius: CGFloat = 16
-    private let halo = CAShapeLayer()
+    /// The PhotoPin without a speed chip (82 x 86 design units).
+    private static let pinSize = CGSize(width: 82 * PhotoPinRenderer.pinScale, height: 86 * PhotoPinRenderer.pinScale)
+    /// Room either side of the pin for the speed capsule.
+    private static let side: CGFloat = 64
+    private let headCenter: CGPoint
+    private let headRadius: CGFloat
+    private let badgeCenter: CGPoint
+    private let badgeRadius: CGFloat = 10
+
+    private let pinView = UIImageView()
     private let pulse = CAShapeLayer()
     private let chip = UIView()
     private let speedLabel = UILabel()
@@ -15,36 +25,46 @@ final class ReplayMarkerView: UIView {
     private var speedKmh: Int?
 
     override init(frame: CGRect) {
-        super.init(frame: CGRect(x: 0, y: 0, width: 68, height: 68))
+        let s = PhotoPinRenderer.pinScale
+        headCenter = CGPoint(x: Self.side + 41 * s, y: 45 * s)
+        headRadius = 23 * s
+        let angle = 40.0 * Double.pi / 180
+        badgeCenter = CGPoint(x: headCenter.x + headRadius * CGFloat(cos(angle)), y: headCenter.y - headRadius * CGFloat(sin(angle)))
+        super.init(frame: CGRect(x: 0, y: 0, width: Self.pinSize.width + Self.side * 2, height: Self.pinSize.height))
+        layer.anchorPoint = CGPoint(x: 0.5, y: 1)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         clipsToBounds = false
-        let mid = CGPoint(x: bounds.midX, y: bounds.midY)
 
-        halo.path = UIBezierPath(arcCenter: mid, radius: radius + 5, startAngle: 0, endAngle: .pi * 2, clockwise: true).cgPath
-        layer.addSublayer(halo)
-
-        pulse.frame = bounds
-        pulse.path = UIBezierPath(arcCenter: mid, radius: radius, startAngle: 0, endAngle: .pi * 2, clockwise: true).cgPath
+        pulse.frame = CGRect(x: headCenter.x - headRadius, y: headCenter.y - headRadius, width: headRadius * 2, height: headRadius * 2)
+        pulse.path = UIBezierPath(ovalIn: pulse.bounds).cgPath
         pulse.fillColor = UIColor.clear.cgColor
         pulse.lineWidth = 2.4
         layer.addSublayer(pulse)
 
+        pinView.frame = CGRect(origin: CGPoint(x: Self.side, y: 0), size: Self.pinSize)
+        addSubview(pinView)
+
         chip.backgroundColor = UIColor(hexString: "#21252B").withAlphaComponent(0.94)
-        chip.layer.cornerRadius = 12.5
+        chip.layer.cornerRadius = badgeRadius
         chip.layer.borderWidth = 1
         chip.layer.borderColor = UIColor.white.withAlphaComponent(0.43).cgColor
         chip.addSubview(speedLabel)
         addSubview(chip)
 
         // The badge image has a small margin around its white ring.
-        let side = radius * 2 * 8.4 / 7.9
-        badge.frame = CGRect(x: mid.x - side / 2, y: mid.y - side / 2, width: side, height: side)
+        let size = badgeRadius * 2 * 8.4 / 7.9
+        badge.frame = CGRect(x: badgeCenter.x - size / 2, y: badgeCenter.y - size / 2, width: size, height: size)
         addSubview(badge)
         setActivity("stationary", speedKmh: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The person's PhotoPin (drawn without its own badge).
+    func setPin(_ image: UIImage?) {
+        pinView.image = image
+    }
 
     /// Activity bucket (walking, running, driving, stationary) and current speed.
     func setActivity(_ bucket: String, speedKmh: Int?) {
@@ -52,14 +72,12 @@ final class ReplayMarkerView: UIView {
         let speed = moving ? speedKmh.flatMap { $0 >= 1 ? $0 : nil } : nil
         if bucket != activity {
             activity = bucket
-            let color = UIColor(hexString: SankaColors.activityHex(bucket))
             badge.image = badges[bucket] ?? {
                 let img = PhotoPinRenderer.renderActivityBadge(bucket)
                 badges[bucket] = img
                 return img
             }()
-            halo.fillColor = color.withAlphaComponent(0.24).cgColor
-            pulse.strokeColor = color.cgColor
+            pulse.strokeColor = UIColor(hexString: SankaColors.activityHex(bucket)).cgColor
             restartAnimations()
         }
         if speed != self.speedKmh {
@@ -74,17 +92,18 @@ final class ReplayMarkerView: UIView {
             return
         }
         let text = NSMutableAttributedString(string: "\(speed)", attributes: [
-            .font: UIFont.systemFont(ofSize: 13.5, weight: .bold), .foregroundColor: UIColor.white
+            .font: UIFont.systemFont(ofSize: 12, weight: .bold), .foregroundColor: UIColor.white
         ])
         text.append(NSAttributedString(string: " km/h", attributes: [
-            .font: UIFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: UIColor.white.withAlphaComponent(0.84)
+            .font: UIFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: UIColor.white.withAlphaComponent(0.84)
         ]))
         speedLabel.attributedText = text
         speedLabel.sizeToFit()
-        let textLeft = radius + 6
-        // The chip starts under the badge and runs to the right of it.
-        chip.frame = CGRect(x: bounds.midX, y: bounds.midY - 12.5, width: textLeft + speedLabel.bounds.width + 10, height: 25)
-        speedLabel.frame.origin = CGPoint(x: textLeft, y: (25 - speedLabel.bounds.height) / 2)
+        let textLeft = badgeRadius + 4
+        let h = badgeRadius * 2
+        // The capsule starts under the badge and runs to the right of it.
+        chip.frame = CGRect(x: badgeCenter.x, y: badgeCenter.y - h / 2, width: textLeft + speedLabel.bounds.width + 7, height: h)
+        speedLabel.frame.origin = CGPoint(x: textLeft, y: (h - speedLabel.bounds.height) / 2)
         chip.isHidden = false
     }
 
@@ -104,9 +123,9 @@ final class ReplayMarkerView: UIView {
 
         let grow = CABasicAnimation(keyPath: "transform.scale")
         grow.fromValue = 1
-        grow.toValue = (radius + 16) / radius
+        grow.toValue = (headRadius + 14) / headRadius
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.8
+        fade.fromValue = 0.75
         fade.toValue = 0
         let sonar = CAAnimationGroup()
         sonar.animations = [grow, fade]
@@ -119,7 +138,7 @@ final class ReplayMarkerView: UIView {
             let hz = activity == "running" ? 2.9 : 1.8
             let hop = CABasicAnimation(keyPath: "transform.translation.y")
             hop.fromValue = 0
-            hop.toValue = activity == "running" ? -3.2 : -2.6
+            hop.toValue = activity == "running" ? -2.4 : -2.0
             hop.duration = 0.5 / hz
             hop.autoreverses = true
             hop.repeatCount = .infinity
@@ -127,13 +146,13 @@ final class ReplayMarkerView: UIView {
             badge.layer.add(hop, forKey: "step")
         default:
             let roll = CAKeyframeAnimation(keyPath: "transform.translation.x")
-            roll.values = [0, 1.8, 0, -1.8, 0]
+            roll.values = [0, 1.3, 0, -1.3, 0]
             roll.duration = 1 / 0.9
             roll.repeatCount = .infinity
             badge.layer.add(roll, forKey: "roll")
             let bump = CABasicAnimation(keyPath: "transform.translation.y")
             bump.fromValue = 0
-            bump.toValue = -0.8
+            bump.toValue = -0.6
             bump.duration = 0.5 / 3.6
             bump.autoreverses = true
             bump.repeatCount = .infinity

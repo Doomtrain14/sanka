@@ -89,6 +89,8 @@ fun MapLibreMapView(
     /** Segment indexes of the selected journey (drawn bold, the rest dimmed), or null for none. */
     highlightedSegments: Set<Int>? = null,
     replay: JourneyReplayController? = null,
+    /** Whose journey is replayed: the moving marker is their PhotoPin. */
+    replayMember: GroupMemberLiveDto? = null,
     bubbleDraft: BubbleDraft?,
     cameraTarget: CameraTarget?,
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -235,65 +237,97 @@ fun MapLibreMapView(
         }
     }
 
+    // The replay marker is the replayed person's PhotoPin (their photo once it has loaded).
+    LaunchedEffect(replayMember?.userId, replayMember?.avatarUrl, replayMember?.displayName, replayMember?.avatarColor, serverUrl, currentUserId) {
+        val m = replayMember
+        if (m == null) {
+            replayMarker.pin = null
+            return@LaunchedEffect
+        }
+        val url = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
+        fun draw(photo: android.graphics.Bitmap?) = PhotoPinRenderer.drawPhotoPinBitmap(
+            avatar = photo,
+            displayName = m.displayName,
+            avatarColorHex = m.avatarColor,
+            activityColorHex = SankaColors.activityHex("stationary"),
+            isSelf = m.userId == currentUserId,
+            showBadge = false
+        )
+        val cached = AvatarImageCache.getCached(url)
+        replayMarker.pin = draw(cached)
+        if (url != null && cached == null) AvatarImageCache.load(url)?.let { replayMarker.pin = draw(it) }
+    }
+
     // Journey replay: the trail and the current activity's glow change every frame, so only their
     // sources are touched; the marker is a view. While following, the camera keeps it centered.
+    // While it plays, everyone else's pins hide in the marker; pausing or stopping lets them out.
     LaunchedEffect(replay, styleReady.value) {
         val controller = replay ?: return@LaunchedEffect
         if (!styleReady.value) return@LaunchedEffect
         var lastSeg = Int.MIN_VALUE
         var ghosted = false
-        snapshotFlow { controller.frame to controller.follow }.collect { (frame, follow) ->
-            val map = mapRef.value ?: return@collect
-            val style = map.style ?: return@collect
-            if (!style.isFullyLoaded) return@collect
-            // While replaying, the journey's own lines turn a quiet gray: only the trail behind
-            // the dot is in color.
-            if ((frame != null) != ghosted) {
-                ghosted = frame != null
-                applyReplayGhost(style, ghosted, latestDark.value)
-            }
-            val trail = frame?.trail.orEmpty().filter { it.points.size >= 2 }.map { run ->
-                Feature.fromGeometry(LineString.fromLngLats(run.points.map { Point.fromLngLat(it.second, it.first) })).apply {
-                    addStringProperty("color", SankaColors.activityHex(run.activity))
+        var lastAt: LatLng? = null
+        try {
+            snapshotFlow { Triple(controller.frame, controller.follow, controller.playing) }.collect { (frame, follow, playing) ->
+                val map = mapRef.value ?: return@collect
+                val style = map.style ?: return@collect
+                if (!style.isFullyLoaded) return@collect
+                if (frame != null) lastAt = LatLng(frame.lat, frame.lng)
+                if (playing && frame != null) pins.gather(map, style, LatLng(frame.lat, frame.lng)) else if (!playing) pins.release(map, style, lastAt)
+                // While replaying, the journey's own lines turn a quiet gray: only the trail behind
+                // the dot is in color.
+                if ((frame != null) != ghosted) {
+                    ghosted = frame != null
+                    applyReplayGhost(style, ghosted, latestDark.value)
+                }
+                val trail = frame?.trail.orEmpty().filter { it.points.size >= 2 }.map { run ->
+                    Feature.fromGeometry(LineString.fromLngLats(run.points.map { Point.fromLngLat(it.second, it.first) })).apply {
+                        addStringProperty("color", SankaColors.activityHex(run.activity))
+                    }
+                }
+                style.getSourceAs<GeoJsonSource>(SRC_REPLAY_TRAIL)?.setGeoJson(FeatureCollection.fromFeatures(trail))
+
+                // A soft neutral halo runs along the activity being replayed, so you see where this
+                // walk or drive goes without coloring it before the dot gets there.
+                val seg = frame?.seg ?: -1
+                if (seg != lastSeg) {
+                    lastSeg = seg
+                    val s = latestSegments.value.getOrNull(seg)
+                    val current = if (s != null && !s.isStop && s.points.size >= 2) {
+                        val line = smoothLine(s.points.map { it.latitude to it.longitude })
+                        listOf(Feature.fromGeometry(LineString.fromLngLats(line.map { Point.fromLngLat(it.second, it.first) })))
+                    } else emptyList()
+                    style.getSourceAs<GeoJsonSource>(SRC_REPLAY_CURRENT)?.setGeoJson(FeatureCollection.fromFeatures(current))
+                }
+
+                if (frame != null && follow) {
+                    val insets = latestInsets.value()
+                    map.moveCamera(
+                        CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder(map.cameraPosition)
+                                .target(LatLng(frame.lat, frame.lng))
+                                .padding(insets.left.toDouble(), insets.top.toDouble(), insets.right.toDouble(), insets.bottom.toDouble())
+                                .build()
+                        )
+                    )
+                }
+
+                if (frame != null) {
+                    replayMarker.activity = SankaColors.activityBucket(frame.activity)
+                    replayMarker.speedKmh = (frame.speedMps * 3.6).roundToInt().takeIf { it >= 1 }
+                    replayAt.value = LatLng(frame.lat, frame.lng)
+                    placeReplayMarker(map)
+                    replayMarker.visibility = View.VISIBLE
+                } else {
+                    replayAt.value = null
+                    replayMarker.visibility = View.GONE
                 }
             }
-            style.getSourceAs<GeoJsonSource>(SRC_REPLAY_TRAIL)?.setGeoJson(FeatureCollection.fromFeatures(trail))
-
-            // A soft neutral halo runs along the activity being replayed, so you see where this
-            // walk or drive goes without coloring it before the dot gets there.
-            val seg = frame?.seg ?: -1
-            if (seg != lastSeg) {
-                lastSeg = seg
-                val s = latestSegments.value.getOrNull(seg)
-                val current = if (s != null && !s.isStop && s.points.size >= 2) {
-                    val line = smoothLine(s.points.map { it.latitude to it.longitude })
-                    listOf(Feature.fromGeometry(LineString.fromLngLats(line.map { Point.fromLngLat(it.second, it.first) })))
-                } else emptyList()
-                style.getSourceAs<GeoJsonSource>(SRC_REPLAY_CURRENT)?.setGeoJson(FeatureCollection.fromFeatures(current))
-            }
-
-            if (frame != null && follow) {
-                val insets = latestInsets.value()
-                map.moveCamera(
-                    CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder(map.cameraPosition)
-                            .target(LatLng(frame.lat, frame.lng))
-                            .padding(insets.left.toDouble(), insets.top.toDouble(), insets.right.toDouble(), insets.bottom.toDouble())
-                            .build()
-                    )
-                )
-            }
-
-            if (frame != null) {
-                replayMarker.activity = SankaColors.activityBucket(frame.activity)
-                replayMarker.speedKmh = (frame.speedMps * 3.6).roundToInt().takeIf { it >= 1 }
-                replayAt.value = LatLng(frame.lat, frame.lng)
-                placeReplayMarker(map)
-                replayMarker.visibility = View.VISIBLE
-            } else {
-                replayAt.value = null
-                replayMarker.visibility = View.GONE
-            }
+        } finally {
+            // The replay went away mid-play (page closed, map rebuilt): never leave pins hidden.
+            val map = mapRef.value
+            val style = map?.style
+            if (map != null && style != null) runCatching { pins.release(map, style, lastAt) }
         }
     }
     LaunchedEffect(cameraTarget?.seq, mapRef.value) {

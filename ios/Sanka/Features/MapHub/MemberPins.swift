@@ -134,6 +134,8 @@ final class MemberPinsController: NSObject {
     private var shown: [Pin] = []
     private var lastZoom: Double = -1
     private var lastDirection: Double = -1
+    /// Where everyone's pins went while a journey replay plays (into the replay pin), or nil.
+    private var gatheredAt: CLLocationCoordinate2D?
 
     private var transition: CADisplayLink?
     private var transitionStart: CFTimeInterval = 0
@@ -163,6 +165,29 @@ final class MemberPinsController: NSObject {
         pinImages.removeAll()
         shown = []
         lastZoom = -1
+        gatheredAt = nil
+    }
+
+    /// Hides every pin into the replay pin at `point`, the way pins merge into a shared pin: they
+    /// glide into it and fade. Until `release`, updates and zooming leave them hidden.
+    func gather(mapView: MLNMapView, style: MLNStyle, at point: CLLocationCoordinate2D) {
+        guard gatheredAt == nil else { return }
+        gatheredAt = point
+        stopTransition()
+        animate(mapView, style, from: shown, to: [], gatherPoint: point)
+    }
+
+    /// Brings the pins back out of the replay pin at `point` (where they were gathered if nil), the
+    /// way a shared pin splits: each flies out to its spot, overshoots a touch and wobbles.
+    func release(mapView: MLNMapView, style: MLNStyle, at point: CLLocationCoordinate2D?) {
+        guard let gathered = gatheredAt else { return }
+        gatheredAt = nil
+        lastZoom = mapView.zoomLevel
+        lastDirection = mapView.direction
+        var missing: [URL] = []
+        let target = cluster(mapView).map { buildPin(style, $0, missing: &missing) }
+        stopTransition()
+        animate(mapView, style, from: [], to: target, gatherPoint: point ?? gathered)
     }
 
     func update(mapView: MLNMapView, style: MLNStyle, members: [GroupMemberLiveDto], serverURL: String, selfId: String?) -> [URL] {
@@ -181,6 +206,7 @@ final class MemberPinsController: NSObject {
     /// Returns photos that still need downloading.
     @discardableResult
     private func refresh(mapView: MLNMapView, style: MLNStyle, dataChanged: Bool) -> [URL] {
+        guard gatheredAt == nil else { return [] }
         lastZoom = mapView.zoomLevel
         lastDirection = mapView.direction
         let groups = cluster(mapView)
@@ -364,8 +390,9 @@ final class MemberPinsController: NSObject {
 
     /// Merging: the pins slide into the shared pin and fade, then it lands with a springy bounce and
     /// a little wobble on its tip. Splitting: the shared pin puffs and fades while each person's pin
-    /// flies out to its spot, overshoots a touch and settles, wobbling.
-    private func animate(_ mapView: MLNMapView, _ style: MLNStyle, from: [Pin], to: [Pin]) {
+    /// flies out to its spot, overshoots a touch and settles, wobbling. With a `gatherPoint`, pins
+    /// leaving without a new pin to go to merge into that point, and new pins split out of it.
+    private func animate(_ mapView: MLNMapView, _ style: MLNStyle, from: [Pin], to: [Pin], gatherPoint: CLLocationCoordinate2D? = nil) {
         guard let host = overlay, host.window != nil else {
             commit(style, to)
             return
@@ -380,7 +407,7 @@ final class MemberPinsController: NSObject {
         struct Exiting { let pin: Pin; let dest: CLLocationCoordinate2D; let absorbed: Bool }
         let entering: [Entering] = to.filter { !fromKeys.contains($0.key) }.enumerated().map { i, p in
             let sources = Set(p.memberIds.compactMap { fromByMember[$0]?.key })
-            let origin = fromByMember[p.memberIds[0]]?.coordinate ?? p.coordinate
+            let origin = fromByMember[p.memberIds[0]]?.coordinate ?? gatherPoint ?? p.coordinate
             // Tilt away from where it came from so a split looks like the pins spring apart.
             let dx = p.coordinate.longitude - origin.longitude
             let tilt = sources.count > 1 ? (i % 2 == 0 ? 10.0 : -10.0) : (dx >= 0 ? 8.0 : -8.0)
@@ -388,8 +415,8 @@ final class MemberPinsController: NSObject {
         }
         let exiting: [Exiting] = from.filter { !toKeys.contains($0.key) }.map { p in
             let targets = Set(p.memberIds.compactMap { toByMember[$0]?.key })
-            let dest = toByMember[p.memberIds[0]]?.coordinate ?? p.coordinate
-            return Exiting(pin: p, dest: dest, absorbed: targets.count == 1)
+            let dest = toByMember[p.memberIds[0]]?.coordinate ?? gatherPoint ?? p.coordinate
+            return Exiting(pin: p, dest: dest, absorbed: targets.count == 1 || (targets.isEmpty && gatherPoint != nil))
         }
         shown = to
         updateBadgeLoop(style, moving: to.contains { $0.badge != nil })

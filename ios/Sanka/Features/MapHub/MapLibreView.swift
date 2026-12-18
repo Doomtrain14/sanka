@@ -86,13 +86,15 @@ enum PhotoPinRenderer {
 
     /// A single PhotoPin. With `speedKmh` (the person is moving) the pin gets a "42 km/h" chip next
     /// to the badge and leaves the badge itself out: the map draws it on its own animated layer.
+    /// Without `showBadge` there is neither (the replay pin draws its own).
     static func renderPin(
         avatar: UIImage?,
         displayName: String,
         avatarColorHex: String,
         activityType: String,
         isSelf: Bool = false,
-        speedKmh: Int? = nil
+        speedKmh: Int? = nil,
+        showBadge: Bool = true
     ) -> UIImage {
         // Exact logo pin ratio: outerR = 23.0, spanY = 23.0 * 1.52 = 35.0 (matches logo's 1.529 ratio 1:1!)
         // Designed on an 82 x 86 pt canvas and drawn larger (112 pt tall) so pins read easily.
@@ -197,7 +199,7 @@ enum PhotoPinRenderer {
             let badgeCenter = CGPoint(x: cx + outerR * 0.70, y: cy + outerR * 0.58)
             if let speedKmh {
                 drawSpeedChip(cg, badgeCenter: badgeCenter, speedKmh: speedKmh)
-            } else {
+            } else if showBadge {
                 drawActivityBadge(at: badgeCenter, radius: badgeRadius, activityType: activityType)
             }
         }
@@ -515,6 +517,8 @@ struct MapLibreView: UIViewRepresentable {
     /// Indexes of history segments to draw, highlighted (a selected journey); the rest stays hidden.
     var highlightedSegments: Set<Int>? = nil
     var replay: JourneyReplayController? = nil
+    /// Whose journey is replayed: the moving marker is their PhotoPin.
+    var replayMember: GroupMemberLiveDto? = nil
     /// Told about every camera change (for views over the map).
     var viewport: MapViewportModel? = nil
     /// Called with true when the user starts moving the map by hand, false once it settles.
@@ -568,6 +572,8 @@ struct MapLibreView: UIViewRepresentable {
             }
         }
 
+        applyReplayMember(context.coordinator)
+
         if context.coordinator.lastDark != isDark {
             context.coordinator.lastDark = isDark
             context.coordinator.styleLoaded = false
@@ -594,6 +600,32 @@ struct MapLibreView: UIViewRepresentable {
                 insets: cameraInsets
             )
             mapView.setCenter(center, zoomLevel: target.zoom, animated: true)
+        }
+    }
+
+    /// The replay marker shows the replayed person's PhotoPin (their photo once it has loaded).
+    private func applyReplayMember(_ coordinator: Coordinator) {
+        let selfId = currentUserId
+        let sig = replayMember.map { "\($0.userId)|\($0.displayName)|\($0.avatarColor)|\($0.avatarURL ?? "")|\(serverURL)|\(selfId ?? "")" }
+        guard sig != coordinator.replayPinSignature else { return }
+        coordinator.replayPinSignature = sig
+        guard let m = replayMember else {
+            coordinator.setReplayPin(nil)
+            return
+        }
+        func render(_ photo: UIImage?) -> UIImage {
+            PhotoPinRenderer.renderPin(avatar: photo, displayName: m.displayName, avatarColorHex: m.avatarColor,
+                                       activityType: "stationary", isSelf: m.userId == selfId, showBadge: false)
+        }
+        let url = AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: m.avatarURL)
+        let cached = AvatarImageCache.shared.cachedImage(for: url)
+        coordinator.setReplayPin(render(cached))
+        if let url, cached == nil {
+            Task { [weak coordinator] in
+                guard let photo = await AvatarImageCache.shared.loadImage(from: url),
+                      let coordinator, coordinator.replayPinSignature == sig else { return }
+                coordinator.setReplayPin(render(photo))
+            }
         }
     }
 
@@ -817,6 +849,14 @@ struct MapLibreView: UIViewRepresentable {
         private var replayMarker: ReplayMarkerView?
         /// Where the replay marker is, so it follows the map when the camera moves by hand.
         private var replayAt: CLLocationCoordinate2D?
+        /// Where the replay last was, for letting the other pins out of it once it stops.
+        private var lastReplayAt: CLLocationCoordinate2D?
+        /// Who the replay marker currently shows.
+        var replayPinSignature: String?
+
+        func setReplayPin(_ image: UIImage?) {
+            MainActor.assumeIsolated { replayMarker?.setPin(image) }
+        }
 
         func attachReplayMarker(to mapView: MLNMapView) {
             MainActor.assumeIsolated {
@@ -858,6 +898,16 @@ struct MapLibreView: UIViewRepresentable {
             let trailSrc = style.source(withIdentifier: "sanka-replay-trail-src") as? MLNShapeSource
             let currentSrc = style.source(withIdentifier: "sanka-replay-current-src") as? MLNShapeSource
             setGhost(frame != nil, style: style)
+            // While it plays everyone else's pins hide in the replay pin; pausing or stopping lets them out.
+            let playing = MainActor.assumeIsolated { replay?.playing == true }
+            if let frame {
+                lastReplayAt = CLLocationCoordinate2D(latitude: frame.lat, longitude: frame.lng)
+            }
+            if playing, let at = lastReplayAt, frame != nil {
+                pins.gather(mapView: mapView, style: style, at: at)
+            } else if !playing {
+                pins.release(mapView: mapView, style: style, at: lastReplayAt)
+            }
             if let frame {
                 let runs: [MLNPolylineFeature] = frame.trail.compactMap { run in
                     guard run.coordinates.count >= 2 else { return nil }

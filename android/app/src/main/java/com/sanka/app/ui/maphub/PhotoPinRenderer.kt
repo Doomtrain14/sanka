@@ -27,6 +27,7 @@ object PhotoPinRenderer {
     /**
      * A single PhotoPin. With [speedKmh] (the person is moving) the pin gets a "42 km/h" chip next
      * to the badge and leaves the badge itself out: the map draws it on its own animated layer.
+     * Without [showBadge] there is neither (the replay pin draws its own).
      */
     fun drawPhotoPinBitmap(
         avatar: Bitmap?,
@@ -35,7 +36,8 @@ object PhotoPinRenderer {
         activityColorHex: String,
         isSelf: Boolean = false,
         activityType: String = "stationary",
-        speedKmh: Int? = null
+        speedKmh: Int? = null,
+        showBadge: Boolean = true
     ): Bitmap {
         // Moving pins are wider (same anchor and head position) to make room for the speed chip.
         val width = if (speedKmh != null) 300 else 200
@@ -160,7 +162,7 @@ object PhotoPinRenderer {
         val by = height + BADGE_DY
         if (speedKmh != null) {
             drawSpeedChip(canvas, bx, by, speedKmh)
-        } else {
+        } else if (showBadge) {
             drawActivityBadge(canvas, bx, by, BADGE_R, activityType, activityColor)
         }
 
