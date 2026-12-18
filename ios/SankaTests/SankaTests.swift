@@ -69,6 +69,19 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(TimelineLabels.journeyTitle(start: nil, end: nil, ongoing: false), "Journey")
     }
 
+    func testActivitiesInsideAMallReadInItAndLandmarksAreNotSaidTwice() {
+        func label(_ name: String, near: Bool = false, inside: Bool = false) -> PlaceLabel {
+            TimelineLabels.placeLabel(PlaceDto(name: name, area: "Pasay", distM: near ? 200 : 0, inside: inside),
+                                      latitude: 14.5, longitude: 121.0, bubbles: [])!
+        }
+        let mall = label("SM Aura", inside: true)
+        XCTAssertEqual(TimelineLabels.segmentPlaceText(mall, stopped: false), "in SM Aura · Pasay")
+        XCTAssertEqual(TimelineLabels.segmentPlaceText(mall, stopped: true), "at SM Aura · Pasay")
+        let landmark = label("Jollibee", near: true)
+        XCTAssertEqual(TimelineLabels.segmentPlaceText(landmark, stopped: true), "near Jollibee · Pasay")
+        XCTAssertEqual(TimelineLabels.segmentPlaceText(landmark, stopped: false), "near Jollibee · Pasay")
+    }
+
     func testCameraFitZoomsOutForLongerJourneys() {
         let short = SankaGeoMath.cameraToFit([(14.60, 121.0), (14.605, 121.0)])
         let long = SankaGeoMath.cameraToFit([(14.60, 121.0), (14.70, 121.0)])
@@ -347,11 +360,9 @@ final class SankaTests: XCTestCase {
         XCTAssertNil(MemberPageMath.stillSince(hist([entry("stay", "2026-12-18T01:30:00Z", "2026-12-18T04:00:00Z")]), now: now))
         XCTAssertNil(MemberPageMath.stillSince(hist([atOffice, entry("journey", "2026-12-18T04:56:00Z", "2026-12-18T04:59:00Z")]), now: now))
 
-        let today = MemberPageMath.sinceLabels("2026-12-18T01:30:00Z", now: now, calendar: cal)
-        XCTAssertEqual(today.value, "Since 9:30 AM")
-        let yesterday = MemberPageMath.sinceLabels("2026-12-17T06:58:00Z", now: now, calendar: cal)
-        XCTAssertEqual(yesterday.value, "Since yesterday")
-        XCTAssertEqual(yesterday.caption, "At this place · 2:58 PM")
+        XCTAssertEqual(MemberPageMath.sinceLabel("2026-12-18T01:30:00Z", now: now, calendar: cal), "Since 9:30 AM")
+        XCTAssertEqual(MemberPageMath.sinceLabel("2026-12-17T06:58:00Z", now: now, calendar: cal), "Since yesterday 2:58 PM")
+        XCTAssertEqual(MemberPageMath.sinceLabel("2026-12-01T06:58:00Z", now: now, calendar: cal), "Since Dec 1")
     }
 
     func testOffscreenPeopleGetAChipOnTheEdgeTowardsThem() {

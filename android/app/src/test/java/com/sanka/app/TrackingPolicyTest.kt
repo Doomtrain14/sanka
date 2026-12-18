@@ -220,6 +220,19 @@ class TimelineLabelTest {
     }
 
     @Test
+    fun activitiesInsideAMallReadInItAndLandmarksAreNotSaidTwice() {
+        fun label(name: String, near: Boolean = false, inside: Boolean = false) = com.sanka.app.ui.history.placeLabel(
+            com.sanka.app.data.model.PlaceDto(name = name, area = "Pasay", distM = if (near) 200 else 0, inside = inside), 14.5, 121.0, emptyList()
+        )!!
+        val mall = label("SM Aura", inside = true)
+        assertEquals("in SM Aura · Pasay", com.sanka.app.ui.history.segmentPlaceText(mall, stopped = false))
+        assertEquals("at SM Aura · Pasay", com.sanka.app.ui.history.segmentPlaceText(mall, stopped = true))
+        val landmark = label("Jollibee", near = true)
+        assertEquals("near Jollibee · Pasay", com.sanka.app.ui.history.segmentPlaceText(landmark, stopped = true))
+        assertEquals("near Jollibee · Pasay", com.sanka.app.ui.history.segmentPlaceText(landmark, stopped = false))
+    }
+
+    @Test
     fun cameraZoomsOutForLongerJourneys() {
         val short = com.sanka.app.ui.cameraToFit(listOf(14.60 to 121.0, 14.605 to 121.0))
         val long = com.sanka.app.ui.cameraToFit(listOf(14.60 to 121.0, 14.70 to 121.0))
@@ -483,12 +496,9 @@ class MemberPageTest {
     @Test
     fun sinceLabelNamesTheDayWhenItWasntToday() {
         val today = java.time.LocalDate.of(2026, 12, 18)
-        val (v1, c1) = com.sanka.app.ui.history.sinceLabels("2026-12-18T01:30:00Z", today, zone)
-        assertEquals("Since 9:30 AM", v1)
-        assertEquals("At this place", c1)
-        val (v2, c2) = com.sanka.app.ui.history.sinceLabels("2026-12-17T06:58:00Z", today, zone)
-        assertEquals("Since yesterday", v2)
-        assertEquals("At this place · 2:58 PM", c2)
+        assertEquals("Since 9:30 AM", com.sanka.app.ui.history.sinceLabel("2026-12-18T01:30:00Z", today, zone))
+        assertEquals("Since yesterday 2:58 PM", com.sanka.app.ui.history.sinceLabel("2026-12-17T06:58:00Z", today, zone))
+        assertEquals("Since Dec 1", com.sanka.app.ui.history.sinceLabel("2026-12-01T06:58:00Z", today, zone))
     }
 
     @Test

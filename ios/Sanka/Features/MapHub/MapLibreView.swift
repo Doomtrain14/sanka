@@ -512,7 +512,7 @@ struct MapLibreView: UIViewRepresentable {
     var onMemberTap: ((String) -> Void)? = nil
     /// Draw the bubble circles (the center icons always show while bubbles are on).
     var showBubbleRadius: Bool = true
-    /// Indexes of history segments to highlight (a selected journey); the rest of the path is dimmed.
+    /// Indexes of history segments to draw, highlighted (a selected journey); the rest stays hidden.
     var highlightedSegments: Set<Int>? = nil
     var replay: JourneyReplayController? = nil
     /// Told about every camera change (for views over the map).
@@ -668,7 +668,7 @@ struct MapLibreView: UIViewRepresentable {
         (style.source(withIdentifier: "sanka-draft-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: draftShapes)
     }
 
-    /// Walk / run / drive paths + stops; a selected journey glows and the rest dims.
+    /// Walk / run / drive paths + stops. With `highlightedSegments` set, only those are drawn (glowing).
     private func applyPaths(to style: MLNStyle, coordinator: Coordinator) {
         // Rounded corners are worked out once per history; picking a journey only regroups them.
         let linesKey = Self.historySignature(historySegments, highlighted: nil)
@@ -682,11 +682,11 @@ struct MapLibreView: UIViewRepresentable {
         var walkLines: [MLNPolylineFeature] = []
         var driveLines: [MLNPolylineFeature] = []
         var runLines: [MLNPolylineFeature] = []
-        var dimLines: [MLNPolylineFeature] = []
         var glowLines: [MLNPolylineFeature] = []
         var stopPts: [MLNPointFeature] = []
 
         for (i, seg) in historySegments.enumerated() {
+            if let highlighted = highlightedSegments, !highlighted.contains(i) { continue }
             if seg.isStop {
                 let pt = MLNPointFeature()
                 pt.coordinate = CLLocationCoordinate2D(latitude: seg.centerLat, longitude: seg.centerLng)
@@ -694,11 +694,7 @@ struct MapLibreView: UIViewRepresentable {
                 continue
             }
             guard var coords = coordinator.smoothedLines.indices.contains(i) ? coordinator.smoothedLines[i] : nil else { continue }
-            if let highlighted = highlightedSegments {
-                guard highlighted.contains(i) else {
-                    dimLines.append(MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count)))
-                    continue
-                }
+            if highlightedSegments != nil {
                 glowLines.append(MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count)))
             }
             let line = MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count))
@@ -708,7 +704,7 @@ struct MapLibreView: UIViewRepresentable {
             default: walkLines.append(line)
             }
         }
-        (style.source(withIdentifier: "sanka-dim-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: dimLines)
+        (style.source(withIdentifier: "sanka-dim-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: [])
         (style.source(withIdentifier: "sanka-glow-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: glowLines)
         (style.source(withIdentifier: "sanka-walk-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: walkLines)
         (style.source(withIdentifier: "sanka-drive-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: driveLines)

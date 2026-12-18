@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -201,5 +202,82 @@ func TestDisabledServiceNeverCallsOut(t *testing.T) {
 	got, pending := svc.Resolve(context.Background(), []LatLng{{14.6, 121.0}}, time.Second)
 	if len(got) != 0 || pending || svc.Enabled() {
 		t.Fatalf("disabled geocoder must return nothing and not be pending")
+	}
+}
+
+func TestParseOverpassEnclosingPrefersTheMall(t *testing.T) {
+	// Inside SM Aura: a maritime boundary, the mall and the rooftop park on top of it.
+	aura := []byte(`{"elements":[
+		{"type":"way","tags":{"boundary":"maritime","name":"Baselines of the Philippines"}},
+		{"type":"way","tags":{"landuse":"retail","name":"SM Aura","shop":"mall"}},
+		{"type":"way","tags":{"leisure":"park","name":"Sky Park","layer":"3"}},
+		{"type":"area","tags":{"admin_level":"8","boundary":"administrative","name":"Taguig"}}]}`)
+	name, kind, err := ParseOverpassEnclosing(aura)
+	if err != nil || name != "SM Aura" || kind != "mall" {
+		t.Fatalf("want the mall, got %q %q %v", name, kind, err)
+	}
+	// The mall beats the building of it the point is in.
+	mega := []byte(`{"elements":[{"tags":{"building":"retail","name":"SM Megamall Building A"}},{"tags":{"landuse":"retail","name":"SM Megamall","shop":"mall"}}]}`)
+	if name, _, _ := ParseOverpassEnclosing(mega); name != "SM Megamall" {
+		t.Fatalf("want SM Megamall, got %q", name)
+	}
+	// Houses and parking lots are not places; nothing named is fine.
+	plain := []byte(`{"elements":[{"tags":{"building":"house","name":"12"}},{"tags":{"amenity":"parking","name":"Lot B"}}]}`)
+	if name, _, err := ParseOverpassEnclosing(plain); name != "" || err != nil {
+		t.Fatalf("want nothing, got %q %v", name, err)
+	}
+	if _, _, err := ParseOverpassEnclosing([]byte(`{"remark":"runtime error: Query timed out","elements":[]}`)); err == nil {
+		t.Fatalf("a timed-out query must count as a failure")
+	}
+}
+
+func TestResolverNamesTheMallThePointIsIn(t *testing.T) {
+	// The nearby lookup only knows the shops inside the mall; the area lookup (osm_tag filters)
+	// knows the mall's outline and the one next door.
+	var areasDown atomic.Bool
+	photon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.URL.Query()["osm_tag"]) > 0 {
+			if areasDown.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			_, _ = w.Write([]byte(`{"features":[
+				{"geometry":{"coordinates":[121.0560,14.5490]},"properties":{"name":"Market! Market!","osm_key":"shop","osm_value":"mall","extent":[121.0544548,14.5517023,121.0581565,14.546937]}},
+				{"geometry":{"coordinates":[121.0538,14.5456]},"properties":{"name":"SM Aura","osm_key":"shop","osm_value":"mall","extent":[121.0522193,14.5472742,121.0553965,14.5439107]}},
+				{"geometry":{"coordinates":[121.0544,14.5467]},"properties":{"name":"Sky Park","osm_key":"leisure","osm_value":"park","extent":[121.0540,14.5470,121.0550,14.5460]}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"features":[{"geometry":{"coordinates":[121.05445,14.54659]},"properties":{"name":"Uniqlo","osm_key":"shop","osm_value":"clothes","street":"McKinley Parkway","city":"Taguig"}}]}`))
+	}))
+	defer photon.Close()
+
+	svc := NewService(nil, Config{Enabled: true, PhotonURL: photon.URL, UserAgent: "SankaTest/1"})
+	p, err := svc.provider.Reverse(context.Background(), 14.5466, 121.0545)
+	if err != nil || p.Name != "SM Aura" || p.Kind != "mall" || !p.Inside || p.DistM != 0 || p.Partial {
+		t.Fatalf("want inside SM Aura (not its rooftop park), got %+v %v", p, err)
+	}
+	if p.Street != "McKinley Parkway" || p.City != "Taguig" {
+		t.Fatalf("the nearby lookup's address should be kept: %+v", p)
+	}
+
+	// A configured Overpass knows the exact outlines and is asked first.
+	overpass := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Query().Get("data"), "is_in(14.546") {
+			t.Errorf("unexpected query %q", r.URL.Query().Get("data"))
+		}
+		_, _ = w.Write([]byte(`{"elements":[{"tags":{"landuse":"retail","name":"SM Aura Premier","shop":"mall"}}]}`))
+	}))
+	defer overpass.Close()
+	svc = NewService(nil, Config{Enabled: true, PhotonURL: photon.URL, OverpassURL: overpass.URL, UserAgent: "SankaTest/1"})
+	if p, _ = svc.provider.Reverse(context.Background(), 14.5466, 121.0545); p.Name != "SM Aura Premier" || !p.Inside {
+		t.Fatalf("want Overpass's answer, got %+v", p)
+	}
+
+	// No one can say what encloses the point: the nearest shop will do for now, asked again soon.
+	areasDown.Store(true)
+	svc = NewService(nil, Config{Enabled: true, PhotonURL: photon.URL, UserAgent: "SankaTest/1"})
+	p, err = svc.provider.Reverse(context.Background(), 14.5466, 121.0545)
+	if err != nil || p.Name != "Uniqlo" || p.Inside || !p.Partial {
+		t.Fatalf("want Uniqlo for now, to be retried, got %+v %v", p, err)
 	}
 }

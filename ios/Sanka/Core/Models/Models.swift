@@ -386,9 +386,11 @@ struct PlaceDto: Codable, Equatable {
     var city: String?
     /// How far the establishment `name` is, in meters; 0 when the point is at or inside it.
     var distM: Int? = nil
+    /// The point is within the establishment's area (a mall, campus, park).
+    var inside: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case name, kind, street, area, city
+        case name, kind, street, area, city, inside
         case distM = "dist_m"
     }
 

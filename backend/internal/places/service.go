@@ -13,6 +13,7 @@ import (
 type Config struct {
 	Enabled      bool
 	PhotonURL    string
+	OverpassURL  string
 	NominatimURL string
 	UserAgent    string
 }
@@ -22,6 +23,8 @@ const (
 	refreshAfter = 60 * 24 * time.Hour
 	// refreshUnnamedAfter retries cells that had no establishment sooner (map data improves).
 	refreshUnnamedAfter = 7 * 24 * time.Hour
+	// retryPartialAfter re-asks soon when a geocoder was unavailable for the first answer.
+	retryPartialAfter = time.Hour
 )
 
 // Service resolves coordinates through the Postgres cache, looking up missing cells within a
@@ -47,6 +50,9 @@ func NewService(pool *pgxpool.Pool, cfg Config) *Service {
 	r := &osmResolver{}
 	if u := normalizeURL(cfg.PhotonURL); u != "" {
 		r.photon = &photonProvider{base: u, http: newHTTPGetter(ua, 700*time.Millisecond)}
+	}
+	if u := normalizeURL(cfg.OverpassURL); u != "" {
+		r.overpass = &overpassProvider{base: u, http: newHTTPGetter(ua, time.Second)}
 	}
 	if u := normalizeURL(cfg.NominatimURL); u != "" {
 		r.nominatim = &nominatimProvider{base: u, http: newHTTPGetter(ua, 1100*time.Millisecond)}
@@ -119,7 +125,7 @@ func (s *Service) Resolve(ctx context.Context, coords []LatLng, budget time.Dura
 	cached := map[string]bool{}
 	if s.pool != nil {
 		rows, err := s.pool.Query(ctx, `
-			SELECT cell, name, kind, street, area, city, dist_m, resolved_at
+			SELECT cell, name, kind, street, area, city, dist_m, inside, resolved_at
 			FROM place_cache WHERE cell = ANY($1)
 		`, keys)
 		if err == nil {
@@ -127,7 +133,7 @@ func (s *Service) Resolve(ctx context.Context, coords []LatLng, budget time.Dura
 				var key string
 				var p Place
 				var resolvedAt time.Time
-				if err := rows.Scan(&key, &p.Name, &p.Kind, &p.Street, &p.Area, &p.City, &p.DistM, &resolvedAt); err != nil {
+				if err := rows.Scan(&key, &p.Name, &p.Kind, &p.Street, &p.Area, &p.City, &p.DistM, &p.Inside, &resolvedAt); err != nil {
 					continue
 				}
 				cached[key] = true
@@ -199,13 +205,18 @@ func (s *Service) resolveAndStore(ctx context.Context, key string) (*Place, erro
 		p = &Place{}
 	}
 	if s.pool != nil {
+		// A partial answer is stored as if old, so it is looked up again within the hour.
+		resolvedAt := time.Now()
+		if p.Partial {
+			resolvedAt = resolvedAt.Add(-refreshAfter + retryPartialAfter)
+		}
 		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `
-			INSERT INTO place_cache (cell, name, kind, street, area, city, dist_m, resolved_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+			INSERT INTO place_cache (cell, name, kind, street, area, city, dist_m, inside, resolved_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (cell) DO UPDATE SET
-				name = EXCLUDED.name, kind = EXCLUDED.kind, street = EXCLUDED.street,
-				area = EXCLUDED.area, city = EXCLUDED.city, dist_m = EXCLUDED.dist_m, resolved_at = NOW()
-		`, key, p.Name, p.Kind, p.Street, p.Area, p.City, p.DistM)
+				name = EXCLUDED.name, kind = EXCLUDED.kind, street = EXCLUDED.street, area = EXCLUDED.area,
+				city = EXCLUDED.city, dist_m = EXCLUDED.dist_m, inside = EXCLUDED.inside, resolved_at = EXCLUDED.resolved_at
+		`, key, p.Name, p.Kind, p.Street, p.Area, p.City, p.DistM, p.Inside, resolvedAt)
 	}
 	return p, nil
 }

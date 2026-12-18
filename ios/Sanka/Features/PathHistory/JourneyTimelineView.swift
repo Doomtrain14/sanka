@@ -7,6 +7,8 @@ struct PlaceLabel: Equatable {
     /// Icon name of the bubble the place falls in, if any.
     var bubbleIcon: String? = nil
     var kind: String? = nil
+    /// The point is within the establishment's area (a mall, campus, park).
+    var inside = false
 
     var inBubble: Bool { bubbleIcon != nil }
 }
@@ -34,13 +36,27 @@ enum TimelineLabels {
             if let first = area ?? street { parts.append(first) }
             if let city, !parts.contains(city) { parts.append(city) }
             let title = place?.isNear == true ? "Near \(name)" : name
-            return PlaceLabel(title: title, subtitle: parts.isEmpty ? nil : parts.joined(separator: ", "), kind: place?.kind)
+            return PlaceLabel(title: title, subtitle: parts.isEmpty ? nil : parts.joined(separator: ", "), kind: place?.kind,
+                              inside: place?.inside == true)
         }
         if let area { return PlaceLabel(title: area, subtitle: city) }
         if let street { return PlaceLabel(title: street, subtitle: city) }
         if let city { return PlaceLabel(title: city) }
         if let fallback = clean(fallbackName) { return PlaceLabel(title: fallback) }
         return nil
+    }
+
+    /// An activity's place: "at Home", "in SM Aura" (walking inside it), "near Jollibee", then the area.
+    static func segmentPlaceText(_ label: PlaceLabel, stopped: Bool) -> String {
+        let phrase: String
+        if label.title.hasPrefix("Near ") {
+            phrase = "near " + label.title.dropFirst(5)
+        } else if label.inside {
+            phrase = (stopped ? "at " : "in ") + label.title
+        } else {
+            phrase = (stopped ? "at " : "near ") + label.title
+        }
+        return phrase + (label.subtitle.map { " · \($0)" } ?? "")
     }
 
     /// "Home → SM North EDSA", "Home → now near Katipunan" while still travelling.
@@ -397,7 +413,7 @@ struct JourneyTimelineView: View {
                         HStack(spacing: 4) {
                             Image(systemName: symbol(for: place))
                                 .font(.system(size: 10, weight: .semibold))
-                            Text((stopped ? "at " : "near ") + place.title + (place.subtitle.map { " · \($0)" } ?? ""))
+                            Text(TimelineLabels.segmentPlaceText(place, stopped: stopped))
                                 .font(.sanka(11.5))
                                 .lineLimit(1)
                         }

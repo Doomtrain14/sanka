@@ -317,7 +317,9 @@ data class PlaceDto(
     val area: String? = null,
     val city: String? = null,
     /** How far the establishment [name] is, in meters; 0 when the point is at or inside it. */
-    @SerialName("dist_m") val distM: Int = 0
+    @SerialName("dist_m") val distM: Int = 0,
+    /** The point is within the establishment's area (a mall, campus, park). */
+    val inside: Boolean = false
 ) {
     /** The establishment is a landmark nearby rather than where the point is. */
     val isNear: Boolean get() = distM > NEAR_THRESHOLD_M

@@ -97,12 +97,17 @@ struct MemberPageView: View {
                         .lineLimit(1)
                 } else {
                     MemberActivityPlace(member: member, bubbles: vm.bubbles)
-                    let updated = SankaFormatting.relativeTime(member.location?.recordedAt ?? member.device?.updatedAt)
-                    if !updated.isEmpty {
-                        Text("Updated \(updated)")
-                            .font(.sanka(11.5))
-                            .foregroundStyle(SankaColors.muted)
-                            .lineLimit(1)
+                    // Third line: how fast they are going, or how long they have been where they are.
+                    if member.sharingVisible, let l = member.location, let line = motionLine(l, moving: moving) {
+                        HStack(spacing: 4) {
+                            Image(systemName: moving ? "gauge.with.dots.needle.67percent" : "clock")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(SankaColors.activityColor(l.activityType))
+                            Text(line)
+                                .font(.sanka(11.5))
+                                .foregroundStyle(SankaColors.muted)
+                                .lineLimit(1)
+                        }
                     }
                 }
             }
@@ -126,6 +131,13 @@ struct MemberPageView: View {
         }
     }
 
+    private func motionLine(_ l: LiveLocationDto, moving: Bool) -> String? {
+        if moving { return "\(Int((l.speedMPS * 3.6).rounded())) km/h" }
+        return MemberPageMath.stillSince(vm.historyResponse, now: Date()).map {
+            MemberPageMath.sinceLabel($0, now: Date(), calendar: .current)
+        }
+    }
+
     private func backToPage() {
         SankaHaptics.tap()
         withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
@@ -135,53 +147,63 @@ struct MemberPageView: View {
 
     // MARK: - Overview
 
-    private struct InfoTile: Identifiable {
+    private struct StatCell: Identifiable {
         let symbol: String
         let value: String
         let caption: String
         let tint: Color
+        var valueLines = 1
         var id: String { symbol + caption }
     }
 
-    private var infoTiles: [InfoTile] {
-        var tiles: [InfoTile] = []
+    private static let wifiBlue = Color(hex: "#3B82F6")
+    private static let cellTeal = Color(hex: "#14B8A6")
+    private static let phoneViolet = Color(hex: "#8B5CF6")
+    private static let accuracyCyan = Color(hex: "#06B6D4")
+
+    /// Battery, connection, phone, last update and distance from you (or accuracy, on your own page).
+    private var statCells: [StatCell] {
+        var cells: [StatCell] = []
         if let d = member.device {
             if d.batteryLevel >= 0 {
                 let symbol = d.isCharging ? "battery.100.bolt"
                     : d.batteryLevel >= 75 ? "battery.100"
                     : d.batteryLevel >= 40 ? "battery.75"
                     : d.batteryLevel >= 20 ? "battery.50" : "battery.25"
-                let caption = d.isCharging ? "Charging" : d.lowPowerMode ? "Low Power Mode" : "Battery"
-                tiles.append(InfoTile(symbol: symbol, value: "\(d.batteryLevel)%", caption: caption,
+                let caption = d.isCharging ? "Charging" : d.lowPowerMode ? "Low Power" : "Battery"
+                cells.append(StatCell(symbol: symbol, value: "\(d.batteryLevel)%", caption: caption,
                                       tint: d.isCharging ? SankaColors.chargingBlue : SankaColors.batteryColor(d.batteryLevel)))
             }
             if let net = MemberPresence.network(d.networkType) {
-                tiles.append(InfoTile(symbol: net.symbol, value: net.label, caption: "Connection", tint: SankaColors.muted))
+                let type = d.networkType.lowercased()
+                let tint = type == "wifi" ? Self.wifiBlue : type.hasPrefix("cellular") ? Self.cellTeal : SankaColors.activityStationary
+                cells.append(StatCell(symbol: net.symbol, value: net.label, caption: type.hasPrefix("cellular") ? "Mobile" : "Network", tint: tint))
             }
             let model = SankaFormatting.shortDeviceModel(d.deviceModel)
             if !model.isEmpty {
-                let os = [d.osName, d.osVersion].filter { !$0.isEmpty }.joined(separator: " ")
+                let major = d.osVersion.split(separator: ".").first.map(String.init) ?? ""
+                let os = [d.osName, major].filter { !$0.isEmpty }.joined(separator: " ")
                 let android = d.osName.lowercased().contains("android")
-                tiles.append(InfoTile(symbol: android ? "candybarphone" : "iphone", value: model, caption: os.isEmpty ? "Phone" : os, tint: SankaColors.muted))
+                cells.append(StatCell(symbol: android ? "candybarphone" : "iphone", value: model, caption: os.isEmpty ? "Phone" : os,
+                                      tint: Self.phoneViolet, valueLines: 2))
             }
+        }
+        let updatedISO = member.location?.recordedAt ?? member.device?.updatedAt
+        if let at = SankaFormatting.parseISO(updatedISO) {
+            let age = max(0, Date().timeIntervalSince(at))
+            let tint = age < 5 * 60 ? SankaColors.batteryHigh : age < 3600 ? SankaColors.batteryMedium : SankaColors.batteryLow
+            let value = age < 45 ? "Now" : SankaFormatting.relativeTime(updatedISO).replacingOccurrences(of: " ago", with: "")
+            cells.append(StatCell(symbol: "clock.arrow.circlepath", value: value, caption: "Updated", tint: tint))
         }
         if let l = member.location {
-            let moving = l.activityType != "stationary" && l.activityType != "unknown"
-            if moving {
-                tiles.append(InfoTile(symbol: "gauge.with.dots.needle.67percent", value: "\(Int((l.speedMPS * 3.6).rounded())) km/h",
-                                      caption: SankaColors.activityLabel(l.activityType), tint: SankaColors.activityColor(l.activityType)))
-            } else if let since = MemberPageMath.stillSince(vm.historyResponse, now: Date()) {
-                let label = MemberPageMath.sinceLabels(since, now: Date(), calendar: .current)
-                tiles.append(InfoTile(symbol: "clock", value: label.value, caption: label.caption, tint: SankaColors.activityStationary))
-            }
             if !isSelf, let me = vm.ownLocation {
                 let meters = MemberPresence.distanceMeters(me.latitude, me.longitude, l.latitude, l.longitude)
-                tiles.append(InfoTile(symbol: "location.north.fill", value: SankaFormatting.distance(meters), caption: "From you", tint: SankaColors.brandPrimary))
+                cells.append(StatCell(symbol: "location.north.fill", value: SankaFormatting.distance(meters), caption: "From you", tint: SankaColors.activityDriving))
             } else if l.accuracyM > 0 {
-                tiles.append(InfoTile(symbol: "scope", value: "±\(Int(l.accuracyM.rounded())) m", caption: "Accuracy", tint: SankaColors.muted))
+                cells.append(StatCell(symbol: "scope", value: "±\(Int(l.accuracyM.rounded())) m", caption: "Accuracy", tint: Self.accuracyCyan))
             }
         }
-        return tiles
+        return cells
     }
 
     @ViewBuilder
@@ -190,11 +212,12 @@ struct MemberPageView: View {
             notice(isSelf ? "You have paused location sharing." : "\(firstName) has paused location sharing.",
                    symbol: "eye.slash.fill", tint: SankaColors.ghostViolet)
         } else {
-            let tiles = infoTiles
-            if !tiles.isEmpty {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                    ForEach(tiles) { tileView($0) }
+            let cells = statCells
+            if !cells.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    ForEach(cells) { cellView($0) }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         if let hist = vm.historyResponse {
@@ -202,55 +225,109 @@ struct MemberPageView: View {
         }
     }
 
-    private func tileView(_ tile: InfoTile) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: tile.symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(tile.tint)
-                .frame(width: 32, height: 32)
-                .background(tile.tint.opacity(0.14), in: Circle())
-            VStack(alignment: .leading, spacing: 1) {
-                Text(tile.value)
-                    .font(.sanka(14, weight: .semibold))
-                    .foregroundStyle(SankaColors.ink)
-                    .lineLimit(1)
-                Text(tile.caption)
-                    .font(.sanka(11))
-                    .foregroundStyle(SankaColors.muted)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
+    private func cellView(_ cell: StatCell) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: cell.symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(cell.tint)
+                .frame(height: 18)
+            Text(cell.value)
+                .font(.sanka(cell.valueLines > 1 ? 11.5 : 13, weight: .semibold))
+                .foregroundStyle(SankaColors.ink)
+                .multilineTextAlignment(.center)
+                .lineLimit(cell.valueLines)
+                .minimumScaleFactor(0.85)
+                .frame(maxHeight: .infinity)
+            Text(cell.caption)
+                .font(.sanka(10.5, weight: .medium))
+                .foregroundStyle(cell.tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 4)
         .padding(.vertical, 9)
-        .background(SankaColors.bgElevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(cell.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cell.tint.opacity(0.22), lineWidth: 1))
     }
 
+    private struct StatsColumn: Identifiable {
+        let symbol: String
+        let label: String
+        let tint: Color
+        var id: String { label }
+    }
+
+    private struct StatsRow: Identifiable {
+        let index: Int
+        let label: String
+        let totals: MemberPageMath.DayTotals
+        var id: Int { index }
+        var values: [String] {
+            [SankaFormatting.distance(totals.onFootM), SankaFormatting.distance(totals.drivingM), "\(totals.stops)"]
+        }
+    }
+
+    private static let statsColumns = [
+        StatsColumn(symbol: "figure.walk", label: "On foot", tint: SankaColors.activityWalking),
+        StatsColumn(symbol: "car.fill", label: "Driving", tint: SankaColors.activityDriving),
+        StatsColumn(symbol: "mappin", label: "Stops", tint: SankaColors.activityRunning)
+    ]
+
+    /// Today's and the whole period's distances and stops, as one small table.
     private func periodStats(_ hist: MemberHistoryResponse) -> some View {
         let today = MemberPageMath.dayTotals(hist.segments, day: Date(), calendar: .current)
         let s = hist.summary
-        return VStack(alignment: .leading, spacing: 10) {
-            statsLine("Today", onFoot: today.onFootM, driving: today.drivingM, stops: today.stops)
-            if hist.coveredDays > 1 {
-                statsLine("Last \(MemberHistoryResponse.daysLabel(hist.coveredDays))",
-                          onFoot: s.walkingDistanceM + s.runningDistanceM,
-                          driving: s.drivingDistanceM + s.cyclingDistanceM + s.transitDistanceM,
-                          stops: s.stopCount)
+        var rows = [StatsRow(index: 0, label: "Today", totals: today)]
+        if hist.coveredDays > 1 {
+            rows.append(StatsRow(
+                index: 1,
+                label: "Last \(MemberHistoryResponse.daysLabel(hist.coveredDays))",
+                totals: MemberPageMath.DayTotals(onFootM: s.walkingDistanceM + s.runningDistanceM,
+                                                 drivingM: s.drivingDistanceM + s.cyclingDistanceM + s.transitDistanceM,
+                                                 stops: s.stopCount)
+            ))
+        }
+        return Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 8) {
+            GridRow {
+                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                ForEach(Self.statsColumns) { col in
+                    HStack(spacing: 4) {
+                        Image(systemName: col.symbol)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(col.tint)
+                            .frame(width: 20, height: 20)
+                            .background(col.tint.opacity(0.16), in: Circle())
+                        Text(col.label)
+                            .font(.sanka(11, weight: .semibold))
+                            .foregroundStyle(col.tint)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            ForEach(rows) { row in
+                if row.index > 0 { Divider().opacity(0.6) }
+                GridRow {
+                    Text(row.label)
+                        .font(.sanka(12, weight: .semibold))
+                        .foregroundStyle(SankaColors.muted)
+                        .lineLimit(1)
+                    ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
+                        Text(value)
+                            .font(.sanka(14, weight: .semibold))
+                            .foregroundStyle(SankaColors.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
             }
         }
-    }
-
-    private func statsLine(_ label: String, onFoot: Double, driving: Double, stops: Int) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(.sanka(12, weight: .semibold))
-                .foregroundStyle(SankaColors.muted)
-            HStack(spacing: 6) {
-                compactStatChip(symbol: "figure.walk", value: SankaFormatting.distance(onFoot), color: SankaColors.activityWalking)
-                compactStatChip(symbol: "car.fill", value: SankaFormatting.distance(driving), color: SankaColors.activityDriving)
-                compactStatChip(symbol: "mappin.circle.fill", value: "\(stops) \(stops == 1 ? "stop" : "stops")", color: SankaColors.activityStationary)
-            }
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(SankaColors.bgElevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     // MARK: - Journeys
@@ -423,9 +500,9 @@ enum MemberPageMath {
         return last.isOngoing || now.timeIntervalSince(end) < 20 * 60 ? last.startedAt : nil
     }
 
-    /// "Since 2:58 PM" today; "Since yesterday" / "Since Mon" with the time in the caption otherwise.
-    static func sinceLabels(_ iso: String, now: Date, calendar: Calendar) -> (value: String, caption: String) {
-        guard let at = SankaFormatting.parseISO(iso) else { return ("Here now", "At this place") }
+    /// "Since 2:58 PM" today; "Since yesterday 2:58 PM", "Since Mon 2:58 PM", then "Since Dec 3".
+    static func sinceLabel(_ iso: String, now: Date, calendar: Calendar) -> String {
+        guard let at = SankaFormatting.parseISO(iso) else { return "Here now" }
         func format(_ pattern: String) -> String {
             let f = DateFormatter()
             f.locale = Locale(identifier: "en_US_POSIX")
@@ -434,18 +511,17 @@ enum MemberPageMath {
             return f.string(from: at)
         }
         let clock = format("h:mm a")
-        if calendar.isDate(at, inSameDayAs: now) { return ("Since \(clock)", "At this place") }
+        if calendar.isDate(at, inSameDayAs: now) { return "Since \(clock)" }
         let startOfToday = calendar.startOfDay(for: now)
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday), at >= yesterday {
-            return ("Since yesterday", "At this place · \(clock)")
+            return "Since yesterday \(clock)"
         }
         if let week = calendar.date(byAdding: .day, value: -6, to: startOfToday), at >= week {
-            return ("Since \(format("EEE"))", "At this place · \(clock)")
+            return "Since \(format("EEE")) \(clock)"
         }
-        return ("Since \(format("MMM d"))", "At this place · \(clock)")
+        return "Since \(format("MMM d"))"
     }
-}
-/// Time-lapse replay controls for the selected journey. Only this view observes the replay clock,
+}/// Time-lapse replay controls for the selected journey. Only this view observes the replay clock,
 /// so playback never re-renders the rest of the screen.
 struct JourneyReplayCard: View {
     @ObservedObject var replay: JourneyReplayController

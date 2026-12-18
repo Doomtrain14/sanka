@@ -405,7 +405,7 @@ private fun SegmentRow(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        (if (stopped) "at " else "near ") + l.title + (l.subtitle?.let { " · $it" } ?: ""),
+                        segmentPlaceText(l, stopped),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (l.bubble != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

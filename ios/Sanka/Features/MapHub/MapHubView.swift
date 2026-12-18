@@ -173,7 +173,7 @@ struct MapHubView: View {
             VStack(spacing: 10) {
                 Spacer(minLength: 0)
                 HStack(alignment: .bottom) {
-                    if inHistory && !sheetHigh {
+                    if inHistory && vm.selectedJourney != nil && !sheetHigh {
                         activityLegend
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
@@ -350,7 +350,7 @@ struct MapHubView: View {
                 statusPill
                 controlRail
                 Spacer()
-                if vm.historyMember != nil {
+                if vm.historyMember != nil && vm.selectedJourney != nil {
                     activityLegend
                 }
                 locateButton
@@ -383,7 +383,8 @@ struct MapHubView: View {
                 }
             },
             showBubbleRadius: vm.showBubbleRadius,
-            highlightedSegments: vm.selectedJourney.map { Set($0.segments) },
+            // Routes show only for a picked journey; a member's page alone keeps the map clear.
+            highlightedSegments: vm.selectedJourney.map { Set($0.segments) } ?? [],
             replay: vm.replay,
             viewport: vm.mapViewport,
             onUserMoving: { moving in vm.setMapUserMoving(moving) }

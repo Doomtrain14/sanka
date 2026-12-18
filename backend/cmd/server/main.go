@@ -81,6 +81,7 @@ func main() {
 	placeSvc := places.NewService(pool, places.Config{
 		Enabled:      cfg.GeocoderEnabled,
 		PhotonURL:    cfg.GeocoderPhotonURL,
+		OverpassURL:  cfg.GeocoderOverpassURL,
 		NominatimURL: cfg.GeocoderNominatimURL,
 		UserAgent:    geocoderUserAgent(cfg.GeocoderUserAgent),
 	})

@@ -1117,6 +1117,12 @@ final class SankaViewModel: ObservableObject {
         journeyPlaces = []
         selectedJourneyId = nil
         replay.load(nil)
+        // Routes hide again, so the map returns to the member rather than to their whole history.
+        if let member = historyMember,
+           let live = displayMembers.first(where: { $0.userId == member.userId })?.location ?? member.location {
+            cameraTarget = CameraTarget(latitude: live.latitude, longitude: live.longitude, zoom: 15.5)
+            return
+        }
         let points = (historyResponse?.segments ?? []).flatMap { seg in seg.points.map { ($0.latitude, $0.longitude) } }
         if !points.isEmpty {
             let fit = SankaGeoMath.cameraToFit(points)

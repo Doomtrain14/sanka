@@ -27,7 +27,9 @@ data class PlaceLabel(
     val title: String,
     val subtitle: String? = null,
     val bubble: BubbleDto? = null,
-    val kind: String? = null
+    val kind: String? = null,
+    /** The point is within the establishment's area (a mall, campus, park). */
+    val inside: Boolean = false
 )
 
 fun placeLabel(
@@ -46,7 +48,8 @@ fun placeLabel(
         name != null -> PlaceLabel(
             if (place.isNear) "Near $name" else name,
             listOfNotNull(area ?: street, city).distinct().joinToString(", ").ifBlank { null },
-            kind = place.kind
+            kind = place.kind,
+            inside = place.inside
         )
         area != null -> PlaceLabel(area, city)
         street != null -> PlaceLabel(street, city)
@@ -54,6 +57,16 @@ fun placeLabel(
         !fallbackName.isNullOrBlank() -> PlaceLabel(fallbackName)
         else -> null
     }
+}
+
+/** An activity's place: "at Home", "in SM Aura" (walking inside it), "near Jollibee", then the area. */
+fun segmentPlaceText(label: PlaceLabel, stopped: Boolean): String {
+    val phrase = when {
+        label.title.startsWith("Near ") -> "near " + label.title.removePrefix("Near ")
+        label.inside -> (if (stopped) "at " else "in ") + label.title
+        else -> (if (stopped) "at " else "near ") + label.title
+    }
+    return phrase + (label.subtitle?.let { " · $it" } ?: "")
 }
 
 /** "Home → SM North EDSA", "Home → now near Katipunan" while still travelling. */

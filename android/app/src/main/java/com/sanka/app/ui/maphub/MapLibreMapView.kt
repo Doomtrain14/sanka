@@ -703,7 +703,7 @@ private class SmoothedPaths(val source: List<ActivitySegmentDto>, val lines: Lis
     }
 }
 
-/** Activity-colored paths and stops; a selected journey stands out and the rest fades. */
+/** Activity-colored paths and stops; when [highlightedSegments] is given, only those are drawn. */
 private fun updatePathSources(style: Style, paths: SmoothedPaths, highlightedSegments: Set<Int>?) {
     val walkFeatures = mutableListOf<Feature>()
     val driveFeatures = mutableListOf<Feature>()
@@ -713,7 +713,7 @@ private fun updatePathSources(style: Style, paths: SmoothedPaths, highlightedSeg
         val hl = when {
             highlightedSegments == null -> 1
             idx in highlightedSegments -> 2
-            else -> 0
+            else -> return@forEachIndexed
         }
         val line = paths.lines[idx]
         if (seg.isStop) {

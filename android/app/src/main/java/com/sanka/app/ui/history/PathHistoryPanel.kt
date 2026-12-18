@@ -48,9 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import kotlin.math.roundToInt
 import com.sanka.app.data.local.AvatarImageCache
@@ -115,6 +117,7 @@ fun MemberPage(
                 isSelf = isSelf,
                 bubbles = bubbles,
                 journeyMode = journey != null,
+                history = history,
                 onBack = onClearJourney,
                 onFocusMember = onFocusMember,
                 onClose = onClose
@@ -191,6 +194,7 @@ private fun MemberPageHeader(
     isSelf: Boolean,
     bubbles: List<BubbleDto>,
     journeyMode: Boolean,
+    history: MemberHistoryResponse?,
     onBack: () -> Unit,
     onFocusMember: () -> Unit,
     onClose: () -> Unit
@@ -252,9 +256,26 @@ private fun MemberPageHeader(
                 )
             } else {
                 com.sanka.app.ui.maphub.MemberActivityPlace(member, bubbles)
-                val updated = com.sanka.app.ui.maphub.memberUpdatedLabel(member)
-                if (updated.isNotBlank()) {
-                    Text("Updated $updated", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                // Third line: how fast they are going, or how long they have been where they are.
+                if (member.sharingVisible && loc != null) {
+                    val since = if (moving) null else stillSince(history, System.currentTimeMillis())
+                    val line = when {
+                        moving -> "${(loc.speedMps * 3.6).roundToInt()} km/h"
+                        since != null -> sinceLabel(since, LocalDate.now(), ZoneId.systemDefault())
+                        else -> null
+                    }
+                    if (line != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                if (moving) Icons.Rounded.Speed else Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = SankaColors.activityColor(loc.activityType),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(line, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
                 }
             }
         }
@@ -272,126 +293,186 @@ private fun MemberPageHeader(
     }
 }
 
-private data class InfoTileSpec(val icon: ImageVector, val value: String, val caption: String, val tint: Color)
+private data class StatCellSpec(val icon: ImageVector, val value: String, val caption: String, val tint: Color, val valueLines: Int = 1)
 
-/** Their phone and where they are now, as a two-column grid, then today's and the period's numbers. */
+private val WifiBlue = Color(0xFF3B82F6)
+private val CellTeal = Color(0xFF14B8A6)
+private val PhoneViolet = Color(0xFF8B5CF6)
+private val AccuracyCyan = Color(0xFF06B6D4)
+
+/** Battery, connection, phone, last update and distance (or accuracy) in one colored row, then the numbers. */
 @Composable
 private fun MemberOverview(member: GroupMemberLiveDto, isSelf: Boolean, myLocation: LiveLocationDto?, history: MemberHistoryResponse?) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val primary = MaterialTheme.colorScheme.primary
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!member.sharingVisible) {
             PageNotice("${if (isSelf) "You have" else member.displayName.substringBefore(' ') + " has"} paused location sharing.", icon = Icons.Rounded.VisibilityOff, tint = SankaColors.GhostViolet)
         } else {
-            val tiles = buildList {
-                member.device?.let { d ->
-                    if (d.batteryLevel >= 0) {
-                        val color = if (d.isCharging) SankaColors.ChargingBlue else SankaColors.batteryColor(d.batteryLevel)
-                        val icon = when {
-                            d.isCharging -> Icons.Rounded.BatteryChargingFull
-                            d.batteryLevel >= 75 -> Icons.Rounded.BatteryFull
-                            d.batteryLevel >= 25 -> Icons.Rounded.Battery4Bar
-                            else -> Icons.Rounded.Battery0Bar
-                        }
-                        add(InfoTileSpec(icon, "${d.batteryLevel}%", when {
-                            d.isCharging -> "Charging"
-                            d.lowPowerMode -> "Low power mode"
-                            else -> "Battery"
-                        }, color))
-                    }
-                    com.sanka.app.ui.maphub.networkVisual(d.networkType)?.let { add(InfoTileSpec(it.icon, it.label, "Connection", muted)) }
-                    val model = shortenDeviceModel(d.deviceModel)
-                    if (model.isNotBlank()) {
-                        val os = listOf(d.osName, d.osVersion).filter { it.isNotBlank() }.joinToString(" ")
-                        val ios = d.osName.contains("ios", ignoreCase = true)
-                        add(InfoTileSpec(if (ios) Icons.Rounded.PhoneIphone else Icons.Rounded.PhoneAndroid, model, os.ifBlank { "Phone" }, muted))
-                    }
-                }
-                member.location?.let { l ->
-                    val moving = l.activityType != "stationary" && l.activityType != "unknown"
-                    if (moving) {
-                        add(InfoTileSpec(Icons.Rounded.Speed, "${(l.speedMps * 3.6).roundToInt()} km/h", activityLabel(l.activityType), SankaColors.activityColor(l.activityType)))
-                    } else {
-                        stillSince(history, System.currentTimeMillis())?.let { since ->
-                            val (value, caption) = sinceLabels(since, LocalDate.now(), ZoneId.systemDefault())
-                            add(InfoTileSpec(Icons.Rounded.Schedule, value, caption, SankaColors.ActivityStationary))
-                        }
-                    }
-                    if (!isSelf && myLocation != null) {
-                        val d = com.sanka.app.ui.maphub.distanceMeters(myLocation.latitude, myLocation.longitude, l.latitude, l.longitude)
-                        add(InfoTileSpec(Icons.Rounded.NearMe, formatDistance(d), "From you", primary))
-                    } else if (l.accuracyM > 0) {
-                        add(InfoTileSpec(Icons.Rounded.GpsFixed, "±${l.accuracyM.roundToInt()} m", "Accuracy", muted))
-                    }
-                }
-            }
-            if (tiles.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    tiles.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { InfoTile(it, Modifier.weight(1f)) }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
+            val cells = memberStatCells(member, isSelf, myLocation)
+            if (cells.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    cells.forEach { StatCell(it, Modifier.weight(1f).fillMaxHeight()) }
                 }
             }
         }
-        history?.let { PeriodStats(it) }
+        history?.let { PeriodStatsCard(it) }
+    }
+}
+
+private fun memberStatCells(member: GroupMemberLiveDto, isSelf: Boolean, myLocation: LiveLocationDto?): List<StatCellSpec> = buildList {
+    val d = member.device
+    if (d != null && d.batteryLevel >= 0) {
+        val icon = when {
+            d.isCharging -> Icons.Rounded.BatteryChargingFull
+            d.batteryLevel >= 75 -> Icons.Rounded.BatteryFull
+            d.batteryLevel >= 25 -> Icons.Rounded.Battery4Bar
+            else -> Icons.Rounded.Battery0Bar
+        }
+        val caption = when {
+            d.isCharging -> "Charging"
+            d.lowPowerMode -> "Low power"
+            else -> "Battery"
+        }
+        add(StatCellSpec(icon, "${d.batteryLevel}%", caption, if (d.isCharging) SankaColors.ChargingBlue else SankaColors.batteryColor(d.batteryLevel)))
+    }
+    if (d != null) {
+        com.sanka.app.ui.maphub.networkVisual(d.networkType)?.let { net ->
+            val type = d.networkType.lowercase()
+            val (tint, caption) = when {
+                type == "wifi" -> WifiBlue to "Network"
+                type.startsWith("cellular") -> CellTeal to "Mobile"
+                else -> SankaColors.ActivityStationary to "Network"
+            }
+            add(StatCellSpec(net.icon, net.label, caption, tint))
+        }
+        val model = shortenDeviceModel(d.deviceModel)
+        if (model.isNotBlank()) {
+            val ios = d.osName.contains("ios", ignoreCase = true)
+            val os = listOf(d.osName, d.osVersion.substringBefore('.')).filter { it.isNotBlank() }.joinToString(" ")
+            add(StatCellSpec(if (ios) Icons.Rounded.PhoneIphone else Icons.Rounded.PhoneAndroid, model, os.ifBlank { "Phone" }, PhoneViolet, valueLines = 2))
+        }
+    }
+    val updatedIso = member.location?.recordedAt ?: d?.updatedAt
+    val ageSec = updatedIso?.let { iso -> runCatching { (System.currentTimeMillis() - Instant.parse(iso).toEpochMilli()) / 1000 }.getOrNull() }
+    if (ageSec != null) {
+        val tint = when {
+            ageSec < 5 * 60 -> SankaColors.BatteryHigh
+            ageSec < 60 * 60 -> SankaColors.BatteryMedium
+            else -> SankaColors.BatteryLow
+        }
+        val value = if (ageSec < 45) "Now" else formatRelativeTime(updatedIso).removeSuffix(" ago")
+        add(StatCellSpec(Icons.Rounded.Schedule, value, "Updated", tint))
+    }
+    member.location?.let { l ->
+        if (!isSelf && myLocation != null) {
+            val dist = com.sanka.app.ui.maphub.distanceMeters(myLocation.latitude, myLocation.longitude, l.latitude, l.longitude)
+            add(StatCellSpec(Icons.Rounded.NearMe, formatDistance(dist), "From you", SankaColors.ActivityDriving))
+        } else if (l.accuracyM > 0) {
+            add(StatCellSpec(Icons.Rounded.GpsFixed, "±${l.accuracyM.roundToInt()} m", "Accuracy", AccuracyCyan))
+        }
     }
 }
 
 @Composable
-private fun InfoTile(spec: InfoTileSpec, modifier: Modifier = Modifier) {
+private fun StatCell(spec: StatCellSpec, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+        color = spec.tint.copy(alpha = 0.11f),
+        border = BorderStroke(1.dp, spec.tint.copy(alpha = 0.22f))
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Box(
-                Modifier.size(32.dp).background(spec.tint.copy(alpha = 0.14f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(spec.icon, contentDescription = null, tint = spec.tint, modifier = Modifier.size(17.dp))
+            Icon(spec.icon, contentDescription = null, tint = spec.tint, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.height(5.dp))
+            Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {
+                Text(
+                    spec.value,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontSize = if (spec.valueLines > 1) 11.5.sp else 13.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = spec.valueLines,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(spec.value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(spec.caption, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-/** Today's distances and stops, then the whole period's. */
-@Composable
-private fun PeriodStats(history: MemberHistoryResponse) {
-    val today = remember(history) { dayTotals(history.segments, LocalDate.now(), ZoneId.systemDefault()) }
-    val s = history.summary
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatsLine("Today", today.onFootM, today.drivingM, today.stops)
-        if (history.coveredDays > 1) {
-            StatsLine(
-                "Last ${daysLabel(history.coveredDays)}",
-                s.walkingDistanceM + s.runningDistanceM,
-                s.drivingDistanceM + s.cyclingDistanceM + s.transitDistanceM,
-                s.stopCount
+            Spacer(Modifier.height(2.dp))
+            Text(
+                spec.caption,
+                fontSize = 10.5.sp,
+                color = spec.tint,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
+/** Today's and the whole period's distances and stops, as one small table. */
 @Composable
-private fun StatsLine(label: String, onFootM: Double, drivingM: Double, stops: Int) {
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CompactStatChip(Icons.AutoMirrored.Rounded.DirectionsWalk, formatDistance(onFootM), SankaColors.ActivityWalking, Modifier.weight(1f))
-            CompactStatChip(Icons.Rounded.DirectionsCar, formatDistance(drivingM), SankaColors.ActivityDriving, Modifier.weight(1f))
-            CompactStatChip(Icons.Rounded.Place, "$stops ${if (stops == 1) "stop" else "stops"}", SankaColors.ActivityStationary, Modifier.weight(1f))
+private fun PeriodStatsCard(history: MemberHistoryResponse) {
+    val today = remember(history) { dayTotals(history.segments, LocalDate.now(), ZoneId.systemDefault()) }
+    val s = history.summary
+    val rows = buildList {
+        add("Today" to today)
+        if (history.coveredDays > 1) {
+            add(
+                "Last ${daysLabel(history.coveredDays)}" to DayTotals(
+                    s.walkingDistanceM + s.runningDistanceM,
+                    s.drivingDistanceM + s.cyclingDistanceM + s.transitDistanceM,
+                    s.stopCount
+                )
+            )
+        }
+    }
+    val columns = listOf(
+        Triple(Icons.AutoMirrored.Rounded.DirectionsWalk, "On foot", SankaColors.ActivityWalking),
+        Triple(Icons.Rounded.DirectionsCar, "Driving", SankaColors.ActivityDriving),
+        Triple(Icons.Rounded.Place, "Stops", SankaColors.ActivityRunning)
+    )
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1.25f))
+                columns.forEach { (icon, label, tint) ->
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(20.dp).background(tint.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(12.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(label, fontSize = 11.sp, color = tint, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+            rows.forEachIndexed { i, (label, totals) ->
+                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1.25f)
+                    )
+                    listOf(formatDistance(totals.onFootM), formatDistance(totals.drivingM), "${totals.stops}").forEach { value ->
+                        Text(
+                            value,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -452,16 +533,16 @@ private fun PageNotice(text: String, icon: ImageVector = Icons.Rounded.Info, tin
     }
 }
 
-/** "Since 2:58 PM" today; "Since yesterday" / "Since Mon" with the time in the caption otherwise. */
-internal fun sinceLabels(iso: String, today: LocalDate, zone: ZoneId): Pair<String, String> {
-    val at = runCatching { Instant.parse(iso).atZone(zone) }.getOrNull() ?: return "Here now" to "At this place"
+/** "Since 2:58 PM" today; "Since yesterday 2:58 PM", "Since Mon 2:58 PM", then "Since Dec 3". */
+internal fun sinceLabel(iso: String, today: LocalDate, zone: ZoneId): String {
+    val at = runCatching { Instant.parse(iso).atZone(zone) }.getOrNull() ?: return "Here now"
     val clock = timeFmt.withZone(zone).format(at)
     val day = at.toLocalDate()
     return when {
-        day == today -> "Since $clock" to "At this place"
-        day == today.minusDays(1) -> "Since yesterday" to "At this place · $clock"
-        day.isAfter(today.minusDays(7)) -> "Since ${DateTimeFormatter.ofPattern("EEE").format(at)}" to "At this place · $clock"
-        else -> "Since ${DateTimeFormatter.ofPattern("MMM d").format(at)}" to "At this place · $clock"
+        day == today -> "Since $clock"
+        day == today.minusDays(1) -> "Since yesterday $clock"
+        day.isAfter(today.minusDays(7)) -> "Since ${DateTimeFormatter.ofPattern("EEE").format(at)} $clock"
+        else -> "Since ${DateTimeFormatter.ofPattern("MMM d").format(at)}"
     }
 }
 

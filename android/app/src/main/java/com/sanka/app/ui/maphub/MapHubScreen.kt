@@ -304,7 +304,8 @@ private fun PhoneMapHub(
             showBubbles = state.showBubblesOnMap,
             showBubbleRadius = state.showBubbleRadius,
             historySegments = state.historyResponse?.segments.orEmpty(),
-            highlightedSegments = state.selectedJourney?.segments?.toSet(),
+            // Routes show only for a picked journey; a member's page alone keeps the map clear.
+            highlightedSegments = state.selectedJourney?.segments?.toSet() ?: emptySet(),
             replay = replay,
             bubbleDraft = null,
             cameraTarget = state.cameraTarget,
@@ -362,7 +363,7 @@ private fun PhoneMapHub(
 
         // Activity legend rides on top of the sheet while path history is open
         AnimatedVisibility(
-            visible = inHistory && !sheetHigh,
+            visible = inHistory && state.selectedJourney != null && !sheetHigh,
             enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut(),
             modifier = Modifier
@@ -544,7 +545,8 @@ private fun TabletMapHub(
             showBubbles = state.showBubblesOnMap,
             showBubbleRadius = state.showBubbleRadius,
             historySegments = state.historyResponse?.segments.orEmpty(),
-            highlightedSegments = state.selectedJourney?.segments?.toSet(),
+            // Routes show only for a picked journey; a member's page alone keeps the map clear.
+            highlightedSegments = state.selectedJourney?.segments?.toSet() ?: emptySet(),
             replay = replay,
             bubbleDraft = null,
             cameraTarget = state.cameraTarget,
@@ -663,7 +665,7 @@ private fun TabletMapHub(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AnimatedVisibility(visible = state.historyMember != null) { ActivityLegend(darkTheme) }
+            AnimatedVisibility(visible = state.historyMember != null && state.selectedJourney != null) { ActivityLegend(darkTheme) }
             LocateButton(
                 state = state,
                 vm = vm,

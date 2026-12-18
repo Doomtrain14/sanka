@@ -109,7 +109,7 @@ object PlaceNameCache {
 }
 
 /** [near]: the establishment is a landmark close by rather than where the member is. */
-data class MemberPlace(val label: String, val inBubble: Boolean, val establishment: Boolean = false, val near: Boolean = false)
+data class MemberPlace(val label: String, val inBubble: Boolean, val establishment: Boolean = false, val near: Boolean = false, val inside: Boolean = false)
 
 @Composable
 fun rememberMemberPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>): MemberPlace? {
@@ -119,7 +119,7 @@ fun rememberMemberPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>): M
     if (bubble != null) return MemberPlace(bubble.name, inBubble = true)
     // The server names nearby establishments ("Jollibee"); the phone's geocoder only knows areas.
     loc.place?.let { p ->
-        p.name?.takeIf { it.isNotBlank() }?.let { return MemberPlace(it, inBubble = false, establishment = true, near = p.isNear) }
+        p.name?.takeIf { it.isNotBlank() }?.let { return MemberPlace(it, inBubble = false, establishment = true, near = p.isNear, inside = p.inside) }
         (p.area ?: p.city)?.takeIf { it.isNotBlank() }?.let { return MemberPlace(it, inBubble = false) }
     }
     val context = LocalContext.current
@@ -165,6 +165,8 @@ fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, mo
             Text(
                 when {
                     place.inBubble -> "at "
+                    // Walking around a mall: "in SM Aura"; standing in it: "at SM Aura".
+                    place.establishment && place.inside -> if (loc.activityType == "stationary") "at " else "in "
                     place.establishment -> if (loc.activityType == "stationary" && !place.near) "at " else "near "
                     else -> "in "
                 } + place.label,

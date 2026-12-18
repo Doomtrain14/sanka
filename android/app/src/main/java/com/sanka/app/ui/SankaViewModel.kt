@@ -1120,12 +1120,18 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         loadJourneyPlaces(entry)
     }
 
-    /** Back from a journey to the whole range: the map shows everything again. */
+    /** Back from a journey to the member's page: routes hide again and the map returns to them. */
     fun clearSelectedJourney() {
         journeyPlacesJob?.cancel()
         _state.update { it.copy(selectedJourneyId = null, journeyPlaces = emptyList()) }
-        val points = _state.value.historyResponse?.segments.orEmpty().flatMap { seg -> seg.points.map { it.latitude to it.longitude } }
-        if (points.isNotEmpty()) _state.update { it.copy(cameraTarget = cameraToFit(points)) }
+        val s = _state.value
+        val live = s.historyMember?.let { m -> s.displayMembers.firstOrNull { it.userId == m.userId }?.location ?: m.location }
+        if (live != null) {
+            _state.update { it.copy(cameraTarget = CameraTarget(live.latitude, live.longitude, 15.5)) }
+        } else {
+            val points = s.historyResponse?.segments.orEmpty().flatMap { seg -> seg.points.map { it.latitude to it.longitude } }
+            if (points.isNotEmpty()) _state.update { it.copy(cameraTarget = cameraToFit(points)) }
+        }
     }
 
     private var journeyPlacesJob: Job? = null

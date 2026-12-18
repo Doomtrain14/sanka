@@ -1,7 +1,10 @@
 // Package places turns coordinates into human place names ("Jollibee, Loyola Heights") for the
-// activity timeline. Photon supplies the address and nearby establishments; when it finds none
-// close by, Nominatim's POI layer is asked too (the approach Piks uses for photo places). Lookups
-// are rate limited per provider and cached in Postgres by ~55 m grid cell.
+// activity timeline. Photon supplies the address and nearby establishments, and a second Photon
+// query, filtered to malls, campuses, stations and parks over a wider radius, says which one the
+// point is inside of (inside a big mall the nearest results are only its shops, and the mall's
+// center can be far away). A self-hosted Overpass can answer that exactly instead. When nothing is
+// named close by, Nominatim's POI layer is asked too (the approach Piks uses for photo places).
+// Lookups are rate limited per provider and cached in Postgres by ~55 m grid cell.
 package places
 
 import (
@@ -29,6 +32,10 @@ type Place struct {
 	City   string `json:"city,omitempty"`
 	// DistM is how far the establishment is from the point, in meters; 0 means at or inside it.
 	DistM int `json:"dist_m,omitempty"`
+	// Inside: the point is within the establishment's area (a mall, campus, park).
+	Inside bool `json:"inside,omitempty"`
+	// Partial: a geocoder was unavailable, so the answer may improve; it is cached only briefly.
+	Partial bool `json:"-"`
 }
 
 // IsEmpty reports whether nothing useful is known about the place.
@@ -181,6 +188,7 @@ func ParsePhoton(body []byte, lat, lng float64) (*Place, error) {
 			bestArea = area
 			p.Name = strings.TrimSpace(pr.Name)
 			p.Kind = pr.OSMValue
+			p.Inside = true
 		}
 	}
 	for _, it := range items {
@@ -328,7 +336,7 @@ func ParseNominatim(body []byte, lat, lng float64) (*Place, error) {
 		_, e3 := fmt.Sscan(res.BoundingBox[2], &west)
 		_, e4 := fmt.Sscan(res.BoundingBox[3], &east)
 		if e1 == nil && e2 == nil && e3 == nil && e4 == nil && lat >= south && lat <= north && lng >= west && lng <= east {
-			p.Name, p.Kind = name, kind
+			p.Name, p.Kind, p.Inside = name, kind, true
 			return p, nil
 		}
 	}
@@ -376,10 +384,161 @@ func (p *nominatimProvider) lookup(ctx context.Context, lat, lng float64, poi bo
 	return ParseNominatim(body, lat, lng)
 }
 
-// osmResolver combines the two geocoders: Photon for the address and close-by establishments,
-// then Nominatim's POI layer when Photon found nothing right there (or is unavailable).
+// ---- What the point is inside of ----
+
+// photonAreaTags are the kinds of areas a person can be "in", asked from Photon over a wider
+// radius than the nearby lookup.
+var photonAreaTags = []string{
+	"shop:mall", "shop:department_store", "amenity:university", "amenity:college", "amenity:school",
+	"amenity:hospital", "amenity:marketplace", "aeroway:aerodrome", "aeroway:terminal", "railway:station",
+	"leisure:stadium", "leisure:sports_centre", "leisure:park", "tourism:theme_park", "tourism:zoo",
+	"tourism:museum", "tourism:attraction",
+}
+
+// ParsePhotonEnclosing picks, from a Photon /reverse response, the most telling area (see
+// enclosingRank; the smallest among equals) whose outline box contains the point.
+func ParsePhotonEnclosing(body []byte, lat, lng float64) (name, kind string, err error) {
+	var res struct {
+		Features []photonFeature `json:"features"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return "", "", fmt.Errorf("decode photon: %w", err)
+	}
+	bestRank, bestArea := 0, math.Inf(1)
+	for _, f := range res.Features {
+		pr := f.Properties
+		n := usableName(pr.Name, nil)
+		if n == "" {
+			continue
+		}
+		inside, area := extentContains(pr.Extent, lat, lng)
+		if !inside {
+			continue
+		}
+		rank, k := enclosingRank(map[string]string{pr.OSMKey: pr.OSMValue})
+		if rank == 0 {
+			continue
+		}
+		if bestRank == 0 || rank < bestRank || (rank == bestRank && area < bestArea) {
+			bestRank, bestArea, name, kind = rank, area, n, k
+		}
+	}
+	return name, kind, nil
+}
+
+func (p *photonProvider) enclosing(ctx context.Context, lat, lng float64) (string, string, error) {
+	q := url.Values{}
+	q.Set("lat", fmt.Sprintf("%.6f", lat))
+	q.Set("lon", fmt.Sprintf("%.6f", lng))
+	q.Set("limit", "20")
+	q.Set("radius", "1")
+	for _, t := range photonAreaTags {
+		q.Add("osm_tag", t)
+	}
+	body, err := p.http.get(ctx, p.base+"/reverse?"+q.Encode())
+	if err != nil {
+		return "", "", err
+	}
+	return ParsePhotonEnclosing(body, lat, lng)
+}
+
+// Overpass (optional, best self-hosted) knows the exact outlines.
+
+// OverpassQuery asks for the named malls, campuses, stations, parks, buildings and shopping
+// districts whose area contains the point.
+func OverpassQuery(lat, lng float64) string {
+	return fmt.Sprintf(`[out:json][timeout:8];is_in(%.6f,%.6f)->.a;(`+
+		`area.a[name][shop];area.a[name][amenity];area.a[name][aeroway];area.a[name][railway];`+
+		`area.a[name][public_transport];area.a[name][tourism];area.a[name][leisure];area.a[name][building];`+
+		`area.a[name][landuse~"^(retail|commercial)$"];);out tags;`, lat, lng)
+}
+
+var enclosingTransport = map[string]map[string]bool{
+	"aeroway":          {"aerodrome": true, "terminal": true},
+	"railway":          {"station": true},
+	"public_transport": {"station": true},
+}
+
+var genericBuildings = map[string]bool{
+	"house": true, "detached": true, "residential": true, "garage": true, "garages": true,
+	"shed": true, "roof": true, "hut": true, "construction": true, "ruins": true,
+}
+
+// enclosingRank orders what a point can be inside of, most telling first (0: not a place): a mall
+// beats the department store, building and rooftop park inside it, a campus beats its grounds.
+func enclosingRank(tags map[string]string) (int, string) {
+	switch {
+	case tags["shop"] == "mall":
+		return 1, "mall"
+	case tags["shop"] != "" && !poiSkipValues[tags["shop"]]:
+		return 2, tags["shop"]
+	case tags["amenity"] != "" && !poiSkipValues[tags["amenity"]]:
+		return 2, tags["amenity"]
+	}
+	for key, values := range enclosingTransport {
+		if values[tags[key]] {
+			return 2, tags[key]
+		}
+	}
+	switch {
+	case tags["tourism"] != "" && !poiSkipValues[tags["tourism"]]:
+		return 3, tags["tourism"]
+	case tags["leisure"] != "" && !poiSkipValues[tags["leisure"]]:
+		return 3, tags["leisure"]
+	case tags["building"] != "" && !genericBuildings[tags["building"]]:
+		return 4, "building"
+	case tags["landuse"] == "retail" || tags["landuse"] == "commercial":
+		return 5, tags["landuse"]
+	}
+	return 0, ""
+}
+
+// ParseOverpassEnclosing picks the most telling named area from an Overpass is_in response.
+func ParseOverpassEnclosing(body []byte) (name, kind string, err error) {
+	var res struct {
+		Remark   string `json:"remark"`
+		Elements []struct {
+			Tags map[string]string `json:"tags"`
+		} `json:"elements"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return "", "", fmt.Errorf("decode overpass: %w", err)
+	}
+	if strings.Contains(strings.ToLower(res.Remark), "error") {
+		return "", "", fmt.Errorf("overpass: %s", res.Remark)
+	}
+	best := 0
+	for _, e := range res.Elements {
+		n := usableName(e.Tags["name"], nil)
+		if n == "" {
+			continue
+		}
+		if rank, k := enclosingRank(e.Tags); rank > 0 && (best == 0 || rank < best) {
+			best, name, kind = rank, n, k
+		}
+	}
+	return name, kind, nil
+}
+
+type overpassProvider struct {
+	base string
+	http *httpGetter
+}
+
+func (p *overpassProvider) enclosing(ctx context.Context, lat, lng float64) (string, string, error) {
+	body, err := p.http.get(ctx, p.base+"?data="+url.QueryEscape(OverpassQuery(lat, lng)))
+	if err != nil {
+		return "", "", err
+	}
+	return ParseOverpassEnclosing(body)
+}
+
+// osmResolver combines the geocoders: Photon for the address and close-by establishments, Photon
+// (or Overpass) for the mall, campus or park the point is inside of, then Nominatim's POI layer
+// when nothing is named right there (or Photon is unavailable).
 type osmResolver struct {
 	photon    *photonProvider
+	overpass  *overpassProvider
 	nominatim *nominatimProvider
 }
 
@@ -396,7 +555,45 @@ func (r *osmResolver) Reverse(ctx context.Context, lat, lng float64) (*Place, er
 			place = p
 		}
 	}
-	if place != nil && place.Name != "" && float64(place.DistM) <= atDistanceM {
+	// The ranked enclosing answer (a mall over the rooftop park or the building the nearby lookup
+	// may report) wins; if no one could answer, try again before long.
+	name, kind, failed := r.enclosing(ctx, lat, lng)
+	if name != "" {
+		if place == nil {
+			place = &Place{}
+		}
+		place.Name, place.Kind, place.DistM, place.Inside = name, kind, 0, true
+	}
+	partial := failed
+	p, err := r.nearby(ctx, lat, lng, place, lastErr)
+	if p != nil && partial {
+		p.Partial = true
+	}
+	return p, err
+}
+
+// enclosing names the mall, campus or park the point is inside of: Overpass when configured
+// (exact outlines), else Photon's areas around (outline boxes). failed: no one could answer.
+func (r *osmResolver) enclosing(ctx context.Context, lat, lng float64) (name, kind string, failed bool) {
+	if r.overpass != nil {
+		if n, k, err := r.overpass.enclosing(ctx, lat, lng); err == nil {
+			return n, k, false
+		}
+		failed = true
+	}
+	if r.photon != nil {
+		if n, k, err := r.photon.enclosing(ctx, lat, lng); err == nil {
+			return n, k, false
+		}
+		failed = true
+	}
+	return "", "", failed
+}
+
+// nearby completes the answer when nothing encloses the point: an establishment Photon found
+// close by, else Nominatim's POI layer, else just the address.
+func (r *osmResolver) nearby(ctx context.Context, lat, lng float64, place *Place, lastErr error) (*Place, error) {
+	if place != nil && place.Name != "" && (place.Inside || float64(place.DistM) <= atDistanceM) {
 		return place, nil
 	}
 	if r.nominatim == nil {

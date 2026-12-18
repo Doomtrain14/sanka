@@ -97,6 +97,13 @@ struct MemberActivityPlace: View {
     var compact = false
     @ObservedObject private var places = PlaceNameCache.shared
 
+    /// Walking around a mall: "in SM Aura"; standing in it: "at SM Aura"; a landmark close by: "near Jollibee".
+    static func establishmentPreposition(_ loc: LiveLocationDto) -> String {
+        let still = loc.activityType == "stationary"
+        if loc.place?.inside == true { return still ? "at" : "in" }
+        return still && loc.place?.isNear != true ? "at" : "near"
+    }
+
     var body: some View {
         if !member.sharingVisible {
             HStack(spacing: 4) {
@@ -139,7 +146,7 @@ struct MemberActivityPlace: View {
                     Image(systemName: TimelineLabels.kindSymbol(loc.place?.kind))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(SankaColors.muted)
-                    Text("\(loc.activityType == "stationary" && loc.place?.isNear != true ? "at" : "near") \(establishment)")
+                    Text("\(Self.establishmentPreposition(loc)) \(establishment)")
                         .font(.sanka(12, weight: .medium))
                         .foregroundStyle(SankaColors.muted)
                         .truncationMode(.tail)

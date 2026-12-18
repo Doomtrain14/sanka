@@ -27,6 +27,7 @@ type Config struct {
 	FCMCredentialsFile     string
 	GeocoderEnabled        bool
 	GeocoderPhotonURL      string
+	GeocoderOverpassURL    string
 	GeocoderNominatimURL   string
 	GeocoderUserAgent      string
 }
@@ -51,6 +52,7 @@ func Load() (*Config, error) {
 		FCMCredentialsFile:     getEnv("FCM_CREDENTIALS_FILE", ""),
 		GeocoderEnabled:        getEnvBool("GEOCODER_ENABLED", true),
 		GeocoderPhotonURL:      getEnv("GEOCODER_PHOTON_URL", "https://photon.komoot.io"),
+		GeocoderOverpassURL:    getEnv("GEOCODER_OVERPASS_URL", ""),
 		GeocoderNominatimURL:   getEnv("GEOCODER_NOMINATIM_URL", "https://nominatim.openstreetmap.org"),
 		GeocoderUserAgent:      getEnv("GEOCODER_USER_AGENT", ""),
 	}
