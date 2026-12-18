@@ -56,13 +56,21 @@ class TrackingPolicy(private val highPrecision: Boolean) {
     private var stillLat = 0.0
     private var stillLng = 0.0
     private var stillWeight = 0.0
+    private var lastDrivingMs = Long.MIN_VALUE / 2
+    private var footMotionSinceMs = Long.MIN_VALUE / 2
 
     /** Longest gap between uploads while still. */
     val heartbeatMs: Long get() = if (highPrecision) 120_000L else 300_000L
     private val movingRefreshMs: Long get() = if (highPrecision) 15_000L else 30_000L
     private val minMoveM: Double get() = if (highPrecision) 5.0 else 10.0
 
-    fun onFix(fix: Fix, motion: String?): Decision {
+    fun onFix(
+        fix: Fix,
+        motion: String?,
+        stepsInWindow: Int = 0,
+        stepCadenceSps: Double = 0.0,
+        stepSensorAvailable: Boolean = false
+    ): Decision {
         val previous = lastGood
         val ignored = Decision(null, lastUploadActivity ?: "stationary", 0.0, null)
         // A fix no newer than one already used (cached fixes arrive late) is history, not news.
@@ -76,21 +84,22 @@ class TrackingPolicy(private val highPrecision: Boolean) {
         // While moving, a rough fix right after sharp ones adds zigzags rather than information.
         val roughAmongSharp = mode == Mode.MOVING && fix.accuracyM > PRECISE_M && fix.timeMs - lastPreciseMs < PRECISE_WINDOW_MS
         val good = fix.accuracyM <= GOOD_ACCURACY_M && !roughAmongSharp
+        val indoorStillOk = fix.accuracyM <= STILL_INDOOR_ACCURACY_M
         val speed = effectiveSpeed(fix)
-        val activity = classify(motion, speed)
+        val activity = resolveActivity(fix.timeMs, motion, speed, stepsInWindow, stepCadenceSps, stepSensorAvailable)
         var change: Mode? = null
 
         if (mode == Mode.STILL) {
             val anchor = stillSpot(fix.timeMs) ?: stillAnchor ?: lastGood
             val displaced = good && anchor != null &&
                 distanceMeters(anchor, fix) > max(STILL_EXIT_M, (fix.accuracyM + anchor.accuracyM) * 1.2)
-            if (displaced || isMoving(motion) || (good && speed >= 1.5)) {
+            if (displaced || isMoving(motion) || stepsInWindow >= MIN_CONFIRMED_STEPS || (good && speed >= 1.5)) {
                 mode = Mode.MOVING
                 change = Mode.MOVING
                 moveAnchor = fix
                 lastMovementMs = fix.timeMs
                 clearStillSpot()
-            } else if (good && (anchor == null || distanceMeters(anchor, fix) <= max(30.0, fix.accuracyM + anchor.accuracyM))) {
+            } else if (indoorStillOk && (anchor == null || distanceMeters(anchor, fix) <= max(60.0, fix.accuracyM + anchor.accuracyM))) {
                 addToStillSpot(fix)
             }
         } else {
@@ -98,7 +107,7 @@ class TrackingPolicy(private val highPrecision: Boolean) {
             if (anchor == null || (good && distanceMeters(anchor, fix) >= MOVE_STEP_M)) {
                 moveAnchor = fix
                 lastMovementMs = fix.timeMs
-            } else if ((good && speed >= 1.0) || isMoving(motion)) {
+            } else if ((good && speed >= 1.0) || isMoving(motion) || stepsInWindow >= MIN_CONFIRMED_STEPS) {
                 // A car waiting at a light is still "driving" according to activity recognition.
                 lastMovementMs = fix.timeMs
             }
@@ -106,7 +115,10 @@ class TrackingPolicy(private val highPrecision: Boolean) {
             if (stillFor >= STILL_ENTER_MS || (motion == "stationary" && stillFor >= STILL_ENTER_CONFIRMED_MS)) {
                 mode = Mode.STILL
                 change = Mode.STILL
-                stillAnchor = if (good) fix else lastGood
+                stillAnchor = when {
+                    indoorStillOk -> fix
+                    else -> lastGood
+                }
                 clearStillSpot()
                 stillAnchor?.let(::addToStillSpot)
             }
@@ -117,7 +129,7 @@ class TrackingPolicy(private val highPrecision: Boolean) {
         val reported = if (mode == Mode.STILL) "stationary" else activity
         val spot = if (mode == Mode.STILL) stillSpot(fix.timeMs) ?: lastGood?.copy(timeMs = fix.timeMs) else null
         val candidate: Fix = when {
-            spot != null && good -> spot.copy(speedMps = 0.0)
+            spot != null && indoorStillOk -> spot.copy(speedMps = 0.0)
             good -> fix.copy(speedMps = speed)
             // Indoors the fix can be off by hundreds of metres; while still, report the place we
             // know instead so other members don't see "last updated 40 min ago".
@@ -208,6 +220,64 @@ class TrackingPolicy(private val highPrecision: Boolean) {
         return beat
     }
 
+    /**
+     * Distinguishes real walking/running (physical footsteps or sustained on-foot recognition) from
+     * a car slowing down in traffic, turning a corner, or pulling away from a red light.
+     */
+    private fun resolveActivity(
+        nowMs: Long,
+        motion: String?,
+        speedMps: Double,
+        stepsInWindow: Int,
+        stepCadenceSps: Double,
+        stepSensorAvailable: Boolean
+    ): String {
+        val hasSteps = stepsInWindow >= MIN_CONFIRMED_STEPS
+        if (motion == "walking" || motion == "running") {
+            if (footMotionSinceMs < 0) footMotionSinceMs = nowMs
+        } else {
+            footMotionSinceMs = Long.MIN_VALUE / 2
+        }
+
+        // Physical footsteps at human speed prove the person is on foot, even right after parking.
+        if (hasSteps && speedMps <= 6.2) {
+            lastDrivingMs = Long.MIN_VALUE / 2
+            return if (motion == "running" || stepCadenceSps >= 2.2 || (motion != "walking" && speedMps >= 2.6)) {
+                "running"
+            } else {
+                "walking"
+            }
+        }
+
+        if (motion == "driving" || motion == "cycling" || speedMps >= 5.5) {
+            lastDrivingMs = nowMs
+            footMotionSinceMs = Long.MIN_VALUE / 2
+            return "driving"
+        }
+
+        // Recently driving (within 3 min): slowing down in traffic or accelerating from a stop stays
+        // "driving" unless activity recognition has consistently reported on-foot for >= 20 s.
+        if (nowMs - lastDrivingMs <= DRIVING_HOLD_MS) {
+            val sustainedFoot = (motion == "walking" || motion == "running") &&
+                footMotionSinceMs >= 0 && nowMs - footMotionSinceMs >= FOOT_CONFIRM_AFTER_DRIVE_MS &&
+                speedMps <= 4.2
+            if (sustainedFoot) {
+                lastDrivingMs = Long.MIN_VALUE / 2
+                return motion!!
+            }
+            return if (speedMps < 0.4 && motion == "stationary") "stationary" else "driving"
+        }
+
+        // Without footsteps, moving >= 2.4 m/s while AR says "stationary" (or with an active step
+        // sensor reporting zero steps) is a vehicle starting up, not a sudden sprint.
+        if (!hasSteps && speedMps >= 2.4 && (motion == "stationary" || (motion == null && stepSensorAvailable))) {
+            lastDrivingMs = nowMs
+            return "driving"
+        }
+
+        return classify(motion, speedMps)
+    }
+
     private fun effectiveSpeed(fix: Fix): Double {
         if (fix.hasSpeed) return fix.speedMps.coerceAtLeast(0.0)
         val prev = lastGood ?: return 0.0
@@ -218,8 +288,10 @@ class TrackingPolicy(private val highPrecision: Boolean) {
     }
 
     companion object {
-        /** Fixes worse than this are noise (the server also drops anything over 120 m). */
+        /** Fixes worse than this are noise while moving. */
         const val GOOD_ACCURACY_M = 100.0
+        /** Indoor Wi-Fi fixes inside malls/buildings while settled can be up to ~180 m. */
+        const val STILL_INDOOR_ACCURACY_M = 180.0
         /** Fixes this sharp come from GPS; rougher ones are skipped while sharp ones keep coming. */
         const val PRECISE_M = 35.0
         private const val PRECISE_WINDOW_MS = 20_000L
@@ -229,6 +301,9 @@ class TrackingPolicy(private val highPrecision: Boolean) {
         private const val MOVE_STEP_M = 25.0
         private const val STILL_ENTER_MS = 180_000L
         private const val STILL_ENTER_CONFIRMED_MS = 90_000L
+        private const val DRIVING_HOLD_MS = 180_000L
+        private const val FOOT_CONFIRM_AFTER_DRIVE_MS = 20_000L
+        private const val MIN_CONFIRMED_STEPS = 4
 
         private val movingActivities = setOf("walking", "running", "cycling", "driving")
 

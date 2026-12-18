@@ -67,10 +67,70 @@ func isVehicleActivity(act string) bool {
 }
 
 // smoothRawSegments absorbs brief activity flips into the surrounding activity: GPS speed noise
-// mid-walk, or a red light / traffic jam in the middle of a drive.
+// mid-walk, or slowing down / stopping at a red light / crawling in traffic during a drive.
 func smoothRawSegments(raw [][]PointInput, maxGapSec float64) [][]PointInput {
 	for {
 		merged := false
+
+		// 1. Collapse multi-segment slowdowns / red lights (e.g. driving -> running -> walking ->
+		// stationary -> driving) when the whole interruption between two drives is <= 4 minutes.
+		for i := 0; i < len(raw) && !merged; i++ {
+			if !isVehicleActivity(raw[i][0].ActivityType) {
+				continue
+			}
+			outer := raw[i][0].ActivityType
+			for j := i + 2; j < len(raw) && j <= i+5; j++ {
+				if raw[j][0].ActivityType != outer {
+					continue
+				}
+				span := raw[j][0].RecordedAt.Sub(raw[i][len(raw[i])-1].RecordedAt).Seconds()
+				if span < 0 || span > 240.0 {
+					continue
+				}
+				ok := true
+				var footDist float64
+				for k := i + 1; k < j; k++ {
+					prevEnd := raw[k-1][len(raw[k-1])-1].RecordedAt
+					if raw[k][0].RecordedAt.Sub(prevEnd).Seconds() > maxGapSec {
+						ok = false
+						break
+					}
+					seg := raw[k]
+					dur := seg[len(seg)-1].RecordedAt.Sub(seg[0].RecordedAt).Seconds()
+					if seg[0].ActivityType == "stationary" && dur >= 180 {
+						ok = false
+						break
+					}
+					if seg[0].ActivityType == "walking" || seg[0].ActivityType == "running" {
+						for m := 1; m < len(seg); m++ {
+							footDist += HaversineMeters(seg[m-1].Latitude, seg[m-1].Longitude, seg[m].Latitude, seg[m].Longitude)
+						}
+					}
+				}
+				if !ok || raw[j][0].RecordedAt.Sub(raw[j-1][len(raw[j-1])-1].RecordedAt).Seconds() > maxGapSec || footDist > 300 {
+					continue
+				}
+				var combined []PointInput
+				for k := i; k <= j; k++ {
+					for _, p := range raw[k] {
+						p.ActivityType = outer
+						combined = append(combined, p)
+					}
+				}
+				out := make([][]PointInput, 0, len(raw)-(j-i))
+				out = append(out, raw[:i]...)
+				out = append(out, combined)
+				out = append(out, raw[j+1:]...)
+				raw = out
+				merged = true
+				break
+			}
+		}
+		if merged {
+			continue
+		}
+
+		// 2. General single-segment flip between identical activities (<= 60 s).
 		for i := 1; i+1 < len(raw); i++ {
 			prev, cur, next := raw[i-1], raw[i], raw[i+1]
 			outer := prev[0].ActivityType
@@ -82,12 +142,7 @@ func smoothRawSegments(raw [][]PointInput, maxGapSec float64) [][]PointInput {
 				next[0].RecordedAt.Sub(cur[len(cur)-1].RecordedAt).Seconds() > maxGapSec {
 				continue
 			}
-			limit := 60.0
-			if inner == "stationary" && isVehicleActivity(outer) {
-				limit = 240
-			}
-			// The whole interruption must be brief, not just the points recorded during it.
-			if next[0].RecordedAt.Sub(prev[len(prev)-1].RecordedAt).Seconds() > limit {
+			if next[0].RecordedAt.Sub(prev[len(prev)-1].RecordedAt).Seconds() > 60.0 {
 				continue
 			}
 			combined := make([]PointInput, 0, len(prev)+len(cur)+len(next))
@@ -105,10 +160,76 @@ func smoothRawSegments(raw [][]PointInput, maxGapSec float64) [][]PointInput {
 			merged = true
 			break
 		}
+		if merged {
+			continue
+		}
+
+		// 3. Brief speed-classified "running" (or unconfirmed slowdown <= 45 s) right at the start
+		// or end of a real drive (e.g. pulling into a parking ramp or accelerating onto a street).
+		for i := 0; i+1 < len(raw); i++ {
+			a, b := raw[i], raw[i+1]
+			gap := b[0].RecordedAt.Sub(a[len(a)-1].RecordedAt).Seconds()
+			if gap < 0 || gap > 30.0 {
+				continue
+			}
+			if isVehicleActivity(a[0].ActivityType) && isBriefDriveTailOrHead(a, b) {
+				outer := a[0].ActivityType
+				combined := append([]PointInput{}, a...)
+				for _, p := range b {
+					p.ActivityType = outer
+					combined = append(combined, p)
+				}
+				raw = append(append(raw[:i], combined), raw[i+2:]...)
+				merged = true
+				break
+			}
+			if isVehicleActivity(b[0].ActivityType) && isBriefDriveTailOrHead(b, a) {
+				outer := b[0].ActivityType
+				var combined []PointInput
+				for _, p := range a {
+					p.ActivityType = outer
+					combined = append(combined, p)
+				}
+				combined = append(combined, b...)
+				raw = append(append(raw[:i], combined), raw[i+2:]...)
+				merged = true
+				break
+			}
+		}
 		if !merged {
 			return raw
 		}
 	}
+}
+
+func isBriefDriveTailOrHead(drive, adj []PointInput) bool {
+	act := adj[0].ActivityType
+	if act != "running" && act != "walking" {
+		return false
+	}
+	driveDur := drive[len(drive)-1].RecordedAt.Sub(drive[0].RecordedAt).Seconds()
+	var maxDriveSpeed float64
+	for _, p := range drive {
+		if p.SpeedMPS > maxDriveSpeed {
+			maxDriveSpeed = p.SpeedMPS
+		}
+	}
+	if driveDur < 20 && maxDriveSpeed < 5.5 {
+		return false
+	}
+	adjDur := adj[len(adj)-1].RecordedAt.Sub(adj[0].RecordedAt).Seconds()
+	if adjDur > 45.0 {
+		return false
+	}
+	// High-confidence pedometer/coprocessor walking is a real walk to/from the parked car.
+	if act == "walking" {
+		for _, p := range adj {
+			if p.ActivityConfidence == "high" {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func segmentFirst(s ActivitySegment) (float64, float64) {
@@ -234,6 +355,9 @@ func BuildTimeline(segs []ActivitySegment, now time.Time) []TimelineEntry {
 			e.PrimaryActivity = "stationary"
 			e.StartLat, e.StartLng = stayCenter(b)
 			e.EndLat, e.EndLng = e.StartLat, e.StartLng
+			if k == len(merged)-1 && now.Sub(last.EndedAt) <= ongoingWindow {
+				e.Ongoing = true
+			}
 			entries = append(entries, e)
 			continue
 		}

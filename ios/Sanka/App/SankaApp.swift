@@ -1,9 +1,16 @@
+import BackgroundTasks
 import SwiftUI
 import UIKit
 import UserNotifications
 
 @MainActor
 final class SankaAppDelegate: NSObject, UIApplicationDelegate {
+    private static var registeredRefreshId: String?
+
+    private static var refreshTaskId: String? {
+        (Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String])?.first
+    }
+
     /// Made at launch rather than with the first window: iOS also starts Sanka in the background
     /// for location events (leaving a place), and tracking and uploads must pick up then too.
     private(set) lazy var vm = SankaViewModel()
@@ -11,8 +18,41 @@ final class SankaAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Set before launch completes so a notification tap that started the app is routed too.
         UNUserNotificationCenter.current().delegate = SankaNotificationManager.shared
+        // Read the identifier from Info.plist dynamically so Sideloadly/AltStore bundle-ID
+        // rewriting never causes a mismatch exception on launch.
+        if Self.registeredRefreshId == nil, let taskId = Self.refreshTaskId, !taskId.isEmpty {
+            let ok = BGTaskScheduler.shared.register(forTaskWithIdentifier: taskId, using: .main) { [weak self] task in
+                MainActor.assumeIsolated {
+                    self?.handleAppRefresh(task)
+                }
+            }
+            if ok { Self.registeredRefreshId = taskId }
+        }
         _ = vm
         return true
+    }
+
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        scheduleAppRefresh()
+    }
+
+    private func scheduleAppRefresh() {
+        guard let taskId = Self.registeredRefreshId else { return }
+        let req = BGAppRefreshTaskRequest(identifier: taskId)
+        req.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(req)
+    }
+
+    private func handleAppRefresh(_ task: BGTask) {
+        scheduleAppRefresh()
+        let work = Task { @MainActor [weak self] in
+            await self?.vm.performBackgroundRefresh()
+            task.setTaskCompleted(success: true)
+        }
+        task.expirationHandler = {
+            work.cancel()
+            task.setTaskCompleted(success: false)
+        }
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

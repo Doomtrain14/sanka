@@ -138,7 +138,7 @@ enum TimelineLabels {
         switch kind?.lowercased() {
         case "cafe", "coffee", "tea": return "cup.and.saucer.fill"
         case "restaurant", "fast_food", "food_court", "bar", "pub", "bakery", "ice_cream": return "fork.knife"
-        case "mall", "supermarket", "convenience", "department_store", "marketplace", "clothes", "hardware": return "bag.fill"
+        case "mall", "retail", "supermarket", "convenience", "department_store", "marketplace", "clothes", "hardware": return "bag.fill"
         case "school", "university", "college", "kindergarten", "library": return "graduationcap.fill"
         case "hospital", "clinic", "pharmacy", "doctors", "dentist", "chemist": return "cross.case.fill"
         case "fuel", "charging_station": return "fuelpump.fill"

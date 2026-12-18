@@ -59,6 +59,9 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
           - location
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.sanka.app.refresh
         NSLocationWhenInUseUsageDescription: Sanka uses your location to show where you are on your private group map and display your walking and driving paths.
         NSLocationAlwaysAndWhenInUseUsageDescription: Sanka uses background location to record your walking and driving paths and trigger Bubble Map Space arrival/departure alerts for groups you choose to share with.
         NSLocationTemporaryUsageDescriptionDictionary:

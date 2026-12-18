@@ -283,7 +283,10 @@ class LocationForegroundService : Service() {
             timeMs = loc.time
         )
         val motion = MotionActivity.fresh()
-        val decision = p.onFix(fix, motion)
+        val (steps, cadence) = MotionActivity.recentSteps(lastFixMs)
+        val hasSteps = steps >= 4
+        val decision = p.onFix(fix, motion, stepsInWindow = steps, stepCadenceSps = cadence, stepSensorAvailable = MotionActivity.stepSensorActive)
+        val highConfidence = (motion != null || hasSteps) && fix.accuracyM <= 25
         decision.modeChange?.let { applyMode(it) }
         if (p.mode == TrackingPolicy.Mode.MOVING && decision.modeChange == null && decision.position != null) {
             val wantFast = decision.activity == "driving"
@@ -310,7 +313,7 @@ class LocationForegroundService : Service() {
                 speedMps = pos.speedMps,
                 headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
                 activityType = decision.activity,
-                activityConfidence = if (motion != null && fix.accuracyM <= 25) "high" else "medium",
+                activityConfidence = if (highConfidence) "high" else "medium",
                 recordedAt = Instant.ofEpochMilli(loc.time).toString()
             )
         }
@@ -323,7 +326,7 @@ class LocationForegroundService : Service() {
             urgent = decision.modeChange != null,
             altitudeM = loc.altitude,
             headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
-            confidence = if (motion != null && fix.accuracyM <= 25) "high" else "medium"
+            confidence = if (highConfidence) "high" else "medium"
         )
     }
 

@@ -281,3 +281,36 @@ func TestResolverNamesTheMallThePointIsIn(t *testing.T) {
 		t.Fatalf("want Uniqlo for now, to be retried, got %+v %v", p, err)
 	}
 }
+
+func TestParsePhotonEnclosingHandlesRetailBuildingsLanduseMarginAndNodeMalls(t *testing.T) {
+	// Uptown Mall is tagged building=retail with a rooftop leisure=park ("Uptown Mall Sky Park").
+	uptown := []byte(`{"features":[
+		{"geometry":{"coordinates":[121.0544,14.5563]},"properties":{"name":"Uptown Mall","osm_key":"building","osm_value":"retail","extent":[121.0535,14.5569,121.0552,14.5554]}},
+		{"geometry":{"coordinates":[121.0543,14.5565]},"properties":{"name":"Uptown Mall Sky Park","osm_key":"leisure","osm_value":"park","extent":[121.0539,14.5568,121.0547,14.5562]}}]}`)
+	if name, kind, _ := ParsePhotonEnclosing(uptown, 14.5566, 121.0542); name != "Uptown Mall" || kind != "mall" {
+		t.Fatalf("want Uptown Mall (mall) over its rooftop park, got %q (%s)", name, kind)
+	}
+
+	// Courtyard walkway 4 m outside Greenbelt 3's building box, inside Greenbelt's retail landuse:
+	// the mall wing within ~20 m margin still wins over the broader landuse.
+	greenbelt := []byte(`{"features":[
+		{"geometry":{"coordinates":[121.0219,14.5519]},"properties":{"name":"Greenbelt 3","osm_key":"shop","osm_value":"mall","extent":[121.02103,14.55229,121.02284,14.5515323]}},
+		{"geometry":{"coordinates":[121.0214,14.5530]},"properties":{"name":"Greenbelt","osm_key":"landuse","osm_value":"retail","extent":[121.0193,14.5540,121.0236,14.5514]}}]}`)
+	if name, kind, _ := ParsePhotonEnclosing(greenbelt, 14.5515, 121.0215); name != "Greenbelt 3" || kind != "mall" {
+		t.Fatalf("want Greenbelt 3 near its courtyard edge, got %q (%s)", name, kind)
+	}
+
+	// Festival Alabang mapped as landuse=retail without a shop=mall polygon.
+	festival := []byte(`{"features":[
+		{"geometry":{"coordinates":[121.0408,14.4167]},"properties":{"name":"Festival Alabang","osm_key":"landuse","osm_value":"retail","extent":[121.0382,14.4197,121.0434,14.4137]}}]}`)
+	if name, kind, _ := ParsePhotonEnclosing(festival, 14.4173, 121.0408); name != "Festival Alabang" || kind != "mall" {
+		t.Fatalf("want Festival Alabang (mall), got %q (%s)", name, kind)
+	}
+
+	// Mall mapped only as a point node (no extent) within 90 m.
+	nodeMall := []byte(`{"features":[
+		{"geometry":{"coordinates":[121.0449,14.4207]},"properties":{"name":"Victory Shopping Center","osm_key":"shop","osm_value":"mall"}}]}`)
+	if name, kind, _ := ParsePhotonEnclosing(nodeMall, 14.4204, 121.0449); name != "Victory Shopping Center" || kind != "mall" {
+		t.Fatalf("want point-node mall within 90 m, got %q (%s)", name, kind)
+	}
+}

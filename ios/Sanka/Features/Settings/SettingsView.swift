@@ -172,6 +172,36 @@ struct SettingsView: View {
                     .tint(SankaColors.brandPrimary)
                     .disabled(!vm.trackingEnabled)
 
+                    if vm.locationAccessDenied || vm.needsAlwaysLocation {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(vm.locationAccessDenied ? "Location access is off" : "Location is set to While Using")
+                                        .font(.subheadline.weight(.semibold))
+                                    Text(vm.locationAccessDenied
+                                         ? "Turn Location on and choose \"Always\" in Settings > Sanka > Location so Sanka can share where you are."
+                                         : "For updates in the background and after closing Sanka, change Location to \"Always\".")
+                                        .font(.caption)
+                                        .foregroundStyle(SankaColors.muted)
+                                        .multilineTextAlignment(.leading)
+                                }
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(SankaColors.batteryMedium)
+                            }
+                            Button {
+                                SankaHaptics.tap()
+                                vm.requestAlwaysOrOpenSettings()
+                            } label: {
+                                Label(vm.canPromptForAlwaysInApp && !vm.locationAccessDenied
+                                      ? "Allow \"Always\" Location"
+                                      : "Change to \"Always\" in Settings",
+                                      systemImage: "location.fill")
+                            }
+                            .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
+                        }
+                    }
+
                     if vm.preciseLocationOff {
                         Button {
                             if let url = URL(string: UIApplication.openSettingsURLString) {

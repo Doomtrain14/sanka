@@ -141,17 +141,22 @@ type photonFeature struct {
 	} `json:"properties"`
 }
 
-// extentContains reports whether a Photon extent covers the point; the smaller the area, the
-// more specific it is (a shop inside a mall beats the mall).
-func extentContains(ext []float64, lat, lng float64) (bool, float64) {
+// extentContainsMargin reports whether a Photon extent (padded by marginDeg) covers the point.
+func extentContainsMargin(ext []float64, lat, lng, marginDeg float64) (bool, float64) {
 	if len(ext) != 4 {
 		return false, 0
 	}
-	minLon, maxLat, maxLon, minLat := ext[0], ext[1], ext[2], ext[3]
+	minLon, maxLat, maxLon, minLat := ext[0]-marginDeg, ext[1]+marginDeg, ext[2]+marginDeg, ext[3]-marginDeg
 	if lat < minLat || lat > maxLat || lng < minLon || lng > maxLon {
 		return false, 0
 	}
-	return true, (maxLat - minLat) * (maxLon - minLon)
+	return true, (ext[1] - ext[3]) * (ext[2] - ext[0])
+}
+
+// extentContains reports whether a Photon extent covers the point; the smaller the area, the
+// more specific it is (a shop inside a mall beats the mall).
+func extentContains(ext []float64, lat, lng float64) (bool, float64) {
+	return extentContainsMargin(ext, lat, lng, 0)
 }
 
 // ParsePhoton picks the establishment the point is inside of, or else the nearest named one
@@ -387,16 +392,23 @@ func (p *nominatimProvider) lookup(ctx context.Context, lat, lng float64, poi bo
 // ---- What the point is inside of ----
 
 // photonAreaTags are the kinds of areas a person can be "in", asked from Photon over a wider
-// radius than the nearby lookup.
+// radius than the nearby lookup. Many malls in OpenStreetMap are tagged building=retail,
+// building=mall or landuse=retail rather than shop=mall.
 var photonAreaTags = []string{
-	"shop:mall", "shop:department_store", "amenity:university", "amenity:college", "amenity:school",
+	"shop:mall", "building:mall", "building:retail", "landuse:retail",
+	"shop:department_store", "amenity:university", "amenity:college", "amenity:school",
 	"amenity:hospital", "amenity:marketplace", "aeroway:aerodrome", "aeroway:terminal", "railway:station",
 	"leisure:stadium", "leisure:sports_centre", "leisure:park", "tourism:theme_park", "tourism:zoo",
-	"tourism:museum", "tourism:attraction",
+	"tourism:museum", "tourism:attraction", "building:commercial",
 }
 
+// mallEdgeMarginDeg (~20 m) catches courtyard walkways, mall drop-offs and indoor GPS drift
+// just outside a mall building's roof outline.
+const mallEdgeMarginDeg = 0.00018
+
 // ParsePhotonEnclosing picks, from a Photon /reverse response, the most telling area (see
-// enclosingRank; the smallest among equals) whose outline box contains the point.
+// enclosingRank; exact outline before padded, then smallest area) containing the point.
+// Point-node malls (shop=mall with no extent) within 90 m also count.
 func ParsePhotonEnclosing(body []byte, lat, lng float64) (name, kind string, err error) {
 	var res struct {
 		Features []photonFeature `json:"features"`
@@ -404,23 +416,36 @@ func ParsePhotonEnclosing(body []byte, lat, lng float64) (name, kind string, err
 	if err := json.Unmarshal(body, &res); err != nil {
 		return "", "", fmt.Errorf("decode photon: %w", err)
 	}
-	bestRank, bestArea := 0, math.Inf(1)
+	bestRank, bestExact, bestArea := 0, false, math.Inf(1)
 	for _, f := range res.Features {
 		pr := f.Properties
 		n := usableName(pr.Name, nil)
 		if n == "" {
 			continue
 		}
-		inside, area := extentContains(pr.Extent, lat, lng)
-		if !inside {
-			continue
-		}
 		rank, k := enclosingRank(map[string]string{pr.OSMKey: pr.OSMValue})
 		if rank == 0 {
 			continue
 		}
-		if bestRank == 0 || rank < bestRank || (rank == bestRank && area < bestArea) {
-			bestRank, bestArea, name, kind = rank, area, n, k
+		inside, area := extentContains(pr.Extent, lat, lng)
+		exact := inside
+		if !inside && rank <= 2 && len(pr.Extent) == 4 {
+			inside, area = extentContainsMargin(pr.Extent, lat, lng, mallEdgeMarginDeg)
+		}
+		if !inside && len(pr.Extent) == 0 && pr.OSMKey == "shop" && pr.OSMValue == "mall" && len(f.Geometry.Coordinates) >= 2 {
+			if d := haversineMeters(lat, lng, f.Geometry.Coordinates[1], f.Geometry.Coordinates[0]); d <= 90 {
+				inside, area = true, 0.002*0.002
+			}
+		}
+		if !inside {
+			continue
+		}
+		better := bestRank == 0 ||
+			rank < bestRank ||
+			(rank == bestRank && exact && !bestExact) ||
+			(rank == bestRank && exact == bestExact && area < bestArea)
+		if better {
+			bestRank, bestExact, bestArea, name, kind = rank, exact, area, n, k
 		}
 	}
 	return name, kind, nil
@@ -430,7 +455,7 @@ func (p *photonProvider) enclosing(ctx context.Context, lat, lng float64) (strin
 	q := url.Values{}
 	q.Set("lat", fmt.Sprintf("%.6f", lat))
 	q.Set("lon", fmt.Sprintf("%.6f", lng))
-	q.Set("limit", "20")
+	q.Set("limit", "40")
 	q.Set("radius", "1")
 	for _, t := range photonAreaTags {
 		q.Add("osm_tag", t)
@@ -465,11 +490,13 @@ var genericBuildings = map[string]bool{
 }
 
 // enclosingRank orders what a point can be inside of, most telling first (0: not a place): a mall
-// beats the department store, building and rooftop park inside it, a campus beats its grounds.
+// beats the department store, retail wing, building and rooftop park inside it, a campus beats its grounds.
 func enclosingRank(tags map[string]string) (int, string) {
 	switch {
-	case tags["shop"] == "mall":
+	case tags["shop"] == "mall" || tags["building"] == "mall":
 		return 1, "mall"
+	case tags["building"] == "retail":
+		return 2, "mall"
 	case tags["shop"] != "" && !poiSkipValues[tags["shop"]]:
 		return 2, tags["shop"]
 	case tags["amenity"] != "" && !poiSkipValues[tags["amenity"]]:
@@ -481,13 +508,15 @@ func enclosingRank(tags map[string]string) (int, string) {
 		}
 	}
 	switch {
+	case tags["landuse"] == "retail":
+		return 3, "mall"
 	case tags["tourism"] != "" && !poiSkipValues[tags["tourism"]]:
 		return 3, tags["tourism"]
 	case tags["leisure"] != "" && !poiSkipValues[tags["leisure"]]:
 		return 3, tags["leisure"]
 	case tags["building"] != "" && !genericBuildings[tags["building"]]:
 		return 4, "building"
-	case tags["landuse"] == "retail" || tags["landuse"] == "commercial":
+	case tags["landuse"] == "commercial":
 		return 5, tags["landuse"]
 	}
 	return 0, ""

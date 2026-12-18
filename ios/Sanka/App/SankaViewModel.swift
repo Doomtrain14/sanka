@@ -97,8 +97,20 @@ final class SankaViewModel: ObservableObject {
     @Published var liveBackground: Bool
     /// Location is allowed only approximately (iOS "Precise Location" off), so nothing can be shared.
     @Published var preciseLocationOff = false
+    @Published var locationAuthStatus: CLAuthorizationStatus = .notDetermined
+    @Published var canPromptForAlwaysInApp = false
     @Published var ownLocation: LiveLocationDto?
     @Published var ownDevice: DeviceStatus?
+
+    /// Live background updates need "Always" location; When-In-Use stops once Sanka leaves the screen.
+    var needsAlwaysLocation: Bool {
+        trackingEnabled && liveBackground && locationAuthStatus == .authorizedWhenInUse
+    }
+
+    /// Location access was turned off in iOS Settings.
+    var locationAccessDenied: Bool {
+        trackingEnabled && (locationAuthStatus == .denied || locationAuthStatus == .restricted)
+    }
 
     @Published var groups: [GroupDto] = []
     @Published var managingGroupDetail: GroupDetailDto?
@@ -271,7 +283,11 @@ final class SankaViewModel: ObservableObject {
         }
 
         locationTracker.onPointRecorded = { [weak self] point, urgent in
+            let work = MainActor.assumeIsolated {
+                UIApplication.shared.applicationState != .active ? BackgroundWork(name: "sanka-bg-point") : nil
+            }
             Task { @MainActor in
+                defer { work?.end() }
                 guard let self else { return }
                 let live = LiveLocationDto(
                     latitude: point.latitude,
@@ -290,7 +306,8 @@ final class SankaViewModel: ObservableObject {
                     self.cameraTarget = CameraTarget(latitude: live.latitude, longitude: live.longitude, zoom: self.centerOnNextFix ? 15.8 : 15.2)
                     self.centerOnNextFix = false
                 }
-                await self.enqueueLocation(point, urgent: urgent)
+                let bgUrgent = urgent || (UIApplication.shared.applicationState != .active && self.locationTracker.backgroundMode == .still)
+                await self.enqueueLocation(point, urgent: bgUrgent)
                 if UIApplication.shared.applicationState != .active {
                     self.inbox.backgroundPollIfDue()
                 }
@@ -302,10 +319,13 @@ final class SankaViewModel: ObservableObject {
         locationTracker.onAuthorizationChange = { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                self.preciseLocationOff = self.locationTracker.isApproximateOnly
+                self.syncLocationAuthState()
+                if self.isAuthenticated {
+                    await self.pushDeviceStatus()
+                }
             }
         }
-        preciseLocationOff = locationTracker.isApproximateOnly
+        syncLocationAuthState()
         // Back online after a tunnel or a dead zone: send what piled up right away.
         deviceMonitor.onBackOnline = { [weak self] in
             Task { @MainActor in
@@ -578,7 +598,37 @@ final class SankaViewModel: ObservableObject {
         }
     }
 
+    func syncLocationAuthState() {
+        locationAuthStatus = locationTracker.authorizationStatus
+        preciseLocationOff = locationTracker.isApproximateOnly
+        canPromptForAlwaysInApp = locationTracker.canPromptForAlwaysInApp
+    }
+
+    /// Asks iOS for "Always" location in-app if the one-time upgrade prompt is still available;
+    /// otherwise opens Sanka's iOS Settings screen right away.
+    func requestAlwaysOrOpenSettings() {
+        syncLocationAuthState()
+        if locationTracker.canPromptForAlwaysInApp && !locationAccessDenied {
+            locationTracker.requestAlwaysAccess()
+            syncLocationAuthState()
+        } else if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    /// Background App Refresh check-in: flushes queued points and refreshes location if sharing is on.
+    func performBackgroundRefresh() async {
+        guard isAuthenticated else { return }
+        if trackingEnabled {
+            locationTracker.requestOneShotFix()
+        }
+        await flushLocations()
+        await pushDeviceStatus()
+        inbox.backgroundPollIfDue()
+    }
+
     func resumeRealtime() {
+        syncLocationAuthState()
         inbox.isAppActive = true
         ws.setBackground(false)
         guard isAuthenticated, let token = store.accessToken, !token.isEmpty else { return }
@@ -697,9 +747,11 @@ final class SankaViewModel: ObservableObject {
         trackingEnabled = enabled
         if enabled {
             locationTracker.start(highPrecision: highPrecision)
+            syncLocationAuthState()
             Task { await pushDeviceStatus() }
         } else {
             locationTracker.stop()
+            syncLocationAuthState()
         }
     }
 
@@ -707,7 +759,8 @@ final class SankaViewModel: ObservableObject {
         store.liveBackgroundUpdates = enabled
         liveBackground = enabled
         locationTracker.setLiveBackground(enabled)
-        if enabled && locationTracker.authorizationStatus != .authorizedAlways {
+        syncLocationAuthState()
+        if enabled && locationTracker.authorizationStatus != .authorizedAlways && !locationTracker.canPromptForAlwaysInApp {
             bannerMessage = "Set Location to \"Always\" in iOS Settings for background updates"
         }
     }
@@ -721,6 +774,7 @@ final class SankaViewModel: ObservableObject {
     }
 
     private var flushTask: Task<Void, Never>?
+    private var flushWork: BackgroundWork?
     private var lastFlushAt = Date.distantPast
     private var flushing = false
     private var flushAgain = false
@@ -733,11 +787,20 @@ final class SankaViewModel: ObservableObject {
         if urgent || wait <= 0 {
             await flushLocations()
         } else if flushTask == nil {
+            if UIApplication.shared.applicationState != .active && flushWork == nil {
+                flushWork = BackgroundWork(name: "sanka-batch-wait")
+            }
             flushTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled else {
+                    self?.flushWork?.end()
+                    self?.flushWork = nil
+                    return
+                }
                 self.flushTask = nil
                 await self.flushLocations()
+                self.flushWork?.end()
+                self.flushWork = nil
             }
         }
     }
@@ -759,7 +822,11 @@ final class SankaViewModel: ObservableObject {
             return
         }
         flushing = true
-        defer { flushing = false }
+        let work = UIApplication.shared.applicationState != .active ? BackgroundWork(name: "sanka-flush") : nil
+        defer {
+            flushing = false
+            work?.end()
+        }
         struct BatchReq: Encodable { let points: [PointInputDto]; let device: DeviceStatus }
         repeat {
             flushAgain = false
@@ -779,6 +846,8 @@ final class SankaViewModel: ObservableObject {
     private func flushLocationsBeforeSuspend() {
         flushTask?.cancel()
         flushTask = nil
+        flushWork?.end()
+        flushWork = nil
         let work = BackgroundWork(name: "sanka-upload")
         Task { [weak self] in
             await self?.flushLocations()

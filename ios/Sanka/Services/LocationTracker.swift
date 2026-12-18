@@ -153,9 +153,15 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     private var stillCheck: Timer?
     private var stillness = StillnessDetector()
     private var fixFilter = FixFilter()
+    private var classifier = ActivityClassifier()
+    private var backgroundSession: CLBackgroundActivitySession?
+    private var startedAt = Date.distantPast
+    private var wantsAlwaysUpgrade = false
     private var askedForPrecise = false
     private(set) var backgroundMode: BackgroundMode = .moving
     private static let stillRegionId = "sanka.still"
+    private static let askedAlwaysKey = "sanka_asked_always_upgrade"
+    private static let bgMovingKey = "sanka_bg_moving"
 
     /// A point to upload; urgent ones (activity changes, arriving somewhere, one-off fixes) go out
     /// right away, the rest can be batched.
@@ -165,6 +171,14 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     /// Location access or its precision changed.
     var onAuthorizationChange: (() -> Void)?
     var authorizationStatus: CLAuthorizationStatus { manager.authorizationStatus }
+
+    /// True while iOS can still show an in-app "Change to Always Allow" prompt (before its one-time
+    /// upgrade prompt has been consumed). Afterwards iOS requires opening Settings.
+    var canPromptForAlwaysInApp: Bool {
+        let status = manager.authorizationStatus
+        return status == .notDetermined ||
+            (status == .authorizedWhenInUse && !UserDefaults.standard.bool(forKey: Self.askedAlwaysKey))
+    }
 
     /// Location is allowed but only approximately (iOS "Precise Location" off): fixes are kilometres
     /// wide and can't be shared.
@@ -208,23 +222,56 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     @objc private func handleWillEnterForeground() {
         isInBackground = false
         guard isTrackingActive else { return }
-        manager.stopMonitoringSignificantLocationChanges()
         applyForegroundTracking()
     }
 
     @objc private func handleWillTerminate() {
-        stop()
+        stopHeartbeat()
+        stopStillCheck()
+        motion.stop()
+        guard isTrackingActive, manager.authorizationStatus == .authorizedAlways else {
+            stop()
+            return
+        }
+        // Keep wake monitors armed in locationd when Sanka is swiped from Recents or terminated by
+        // iOS, so leaving this spot, visiting a place, or moving ~500 m relaunches Sanka in background.
+        armWakeMonitors()
+        if let spot = lastEmitted ?? manager.location {
+            placeStillFence(around: spot)
+        }
+    }
+
+    /// Requests "Always" location using iOS's two-step flow: When-In-Use first if undetermined,
+    /// then the in-app "Change to Always Allow" upgrade as soon as When-In-Use is granted.
+    func requestAlwaysAccess() {
+        switch manager.authorizationStatus {
+        case .notDetermined:
+            wantsAlwaysUpgrade = true
+            manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse:
+            wantsAlwaysUpgrade = false
+            UserDefaults.standard.set(true, forKey: Self.askedAlwaysKey)
+            manager.requestAlwaysAuthorization()
+        default:
+            wantsAlwaysUpgrade = false
+        }
     }
 
     func start(highPrecision: Bool) {
         isTrackingActive = true
         lastHighPrecision = highPrecision
-        if manager.authorizationStatus == .notDetermined {
-            manager.requestAlwaysAuthorization()
+        startedAt = Date()
+        if liveBackground {
+            requestAlwaysAccess()
+        } else if manager.authorizationStatus == .notDetermined {
+            manager.requestWhenInUseAuthorization()
         }
         // iOS can start Sanka in the background for a location event (no window yet).
         isInBackground = UIApplication.shared.applicationState == .background
         if isInBackground {
+            if canFollowInBackground && UserDefaults.standard.bool(forKey: Self.bgMovingKey) && backgroundSession == nil {
+                backgroundSession = CLBackgroundActivitySession()
+            }
             backgroundMode = .still
             enterBackgroundTracking(resuming: true)
         } else {
@@ -234,6 +281,10 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
 
     func stop() {
         isTrackingActive = false
+        wantsAlwaysUpgrade = false
+        UserDefaults.standard.set(false, forKey: Self.bgMovingKey)
+        backgroundSession?.invalidate()
+        backgroundSession = nil
         stopHeartbeat()
         stopStillCheck()
         stopStillRegion()
@@ -241,16 +292,27 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         manager.allowsBackgroundLocationUpdates = false
         manager.stopUpdatingLocation()
         manager.stopMonitoringSignificantLocationChanges()
+        manager.stopMonitoringVisits()
     }
 
     /// Live background updates (on by default) follow your moves while Sanka is closed.
     func setLiveBackground(_ enabled: Bool) {
         liveBackground = enabled
         guard isTrackingActive else { return }
+        if enabled {
+            requestAlwaysAccess()
+        } else {
+            UserDefaults.standard.set(false, forKey: Self.bgMovingKey)
+            backgroundSession?.invalidate()
+            backgroundSession = nil
+        }
         if isInBackground {
             enterBackgroundTracking()
         } else {
             manager.allowsBackgroundLocationUpdates = canFollowInBackground
+            if canFollowInBackground {
+                armWakeMonitors()
+            }
         }
     }
 
@@ -276,6 +338,13 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         // Set while still in front, so a trip carries on seamlessly when Sanka is put away.
         manager.allowsBackgroundLocationUpdates = canFollowInBackground
         manager.showsBackgroundLocationIndicator = false
+        if canFollowInBackground {
+            if backgroundSession == nil {
+                backgroundSession = CLBackgroundActivitySession()
+            }
+            UserDefaults.standard.set(true, forKey: Self.bgMovingKey)
+            armWakeMonitors()
+        }
         motion.start()
         manager.startUpdatingLocation()
         startHeartbeat()
@@ -304,23 +373,41 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
 
     // MARK: - Background
 
+    private func armWakeMonitors() {
+        guard manager.authorizationStatus == .authorizedAlways else { return }
+        manager.startMonitoringSignificantLocationChanges()
+        manager.startMonitoringVisits()
+    }
+
+    private func placeStillFence(around spot: CLLocation) {
+        guard CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else { return }
+        let acc = spot.horizontalAccuracy > 0 ? spot.horizontalAccuracy : 35
+        let radius = min(max(65, acc * 1.5), 110)
+        let fence = CLCircularRegion(center: spot.coordinate, radius: radius, identifier: Self.stillRegionId)
+        fence.notifyOnEntry = false
+        fence.notifyOnExit = true
+        manager.startMonitoring(for: fence)
+    }
+
     private func enterBackgroundTracking(resuming: Bool = false) {
         guard canFollowInBackground else {
             // Without "Always" (or with live updates off) only larger moves wake Sanka.
             stopStillCheck()
             motion.stop()
+            UserDefaults.standard.set(false, forKey: Self.bgMovingKey)
+            backgroundSession?.invalidate()
+            backgroundSession = nil
             manager.stopUpdatingLocation()
             manager.allowsBackgroundLocationUpdates = false
-            if manager.authorizationStatus == .authorizedAlways {
-                manager.startMonitoringSignificantLocationChanges()
-            }
+            armWakeMonitors()
             return
         }
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = false
-        // Brings Sanka back even if iOS ends it while it rests.
-        manager.startMonitoringSignificantLocationChanges()
-        if !resuming && stillness.isStill(now: Date(), motion: motion.currentActivity) {
+        // Brings Sanka back even if iOS ends it while it rests or it is swiped from Recents.
+        armWakeMonitors()
+        let freshSpot = Date().timeIntervalSince(lastEmitAt) < 45 && lastEmitted != nil
+        if !resuming && freshSpot && stillness.isStill(now: Date(), motion: motion.currentActivity) {
             settle()
         } else {
             followMoves()
@@ -334,6 +421,7 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
             stillness.restart(at: Date())
         }
         backgroundMode = .moving
+        UserDefaults.standard.set(true, forKey: Self.bgMovingKey)
         applyTracking(for: lastActivity ?? "walking")
         motion.start()
         manager.startUpdatingLocation()
@@ -344,18 +432,15 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     /// Settled in the background: tell the group, turn GPS off and fence the spot.
     private func settle() {
         backgroundMode = .still
+        UserDefaults.standard.set(false, forKey: Self.bgMovingKey)
         stopStillCheck()
         motion.stop()
         manager.stopUpdatingLocation()
+        backgroundSession?.invalidate()
+        backgroundSession = nil
         if let spot = lastEmitted ?? manager.location {
-            emit(spot, activity: "stationary", speed: 0, at: Date(), urgent: true)
-            if CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) {
-                let radius = min(max(100, spot.horizontalAccuracy * 2), 250)
-                let fence = CLCircularRegion(center: spot.coordinate, radius: radius, identifier: Self.stillRegionId)
-                fence.notifyOnEntry = false
-                fence.notifyOnExit = true
-                manager.startMonitoring(for: fence)
-            }
+            emit(spot, activity: "stationary", confidence: "high", speed: 0, at: Date(), urgent: true)
+            placeStillFence(around: spot)
         }
         onBackgroundMovingChange?(false)
     }
@@ -385,12 +470,30 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
+        if status == .authorizedWhenInUse &&
+            (wantsAlwaysUpgrade || (isTrackingActive && liveBackground && !UserDefaults.standard.bool(forKey: Self.askedAlwaysKey))) {
+            wantsAlwaysUpgrade = false
+            UserDefaults.standard.set(true, forKey: Self.askedAlwaysKey)
+            manager.requestAlwaysAuthorization()
+        } else if status == .authorizedAlways {
+            wantsAlwaysUpgrade = false
+        }
         if status == .authorizedWhenInUse || status == .authorizedAlways {
             manager.requestLocation()
         }
-        if isTrackingActive && !isInBackground {
-            manager.allowsBackgroundLocationUpdates = canFollowInBackground
-            askForPreciseIfNeeded()
+        if isTrackingActive {
+            if isInBackground {
+                enterBackgroundTracking()
+            } else {
+                manager.allowsBackgroundLocationUpdates = canFollowInBackground
+                if canFollowInBackground {
+                    if backgroundSession == nil {
+                        backgroundSession = CLBackgroundActivitySession()
+                    }
+                    armWakeMonitors()
+                }
+                askForPreciseIfNeeded()
+            }
         }
         onAuthorizationChange?()
     }
@@ -410,31 +513,75 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
         guard region.identifier == Self.stillRegionId else { return }
         stopStillRegion()
-        if isTrackingActive && isInBackground && canFollowInBackground {
+        if isTrackingActive && canFollowInBackground {
             followMoves()
         }
     }
 
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let loc = locations.last, loc.horizontalAccuracy >= 0, loc.horizontalAccuracy <= 120 else { return }
-        let urgent = oneShotPending
-        oneShotPending = false
-        if isInBackground && backgroundMode == .still {
-            // A significant-change wake while resting: only a real move restarts tracking.
-            if let spot = lastEmitted, spot.distance(from: loc) <= max(150, loc.horizontalAccuracy) {
-                return
+    func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
+        guard isTrackingActive else { return }
+        if visit.departureDate != .distantFuture {
+            if isInBackground && canFollowInBackground {
+                followMoves()
             }
-            if isTrackingActive && canFollowInBackground {
+            return
+        }
+        // Arrived at a place (e.g. a mall): check in even if GPS indoors is rough.
+        guard visit.horizontalAccuracy > 0, visit.horizontalAccuracy <= 180,
+              Date().timeIntervalSince(lastEmitAt) >= 60 else { return }
+        let at = visit.arrivalDate == .distantPast ? Date() : visit.arrivalDate
+        let loc = CLLocation(
+            coordinate: visit.coordinate,
+            altitude: 0,
+            horizontalAccuracy: visit.horizontalAccuracy,
+            verticalAccuracy: -1,
+            timestamp: at
+        )
+        emit(loc, activity: "stationary", confidence: "high", speed: 0, at: at, urgent: true)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard !locations.isEmpty else { return }
+        // Wake GPS from rest BEFORE filtering out coarse cell-tower fixes, otherwise a 200 m
+        // significant-change wake is dropped without ever restarting GPS!
+        if isInBackground, backgroundMode == .still, let wake = locations.last, wake.horizontalAccuracy >= 0 {
+            let movedFar = lastEmitted.map { $0.distance(from: wake) > max(75, wake.horizontalAccuracy * 0.8) } ?? true
+            if movedFar && isTrackingActive && canFollowInBackground {
                 followMoves()
             }
         }
-        record(loc, urgent: urgent)
+
+        let urgent = oneShotPending
+        oneShotPending = false
+        let motionNow = motion.currentActivity
+
+        // Process every fix in the batch so road curves in background bursts stay on the road.
+        for (idx, loc) in locations.enumerated() {
+            guard loc.horizontalAccuracy >= 0 else { continue }
+            if loc.timestamp < startedAt.addingTimeInterval(-10) &&
+                !(urgent && lastEmitted == nil && Date().timeIntervalSince(loc.timestamp) <= 120) {
+                continue
+            }
+            let still = stillness.isStill(now: loc.timestamp, motion: motionNow)
+            let maxAcc: Double
+            if still {
+                maxAcc = 180
+            } else if urgent && idx == locations.count - 1 && Date().timeIntervalSince(lastEmitAt) > 180 {
+                maxAcc = 100
+            } else {
+                // Moving paths only accept sharp GNSS fixes so Wi-Fi/cell jumps don't fly off-road.
+                maxAcc = 55
+            }
+            guard loc.horizontalAccuracy <= maxAcc else { continue }
+            record(loc, urgent: urgent && idx == locations.count - 1)
+        }
     }
 
     // MARK: - Points
 
     private func record(_ raw: CLLocation, urgent: Bool) {
         let motionNow = motion.currentActivity
+        let motionConf = motion.currentConfidence
         let still = stillness.isStill(now: raw.timestamp, motion: motionNow)
         let input = FixFilter.Fix(lat: raw.coordinate.latitude, lng: raw.coordinate.longitude, accuracyM: raw.horizontalAccuracy, time: raw.timestamp)
         guard let clean = fixFilter.filter(input, still: still) else { return }
@@ -448,17 +595,34 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
             speed: speed,
             timestamp: raw.timestamp
         )
-        let activity = motionNow != "unknown" ? motionNow : MotionActivityService.classifyFromSpeed(speed)
+        let steps = motion.recentSteps(at: loc.timestamp)
+        let activity = still ? "stationary" : classifier.resolve(
+            at: loc.timestamp,
+            motion: motionNow,
+            confidence: motionConf,
+            speedMPS: speed,
+            stepsInWindow: steps.count,
+            cadenceSPS: steps.cadence,
+            stepCountingAvailable: motion.isStepCountingAvailable
+        )
+        let hasSteps = steps.count >= ActivityClassifier.minConfirmedSteps
+        let confidence: String
+        if hasSteps {
+            confidence = "high"
+        } else if motionNow != "unknown" {
+            confidence = motionConf
+        } else {
+            confidence = "medium"
+        }
         stillness.record(
             lat: clean.lat, lng: clean.lng,
             accuracyM: clean.accuracyM, speedMPS: speed, motion: motionNow, at: loc.timestamp
         )
         applyTracking(for: activity)
-        emit(loc, activity: activity, speed: speed, at: loc.timestamp, urgent: urgent || activity != lastActivity)
+        emit(loc, activity: activity, confidence: confidence, speed: speed, at: loc.timestamp, urgent: urgent || activity != lastActivity)
     }
 
-    private func emit(_ loc: CLLocation, activity: String, speed: Double, at date: Date, urgent: Bool) {
-        let confidence = motion.currentActivity != "unknown" ? motion.currentConfidence : "medium"
+    private func emit(_ loc: CLLocation, activity: String, confidence: String, speed: Double, at date: Date, urgent: Bool) {
         let dto = PointInputDto(
             latitude: loc.coordinate.latitude,
             longitude: loc.coordinate.longitude,
@@ -476,9 +640,8 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         onPointRecorded?(dto, urgent)
     }
 
-    /// Tunes Core Location to how you move. A drive is drawn well with a point every ~35 m and
-    /// iOS matches it to the road; a walk needs ~12 m and the sharpest fixes for its corners
-    /// (distances about half with high precision). Standing still needs neither.
+    /// Tunes Core Location to how you move. Driving uses kCLLocationAccuracyBest with
+    /// .automotiveNavigation so iOS road-matches the path instead of drifting onto Wi-Fi APs.
     private func applyTracking(for activity: String) {
         let hp = lastHighPrecision
         let filter: CLLocationDistance
@@ -486,21 +649,21 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         let accuracy: CLLocationAccuracy
         switch activity {
         case "driving":
-            filter = hp ? 20 : 35
+            filter = hp ? 10 : 18
             type = .automotiveNavigation
-            accuracy = hp ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
+            accuracy = hp ? kCLLocationAccuracyBestForNavigation : kCLLocationAccuracyBest
         case "running":
-            filter = hp ? 8 : 15
+            filter = hp ? 6 : 12
             type = .fitness
             accuracy = kCLLocationAccuracyBest
         case "walking":
-            filter = hp ? 6 : 12
+            filter = hp ? 5 : 10
             type = .fitness
             accuracy = kCLLocationAccuracyBest
         default:
-            filter = hp ? 6 : 12
+            filter = hp ? 10 : 20
             type = .other
-            accuracy = hp ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
+            accuracy = kCLLocationAccuracyBest
         }
         if manager.distanceFilter != filter { manager.distanceFilter = filter }
         if manager.activityType != type { manager.activityType = type }

@@ -195,8 +195,8 @@ func NormalizeConfidence(raw string) string {
 	}
 }
 
-// FilterLocationBatch removes invalid coordinates, extreme GPS accuracy spikes (>120m),
-// and physically impossible teleport jumps (>110 m/s), sorted chronologically.
+// FilterLocationBatch removes invalid coordinates, extreme GPS accuracy spikes (>120m moving,
+// >200m stationary indoors), and physically impossible teleport jumps (>110 m/s), sorted chronologically.
 func FilterLocationBatch(points []PointInput) []PointInput {
 	valid := make([]PointInput, 0, len(points))
 	now := time.Now().UTC().Add(5 * time.Minute)
@@ -206,7 +206,16 @@ func FilterLocationBatch(points []PointInput) []PointInput {
 			p.Longitude < -180 || p.Longitude > 180 {
 			continue
 		}
-		if p.AccuracyM > 120 {
+		if p.SpeedMPS < 0 {
+			p.SpeedMPS = 0
+		}
+		p.ActivityType = NormalizeActivity(p.ActivityType, p.SpeedMPS)
+		p.ActivityConfidence = NormalizeConfidence(p.ActivityConfidence)
+		maxAcc := 120.0
+		if p.ActivityType == "stationary" {
+			maxAcc = 200.0
+		}
+		if p.AccuracyM > maxAcc {
 			continue
 		}
 		if p.RecordedAt.IsZero() {
@@ -215,11 +224,6 @@ func FilterLocationBatch(points []PointInput) []PointInput {
 		if p.RecordedAt.After(now) {
 			continue
 		}
-		if p.SpeedMPS < 0 {
-			p.SpeedMPS = 0
-		}
-		p.ActivityType = NormalizeActivity(p.ActivityType, p.SpeedMPS)
-		p.ActivityConfidence = NormalizeConfidence(p.ActivityConfidence)
 		valid = append(valid, p)
 	}
 
@@ -295,15 +299,28 @@ func pointToSegmentDistanceMeters(p, a, b PathCoordinate) float64 {
 }
 
 // BuildActivitySegments groups chronological points into clean walking, driving,
-// running, cycling, transit, and stationary stop segments for intuitive map display.
+// running, and stationary stop segments for intuitive map display.
 func BuildActivitySegments(points []PointInput) ([]ActivitySegment, HistorySummary) {
+	return BuildActivitySegmentsAt(points, time.Time{})
+}
+
+// BuildActivitySegmentsAt is BuildActivitySegments with an optional reference "now" so a member
+// currently resting at a place (one stationary check-in before GPS slept) shows their ongoing stay.
+func BuildActivitySegmentsAt(points []PointInput, refNow time.Time) ([]ActivitySegment, HistorySummary) {
 	var summary HistorySummary
 	if len(points) == 0 {
 		return []ActivitySegment{}, summary
 	}
 
-	const maxGapSec = 600.0 // Split segments if >10 min signal gap
-	const stopMinSec = 180  // Stationary >= 3 min marks a stop pin
+	const (
+		maxGapSec       = 600.0       // Split segments if >10 min signal gap
+		stopMinSec      = 180         // Stationary >= 3 min marks a stop pin
+		flyGapSec       = 90.0        // Moving signal loss long enough to cut across blocks
+		flyDistM        = 400.0       // Straight-line jump across that loss ("flying" off-road)
+		stayHoldRadiusM = 250.0       // Same building / mall footprint while GPS sleeps
+		stayLeaveM      = 300.0       // Geofence wake distance when leaving a settled spot
+		maxStaySleepSec = 12 * 3600.0 // Longest indoor/sleeping stay bridged without fixes
+	)
 
 	rawSegments := make([][]PointInput, 0)
 	current := []PointInput{points[0]}
@@ -312,9 +329,48 @@ func BuildActivitySegments(points []PointInput) ([]ActivitySegment, HistorySumma
 		prev := current[len(current)-1]
 		cur := points[i]
 		gap := cur.RecordedAt.Sub(prev.RecordedAt).Seconds()
-		if cur.ActivityType != prev.ActivityType || gap > maxGapSec {
+		dist := HaversineMeters(prev.Latitude, prev.Longitude, cur.Latitude, cur.Longitude)
+
+		// Settled phone at the same place across sparse heartbeats or sleep: keep one stay.
+		if prev.ActivityType == "stationary" && cur.ActivityType == "stationary" &&
+			dist <= stayHoldRadiusM && gap >= 0 && gap <= maxStaySleepSec {
+			current = append(current, cur)
+			continue
+		}
+
+		// Settled phone sent one stationary point before sleeping, then woke as it left the fence:
+		// close the stationary segment right before departure so the visit's duration is preserved.
+		if prev.ActivityType == "stationary" && cur.ActivityType != "stationary" &&
+			dist <= stayLeaveM && gap >= float64(stopMinSec) && gap <= maxStaySleepSec {
+			leave := math.Min(45, gap*0.2)
+			endPt := prev
+			endPt.RecordedAt = cur.RecordedAt.Add(-time.Duration(leave * float64(time.Second)))
+			if endPt.RecordedAt.After(prev.RecordedAt) {
+				current = append(current, endPt)
+			}
 			rawSegments = append(rawSegments, current)
-			rawSegments = smoothRawSegments(rawSegments, maxGapSec)
+			current = []PointInput{cur}
+			continue
+		}
+
+		// Entered an indoor venue (underground mall parking, concrete building) with zero indoor
+		// fixes for >= 10 min and emerged at the same venue: record the stay between arrival and exit.
+		if prev.ActivityType != "stationary" && cur.ActivityType != "stationary" &&
+			dist <= stayHoldRadiusM && gap >= float64(stayMinSec) && gap <= maxStaySleepSec {
+			rawSegments = append(rawSegments, current)
+			midLat := (prev.Latitude + cur.Latitude) / 2
+			midLng := (prev.Longitude + cur.Longitude) / 2
+			rawSegments = append(rawSegments, []PointInput{
+				{Latitude: midLat, Longitude: midLng, AccuracyM: prev.AccuracyM, ActivityType: "stationary", RecordedAt: prev.RecordedAt.Add(15 * time.Second)},
+				{Latitude: midLat, Longitude: midLng, AccuracyM: cur.AccuracyM, ActivityType: "stationary", RecordedAt: cur.RecordedAt.Add(-15 * time.Second)},
+			})
+			current = []PointInput{cur}
+			continue
+		}
+
+		flyingJump := cur.ActivityType != "stationary" && gap > flyGapSec && dist > flyDistM
+		if cur.ActivityType != prev.ActivityType || gap > maxGapSec || flyingJump {
+			rawSegments = append(rawSegments, current)
 			current = []PointInput{cur}
 		} else {
 			current = append(current, cur)
@@ -322,6 +378,22 @@ func BuildActivitySegments(points []PointInput) ([]ActivitySegment, HistorySumma
 	}
 	rawSegments = append(rawSegments, current)
 	rawSegments = smoothRawSegments(rawSegments, maxGapSec)
+
+	// If the person settled and their phone is now resting inside its geofence, extend the
+	// trailing stationary segment up to refNow so their current visit appears right away.
+	if !refNow.IsZero() && len(rawSegments) > 0 {
+		last := rawSegments[len(rawSegments)-1]
+		if last[0].ActivityType == "stationary" {
+			tail := last[len(last)-1]
+			since := refNow.Sub(tail.RecordedAt)
+			if since > 15*time.Second && since <= holdLastStillSec*time.Second &&
+				refNow.Sub(last[0].RecordedAt) >= stopMinSec*time.Second {
+				endPt := tail
+				endPt.RecordedAt = refNow
+				rawSegments[len(rawSegments)-1] = append(last, endPt)
+			}
+		}
+	}
 
 	segments := make([]ActivitySegment, 0, len(rawSegments))
 	for _, grp := range rawSegments {
@@ -611,14 +683,19 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 		return nil, err
 	}
 
-	segments, summary := BuildActivitySegments(pts)
+	now := time.Now().UTC()
+	refNow := time.Time{}
+	if now.Sub(to).Abs() <= 5*time.Minute {
+		refNow = to
+	}
+	segments, summary := BuildActivitySegmentsAt(pts, refNow)
 	hist := &MemberHistoryResponse{
 		UserID:      subjectID,
 		From:        from,
 		To:          to,
 		Summary:     summary,
 		Segments:    segments,
-		Timeline:    BuildTimeline(segments, time.Now().UTC()),
+		Timeline:    BuildTimeline(segments, now),
 		HistoryDays: s.historyDays,
 	}
 	s.annotatePlaces(ctx, hist)

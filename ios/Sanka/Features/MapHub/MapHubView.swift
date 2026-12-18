@@ -497,8 +497,27 @@ struct MapHubView: View {
     @ViewBuilder
     private var statusPill: some View {
         let ghost = vm.currentUser?.globalSharingEnabled == false
+        let needsAttention = vm.trackingEnabled && (vm.needsAlwaysLocation || vm.locationAccessDenied || vm.preciseLocationOff)
         if vm.trackingEnabled || ghost {
             Menu {
+                if vm.locationAccessDenied || vm.needsAlwaysLocation {
+                    Button {
+                        vm.requestAlwaysOrOpenSettings()
+                    } label: {
+                        Label(vm.canPromptForAlwaysInApp && !vm.locationAccessDenied
+                              ? "Allow \"Always\" location…"
+                              : "Set Location to \"Always\" in Settings…",
+                              systemImage: "exclamationmark.triangle")
+                    }
+                } else if vm.preciseLocationOff {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label("Turn on Precise Location in Settings…", systemImage: "location.slash")
+                    }
+                }
                 if vm.trackingEnabled {
                     Button {
                         vm.locateMe()
@@ -528,7 +547,7 @@ struct MapHubView: View {
                     }
                 }
             } label: {
-                statusPillLabel(ghost: ghost)
+                statusPillLabel(ghost: ghost, needsAttention: needsAttention)
             }
             .buttonStyle(.plain)
         } else {
@@ -536,18 +555,20 @@ struct MapHubView: View {
                 SankaHaptics.tap()
                 vm.setTrackingEnabled(true)
             } label: {
-                statusPillLabel(ghost: ghost)
+                statusPillLabel(ghost: ghost, needsAttention: false)
             }
             .buttonStyle(.plain)
         }
     }
 
-    private func statusPillLabel(ghost: Bool) -> some View {
+    private func statusPillLabel(ghost: Bool, needsAttention: Bool) -> some View {
             HStack(spacing: 7) {
                 if ghost {
                     Image(systemName: "eye.slash.fill")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
+                } else if needsAttention {
+                    PulsingLiveDotView(color: SankaColors.batteryMedium, size: 7)
                 } else if vm.trackingEnabled {
                     PulsingLiveDotView(color: SankaColors.activityWalking, size: 7)
                 } else {

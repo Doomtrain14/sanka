@@ -523,4 +523,28 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(MemberPageMath.nearMissText(EncounterDto(startedAt: "", distanceM: 180, place: jollibee)), "180 m apart near Jollibee")
         XCTAssertEqual(MemberPageMath.nearMissText(EncounterDto(startedAt: "", minutesApart: 12, place: PlaceDto(name: "SM Aura"))), "Missed by 12 min at SM Aura")
     }
+
+    func testActivityClassifierKeepsDrivingOnSlowdownsAndDetectsRealSteps() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var c = ActivityClassifier()
+        // Cruising at 50 km/h (14 m/s), then slowing down in traffic to 12 km/h (3.3 m/s) and 6 km/h (1.7 m/s)
+        // with CoreMotion dropping to "unknown": must stay "driving", never flip to "running" or "walking".
+        XCTAssertEqual(c.resolve(at: t0, motion: "driving", confidence: "high", speedMPS: 14.0, stepCountingAvailable: true), "driving")
+        XCTAssertEqual(c.resolve(at: t0.addingTimeInterval(10), motion: "unknown", speedMPS: 3.3, stepCountingAvailable: true), "driving")
+        XCTAssertEqual(c.resolve(at: t0.addingTimeInterval(20), motion: "unknown", speedMPS: 1.7, stepCountingAvailable: true), "driving")
+        // Stopped at a red light, then accelerating through 3.0 m/s while CoreMotion still reports "stationary".
+        XCTAssertEqual(c.resolve(at: t0.addingTimeInterval(30), motion: "stationary", confidence: "medium", speedMPS: 0.0, stepCountingAvailable: true), "stationary")
+        XCTAssertEqual(c.resolve(at: t0.addingTimeInterval(40), motion: "stationary", confidence: "medium", speedMPS: 3.0, stepCountingAvailable: true), "driving")
+
+        // Park and actually walk into the mall (pedometer counts real footsteps).
+        XCTAssertEqual(
+            c.resolve(at: t0.addingTimeInterval(55), motion: "walking", confidence: "high", speedMPS: 1.3, stepsInWindow: 8, cadenceSPS: 1.6, stepCountingAvailable: true),
+            "walking"
+        )
+        // Break into a real run (high cadence + steps).
+        XCTAssertEqual(
+            c.resolve(at: t0.addingTimeInterval(70), motion: "running", confidence: "high", speedMPS: 3.1, stepsInWindow: 14, cadenceSPS: 2.6, stepCountingAvailable: true),
+            "running"
+        )
+    }
 }

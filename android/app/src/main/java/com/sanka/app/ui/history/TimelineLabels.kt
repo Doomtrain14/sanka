@@ -135,7 +135,7 @@ fun replayLocationLabel(place: PlaceDto?, lat: Double, lng: Double, bubbles: Lis
 fun placeKindIcon(kind: String?): ImageVector = when (kind?.lowercase()) {
     "cafe", "coffee", "tea" -> Icons.Rounded.LocalCafe
     "restaurant", "fast_food", "food_court", "bar", "pub", "bakery", "ice_cream" -> Icons.Rounded.Restaurant
-    "mall", "supermarket", "convenience", "department_store", "marketplace", "clothes", "hardware" -> Icons.Rounded.LocalMall
+    "mall", "retail", "supermarket", "convenience", "department_store", "marketplace", "clothes", "hardware" -> Icons.Rounded.LocalMall
     "school", "university", "college", "kindergarten", "library" -> Icons.Rounded.School
     "hospital", "clinic", "pharmacy", "doctors", "dentist", "chemist" -> Icons.Rounded.LocalHospital
     "fuel", "charging_station" -> Icons.Rounded.LocalGasStation

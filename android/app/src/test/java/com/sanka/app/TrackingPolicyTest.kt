@@ -182,6 +182,30 @@ class TrackingPolicyTest {
         assertEquals("stationary", TrackingPolicy.classify(null, 0.1))
         assertEquals("driving", TrackingPolicy.classify(null, 12.0))
     }
+
+    @Test
+    fun slowingDownInCarStaysDrivingWhileRealStepsSwitchToWalkAndRun() {
+        val p = TrackingPolicy(highPrecision = false)
+        // Cruising at 50 km/h (14 m/s), then slowing down in traffic to 12 km/h (3.3 m/s) and 6 km/h (1.7 m/s)
+        // with no footsteps: must stay "driving", never flip to "running" or "walking".
+        assertEquals("driving", p.onFix(fix(0, speed = 14.0), motion = "driving").activity)
+        assertEquals("driving", p.onFix(fix(10_000, latOffsetM = 50.0, speed = 3.3), motion = null, stepSensorAvailable = true).activity)
+        assertEquals("driving", p.onFix(fix(20_000, latOffsetM = 70.0, speed = 1.7), motion = null, stepSensorAvailable = true).activity)
+        // Waiting at a red light then accelerating through 3.0 m/s while AR still says "stationary".
+        assertEquals("stationary", p.onFix(fix(30_000, latOffsetM = 72.0, speed = 0.0), motion = "stationary", stepSensorAvailable = true).activity)
+        assertEquals("driving", p.onFix(fix(40_000, latOffsetM = 95.0, speed = 3.0), motion = "stationary", stepSensorAvailable = true).activity)
+
+        // Park and actually walk into the mall (hardware step detector counts real steps).
+        assertEquals(
+            "walking",
+            p.onFix(fix(55_000, latOffsetM = 115.0, speed = 1.3), motion = "walking", stepsInWindow = 8, stepCadenceSps = 1.6, stepSensorAvailable = true).activity
+        )
+        // Break into a real jog (high cadence + steps).
+        assertEquals(
+            "running",
+            p.onFix(fix(70_000, latOffsetM = 160.0, speed = 3.1), motion = "running", stepsInWindow = 14, stepCadenceSps = 2.6, stepSensorAvailable = true).activity
+        )
+    }
 }
 
 class TimelineLabelTest {

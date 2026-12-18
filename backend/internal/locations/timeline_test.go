@@ -166,3 +166,76 @@ func TestAnnotatePlacesSkipsDrivesAndReportsPending(t *testing.T) {
 		}
 	}
 }
+
+func TestMallVisitCapturedWhenPhoneSleepsIndoors(t *testing.T) {
+	now := time.Now().UTC()
+	base := now.Add(-3 * time.Hour)
+	var pts []PointInput
+	// Drive to SM Aura (14.5454, 121.0537), then iOS settles and emits ONE stationary point before
+	// turning GPS off for 70 minutes until geofence exit wakes it 120 m away.
+	pts = append(pts, track(base, 14.5200, 121.0537, 0.0025, 11, 30*time.Second, "driving", 12)...)
+	arrive := base.Add(6 * time.Minute)
+	pts = append(pts, PointInput{Latitude: 14.5454, Longitude: 121.0537, AccuracyM: 35, ActivityType: "stationary", RecordedAt: arrive})
+	leave := arrive.Add(70 * time.Minute)
+	pts = append(pts, track(leave, 14.5464, 121.0537, -0.0025, 11, 30*time.Second, "driving", 12)...)
+
+	segs, _ := BuildActivitySegmentsAt(pts, now)
+	tl := BuildTimeline(segs, now)
+	if len(tl) != 3 || tl[0].Kind != TimelineJourney || tl[1].Kind != TimelineStay || tl[2].Kind != TimelineJourney {
+		t.Fatalf("expected [journey, mall stay, journey], got %+v", tl)
+	}
+	if tl[1].DurationSec < 60*60 {
+		t.Fatalf("expected ~70 min mall stay, got %ds", tl[1].DurationSec)
+	}
+}
+
+func TestOngoingSettledVisitAndUndergroundMallGapAreCaptured(t *testing.T) {
+	now := time.Now().UTC()
+	base := now.Add(-2 * time.Hour)
+	// Underground mall with zero indoor fixes for 40 min, then drive to a second place and settle 25 min ago.
+	var pts []PointInput
+	pts = append(pts, track(base, 14.5300, 121.0537, 0.0015, 10, 20*time.Second, "driving", 11)...)
+	enterMall := base.Add(4 * time.Minute)
+	pts = append(pts, PointInput{Latitude: 14.5454, Longitude: 121.0537, AccuracyM: 15, SpeedMPS: 3, ActivityType: "driving", RecordedAt: enterMall})
+	exitMall := enterMall.Add(40 * time.Minute)
+	pts = append(pts, track(exitMall, 14.5459, 121.0540, 0.002, 8, 25*time.Second, "driving", 11)...)
+	settledAt := now.Add(-25 * time.Minute)
+	pts = append(pts, PointInput{Latitude: 14.5610, Longitude: 121.0540, AccuracyM: 140, ActivityType: "stationary", RecordedAt: settledAt})
+
+	cleaned := FilterLocationBatch(pts)
+	segs, _ := BuildActivitySegmentsAt(cleaned, now)
+	tl := BuildTimeline(segs, now)
+	if len(tl) != 4 || tl[1].Kind != TimelineStay || tl[3].Kind != TimelineStay || !tl[3].Ongoing {
+		t.Fatalf("expected [journey, underground mall stay, journey, ongoing stay], got %+v", tl)
+	}
+}
+
+func TestDrivingSlowdownAndFlyingGapHandling(t *testing.T) {
+	base := time.Now().UTC().Add(-time.Hour)
+	// Slowing down in traffic: driving -> running -> walking -> stationary -> driving, then ramp slowdown at end.
+	var pts []PointInput
+	pts = append(pts, track(base, 14.5500, 121.0200, 0.002, 5, 15*time.Second, "driving", 13)...)
+	pts = append(pts, PointInput{Latitude: 14.5585, Longitude: 121.0200, AccuracyM: 10, SpeedMPS: 3.5, ActivityType: "running", RecordedAt: base.Add(75 * time.Second)})
+	pts = append(pts, PointInput{Latitude: 14.5588, Longitude: 121.0200, AccuracyM: 10, SpeedMPS: 1.6, ActivityType: "walking", RecordedAt: base.Add(95 * time.Second)})
+	pts = append(pts, PointInput{Latitude: 14.5589, Longitude: 121.0200, AccuracyM: 10, SpeedMPS: 0, ActivityType: "stationary", RecordedAt: base.Add(125 * time.Second)})
+	pts = append(pts, track(base.Add(160*time.Second), 14.5592, 121.0200, 0.002, 5, 15*time.Second, "driving", 12)...)
+	pts = append(pts, PointInput{Latitude: 14.5680, Longitude: 121.0200, AccuracyM: 10, SpeedMPS: 3.2, ActivityType: "running", RecordedAt: base.Add(240 * time.Second)})
+
+	segs, _ := BuildActivitySegments(pts)
+	if len(segs) != 1 || segs[0].ActivityType != "driving" {
+		t.Fatalf("traffic slowdown and parking ramp should stay one drive, got %+v", segs)
+	}
+
+	// Sparse signal loss across 1.5 km in 3 minutes splits the segment so no straight line flies over blocks,
+	// while BuildTimeline keeps them in one journey.
+	gapPts := append([]PointInput{}, track(base, 14.5500, 121.0200, 0.001, 4, 15*time.Second, "driving", 10)...)
+	gapPts = append(gapPts, track(base.Add(4*time.Minute), 14.5650, 121.0350, 0.001, 4, 15*time.Second, "driving", 10)...)
+	gSegs, _ := BuildActivitySegments(gapPts)
+	if len(gSegs) != 2 {
+		t.Fatalf("expected 2 segments across 1.5 km / 3 min signal gap, got %d", len(gSegs))
+	}
+	gTl := BuildTimeline(gSegs, base.Add(30*time.Minute))
+	if len(gTl) != 1 || gTl[0].Kind != TimelineJourney {
+		t.Fatalf("split segments should still belong to one journey, got %+v", gTl)
+	}
+}

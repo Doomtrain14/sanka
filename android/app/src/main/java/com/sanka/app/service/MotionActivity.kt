@@ -6,6 +6,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.ActivityRecognition
@@ -25,12 +29,28 @@ import kotlinx.coroutines.flow.SharedFlow
 object MotionActivity {
     private const val ACTION_TRANSITION = "com.sanka.app.action.ACTIVITY_TRANSITION"
     private const val ACTION_UPDATE = "com.sanka.app.action.ACTIVITY_UPDATE"
-    private const val UPDATE_INTERVAL_MS = 60_000L
+    private const val UPDATE_INTERVAL_MS = 20_000L
     private const val MIN_CONFIDENCE = 55
+    private const val STEP_WINDOW_MS = 12_000L
 
     @Volatile var current: String? = null
         private set
     @Volatile private var updatedAtMs = 0L
+    @Volatile var stepSensorActive: Boolean = false
+        private set
+
+    private val stepLock = Any()
+    private val stepTimesMs = ArrayDeque<Long>()
+    private var stepListenerRegistered = false
+
+    private val stepListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent?) {
+            if (event?.sensor?.type == Sensor.TYPE_STEP_DETECTOR) {
+                recordStep(System.currentTimeMillis())
+            }
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
 
     private val _changes = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val changes: SharedFlow<String> = _changes
@@ -38,6 +58,30 @@ object MotionActivity {
     /** The current activity if it was reported recently enough to trust. */
     fun fresh(maxAgeMs: Long = 5 * 60_000L): String? =
         current?.takeIf { System.currentTimeMillis() - updatedAtMs <= maxAgeMs }
+
+    internal fun recordStep(nowMs: Long) {
+        synchronized(stepLock) {
+            stepTimesMs.addLast(nowMs)
+            pruneStepsLocked(nowMs)
+        }
+    }
+
+    /** Physical footsteps detected by the hardware step sensor in the last [windowMs]. */
+    fun recentSteps(nowMs: Long = System.currentTimeMillis(), windowMs: Long = STEP_WINDOW_MS): Pair<Int, Double> {
+        synchronized(stepLock) {
+            pruneStepsLocked(nowMs, windowMs)
+            val count = stepTimesMs.size
+            if (count < 2) return count to 0.0
+            val spanSec = ((stepTimesMs.last() - stepTimesMs.first()) / 1000.0).coerceAtLeast(1.0)
+            return count to ((count - 1) / spanSec)
+        }
+    }
+
+    private fun pruneStepsLocked(nowMs: Long, windowMs: Long = STEP_WINDOW_MS) {
+        while (stepTimesMs.isNotEmpty() && nowMs - stepTimesMs.first() > windowMs) {
+            stepTimesMs.removeFirst()
+        }
+    }
 
     fun report(activity: String) {
         val changed = activity != current
@@ -76,6 +120,7 @@ object MotionActivity {
                 .build()
         }
         return try {
+            startStepSensor(context)
             client.requestActivityTransitionUpdates(ActivityTransitionRequest(transitions), pendingIntent(context, ACTION_TRANSITION))
             client.requestActivityUpdates(UPDATE_INTERVAL_MS, pendingIntent(context, ACTION_UPDATE))
             true
@@ -85,6 +130,7 @@ object MotionActivity {
     }
 
     fun stop(context: Context) {
+        stopStepSensor(context)
         if (!hasPermission(context)) return
         val client = ActivityRecognition.getClient(context)
         try {
@@ -92,6 +138,26 @@ object MotionActivity {
             client.removeActivityUpdates(pendingIntent(context, ACTION_UPDATE))
         } catch (_: SecurityException) {
         }
+    }
+
+    private fun startStepSensor(context: Context) {
+        val sm = context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR) ?: return
+        if (!stepListenerRegistered) {
+            stepListenerRegistered = runCatching {
+                sm.registerListener(stepListener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+            }.getOrDefault(false)
+        }
+        stepSensorActive = stepListenerRegistered
+    }
+
+    private fun stopStepSensor(context: Context) {
+        if (!stepListenerRegistered) return
+        val sm = context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        runCatching { sm?.unregisterListener(stepListener) }
+        stepListenerRegistered = false
+        stepSensorActive = false
+        synchronized(stepLock) { stepTimesMs.clear() }
     }
 
     private fun pendingIntent(context: Context, action: String): PendingIntent {
