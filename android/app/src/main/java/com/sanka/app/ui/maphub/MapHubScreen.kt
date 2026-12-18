@@ -67,7 +67,7 @@ import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
-import com.sanka.app.ui.history.PathHistoryPanel
+import com.sanka.app.ui.history.MemberPage
 import com.sanka.app.ui.history.ReplayMiniPlayer
 import com.sanka.app.ui.history.ReplayTrack
 import com.sanka.app.ui.history.rememberJourneyReplayController
@@ -199,16 +199,13 @@ private fun PhoneMapHub(
     val clearance = LocalBottomBarClearance.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val scope = rememberCoroutineScope()
-    var focusedMemberId by remember { mutableStateOf<String?>(null) }
     var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
-    var focusCardHeightPx by remember { mutableIntStateOf(0) }
     val inHistory = state.historyMember != null
     val replay = rememberJourneyReplayController()
     val journeySegments = state.selectedJourneySegments
     LaunchedEffect(state.selectedJourneyId, journeySegments.size, journeySegments.firstOrNull()?.startedAt) {
         replay.load(if (state.selectedJourneyId != null) ReplayTrack.fromSegments(journeySegments, state.selectedJourneySegmentIndexes) else null)
     }
-    val focusedMember = state.displayMembers.firstOrNull { it.userId == focusedMemberId }
     // While a replay plays, the sheet shrinks to a compact player and the tab bar hides, so the
     // map gets the screen to follow the dot. Pulling the sheet up shows the activities again.
     var replayFocus by remember { mutableStateOf(false) }
@@ -244,11 +241,14 @@ private fun PhoneMapHub(
         val playerPx = with(density) { (ReplayPlayerHeight + clearance).toPx() }.coerceAtMost(totalPx * 0.5f)
         val bottomPx = if (replayFocus) playerPx else peekPx
         val maxPx = (totalPx - topReservePx).coerceAtLeast(bottomPx + 2f)
-        val midPx = (totalPx * if (inHistory) 0.62f else 0.50f).coerceIn(bottomPx + 1f, maxPx - 1f)
+        // A member's page opens half way: the map still shows them, their info fills the sheet.
+        val midPx = (totalPx * 0.50f).coerceIn(bottomPx + 1f, maxPx - 1f)
         val sheet = remember { MapSheetController(scope, peekPx) }
         sheet.anchors = listOf(bottomPx, midPx, maxPx)
         val expandThresholdPx = peekPx + with(density) { 56.dp.toPx() }
         val expanded by remember(expandThresholdPx) { derivedStateOf { sheet.heightPx > expandThresholdPx } }
+        // Pulled up past half way, the sheet nears the top bar: the buttons riding on it step aside.
+        val sheetHigh by remember(midPx) { derivedStateOf { sheet.heightPx > midPx + 40f } }
         val exitReplayFocus: () -> Unit = {
             replayFocus = false
             sheet.animateTo(midPx)
@@ -275,9 +275,12 @@ private fun PhoneMapHub(
                 }
             }
         }
+        // Picking a journey with the sheet pulled up brings it down so the route shows on the map.
+        LaunchedEffect(state.selectedJourneyId) {
+            if (state.selectedJourneyId != null && !replayFocus && sheet.heightPx > midPx + 1f) sheet.animateTo(midPx)
+        }
         LaunchedEffect(inHistory) {
             if (inHistory) {
-                focusedMemberId = null
                 sheet.animateTo(midPx)
             } else if (sheet.heightPx > peekPx + 1f) {
                 sheet.animateTo(peekPx)
@@ -290,11 +293,8 @@ private fun PhoneMapHub(
                 .collect { navState.minimized = it }
         }
 
-        val focusMember: (GroupMemberLiveDto) -> Unit = { m ->
-            focusedMemberId = m.userId
-            if (sheet.heightPx > peekPx + 1f) sheet.animateTo(peekPx)
-            vm.focusOnMember(m)
-        }
+        // Tapping someone (avatar, pin or edge chip) opens their page and takes the map to them.
+        val focusMember: (GroupMemberLiveDto) -> Unit = { m -> vm.openMemberHistory(m) }
 
         MapLibreMapView(
             serverUrl = state.serverUrl,
@@ -322,16 +322,12 @@ private fun PhoneMapHub(
         // People whose pins are off screen: small photo chips on the edge, pointing their way
         if (!inHistory) {
             val topBarPx = with(density) { (statusTop + 60.dp).toPx() }
-            val cardGapPx = with(density) { 10.dp.toPx() }
             OffscreenMemberIndicators(
                 viewport = viewport,
                 members = state.displayMembers,
                 serverUrl = state.serverUrl,
                 selfId = state.currentUser?.id,
-                visible = {
-                    val card = if (focusedMemberId != null && sheet.heightPx <= expandThresholdPx) focusCardHeightPx + cardGapPx else 0f
-                    Rect(0f, topBarPx, widthPx, totalPx - sheet.heightPx - card)
-                },
+                visible = { Rect(0f, topBarPx, widthPx, totalPx - sheet.heightPx) },
                 avoid = { listOfNotNull(railRect, locateRect) },
                 onTap = { people -> if (people.size == 1) focusMember(people[0]) else vm.fitMembers(people) }
             )
@@ -366,7 +362,7 @@ private fun PhoneMapHub(
 
         // Activity legend rides on top of the sheet while path history is open
         AnimatedVisibility(
-            visible = inHistory,
+            visible = inHistory && !sheetHigh,
             enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut(),
             modifier = Modifier
@@ -377,50 +373,24 @@ private fun PhoneMapHub(
             ActivityLegend(darkTheme)
         }
 
-        // Focused member quick card (tap a PhotoPin or avatar)
+        // Locate-me button rides above the sheet
         AnimatedVisibility(
-            visible = focusedMember != null && !expanded && !inHistory,
-            enter = fadeIn(tween(180)) + slideInVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { it / 2 },
-            exit = fadeOut(tween(140)) + slideOutVertically { it / 3 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .offset { IntOffset(0, -sheet.heightPx.roundToInt()) }
-                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-                .onSizeChanged { focusCardHeightPx = it.height }
-        ) {
-            val m = focusedMember
-            if (m != null) {
-                FocusedMemberCard(
-                    member = m,
-                    isSelf = m.userId == state.currentUser?.id,
-                    serverUrl = state.serverUrl,
-                    darkTheme = darkTheme,
-                    bubbles = state.bubbles,
-                    canOpenHistory = m.sharingVisible && state.selectedGroupId != null,
-                    onLocate = { vm.focusOnMember(m) },
-                    onHistory = { vm.openMemberHistory(m) },
-                    onClose = { focusedMemberId = null },
-                    onMessage = { vm.openChatWith(m.userId) }
-                )
-            }
-        }
-        val cardVisible = focusedMember != null && !expanded && !inHistory
-
-        // Locate-me button rides above the sheet (and the focused card when shown)
-        LocateButton(
-            state = state,
-            vm = vm,
-            darkTheme = darkTheme,
-            onRequestStartTracking = onRequestStartTracking,
+            visible = !sheetHigh,
+            enter = fadeIn() + scaleIn(initialScale = 0.8f),
+            exit = fadeOut() + scaleOut(targetScale = 0.8f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .offset {
-                    val extra = if (cardVisible) focusCardHeightPx + 10.dp.roundToPx() else 0
-                    IntOffset(0, -(sheet.heightPx.roundToInt() + extra))
-                }
+                .offset { IntOffset(0, -sheet.heightPx.roundToInt()) }
                 .padding(end = 12.dp, bottom = 12.dp)
-                .onGloballyPositioned { locateRect = it.boundsInRoot() }
-        )
+        ) {
+            LocateButton(
+                state = state,
+                vm = vm,
+                darkTheme = darkTheme,
+                onRequestStartTracking = onRequestStartTracking,
+                modifier = Modifier.onGloballyPositioned { locateRect = it.boundsInRoot() }
+            )
+        }
 
         // Draggable member sheet
         Surface(
@@ -483,10 +453,16 @@ private fun PhoneMapHub(
                                 }
                             )
                         } else {
-                        PathHistoryPanel(
+                        val live = state.displayMembers.firstOrNull { it.userId == histMember.userId } ?: histMember
+                        val isSelf = live.userId == state.currentUser?.id
+                        MemberPage(
                             serverUrl = state.serverUrl,
-                            member = histMember,
+                            member = live,
+                            isSelf = isSelf,
+                            myLocation = state.ownLocation,
                             history = state.historyResponse,
+                            historyError = state.historyError,
+                            onFocusMember = { vm.focusOnMember(live) },
                             onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
                             onClose = { vm.closeMemberHistory() },
                             bubbles = state.bubbles,
@@ -494,6 +470,9 @@ private fun PhoneMapHub(
                             selectedJourneyId = state.selectedJourneyId,
                             onClearJourney = { vm.clearSelectedJourney() },
                             replay = replay,
+                            onMessage = if (isSelf) null else ({ vm.openChatWith(live.userId) }),
+                            // Out of the way while the sheet is down to its header.
+                            showMessageButton = expanded,
                             listBottomPadding = clearance
                         )
                         }
@@ -502,7 +481,7 @@ private fun PhoneMapHub(
                         MembersSheetContent(
                             state = state,
                             expanded = expanded,
-                            focusedMemberId = focusedMemberId,
+                            focusedMemberId = null,
                             listBottomPadding = clearance,
                             onFocus = focusMember,
                             onHistory = { m -> vm.openMemberHistory(m) },
@@ -530,7 +509,6 @@ private fun TabletMapHub(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val clearance = LocalBottomBarClearance.current
     var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
-    var focusedMemberId by remember { mutableStateOf<String?>(null) }
     val replay = rememberJourneyReplayController()
     val journeySegments = state.selectedJourneySegments
     LaunchedEffect(state.selectedJourneyId, journeySegments.size, journeySegments.firstOrNull()?.startedAt) {
@@ -578,10 +556,7 @@ private fun TabletMapHub(
             attributionMarginsPx = with(density) {
                 MapCameraInsets(left = (panelWidth + 32.dp).roundToPx(), top = (statusTop + 16.dp).roundToPx())
             },
-            onMemberTap = { uid ->
-                focusedMemberId = uid
-                state.displayMembers.firstOrNull { it.userId == uid }?.let { vm.focusOnMember(it) }
-            },
+            onMemberTap = { uid -> state.displayMembers.firstOrNull { it.userId == uid }?.let { vm.openMemberHistory(it) } },
             viewport = viewport,
             modifier = Modifier.fillMaxSize().then(LocalMapHaze.current?.let { Modifier.haze(it) } ?: Modifier)
         )
@@ -598,10 +573,7 @@ private fun TabletMapHub(
                     }
                 },
                 avoid = { listOfNotNull(controlsRect, locateRect) },
-                onTap = { people ->
-                    if (people.size == 1) focusedMemberId = people[0].userId
-                    vm.fitMembers(people)
-                }
+                onTap = { people -> if (people.size == 1) vm.openMemberHistory(people[0]) else vm.fitMembers(people) }
             )
         }
 
@@ -624,17 +596,25 @@ private fun TabletMapHub(
                 label = "tabletHistoryAnim"
             ) { histMember ->
                 if (histMember != null) {
-                    PathHistoryPanel(
+                    val live = state.displayMembers.firstOrNull { it.userId == histMember.userId } ?: histMember
+                    val isSelf = live.userId == state.currentUser?.id
+                    MemberPage(
                         serverUrl = state.serverUrl,
-                        member = histMember,
+                        member = live,
+                        isSelf = isSelf,
+                        myLocation = state.ownLocation,
                         history = state.historyResponse,
+                        historyError = state.historyError,
+                        onFocusMember = { vm.focusOnMember(live) },
                         onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
                         onClose = { vm.closeMemberHistory() },
                         bubbles = state.bubbles,
                         onFocusEntry = { if (it.isJourney) vm.selectJourney(it) else vm.focusTimelineEntry(it) },
                         selectedJourneyId = state.selectedJourneyId,
                         onClearJourney = { vm.clearSelectedJourney() },
-                        replay = replay
+                        replay = replay,
+                        onMessage = if (isSelf) null else ({ vm.openChatWith(live.userId) }),
+                        listBottomPadding = 12.dp
                     )
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -644,12 +624,9 @@ private fun TabletMapHub(
                         MembersSheetContent(
                             state = state,
                             expanded = true,
-                            focusedMemberId = focusedMemberId,
+                            focusedMemberId = null,
                             listBottomPadding = 16.dp,
-                            onFocus = { m ->
-                                focusedMemberId = m.userId
-                                vm.focusOnMember(m)
-                            },
+                            onFocus = { m -> vm.openMemberHistory(m) },
                             onHistory = { m -> vm.openMemberHistory(m) },
                             onMessage = { m -> vm.openChatWith(m.userId) },
                             onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
@@ -1105,98 +1082,6 @@ private fun LegendItem(label: String, activity: String) {
 }
 
 @Composable
-private fun FocusedMemberCard(
-    member: GroupMemberLiveDto,
-    isSelf: Boolean,
-    serverUrl: String,
-    darkTheme: Boolean,
-    bubbles: List<BubbleDto>,
-    canOpenHistory: Boolean,
-    onLocate: () -> Unit,
-    onHistory: () -> Unit,
-    onClose: () -> Unit,
-    onMessage: (() -> Unit)? = null
-) {
-    val moving = member.location != null &&
-        member.location.activityType != "stationary" &&
-        member.location.activityType != "unknown"
-    Surface(
-        onClick = onLocate,
-        shape = RoundedCornerShape(20.dp),
-        color = Color.Transparent,
-        modifier = Modifier.fillMaxWidth().sankaGlass(LocalMapHaze.current, RoundedCornerShape(20.dp), darkTheme)
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MemberAvatar(
-                displayName = member.displayName,
-                colorHex = member.avatarColor,
-                avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, member.avatarUrl),
-                isMoving = moving,
-                size = 42.dp
-            )
-            // Fixed layout: the text column takes the leftover width so long names ellipsize
-            // instead of pushing the buttons or resizing the card.
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val labelMax = maxWidth * 0.55f
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (isSelf) "${member.displayName} (You)" else member.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        MemberActivityPlace(member, bubbles, modifier = Modifier.widthIn(max = labelMax), compact = true)
-                    }
-                }
-                val updated = memberUpdatedLabel(member)
-                Text(
-                    if (updated.isNotBlank()) "Updated $updated" else " ",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    maxLines = 1
-                )
-            }
-            if (onMessage != null && !isSelf) {
-                Surface(
-                    onClick = onMessage,
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.ChatBubble, contentDescription = "Message", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-                    }
-                }
-            }
-            if (canOpenHistory) {
-                Surface(
-                    onClick = onHistory,
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Timeline, contentDescription = "Path history", tint = Color.White, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
-            }
-        }
-    }
-}
-
-@Composable
 private fun MembersSheetContent(
     state: SankaUiState,
     expanded: Boolean,
@@ -1412,8 +1297,9 @@ private fun MemberListRow(
     Surface(
         onClick = onFocus,
         shape = RoundedCornerShape(16.dp),
-        color = if (focused) primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, if (focused) primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        // Like iOS: a soft fill, outlined only when focused.
+        color = if (focused) primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = if (focused) BorderStroke(1.dp, primary.copy(alpha = 0.35f)) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(

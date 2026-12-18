@@ -128,6 +128,51 @@ class TrackingPolicyTest {
     }
 
     @Test
+    fun jumpsAndLateFixesNeverMoveThePin() {
+        val p = TrackingPolicy(highPrecision = false)
+        assertNotNull(p.onFix(fix(0, speed = 1.4), motion = "walking").position)
+        // 3 km in 4 s: a bad fix, not a teleport.
+        val jump = p.onFix(fix(4_000, latOffsetM = 3_000.0, acc = 12.0), motion = "walking")
+        assertNull(jump.position)
+        assertNull(jump.upload)
+        assertNotNull(p.onFix(fix(8_000, latOffsetM = 11.0, speed = 1.4), motion = "walking").position)
+        // An older cached fix arriving late is history.
+        assertNull(p.onFix(fix(6_000, latOffsetM = 5.0), motion = "walking").position)
+        // If the following fixes agree with the "jump", the old spot was the wrong one.
+        assertNull(p.onFix(fix(12_000, latOffsetM = 3_000.0, acc = 10.0), motion = "walking").position)
+        assertNull(p.onFix(fix(16_000, latOffsetM = 3_005.0, acc = 10.0), motion = "walking").position)
+        assertNotNull(p.onFix(fix(20_000, latOffsetM = 3_010.0, acc = 10.0), motion = "walking").position)
+    }
+
+    @Test
+    fun roughFixAmongSharpOnesIsNotDrawnIntoThePath() {
+        val p = TrackingPolicy(highPrecision = false)
+        p.onFix(fix(0, acc = 6.0, speed = 1.4), motion = "walking")
+        val rough = p.onFix(fix(8_000, latOffsetM = 40.0, acc = 70.0), motion = "walking")
+        assertNull("a 70 m fix 8 s after a 6 m one is skipped", rough.upload)
+        assertNull(rough.position)
+        // Without sharp fixes for a while, rough ones are better than nothing.
+        assertNotNull(p.onFix(fix(40_000, latOffsetM = 60.0, acc = 70.0), motion = "walking").position)
+    }
+
+    @Test
+    fun stillSpotAveragesTheJitter() {
+        val p = TrackingPolicy(highPrecision = false)
+        p.onFix(fix(0, speed = 0.0, acc = 20.0), motion = "stationary")
+        p.onFix(fix(100_000, latOffsetM = 18.0, speed = 0.0, acc = 20.0), motion = "stationary")
+        assertEquals(Mode.STILL, p.mode)
+        // Wi-Fi fixes bouncing 20 m either side of the desk.
+        var last: Fix? = null
+        listOf(-20.0, 20.0, -16.0, 16.0, -20.0, 20.0).forEachIndexed { i, off ->
+            p.onFix(fix(130_000L + i * 30_000L, latOffsetM = off, speed = 0.0, acc = 20.0), motion = "stationary").position?.let { last = it }
+        }
+        val shown = last!!
+        val offM = (shown.lat - 14.6) * 111_320.0
+        assertTrue("the pin should settle near the middle, was ${offM.toInt()} m off", kotlin.math.abs(offM) < 8.0)
+        assertTrue("averaging should sharpen the accuracy", shown.accuracyM < 10.0)
+    }
+
+    @Test
     fun classificationBlendsMotionAndSpeed() {
         assertEquals("driving", TrackingPolicy.classify("driving", 0.0))
         assertEquals("driving", TrackingPolicy.classify("walking", 15.0))
@@ -384,5 +429,79 @@ class EdgeIndicatorTest {
         val chip = com.sanka.app.ui.maphub.edgeIndicators(listOf("east" to at(3000f, 800f)), visible, 30f, 40f, avoid = listOf(rail)).single()
         assertEquals(970f, chip.x, 0.01f)
         assertEquals(930f, chip.y, 0.01f)
+    }
+}
+
+class JourneyPreviewTest {
+    @Test
+    fun routeIsFittedInsideTheBoxNorthUpAndCentered() {
+        // A 1 km walk due north, then 500 m east.
+        val north = listOf(14.60 to 121.00, 14.609 to 121.00)
+        val east = listOf(14.609 to 121.00, 14.609 to 121.00465)
+        val fitted = com.sanka.app.ui.history.fitPathToBox(listOf(north, east), 100f, 100f, 10f)
+        val all = fitted.flatten()
+        assertTrue(all.all { it.x in 9.9f..90.1f && it.y in 9.9f..90.1f })
+        val start = fitted[0][0]
+        val turn = fitted[0][1]
+        val end = fitted[1][1]
+        assertTrue("north is up", turn.y < start.y)
+        assertTrue("east is right", end.x > turn.x)
+        // The longer side fills the box; the shorter one is centered.
+        assertEquals(80f, start.y - turn.y, 0.5f)
+        assertEquals(50f, (start.x + end.x) / 2, 0.5f)
+    }
+
+    @Test
+    fun tinyRouteStaysSmallAndCentered() {
+        val fitted = com.sanka.app.ui.history.fitPathToBox(listOf(listOf(14.6 to 121.0, 14.6 to 121.0)), 60f, 60f, 8f)
+        assertEquals(30f, fitted[0][0].x, 0.01f)
+        assertEquals(30f, fitted[0][0].y, 0.01f)
+    }
+}
+
+class MemberPageTest {
+    private val zone = java.time.ZoneId.of("Asia/Manila")
+
+    private fun seg(start: String, act: String, dist: Double, stop: Boolean = false) =
+        com.sanka.app.data.model.ActivitySegmentDto(activityType = act, startedAt = start, endedAt = start, distanceM = dist, isStop = stop)
+
+    @Test
+    fun todayCountsOnlySegmentsThatStartedToday() {
+        val segs = listOf(
+            seg("2026-12-17T15:30:00Z", "walking", 900.0),     // 11:30 PM yesterday in Manila
+            seg("2026-12-17T16:10:00Z", "walking", 400.0),     // 12:10 AM today
+            seg("2026-12-18T01:00:00Z", "driving", 6_000.0),
+            seg("2026-12-18T02:00:00Z", "running", 1_000.0),
+            seg("2026-12-18T03:00:00Z", "stationary", 0.0, stop = true)
+        )
+        val t = com.sanka.app.ui.history.dayTotals(segs, java.time.LocalDate.of(2026, 12, 18), zone)
+        assertEquals(1_400.0, t.onFootM, 0.1)
+        assertEquals(6_000.0, t.drivingM, 0.1)
+        assertEquals(1, t.stops)
+    }
+
+    @Test
+    fun sinceLabelNamesTheDayWhenItWasntToday() {
+        val today = java.time.LocalDate.of(2026, 12, 18)
+        val (v1, c1) = com.sanka.app.ui.history.sinceLabels("2026-12-18T01:30:00Z", today, zone)
+        assertEquals("Since 9:30 AM", v1)
+        assertEquals("At this place", c1)
+        val (v2, c2) = com.sanka.app.ui.history.sinceLabels("2026-12-17T06:58:00Z", today, zone)
+        assertEquals("Since yesterday", v2)
+        assertEquals("At this place · 2:58 PM", c2)
+    }
+
+    @Test
+    fun stillSinceOnlyWhenTheHistoryEndsAtAPlaceTheyAreStillAt() {
+        fun entry(kind: String, start: String, end: String) =
+            com.sanka.app.data.model.TimelineEntryDto(kind = kind, startedAt = start, endedAt = end)
+        fun hist(vararg e: com.sanka.app.data.model.TimelineEntryDto) =
+            com.sanka.app.data.model.MemberHistoryResponse(userId = "u", timeline = e.toList())
+        val now = java.time.Instant.parse("2026-12-18T05:00:00Z").toEpochMilli()
+        val atOffice = entry("stay", "2026-12-18T01:30:00Z", "2026-12-18T04:55:00Z")
+        assertEquals("2026-12-18T01:30:00Z", com.sanka.app.ui.history.stillSince(hist(atOffice), now))
+        // Left a while ago (the stay ended an hour back) or last seen on the road: no "since".
+        assertNull(com.sanka.app.ui.history.stillSince(hist(entry("stay", "2026-12-18T01:30:00Z", "2026-12-18T04:00:00Z")), now))
+        assertNull(com.sanka.app.ui.history.stillSince(hist(atOffice, entry("journey", "2026-12-18T04:56:00Z", "2026-12-18T04:59:00Z")), now))
     }
 }

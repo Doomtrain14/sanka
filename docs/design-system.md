@@ -58,7 +58,9 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 - **Grid**: Strict 4pt/8pt scale (`xs=4`, `sm=8`, `md=12`, `lg=16`, `xl=24`, `xxl=32`).
 - **Primary & Secondary Buttons**: Uniform `48pt` (`48dp`) height, `14pt` (`14dp`) corner radius, `16pt` horizontal padding, strictly vertically centered icon + label (`gap = 8pt`), and equal-width paired actions (`weight(1f)` / `frame(maxWidth: .infinity)`) in dialogs and bottom sheets.
 - **Floating Map Buttons**: `44×44` circular/squircle translucent frosted controls aligned along a single vertical axis with consistent `10pt` spacing and `16pt` safe-area margin. The tool rail folds to one button while the map is moved by hand.
-- **Off-screen People**: `46` photo chips (30 photo, white ring, coral-red `#EA4335` border and direction notch) on the edge of the visible map; overlapping chips merge with a dark "+N" badge and pop in with a spring.
+- **Off-screen People**: `46` photo chips (30 photo, white ring, coral-red `#EA4335` border) with a coral-red arrow (white edge) sticking out of the rim towards the person, on the edge of the visible map; overlapping chips merge with a dark "+N" badge and pop in with a spring.
+- **Member Page**: header (46–48 avatar, name, activity · place, "Updated"), two-column info tiles (soft `bgElevated` fill, no outline, 32 tinted icon circle), "Today" and period stat chips, then journeys with `58` route previews (route in activity colors on a surface-colored casing, green-ish start dot, coral-red end dot). A `56` circular accent-colored message button floats bottom-right while the sheet is up.
+- **People List Rows**: soft filled rows like iOS, outlined only when focused; you are always listed first.
 - **Cards & Sheets**: `20pt` corner radius, `16pt` internal padding, `1pt` subtle border for visual sharpness in both light and dark modes.
 
 ## Motion & Animations

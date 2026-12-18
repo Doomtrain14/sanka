@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @ObservedObject var vm: SankaViewModel
@@ -170,6 +171,28 @@ struct SettingsView: View {
                     }
                     .tint(SankaColors.brandPrimary)
                     .disabled(!vm.trackingEnabled)
+
+                    if vm.preciseLocationOff {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Precise Location is off").font(.subheadline.weight(.semibold))
+                                    Text("Sanka only gets your area, so it can't share where you are. Turn on Precise Location in Settings > Sanka > Location.")
+                                        .font(.caption)
+                                        .foregroundStyle(SankaColors.muted)
+                                        .multilineTextAlignment(.leading)
+                                }
+                            } icon: {
+                                Image(systemName: "location.slash.fill")
+                                    .foregroundStyle(SankaColors.batteryMedium)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
 
                     Label {
                         Text(vm.liveBackground

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -137,7 +138,9 @@ fun JourneyTimeline(
     /** When set, only this journey is listed (expanded). */
     selectedJourneyId: String? = null,
     /** History segment being replayed: highlighted and scrolled into view. */
-    activeSegmentIndex: Int? = null
+    activeSegmentIndex: Int? = null,
+    /** Items above the journeys that scroll with them (the member's overview). */
+    header: LazyListScope.() -> Unit = {}
 ) {
     val rows = remember(history, selectedJourneyId) {
         if (selectedJourneyId != null) {
@@ -170,6 +173,7 @@ fun JourneyTimeline(
         contentPadding = PaddingValues(bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        header()
         items(rows, key = { row ->
             when (row) {
                 is TimelineRow.Day -> "day-${row.title}"
@@ -243,11 +247,18 @@ private fun JourneyCard(
                 modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    Modifier.size(42.dp).background(tint.copy(alpha = 0.15f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(activityIcon(entry.primaryActivity), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                if (hasPreviewPath(segments)) {
+                    JourneyPathPreview(
+                        segments,
+                        Modifier.size(58.dp).background(tint.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                    )
+                } else {
+                    Box(
+                        Modifier.size(42.dp).background(tint.copy(alpha = 0.15f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(activityIcon(entry.primaryActivity), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -450,7 +461,7 @@ private fun StayCard(entry: TimelineEntryDto, bubbles: List<BubbleDto>, onFocus:
                     Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(
-                    "${clock(entry.startedAt)} – ${clock(entry.endedAt)} · ${formatDuration(entry.durationSec)}",
+                    "${clock(entry.startedAt)} – ${if (entry.ongoing) "now" else clock(entry.endedAt)} · ${formatDuration(entry.durationSec)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

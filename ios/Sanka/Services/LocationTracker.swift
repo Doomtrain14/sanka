@@ -50,6 +50,83 @@ struct StillnessDetector {
     }
 }
 
+/// Cleans fixes up before they are shared, without extra GPS time: late or repeated fixes and jumps
+/// nobody could travel are dropped, a rough fix right after sharp ones isn't drawn into the path,
+/// and while still the spot is the accuracy-weighted average of the fixes there, so the pin
+/// doesn't wander. Free of Core Location so it can be unit tested.
+struct FixFilter {
+    struct Fix: Equatable {
+        var lat: Double
+        var lng: Double
+        var accuracyM: Double
+        var time: Date
+    }
+
+    /// Fixes this sharp come from GPS; rougher ones are skipped while sharp ones keep coming.
+    static let preciseM = 35.0
+    static let preciseWindow: TimeInterval = 20
+    /// About 250 km/h: faster than anyone in a group is likely to travel on the ground.
+    static let maxSpeedMPS = 70.0
+
+    private var last: Fix?
+    private var lastPreciseAt: Date?
+    private var jumpStreak = 0
+    private var sumLat = 0.0
+    private var sumLng = 0.0
+    private var weight = 0.0
+
+    /// The fix to use (the averaged spot when `still`), or nil to skip this one.
+    mutating func filter(_ fix: Fix, still: Bool) -> Fix? {
+        if let last {
+            if fix.time <= last.time { return nil }
+            if Self.isJump(from: last, to: fix) {
+                jumpStreak += 1
+                // If the next fixes agree with the "jump", the old spot was the wrong one.
+                if jumpStreak < 3 { return nil }
+            }
+        }
+        jumpStreak = 0
+        if fix.accuracyM <= Self.preciseM {
+            lastPreciseAt = fix.time
+        } else if !still, let sharp = lastPreciseAt, fix.time.timeIntervalSince(sharp) < Self.preciseWindow {
+            return nil
+        }
+        last = fix
+        guard still else {
+            clearSpot()
+            return fix
+        }
+        if let spot = spot(at: fix.time),
+           MemberPresence.distanceMeters(spot.lat, spot.lng, fix.lat, fix.lng) > max(30, fix.accuracyM + spot.accuracyM) {
+            // Far from the spot: probably leaving. Start over from here.
+            clearSpot()
+        }
+        let w = 1 / pow(max(fix.accuracyM, 3), 2)
+        sumLat += fix.lat * w
+        sumLng += fix.lng * w
+        weight += w
+        return spot(at: fix.time)
+    }
+
+    private func spot(at time: Date) -> Fix? {
+        guard weight > 0 else { return nil }
+        return Fix(lat: sumLat / weight, lng: sumLng / weight, accuracyM: max(3, (1 / weight).squareRoot()), time: time)
+    }
+
+    private mutating func clearSpot() {
+        sumLat = 0
+        sumLng = 0
+        weight = 0
+    }
+
+    private static func isJump(from a: Fix, to b: Fix) -> Bool {
+        let dt = b.time.timeIntervalSince(a.time)
+        guard dt > 0, dt <= 120 else { return false }
+        let gap = MemberPresence.distanceMeters(a.lat, a.lng, b.lat, b.lng) - (a.accuracyM + b.accuracyM)
+        return gap > 0 && gap / dt > maxSpeedMPS
+    }
+}
+
 /// Shares the phone's location, in the background too, much like Android's location service:
 ///
 /// - On the move, continuous updates keep friends' maps live (with "Always" access and live
@@ -75,6 +152,8 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     private var heartbeat: Timer?
     private var stillCheck: Timer?
     private var stillness = StillnessDetector()
+    private var fixFilter = FixFilter()
+    private var askedForPrecise = false
     private(set) var backgroundMode: BackgroundMode = .moving
     private static let stillRegionId = "sanka.still"
 
@@ -83,7 +162,16 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     var onPointRecorded: ((PointInputDto, Bool) -> Void)?
     /// In the background: true when Sanka follows a move, false when it settles and is about to rest.
     var onBackgroundMovingChange: ((Bool) -> Void)?
+    /// Location access or its precision changed.
+    var onAuthorizationChange: (() -> Void)?
     var authorizationStatus: CLAuthorizationStatus { manager.authorizationStatus }
+
+    /// Location is allowed but only approximately (iOS "Precise Location" off): fixes are kilometres
+    /// wide and can't be shared.
+    var isApproximateOnly: Bool {
+        let status = manager.authorizationStatus
+        return (status == .authorizedAlways || status == .authorizedWhenInUse) && manager.accuracyAuthorization == .reducedAccuracy
+    }
 
     /// Sanka keeps following moves in the background (it then stays running while you move).
     var followsMovesInBackground: Bool { isTrackingActive && canFollowInBackground }
@@ -183,8 +271,8 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         stopStillCheck()
         stopStillRegion()
         backgroundMode = .moving
-        manager.desiredAccuracy = lastHighPrecision ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
-        applyDistanceFilter(for: lastActivity ?? "walking")
+        applyTracking(for: lastActivity ?? "walking")
+        askForPreciseIfNeeded()
         // Set while still in front, so a trip carries on seamlessly when Sanka is put away.
         manager.allowsBackgroundLocationUpdates = canFollowInBackground
         manager.showsBackgroundLocationIndicator = false
@@ -246,8 +334,7 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
             stillness.restart(at: Date())
         }
         backgroundMode = .moving
-        manager.desiredAccuracy = lastHighPrecision ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
-        applyDistanceFilter(for: lastActivity ?? "walking")
+        applyTracking(for: lastActivity ?? "walking")
         motion.start()
         manager.startUpdatingLocation()
         startStillCheck()
@@ -303,7 +390,17 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         }
         if isTrackingActive && !isInBackground {
             manager.allowsBackgroundLocationUpdates = canFollowInBackground
+            askForPreciseIfNeeded()
         }
+        onAuthorizationChange?()
+    }
+
+    /// With approximate location only, ask iOS for precise location for this session (Settings
+    /// explains how to turn it on for good).
+    private func askForPreciseIfNeeded() {
+        guard isApproximateOnly, !askedForPrecise else { return }
+        askedForPrecise = true
+        manager.requestTemporaryFullAccuracyAuthorization(withPurposeKey: "SharePreciseLocation")
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -336,15 +433,27 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
 
     // MARK: - Points
 
-    private func record(_ loc: CLLocation, urgent: Bool) {
-        let speed = max(0, loc.speed)
+    private func record(_ raw: CLLocation, urgent: Bool) {
         let motionNow = motion.currentActivity
+        let still = stillness.isStill(now: raw.timestamp, motion: motionNow)
+        let input = FixFilter.Fix(lat: raw.coordinate.latitude, lng: raw.coordinate.longitude, accuracyM: raw.horizontalAccuracy, time: raw.timestamp)
+        guard let clean = fixFilter.filter(input, still: still) else { return }
+        let speed = still ? 0 : max(0, raw.speed)
+        let loc = clean == input ? raw : CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: clean.lat, longitude: clean.lng),
+            altitude: raw.altitude,
+            horizontalAccuracy: clean.accuracyM,
+            verticalAccuracy: raw.verticalAccuracy,
+            course: raw.course,
+            speed: speed,
+            timestamp: raw.timestamp
+        )
         let activity = motionNow != "unknown" ? motionNow : MotionActivityService.classifyFromSpeed(speed)
         stillness.record(
-            lat: loc.coordinate.latitude, lng: loc.coordinate.longitude,
-            accuracyM: loc.horizontalAccuracy, speedMPS: speed, motion: motionNow, at: loc.timestamp
+            lat: clean.lat, lng: clean.lng,
+            accuracyM: clean.accuracyM, speedMPS: speed, motion: motionNow, at: loc.timestamp
         )
-        applyDistanceFilter(for: activity)
+        applyTracking(for: activity)
         emit(loc, activity: activity, speed: speed, at: loc.timestamp, urgent: urgent || activity != lastActivity)
     }
 
@@ -367,15 +476,34 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         onPointRecorded?(dto, urgent)
     }
 
-    /// Fewer fixes where they add little: a drive is drawn well with a point every ~35 m, a walk
-    /// needs ~12 m for its corners (about half with high precision).
-    private func applyDistanceFilter(for activity: String) {
+    /// Tunes Core Location to how you move. A drive is drawn well with a point every ~35 m and
+    /// iOS matches it to the road; a walk needs ~12 m and the sharpest fixes for its corners
+    /// (distances about half with high precision). Standing still needs neither.
+    private func applyTracking(for activity: String) {
+        let hp = lastHighPrecision
         let filter: CLLocationDistance
+        let type: CLActivityType
+        let accuracy: CLLocationAccuracy
         switch activity {
-        case "driving": filter = lastHighPrecision ? 20 : 35
-        case "running": filter = lastHighPrecision ? 8 : 15
-        default: filter = lastHighPrecision ? 6 : 12
+        case "driving":
+            filter = hp ? 20 : 35
+            type = .automotiveNavigation
+            accuracy = hp ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
+        case "running":
+            filter = hp ? 8 : 15
+            type = .fitness
+            accuracy = kCLLocationAccuracyBest
+        case "walking":
+            filter = hp ? 6 : 12
+            type = .fitness
+            accuracy = kCLLocationAccuracyBest
+        default:
+            filter = hp ? 6 : 12
+            type = .other
+            accuracy = hp ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
         }
         if manager.distanceFilter != filter { manager.distanceFilter = filter }
+        if manager.activityType != type { manager.activityType = type }
+        if manager.desiredAccuracy != accuracy { manager.desiredAccuracy = accuracy }
     }
 }

@@ -276,6 +276,84 @@ final class SankaTests: XCTestCase {
         XCTAssertFalse(d.isStill(now: t0.addingTimeInterval(330), motion: "unknown"))
     }
 
+    func testFixFilterDropsJumpsAndAveragesTheStillSpot() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var f = FixFilter()
+        func fix(_ secs: TimeInterval, metres: Double, acc: Double = 8) -> FixFilter.Fix {
+            FixFilter.Fix(lat: 14.6 + metres / 111_320, lng: 121.0, accuracyM: acc, time: t0.addingTimeInterval(secs))
+        }
+
+        XCTAssertNotNil(f.filter(fix(0, metres: 0), still: false))
+        XCTAssertNil(f.filter(fix(4, metres: 3_000, acc: 12), still: false), "3 km in 4 s is a bad fix")
+        XCTAssertNotNil(f.filter(fix(8, metres: 11), still: false))
+        XCTAssertNil(f.filter(fix(6, metres: 5), still: false), "an older cached fix arriving late")
+        XCTAssertNil(f.filter(fix(12, metres: 50, acc: 70), still: false), "rough fix right after sharp ones")
+        XCTAssertNotNil(f.filter(fix(40, metres: 60, acc: 70), still: false), "rough is better than nothing after a while")
+
+        // Standing still with Wi-Fi fixes bouncing 20 m either side: the spot settles in the middle.
+        var spot: FixFilter.Fix?
+        for (i, off) in [-20.0, 20, -16, 16, -20, 20].enumerated() {
+            spot = f.filter(fix(100 + Double(i) * 30, metres: 60 + off, acc: 20), still: true)
+        }
+        let offM = (spot!.lat - 14.6) * 111_320 - 60
+        XCTAssertLessThan(abs(offM), 8, "the pin should settle near the middle, was \(Int(offM)) m off")
+        XCTAssertLessThan(spot!.accuracyM, 10)
+    }
+
+    func testJourneyPreviewFitsTheRouteNorthUpAndCentered() {
+        // A 1 km walk due north, then 500 m east.
+        let north = [(14.60, 121.0), (14.609, 121.0)]
+        let east = [(14.609, 121.0), (14.609, 121.00465)]
+        let fitted = JourneyPathPreview.fit([north, east], in: CGSize(width: 100, height: 100), padding: 10)
+        XCTAssertTrue(fitted.flatMap { $0 }.allSatisfy { (9.9...90.1).contains($0.x) && (9.9...90.1).contains($0.y) })
+        let start = fitted[0][0], turn = fitted[0][1], end = fitted[1][1]
+        XCTAssertLessThan(turn.y, start.y, "north is up")
+        XCTAssertGreaterThan(end.x, turn.x, "east is right")
+        XCTAssertEqual(start.y - turn.y, 80, accuracy: 0.5)
+        XCTAssertEqual((start.x + end.x) / 2, 50, accuracy: 0.5)
+
+        let tiny = JourneyPathPreview.fit([[(14.6, 121.0), (14.6, 121.0)]], in: CGSize(width: 60, height: 60), padding: 8)
+        XCTAssertEqual(tiny[0][0].x, 30, accuracy: 0.01)
+        XCTAssertEqual(tiny[0][0].y, 30, accuracy: 0.01)
+    }
+
+    func testMemberPageTodayTotalsAndSinceLabels() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Manila")!
+        func seg(_ start: String, _ act: String, _ dist: Double, stop: Bool = false) -> ActivitySegmentDto {
+            ActivitySegmentDto(activityType: act, startedAt: start, endedAt: start, durationSec: 60, distanceM: dist, avgSpeedMPS: 0,
+                               maxSpeedMPS: 0, isStop: stop, centerLat: 14.6, centerLng: 121, points: [], place: nil)
+        }
+        let now = SankaFormatting.parseISO("2026-12-18T05:00:00Z")!
+        let totals = MemberPageMath.dayTotals([
+            seg("2026-12-17T15:30:00Z", "walking", 900),   // 11:30 PM yesterday in Manila
+            seg("2026-12-17T16:10:00Z", "walking", 400),   // 12:10 AM today
+            seg("2026-12-18T01:00:00Z", "driving", 6000),
+            seg("2026-12-18T02:00:00Z", "running", 1000),
+            seg("2026-12-18T03:00:00Z", "stationary", 0, stop: true)
+        ], day: now, calendar: cal)
+        XCTAssertEqual(totals, MemberPageMath.DayTotals(onFootM: 1400, drivingM: 6000, stops: 1))
+
+        func entry(_ kind: String, _ start: String, _ end: String) -> TimelineEntryDto {
+            TimelineEntryDto(kind: kind, startedAt: start, endedAt: end, durationSec: 0, distanceM: 0, primaryActivity: "stationary",
+                             activities: [], segments: [], startLat: 0, startLng: 0, endLat: 0, endLng: 0)
+        }
+        func hist(_ entries: [TimelineEntryDto]) -> MemberHistoryResponse {
+            MemberHistoryResponse(userId: "u", from: "", to: "", summary: HistorySummaryDto(walkingDistanceM: 0, runningDistanceM: 0, cyclingDistanceM: 0,
+                                  drivingDistanceM: 0, transitDistanceM: 0, totalDistanceM: 0, stopCount: 0), segments: [], timeline: entries)
+        }
+        let atOffice = entry("stay", "2026-12-18T01:30:00Z", "2026-12-18T04:55:00Z")
+        XCTAssertEqual(MemberPageMath.stillSince(hist([atOffice]), now: now), "2026-12-18T01:30:00Z")
+        XCTAssertNil(MemberPageMath.stillSince(hist([entry("stay", "2026-12-18T01:30:00Z", "2026-12-18T04:00:00Z")]), now: now))
+        XCTAssertNil(MemberPageMath.stillSince(hist([atOffice, entry("journey", "2026-12-18T04:56:00Z", "2026-12-18T04:59:00Z")]), now: now))
+
+        let today = MemberPageMath.sinceLabels("2026-12-18T01:30:00Z", now: now, calendar: cal)
+        XCTAssertEqual(today.value, "Since 9:30 AM")
+        let yesterday = MemberPageMath.sinceLabels("2026-12-17T06:58:00Z", now: now, calendar: cal)
+        XCTAssertEqual(yesterday.value, "Since yesterday")
+        XCTAssertEqual(yesterday.caption, "At this place · 2:58 PM")
+    }
+
     func testOffscreenPeopleGetAChipOnTheEdgeTowardsThem() {
         let visible = CGRect(x: 0, y: 100, width: 1000, height: 1400)
         let chips = EdgeIndicators.place([("in", CGPoint(x: 400, y: 600)), ("east", CGPoint(x: 3000, y: 800)), ("north", CGPoint(x: 500, y: -1000))],

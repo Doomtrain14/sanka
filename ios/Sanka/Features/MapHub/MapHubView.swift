@@ -8,7 +8,6 @@ struct MapHubView: View {
     let isTablet: Bool
     @Environment(\.colorScheme) private var colorScheme
     @State private var mapCenter: (Double, Double) = (14.5995, 120.9842)
-    @State private var focusedMemberId: String?
     @State private var detent: SheetDetent = .peek
     @State private var dragTranslation: CGFloat = 0
     @State private var dragIsVertical: Bool?
@@ -40,10 +39,6 @@ struct MapHubView: View {
     private let playerHeight: CGFloat = 142
     private let sheetSpring = Animation.spring(response: 0.38, dampingFraction: 0.86)
 
-    private var focusedMember: GroupMemberLiveDto? {
-        guard let id = focusedMemberId else { return nil }
-        return vm.displayMembers.first { $0.userId == id }
-    }
 
     private var selectedGroup: GroupDto? {
         vm.groups.first { $0.id == vm.selectedGroupId }
@@ -61,7 +56,6 @@ struct MapHubView: View {
             withAnimation(sheetSpring) {
                 replayFocus = false
                 if newValue != nil {
-                    focusedMemberId = nil
                     detent = .mid
                 } else {
                     detent = .peek
@@ -72,6 +66,13 @@ struct MapHubView: View {
         .onChange(of: vm.selectedJourneyId) { _, id in
             if id == nil && replayFocus {
                 withAnimation(sheetSpring) { replayFocus = false }
+            }
+            // Picking a journey with the sheet pulled up brings it down so the route shows on the map.
+            if id != nil && !replayFocus && detent == .full {
+                withAnimation(sheetSpring) {
+                    detent = .mid
+                    dragTranslation = 0
+                }
             }
         }
         .onChange(of: replayFocus) { _, on in
@@ -127,7 +128,8 @@ struct MapHubView: View {
     private func heights(_ size: CGSize) -> SheetHeights {
         let peek = replayFocus ? playerHeight : peekHeight
         let full = max(peek + 2, size.height - 70)
-        let ratio: CGFloat = vm.historyMember != nil ? 0.60 : 0.46
+        // A member's page opens half way: the map still shows them, their info fills the sheet.
+        let ratio: CGFloat = vm.historyMember != nil ? 0.50 : 0.46
         let mid = min(max(size.height * ratio, peek + 1), full - 1)
         return SheetHeights(peek: peek, mid: mid, full: full)
     }
@@ -137,12 +139,13 @@ struct MapHubView: View {
         let hts = heights(geo.size)
         let height = min(max(hts.value(for: detent) - dragTranslation, hts.peek), hts.full)
         let expanded = height > hts.peek + 56
+        // Pulled up past half way, the sheet nears the top bar: the buttons riding on it step aside.
+        let sheetHigh = height > hts.mid + 40
         let inHistory = vm.historyMember != nil
-        let showFocusCard = focusedMember != nil && !expanded && !inHistory
 
         // The map not covered by floating UI, in the map's full-screen coordinates.
         let mapTop = safe.top + 60
-        let mapBottom = geo.size.height + safe.top - height - (showFocusCard ? 96 : 0)
+        let mapBottom = geo.size.height + safe.top - height
         let visible = CGRect(x: 0, y: mapTop, width: geo.size.width + safe.leading + safe.trailing, height: max(0, mapBottom - mapTop))
 
         return ZStack(alignment: .top) {
@@ -170,26 +173,23 @@ struct MapHubView: View {
             VStack(spacing: 10) {
                 Spacer(minLength: 0)
                 HStack(alignment: .bottom) {
-                    if inHistory {
+                    if inHistory && !sheetHigh {
                         activityLegend
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                     Spacer()
-                    locateButton
+                    if !sheetHigh {
+                        locateButton
+                            .transition(.scale(scale: 0.8).combined(with: .opacity))
+                    }
                 }
                 .padding(.horizontal, 12)
-
-                if showFocusCard, let member = focusedMember {
-                    focusedCard(member)
-                        .padding(.horizontal, 12)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
 
                 peopleSheet(height: height, expanded: expanded, hts: hts)
             }
         }
-        .animation(sheetSpring, value: focusedMemberId)
         .animation(sheetSpring, value: inHistory)
+        .animation(sheetSpring, value: sheetHigh)
     }
 
     private func peopleSheet(height: CGFloat, expanded: Bool, hts: SheetHeights) -> some View {
@@ -219,7 +219,8 @@ struct MapHubView: View {
                     })
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 } else {
-                    PathHistoryView(member: member, vm: vm)
+                    MemberPageView(member: vm.displayMembers.first { $0.userId == member.userId } ?? member, vm: vm,
+                                   showMessageButton: expanded)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             } else if expanded && !vm.groups.isEmpty {
@@ -291,19 +292,8 @@ struct MapHubView: View {
         }
     }
 
+    /// Tapping someone (avatar, pin or edge chip) opens their page and takes the map to them.
     private func focus(_ member: GroupMemberLiveDto) {
-        SankaHaptics.tap()
-        withAnimation(sheetSpring) {
-            focusedMemberId = member.userId
-            if !isTablet {
-                detent = .peek
-                dragTranslation = 0
-            }
-        }
-        vm.focusOnMember(member)
-    }
-
-    private func openHistory(_ member: GroupMemberLiveDto) {
         SankaHaptics.tap()
         withAnimation(sheetSpring) {
             vm.historyMember = member
@@ -329,7 +319,7 @@ struct MapHubView: View {
 
             VStack(spacing: 0) {
                 if let member = vm.historyMember {
-                    PathHistoryView(member: member, vm: vm)
+                    MemberPageView(member: vm.displayMembers.first { $0.userId == member.userId } ?? member, vm: vm)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
                     groupSwitcher(elevated: false)
@@ -728,7 +718,7 @@ struct MapHubView: View {
                         MemberStripChip(
                             member: member,
                             isSelf: member.userId == vm.currentUser?.id,
-                            focused: member.userId == focusedMemberId,
+                            focused: member.userId == vm.historyMember?.userId,
                             serverURL: vm.serverURL
                         )
                     }
@@ -769,7 +759,7 @@ struct MapHubView: View {
                     MemberListRow(
                         member: member,
                         isSelf: member.userId == vm.currentUser?.id,
-                        focused: member.userId == focusedMemberId,
+                        focused: member.userId == vm.historyMember?.userId,
                         serverURL: vm.serverURL,
                         bubbles: vm.bubbles,
                         onFocus: { focus(member) }
@@ -780,79 +770,6 @@ struct MapHubView: View {
             .padding(.top, 2)
             .padding(.bottom, 20)
         }
-    }
-
-    private func focusedCard(_ member: GroupMemberLiveDto) -> some View {
-        let isSelf = member.userId == vm.currentUser?.id
-        let moving = member.location.map { $0.activityType != "stationary" && $0.activityType != "unknown" } ?? false
-        return HStack(spacing: 8) {
-            MemberAvatarView(
-                displayName: member.displayName,
-                colorHex: member.avatarColor,
-                avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL),
-                isMoving: moving,
-                size: 42
-            )
-            VStack(alignment: .leading, spacing: 4) {
-                SplitLine {
-                    Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
-                        .font(.sanka(15, weight: .semibold))
-                        .foregroundStyle(SankaColors.ink)
-                        .lineLimit(1)
-                } trailing: {
-                    MemberActivityPlace(member: member, bubbles: vm.bubbles, compact: true)
-                }
-                let updated = SankaFormatting.relativeTime(member.location?.recordedAt ?? member.device?.updatedAt)
-                Text(updated.isEmpty ? " " : "Updated \(updated)")
-                    .font(.sanka(12.5))
-                    .foregroundStyle(SankaColors.muted)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !isSelf {
-                Button {
-                    SankaHaptics.tap()
-                    Task { await vm.openChatWith(userId: member.userId) }
-                } label: {
-                    Image(systemName: "bubble.left.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .frame(width: 40, height: 40)
-                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.brandPrimary.opacity(0.30), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Message")
-            }
-            if member.sharingVisible && vm.selectedGroupId != nil {
-                Button {
-                    openHistory(member)
-                } label: {
-                    Image(systemName: "point.topleft.down.to.point.bottomright.curvepath.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
-            Button {
-                withAnimation(sheetSpring) { focusedMemberId = nil }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(SankaColors.muted)
-                    .frame(width: 28, height: 28)
-                    .background(SankaColors.bgElevated, in: Circle())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.leading, 4)
-        .padding(.trailing, 10)
-        .padding(.vertical, 8)
-        .sankaGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .onTapGesture { vm.focusOnMember(member) }
     }
 }
 

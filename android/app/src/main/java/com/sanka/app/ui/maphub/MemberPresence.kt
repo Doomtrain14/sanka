@@ -179,9 +179,9 @@ fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, mo
     }
 }
 
-private data class NetworkVisual(val icon: ImageVector, val label: String)
+data class NetworkVisual(val icon: ImageVector, val label: String)
 
-private fun networkVisual(type: String): NetworkVisual? = when (type.lowercase()) {
+fun networkVisual(type: String): NetworkVisual? = when (type.lowercase()) {
     "wifi" -> NetworkVisual(Icons.Rounded.Wifi, "Wi-Fi")
     "cellular_5g" -> NetworkVisual(Icons.Rounded.SignalCellularAlt, "5G")
     "cellular_lte" -> NetworkVisual(Icons.Rounded.SignalCellularAlt, "4G")

@@ -30,6 +30,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -127,15 +129,16 @@ private fun IndicatorChip(
             },
         contentAlignment = Alignment.Center
     ) {
-        // A red notch on the rim points to where they are (0° = right, clockwise).
+        // A red arrow sticking out of the rim points to where they are (0° = right, clockwise).
         Canvas(Modifier.fillMaxSize().graphicsLayer { rotationZ = angle() }) {
-            val r = size.minDimension / 2
+            val base = 16.dp.toPx()
             val notch = Path().apply {
-                moveTo(center.x + r, center.y)
-                lineTo(center.x + r - 9.dp.toPx(), center.y - 6.dp.toPx())
-                lineTo(center.x + r - 9.dp.toPx(), center.y + 6.dp.toPx())
+                moveTo(center.x + 27.dp.toPx(), center.y)
+                lineTo(center.x + base, center.y - 7.5.dp.toPx())
+                lineTo(center.x + base, center.y + 7.5.dp.toPx())
                 close()
             }
+            drawPath(notch, Color.White, style = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round))
             drawPath(notch, SankaColors.PhotoPinRed)
         }
         Box(

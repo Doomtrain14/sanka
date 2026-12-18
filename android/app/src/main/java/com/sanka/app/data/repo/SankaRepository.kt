@@ -233,16 +233,19 @@ class SankaRepository(context: Context) {
         flushLocationQueue(device)
     }
 
+    /**
+     * Sends the oldest queued points (up to 100). Returns how many left the queue: 0 when there was
+     * nothing to send, -1 when the upload failed (offline) and they stay queued for next time. The
+     * server may drop some as noise; they still count as delivered.
+     */
     suspend fun flushLocationQueue(device: DeviceStatus? = null): Int = flushMutex.withLock {
         if (store.serverUrl.isBlank() || store.accessToken.isNullOrBlank()) return 0
         val batch = offlineQueue.peekBatch(100)
         if (batch.isEmpty()) return 0
         return runCatching {
-            val res = apiFor().uploadLocationBatch(
-                LocationBatchRequest(points = batch.map { it.point }, device = device)
-            )
+            apiFor().uploadLocationBatch(LocationBatchRequest(points = batch.map { it.point }, device = device))
             offlineQueue.deleteUpTo(batch.last().rowId)
-            res.accepted
-        }.getOrDefault(0)
+            batch.size
+        }.getOrDefault(-1)
     }
 }

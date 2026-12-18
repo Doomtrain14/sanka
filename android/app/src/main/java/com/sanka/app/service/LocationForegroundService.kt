@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
@@ -63,8 +65,13 @@ class LocationForegroundService : Service() {
     private var heartbeatJob: Job? = null
     private var motionJob: Job? = null
     private var flushJob: Job? = null
+    private var visibilityJob: Job? = null
+    /** A Sanka screen is open: fixes are delivered as they come instead of in batches. */
+    private var appVisible = true
     private val flushLock = Mutex()
     private var wakeLock: PowerManager.WakeLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var reconnectFlushJob: Job? = null
     @Volatile private var lastFixMs = 0L
     @Volatile private var lastFlushMs = 0L
     private var lastPreciseRequestMs = 0L
@@ -78,6 +85,22 @@ class LocationForegroundService : Service() {
         wakeLock = (getSystemService(Context.POWER_SERVICE) as? PowerManager)
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sanka:location-upload")
             ?.apply { setReferenceCounted(false) }
+        watchConnectivity()
+    }
+
+    /** Back online after a tunnel or a dead zone: send what piled up right away. */
+    private fun watchConnectivity() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                reconnectFlushJob?.cancel()
+                reconnectFlushJob = scope.launch {
+                    delay(2_000)
+                    if (repo.offlineQueue.count() > 0) flushNow()
+                }
+            }
+        }
+        if (runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess) networkCallback = callback
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -123,6 +146,19 @@ class LocationForegroundService : Service() {
 
         val motionAvailable = MotionActivity.start(this)
         _status.update { it.copy(running = true, motionAvailable = motionAvailable) }
+
+        val inbox = (application as SankaApplication).inbox
+        appVisible = inbox.foreground.value
+        visibilityJob?.cancel()
+        visibilityJob = scope.launch {
+            inbox.foreground.collect { visible ->
+                if (visible == appVisible) return@collect
+                launchOnMain {
+                    appVisible = visible
+                    requestedMode?.let { applyMode(it, force = true) }
+                }
+            }
+        }
 
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
         locationCallback = object : LocationCallback() {
@@ -188,6 +224,9 @@ class LocationForegroundService : Service() {
                 .setMinUpdateIntervalMillis(interval / 2)
                 .setGranularity(Granularity.GRANULARITY_FINE)
                 .setWaitForAccurateLocation(false)
+                // With no Sanka screen open, fixes are still taken at the same rate but handed over
+                // in batches when they are uploaded anyway, so the phone can sleep in between.
+                .setMaxUpdateDelayMillis(if (appVisible) 0L else uploadGapMs())
                 .build()
         } else {
             // Without activity recognition, GPS is the only way to notice the phone leaving.
@@ -246,7 +285,7 @@ class LocationForegroundService : Service() {
         val motion = MotionActivity.fresh()
         val decision = p.onFix(fix, motion)
         decision.modeChange?.let { applyMode(it) }
-        if (p.mode == TrackingPolicy.Mode.MOVING && decision.modeChange == null) {
+        if (p.mode == TrackingPolicy.Mode.MOVING && decision.modeChange == null && decision.position != null) {
             val wantFast = decision.activity == "driving"
             paceStreak = if (wantFast != fastPace) paceStreak + 1 else 0
             if (paceStreak >= 3) {
@@ -262,13 +301,13 @@ class LocationForegroundService : Service() {
             requestFreshFix()
         }
 
-        if (fix.accuracyM <= TrackingPolicy.GOOD_ACCURACY_M) {
+        decision.position?.let { pos ->
             _liveOwnLocation.value = LiveLocationDto(
-                latitude = loc.latitude,
-                longitude = loc.longitude,
-                accuracyM = fix.accuracyM,
+                latitude = pos.lat,
+                longitude = pos.lng,
+                accuracyM = pos.accuracyM,
                 altitudeM = loc.altitude,
-                speedMps = decision.speedMps,
+                speedMps = pos.speedMps,
                 headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
                 activityType = decision.activity,
                 activityConfidence = if (motion != null && fix.accuracyM <= 25) "high" else "medium",
@@ -319,12 +358,13 @@ class LocationForegroundService : Service() {
      * Batches uploads while moving: every 10 s driving and 20 s on foot (half with high precision),
      * so the radio isn't woken for every fix.
      */
+    private fun uploadGapMs(): Long = when {
+        fastPace -> if (highPrecision) 5_000L else 10_000L
+        else -> if (highPrecision) 10_000L else 20_000L
+    }
+
     private fun scheduleFlush(urgent: Boolean) {
-        val minGap = when {
-            policy?.mode != TrackingPolicy.Mode.MOVING -> 0L
-            fastPace -> if (highPrecision) 5_000L else 10_000L
-            else -> if (highPrecision) 10_000L else 20_000L
-        }
+        val minGap = if (policy?.mode != TrackingPolicy.Mode.MOVING) 0L else uploadGapMs()
         val wait = lastFlushMs + minGap - System.currentTimeMillis()
         if (urgent || wait <= 0) {
             scope.launch { flushNow() }
@@ -342,11 +382,11 @@ class LocationForegroundService : Service() {
             try {
                 val device = DeviceInfoCollector.collect(this, repo.store.deviceId)
                 var sent = 0
-                for (attempt in 0 until 5) {
-                    if (repo.offlineQueue.count() == 0) break
-                    val accepted = repo.flushLocationQueue(device)
-                    if (accepted <= 0) break
-                    sent += accepted
+                // Up to 4,000 points per go, so a long offline stretch drains quickly.
+                for (attempt in 0 until 40) {
+                    val delivered = repo.flushLocationQueue(device)
+                    if (delivered <= 0) break
+                    sent += delivered
                 }
                 if (sent == 0) runCatching { repo.apiFor().updateDevice(device) }
                 val pending = repo.offlineQueue.count()
@@ -369,7 +409,9 @@ class LocationForegroundService : Service() {
         heartbeatJob?.cancel()
         motionJob?.cancel()
         flushJob?.cancel()
+        visibilityJob?.cancel()
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
+        networkCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
         MotionActivity.stop(this)
         if (wakeLock?.isHeld == true) wakeLock?.release()
         scope.cancel()

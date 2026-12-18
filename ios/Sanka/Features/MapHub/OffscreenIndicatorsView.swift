@@ -59,9 +59,10 @@ private struct IndicatorChip: View {
             action()
         } label: {
             ZStack {
-                // A red notch on the rim points to where they are (0° = right, clockwise).
+                // A red arrow sticking out of the rim points to where they are (0° = right, clockwise).
                 EdgeNotch()
-                    .fill(red)
+                    .stroke(.white, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+                    .overlay(EdgeNotch().fill(red))
                     .frame(width: size, height: size)
                     .rotationEffect(.degrees(angle))
                 MemberAvatarView(
@@ -92,14 +93,18 @@ private struct IndicatorChip: View {
     }
 }
 
-/// Small triangle on the right edge of the rect, pointing outwards.
+/// Arrow pointing right from the photo's rim (radius 17) to just past the chip's edge.
 private struct EdgeNotch: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        p.move(to: CGPoint(x: rect.maxX, y: rect.midY))
-        p.addLine(to: CGPoint(x: rect.maxX - 9, y: rect.midY - 6))
-        p.addLine(to: CGPoint(x: rect.maxX - 9, y: rect.midY + 6))
+        p.move(to: CGPoint(x: rect.midX + EdgeNotch.tip, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.midX + EdgeNotch.base, y: rect.midY - EdgeNotch.halfWidth))
+        p.addLine(to: CGPoint(x: rect.midX + EdgeNotch.base, y: rect.midY + EdgeNotch.halfWidth))
         p.closeSubpath()
         return p
     }
+
+    static let base: CGFloat = 16
+    static let tip: CGFloat = 27
+    static let halfWidth: CGFloat = 7.5
 }

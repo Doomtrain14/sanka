@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,10 +87,12 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
     }
     fun hasBackground() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
     fun hasMotion() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || granted(context, Manifest.permission.ACTIVITY_RECOGNITION)
+    fun hasPrecise() = granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
 
     var batteryExempt by remember { mutableStateOf(isBatteryExempt()) }
     var background by remember { mutableStateOf(hasBackground()) }
     var motion by remember { mutableStateOf(hasMotion()) }
+    var precise by remember { mutableStateOf(hasPrecise()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     DisposableEffect(lifecycleOwner) {
@@ -98,6 +101,7 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
                 batteryExempt = isBatteryExempt()
                 background = hasBackground()
                 motion = hasMotion()
+                precise = hasPrecise()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -114,6 +118,15 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
         background = ok
         if (!ok && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             !activity.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        ) openAppSettings(context)
+    }
+    // Android only offers precise location when fine and coarse are asked for together.
+    val preciseLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        precise = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        if (precise && trackingEnabled) {
+            LocationForegroundService.start(context)
+        } else if (!precise && activity != null &&
+            !activity.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
         ) openAppSettings(context)
     }
     val motionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -161,6 +174,16 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
     }
 
     val issues = buildList {
+        if (!precise) add(
+            HealthIssue(
+                Icons.Rounded.MyLocation,
+                "Precise location is off",
+                "Sanka only gets your area (within a few kilometres), so your pin and paths are rough.",
+                "Use precise location"
+            ) {
+                preciseLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            }
+        )
         if (!background) add(
             HealthIssue(
                 Icons.Rounded.LocationOn,

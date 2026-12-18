@@ -9,7 +9,8 @@ import com.sanka.app.data.model.PointInputDto
 data class QueuedPoint(val rowId: Long, val point: PointInputDto)
 
 /**
- * Persistent SQLite queue buffering GPS + activity points while offline or in tunnels.
+ * Persistent SQLite queue buffering GPS + activity points while offline or in tunnels. They are
+ * sent oldest first as soon as the network is back.
  */
 class OfflineLocationQueue(context: Context) :
     SQLiteOpenHelper(context, "sanka_offline_queue.db", null, 1) {
@@ -48,11 +49,11 @@ class OfflineLocationQueue(context: Context) :
             put("activity_confidence", point.activityConfidence)
             put("recorded_at", point.recordedAt)
         }
-        writableDatabase.insert("queued_points", null, cv)
-        // Cap queue at 2,000 points to protect device storage during long offline trips
-        writableDatabase.execSQL(
-            "DELETE FROM queued_points WHERE id NOT IN (SELECT id FROM queued_points ORDER BY id DESC LIMIT 2000)"
-        )
+        val id = writableDatabase.insert("queued_points", null, cv)
+        // Keep the newest 10,000 points (a day of driving without signal, about 1 MB).
+        if (id > MAX_POINTS && id % 200 == 0L) {
+            writableDatabase.execSQL("DELETE FROM queued_points WHERE id <= ?", arrayOf(id - MAX_POINTS))
+        }
     }
 
     @Synchronized
@@ -87,6 +88,10 @@ class OfflineLocationQueue(context: Context) :
     @Synchronized
     fun deleteUpTo(maxRowId: Long) {
         writableDatabase.delete("queued_points", "id <= ?", arrayOf(maxRowId.toString()))
+    }
+
+    companion object {
+        const val MAX_POINTS = 10_000L
     }
 
     @Synchronized

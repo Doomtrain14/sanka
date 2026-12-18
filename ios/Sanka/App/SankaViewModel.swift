@@ -95,6 +95,8 @@ final class SankaViewModel: ObservableObject {
     @Published var trackingEnabled: Bool
     @Published var highPrecision: Bool
     @Published var liveBackground: Bool
+    /// Location is allowed only approximately (iOS "Precise Location" off), so nothing can be shared.
+    @Published var preciseLocationOff = false
     @Published var ownLocation: LiveLocationDto?
     @Published var ownDevice: DeviceStatus?
 
@@ -109,6 +111,8 @@ final class SankaViewModel: ObservableObject {
 
     @Published var historyMember: GroupMemberLiveDto?
     @Published var historyResponse: MemberHistoryResponse?
+    /// Why the open member's history couldn't be loaded (paused sharing, offline), shown on their page.
+    @Published var historyError: String?
     /// startedAt of the journey picked in path history; the map and timeline focus on it.
     @Published var selectedJourneyId: String?
     /// Places along the selected journey, for the replay player's "where now".
@@ -197,8 +201,11 @@ final class SankaViewModel: ObservableObject {
             }
             return m
         }
-        if merged.contains(where: { $0.userId == me.id }) {
-            return merged
+        // You always come first, whatever order the server lists the group in.
+        if let mine = merged.firstIndex(where: { $0.userId == me.id }) {
+            var ordered = merged
+            ordered.insert(ordered.remove(at: mine), at: 0)
+            return ordered
         }
         let selfEntry = GroupMemberLiveDto(
             userId: me.id,
@@ -287,6 +294,20 @@ final class SankaViewModel: ObservableObject {
         }
         locationTracker.onBackgroundMovingChange = { [weak self] moving in
             Task { @MainActor in self?.backgroundMovingChanged(moving) }
+        }
+        locationTracker.onAuthorizationChange = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.preciseLocationOff = self.locationTracker.isApproximateOnly
+            }
+        }
+        preciseLocationOff = locationTracker.isApproximateOnly
+        // Back online after a tunnel or a dead zone: send what piled up right away.
+        deviceMonitor.onBackOnline = { [weak self] in
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await self?.flushLocations()
+            }
         }
 
         // iOS may start Sanka in the background for a location event.
@@ -589,6 +610,7 @@ final class SankaViewModel: ObservableObject {
 
     private func clearLocalSession() {
         ws.disconnect()
+        historyCache.removeAll()
         inbox.reset()
         activeChatThreadId = nil
         showAdminConsole = false
@@ -738,7 +760,8 @@ final class SankaViewModel: ObservableObject {
         repeat {
             flushAgain = false
             lastFlushAt = Date()
-            for _ in 0..<5 {
+            // Up to 4,000 points per go, so a long offline stretch drains quickly.
+            for _ in 0..<40 {
                 let batch = await offlineQueue.peekBatch(limit: 100)
                 guard !batch.isEmpty else { break }
                 let dev = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
@@ -992,60 +1015,90 @@ final class SankaViewModel: ObservableObject {
     /// Path history asks for this far back; the server answers with the days its admin keeps.
     private static let historyRequestDays = 3650
 
-    /// Opens everything the server keeps for this member (the retention period its admin set),
-    /// arranged into journeys. The map starts on their latest journey.
+    private struct CachedHistory {
+        let groupId: String
+        let at: Date
+        let history: MemberHistoryResponse
+    }
+    private var historyCache: [String: CachedHistory] = [:]
+
+    /// Opens a member's page: the map goes to them, and everything the server keeps for them (the
+    /// retention period its admin set) loads as journeys. A history seen in the last few minutes
+    /// shows right away and is refreshed behind it.
     func openMemberHistory(_ member: GroupMemberLiveDto) async {
         guard let gid = selectedGroupId else { return }
         placesRefreshTask?.cancel()
         journeyPlacesTask?.cancel()
         journeyPlaces = []
+        let cached = historyCache[member.userId].flatMap { $0.groupId == gid && Date().timeIntervalSince($0.at) < 600 ? $0 : nil }
         historyMember = member
-        historyResponse = nil
+        historyResponse = cached?.history
+        historyError = nil
         selectedJourneyId = nil
         replay.load(nil)
+        centeredOnMe = false
+        centerOnNextFix = false
+        if let loc = member.location {
+            cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.5)
+        }
+        guard member.sharingVisible else {
+            historyResponse = nil
+            let first = member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName
+            historyError = "\(first) has paused sharing, so their journeys are hidden."
+            return
+        }
+        if let cached, Date().timeIntervalSince(cached.at) < 30 { return }
 
+        // Ask for everything: the server clamps it to the days it keeps.
         let iso = ISO8601DateFormatter()
         let to = Date()
         let from = to.addingTimeInterval(TimeInterval(-Self.historyRequestDays * 86400))
         let path = "/api/v1/groups/\(gid)/members/\(member.userId)/history?from=\(iso.string(from: from))&to=\(iso.string(from: to))"
         do {
             let hist: MemberHistoryResponse = try await api.request("GET", path: path)
+            historyCache[member.userId] = CachedHistory(groupId: gid, at: Date(), history: hist)
             guard historyMember?.userId == member.userId else { return }
+            let hadHistory = historyResponse != nil
             historyResponse = hist
-            let timeline = hist.timeline ?? []
-            if let latest = timeline.last(where: \.isJourney) ?? timeline.last {
-                focusTimelineEntry(latest)
-            } else if let last = hist.segments.last?.points.last {
-                cameraTarget = CameraTarget(latitude: last.latitude, longitude: last.longitude, zoom: 14.5)
+            historyError = nil
+            // Without a live position, show where they last went.
+            if member.location == nil && !hadHistory {
+                let timeline = hist.timeline ?? []
+                if let latest = timeline.last(where: \.isJourney) ?? timeline.last {
+                    focusTimelineEntry(latest)
+                }
             }
             if hist.placesPending == true {
-                refreshPendingPlaces(path: path, memberId: member.userId)
+                refreshPendingPlaces(path: path, memberId: member.userId, groupId: gid)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            // A history already on screen stays; otherwise say why there is none.
+            guard historyMember?.userId == member.userId, historyResponse == nil else { return }
+            historyError = error.localizedDescription
         }
     }
 
     /// The server is still naming places: fetch the same window again a few times to fill them in.
-    private func refreshPendingPlaces(path: String, memberId: String) {
+    private func refreshPendingPlaces(path: String, memberId: String, groupId: String) {
         placesRefreshTask = Task { [weak self] in
             for _ in 0..<3 {
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
                 guard let self, !Task.isCancelled, self.historyMember?.userId == memberId else { return }
                 guard let fresh: MemberHistoryResponse = try? await self.api.request("GET", path: path) else { continue }
                 guard !Task.isCancelled, self.historyMember?.userId == memberId else { return }
+                self.historyCache[memberId] = CachedHistory(groupId: groupId, at: Date(), history: fresh)
                 self.historyResponse = fresh
                 if fresh.placesPending != true { return }
             }
         }
     }
-
     func closeMemberHistory() {
         placesRefreshTask?.cancel()
         journeyPlacesTask?.cancel()
         journeyPlaces = []
         historyMember = nil
         historyResponse = nil
+        historyError = nil
         selectedJourneyId = nil
         replay.load(nil)
     }

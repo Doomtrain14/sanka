@@ -13,6 +13,10 @@ import kotlin.math.sqrt
  * The service runs GPS-grade updates while the phone is MOVING and cheap Wi-Fi/cell updates while
  * it is STILL. This class decides when to switch, which fixes are worth uploading, and keeps
  * "last updated" fresh with heartbeats even when the phone sits still indoors with poor accuracy.
+ *
+ * It also cleans fixes up for free (no extra GPS time): late or repeated fixes and jumps nobody
+ * could travel are dropped, a rough fix right after sharp ones isn't drawn into the path, and while
+ * still the spot is the accuracy-weighted average of the fixes there, so the pin doesn't wander.
  */
 class TrackingPolicy(private val highPrecision: Boolean) {
 
@@ -33,7 +37,9 @@ class TrackingPolicy(private val highPrecision: Boolean) {
         val activity: String,
         /** Effective speed: reported by the GPS, or derived from the previous fix. */
         val speedMps: Double,
-        val modeChange: Mode?
+        val modeChange: Mode?,
+        /** Where to show you now (the averaged spot while still), or null to leave the pin alone. */
+        val position: Fix? = null
     )
 
     var mode: Mode = Mode.MOVING
@@ -45,6 +51,11 @@ class TrackingPolicy(private val highPrecision: Boolean) {
     private var moveAnchor: Fix? = null
     private var lastMovementMs = 0L
     private var stillAnchor: Fix? = null
+    private var lastPreciseMs = Long.MIN_VALUE / 2
+    private var jumpStreak = 0
+    private var stillLat = 0.0
+    private var stillLng = 0.0
+    private var stillWeight = 0.0
 
     /** Longest gap between uploads while still. */
     val heartbeatMs: Long get() = if (highPrecision) 120_000L else 300_000L
@@ -52,13 +63,25 @@ class TrackingPolicy(private val highPrecision: Boolean) {
     private val minMoveM: Double get() = if (highPrecision) 5.0 else 10.0
 
     fun onFix(fix: Fix, motion: String?): Decision {
-        val good = fix.accuracyM <= GOOD_ACCURACY_M
+        val previous = lastGood
+        val ignored = Decision(null, lastUploadActivity ?: "stationary", 0.0, null)
+        // A fix no newer than one already used (cached fixes arrive late) is history, not news.
+        if (previous != null && fix.timeMs <= previous.timeMs) return ignored
+        // A jump nobody could travel is noise, unless the next fixes agree (then the old one was off).
+        if (isJump(previous, fix)) {
+            if (++jumpStreak < 3) return ignored
+        }
+        jumpStreak = 0
+        if (fix.accuracyM <= PRECISE_M) lastPreciseMs = fix.timeMs
+        // While moving, a rough fix right after sharp ones adds zigzags rather than information.
+        val roughAmongSharp = mode == Mode.MOVING && fix.accuracyM > PRECISE_M && fix.timeMs - lastPreciseMs < PRECISE_WINDOW_MS
+        val good = fix.accuracyM <= GOOD_ACCURACY_M && !roughAmongSharp
         val speed = effectiveSpeed(fix)
         val activity = classify(motion, speed)
         var change: Mode? = null
 
         if (mode == Mode.STILL) {
-            val anchor = stillAnchor ?: lastGood
+            val anchor = stillSpot(fix.timeMs) ?: stillAnchor ?: lastGood
             val displaced = good && anchor != null &&
                 distanceMeters(anchor, fix) > max(STILL_EXIT_M, (fix.accuracyM + anchor.accuracyM) * 1.2)
             if (displaced || isMoving(motion) || (good && speed >= 1.5)) {
@@ -66,6 +89,9 @@ class TrackingPolicy(private val highPrecision: Boolean) {
                 change = Mode.MOVING
                 moveAnchor = fix
                 lastMovementMs = fix.timeMs
+                clearStillSpot()
+            } else if (good && (anchor == null || distanceMeters(anchor, fix) <= max(30.0, fix.accuracyM + anchor.accuracyM))) {
+                addToStillSpot(fix)
             }
         } else {
             val anchor = moveAnchor
@@ -81,18 +107,21 @@ class TrackingPolicy(private val highPrecision: Boolean) {
                 mode = Mode.STILL
                 change = Mode.STILL
                 stillAnchor = if (good) fix else lastGood
+                clearStillSpot()
+                stillAnchor?.let(::addToStillSpot)
             }
         }
         if (good) lastGood = fix
 
         // Any real movement switches to MOVING first, so a still phone always reports "stationary".
         val reported = if (mode == Mode.STILL) "stationary" else activity
+        val spot = if (mode == Mode.STILL) stillSpot(fix.timeMs) ?: lastGood?.copy(timeMs = fix.timeMs) else null
         val candidate: Fix = when {
+            spot != null && good -> spot.copy(speedMps = 0.0)
             good -> fix.copy(speedMps = speed)
             // Indoors the fix can be off by hundreds of metres; while still, report the place we
             // know instead so other members don't see "last updated 40 min ago".
-            mode == Mode.STILL && lastGood != null && distanceMeters(lastGood!!, fix) <= fix.accuracyM + 150 ->
-                lastGood!!.copy(timeMs = fix.timeMs, speedMps = 0.0)
+            spot != null && distanceMeters(spot, fix) <= fix.accuracyM + 150 -> spot.copy(speedMps = 0.0)
             else -> null
         } ?: return Decision(null, reported, speed, change)
 
@@ -103,11 +132,45 @@ class TrackingPolicy(private val highPrecision: Boolean) {
             reported != lastUploadActivity ||
             (mode == Mode.MOVING && distanceMeters(prev, candidate) >= minMoveM) ||
             candidate.timeMs - prev.timeMs >= (if (mode == Mode.MOVING) movingRefreshMs else heartbeatMs)
-        if (!due) return Decision(null, reported, speed, change)
+        if (!due) return Decision(null, reported, speed, change, candidate)
 
         lastUploaded = candidate
         lastUploadActivity = reported
-        return Decision(candidate, reported, speed, change)
+        return Decision(candidate, reported, speed, change, candidate)
+    }
+
+    private fun isJump(prev: Fix?, fix: Fix): Boolean {
+        if (prev == null || fix.accuracyM > GOOD_ACCURACY_M) return false
+        val dtSec = (fix.timeMs - prev.timeMs) / 1000.0
+        if (dtSec <= 0 || dtSec > 120) return false
+        val gap = distanceMeters(prev, fix) - (fix.accuracyM + prev.accuracyM)
+        return gap > 0 && gap / dtSec > MAX_SPEED_MPS
+    }
+
+    /** The accuracy-weighted average of the fixes since the phone settled. */
+    private fun stillSpot(timeMs: Long): Fix? {
+        if (stillWeight <= 0) return null
+        return Fix(
+            lat = stillLat / stillWeight,
+            lng = stillLng / stillWeight,
+            accuracyM = sqrt(1 / stillWeight).coerceAtLeast(3.0),
+            speedMps = 0.0,
+            hasSpeed = true,
+            timeMs = timeMs
+        )
+    }
+
+    private fun addToStillSpot(fix: Fix) {
+        val w = 1 / fix.accuracyM.coerceAtLeast(3.0).pow(2)
+        stillLat += fix.lat * w
+        stillLng += fix.lng * w
+        stillWeight += w
+    }
+
+    private fun clearStillSpot() {
+        stillLat = 0.0
+        stillLng = 0.0
+        stillWeight = 0.0
     }
 
     /**
@@ -117,7 +180,7 @@ class TrackingPolicy(private val highPrecision: Boolean) {
      */
     fun needsPreciseFix(fix: Fix): Boolean {
         if (mode != Mode.STILL || fix.accuracyM <= GOOD_ACCURACY_M) return false
-        val known = lastGood ?: return true
+        val known = stillSpot(fix.timeMs) ?: lastGood ?: return true
         return distanceMeters(known, fix) > fix.accuracyM + 150
     }
 
@@ -136,7 +199,7 @@ class TrackingPolicy(private val highPrecision: Boolean) {
      */
     fun keepAlive(nowMs: Long): Fix? {
         if (mode != Mode.STILL) return null
-        val last = lastGood ?: return null
+        val last = stillSpot(nowMs) ?: lastGood ?: return null
         val prev = lastUploaded
         if (prev != null && nowMs - prev.timeMs < heartbeatMs) return null
         val beat = last.copy(timeMs = nowMs, speedMps = 0.0)
@@ -157,6 +220,11 @@ class TrackingPolicy(private val highPrecision: Boolean) {
     companion object {
         /** Fixes worse than this are noise (the server also drops anything over 120 m). */
         const val GOOD_ACCURACY_M = 100.0
+        /** Fixes this sharp come from GPS; rougher ones are skipped while sharp ones keep coming. */
+        const val PRECISE_M = 35.0
+        private const val PRECISE_WINDOW_MS = 20_000L
+        /** About 250 km/h: faster than anyone in a group is likely to travel on the ground. */
+        private const val MAX_SPEED_MPS = 70.0
         private const val STILL_EXIT_M = 60.0
         private const val MOVE_STEP_M = 25.0
         private const val STILL_ENTER_MS = 180_000L

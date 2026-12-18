@@ -251,18 +251,24 @@ struct JourneyTimelineView: View {
         let tint = SankaColors.activityColor(e.primaryActivity)
         let segs = e.segments.compactMap { history.segments.indices.contains($0) ? history.segments[$0] : nil }
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let maxKmh = PathHistoryView.maxKmh(segs)
+        let maxKmh = MemberPageView.maxKmh(segs)
         // One icon per kind of movement (a bike ride shows as driving).
         var seen = Set<String>()
         let buckets = e.activities.map(SankaColors.activityBucket).filter { $0 != "stationary" && seen.insert($0).inserted }
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: SankaColors.activitySymbol(e.primaryActivity))
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 40, height: 40)
-                    .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                if JourneyPathPreview.hasPath(segs) {
+                    JourneyPathPreview(segments: segs)
+                        .frame(width: 58, height: 58)
+                        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else {
+                    Image(systemName: SankaColors.activitySymbol(e.primaryActivity))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 40, height: 40)
+                        .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         if let icon = start?.bubbleIcon {
@@ -438,7 +444,7 @@ struct JourneyTimelineView: View {
                             .foregroundStyle(SankaColors.muted)
                             .lineLimit(1)
                     }
-                    Text("\(SankaFormatting.shortTimeString(e.startedAt)) – \(SankaFormatting.shortTimeString(e.endedAt)) · \(SankaFormatting.duration(e.durationSec))")
+                    Text("\(SankaFormatting.shortTimeString(e.startedAt)) – \(e.isOngoing ? "now" : SankaFormatting.shortTimeString(e.endedAt)) · \(SankaFormatting.duration(e.durationSec))")
                         .font(.sanka(11.5))
                         .foregroundStyle(SankaColors.muted)
                 }

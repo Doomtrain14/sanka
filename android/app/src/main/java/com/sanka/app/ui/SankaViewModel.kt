@@ -101,6 +101,8 @@ data class SankaUiState(
     // Member Path History
     val historyMember: GroupMemberLiveDto? = null,
     val historyResponse: MemberHistoryResponse? = null,
+    /** Why the open member's history couldn't be loaded (paused sharing, offline), shown on their page. */
+    val historyError: String? = null,
     /** startedAt of the journey picked in path history; the map and timeline focus on it. */
     val selectedJourneyId: String? = null,
     /** Places along the selected journey, for the replay player's "where now". */
@@ -168,8 +170,9 @@ data class SankaUiState(
                     )
                 } else m
             }
+            // You always come first, whatever order the server lists the group in.
             if (merged.any { it.userId == me.id }) {
-                return merged
+                return merged.sortedBy { if (it.userId == me.id) 0 else 1 }
             }
             val selfEntry = GroupMemberLiveDto(
                 userId = me.id,
@@ -224,6 +227,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             repo.sessionExpired.collect {
                 if (!_state.value.isAuthenticated) return@collect
                 LocationForegroundService.stop(app)
+                historyCache.clear()
                 repo.endLocalSession()
                 inbox.reset()
                 _state.update {
@@ -665,6 +669,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         LocationForegroundService.stop(app)
+        historyCache.clear()
         viewModelScope.launch {
             repo.logout()
             inbox.reset()
@@ -1027,15 +1032,36 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Path History ----
 
+    private data class CachedHistory(val groupId: String, val atMs: Long, val history: MemberHistoryResponse)
+    private val historyCache = HashMap<String, CachedHistory>()
+
     /**
-     * Opens everything the server keeps for this member (the retention period its admin set),
-     * arranged into journeys. The map starts on their latest journey.
+     * Opens a member's page: the map goes to them, and everything the server keeps for them (the
+     * retention period its admin set) loads as journeys. A history seen in the last few minutes
+     * shows right away and is refreshed behind it.
      */
     fun openMemberHistory(member: GroupMemberLiveDto) {
         val gid = _state.value.selectedGroupId ?: return
         placesRefreshJob?.cancel()
         journeyPlacesJob?.cancel()
-        _state.update { it.copy(historyMember = member, historyResponse = null, selectedJourneyId = null, journeyPlaces = emptyList()) }
+        val now = System.currentTimeMillis()
+        val cached = historyCache[member.userId]?.takeIf { it.groupId == gid && now - it.atMs < 10 * 60_000L }
+        _state.update {
+            it.copy(
+                historyMember = member,
+                historyResponse = cached?.history,
+                historyError = null,
+                selectedJourneyId = null,
+                journeyPlaces = emptyList(),
+                centeredOnMe = false,
+                cameraTarget = member.location?.let { l -> CameraTarget(l.latitude, l.longitude, 15.5) } ?: it.cameraTarget
+            )
+        }
+        if (!member.sharingVisible) {
+            _state.update { it.copy(historyResponse = null, historyError = "${member.displayName.substringBefore(' ')} has paused sharing, so their journeys are hidden.") }
+            return
+        }
+        if (cached != null && now - cached.atMs < 30_000L) return
         viewModelScope.launch {
             // Ask for everything: the server clamps it to the days it keeps.
             val to = Instant.now()
@@ -1043,22 +1069,26 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 repo.apiFor().getMemberHistory(gid, member.userId, from.toString(), to.toString())
             }.onSuccess { hist ->
+                historyCache[member.userId] = CachedHistory(gid, System.currentTimeMillis(), hist)
                 if (_state.value.historyMember?.userId != member.userId) return@onSuccess
+                // Without a live position, show where they last went.
                 val latest = hist.timelineOrEmpty.lastOrNull { it.isJourney } ?: hist.timelineOrEmpty.lastOrNull()
-                val lastPt = hist.segments.lastOrNull()?.points?.lastOrNull()
                 _state.update {
                     it.copy(
                         historyResponse = hist,
-                        cameraTarget = when {
-                            latest != null -> cameraToFit(entryPoints(hist, latest))
-                            lastPt != null -> CameraTarget(lastPt.latitude, lastPt.longitude, 14.5)
-                            else -> it.cameraTarget
-                        }
+                        historyError = null,
+                        cameraTarget = if (member.location == null && latest != null && it.historyResponse == null) {
+                            cameraToFit(entryPoints(hist, latest))
+                        } else it.cameraTarget
                     )
                 }
                 if (hist.placesPending) refreshPendingPlaces(gid, member, from.toString(), to.toString())
             }.onFailure { err ->
-                _state.update { it.copy(errorMessage = err.apiMessage("Unable to load path history")) }
+                if (_state.value.historyMember?.userId != member.userId) return@onFailure
+                // A history already on screen stays; otherwise say why there is none.
+                if (_state.value.historyResponse == null) {
+                    _state.update { it.copy(historyError = err.apiMessage("Couldn't load their journeys. Check your connection.")) }
+                }
             }
         }
     }
@@ -1074,6 +1104,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 if (_state.value.historyMember?.userId != member.userId) return@launch
                 val fresh = runCatching { repo.apiFor().getMemberHistory(groupId, member.userId, from, to) }.getOrNull()
                     ?: return@repeat
+                historyCache[member.userId] = CachedHistory(groupId, System.currentTimeMillis(), fresh)
                 _state.update {
                     if (it.historyMember?.userId == member.userId) it.copy(historyResponse = fresh) else it
                 }
@@ -1142,7 +1173,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun closeMemberHistory() {
         placesRefreshJob?.cancel()
         journeyPlacesJob?.cancel()
-        _state.update { it.copy(historyMember = null, historyResponse = null, selectedJourneyId = null, journeyPlaces = emptyList()) }
+        _state.update { it.copy(historyMember = null, historyResponse = null, historyError = null, selectedJourneyId = null, journeyPlaces = emptyList()) }
     }
 
     // ---- Bubble Map Spaces ----

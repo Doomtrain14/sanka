@@ -9,10 +9,15 @@ final class DeviceMonitor {
     private let queue = DispatchQueue(label: "com.sanka.device.network")
     private var currentNetwork = "unknown"
     private let telephony = CTTelephonyNetworkInfo()
+    /// Called (on a background queue) when the phone gets a connection back after being offline.
+    var onBackOnline: (() -> Void)?
 
     init() {
         UIDevice.current.isBatteryMonitoringEnabled = true
         monitor.pathUpdateHandler = { [weak self] path in
+            if path.status == .satisfied && self?.currentNetwork == "offline" {
+                self?.onBackOnline?()
+            }
             if path.status != .satisfied {
                 self?.currentNetwork = "offline"
             } else if path.usesInterfaceType(.wifi) {
