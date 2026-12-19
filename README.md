@@ -1,10 +1,18 @@
 <p align="center">
-  <img src="assets/icon/sanka-icon.svg" width="112" height="112" alt="Sanka App Icon" />
+  <img src="assets/store/banners/sanka-github-banner.png" width="100%" alt="Sanka — Private friend location sharing" />
 </p>
 
 <h1 align="center">Sanka</h1>
 <p align="center">
-  <strong>"Saan ka?"</strong> — Privacy-first, self-hosted friend location tracking for iOS, iPadOS, Android phones, and tablets.
+  <strong>"Saan ka?"</strong> — Privacy-first, self-hosted &amp; cloud friend location tracking for iOS, iPadOS, Android phones, and tablets.
+</p>
+
+<p align="center">
+  <img src="assets/store/iphone-6.9/01-live-map.png" width="18%" alt="Live Group Map" />
+  <img src="assets/store/iphone-6.9/02-journey-replay.png" width="18%" alt="Journey Replay" />
+  <img src="assets/store/iphone-6.9/03-member-stats.png" width="18%" alt="Member Insights" />
+  <img src="assets/store/iphone-6.9/04-smart-bubbles.png" width="18%" alt="Bubble Map Spaces" />
+  <img src="assets/store/iphone-6.9/05-privacy-first.png" width="18%" alt="Zero-Trust Privacy" />
 </p>
 
 ---

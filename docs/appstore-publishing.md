@@ -134,4 +134,4 @@ Add these secrets under **GitHub Repo → Settings → Secrets and variables →
    - Background location tracking & APNs push notifications arrive while the app is closed
    - StoreKit Sandbox purchase & Restore Purchases unlock Sanka Pro / Circle Pass
    - **Settings → Delete Account** permanently deletes a test account
-4. In **App Store Connect → Distribution → iOS App**, attach the TestFlight build, upload iPhone 6.9" and iPad 13" screenshots, add a demo account + background location explanation in **App Review Information**, and click **Add for Review**.
+4. In **App Store Connect → Distribution → iOS App**, attach the TestFlight build, upload the ready-to-use opaque RGB screenshots from `assets/store/iphone-6.9/` (`1320×2868`) and `assets/store/ipad-13/` (`2752×2064`) — plus release banners in `assets/store/banners/` (regenerate anytime with `python scripts/generate-store-assets.py`), add a demo account + background location explanation in **App Review Information**, and click **Add for Review**.
