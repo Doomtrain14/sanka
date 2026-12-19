@@ -4,11 +4,20 @@ struct OnboardingView: View {
     @ObservedObject var vm: SankaViewModel
 
     @State private var serverInput: String = ""
-    @State private var useInviteTab: Bool = false
+    @State private var showCustomServer: Bool = false
+    @State private var authMode: AuthMode = .signIn
     @State private var inviteToken: String = ""
     @State private var username: String = ""
     @State private var displayName: String = ""
     @State private var password: String = ""
+
+    enum AuthMode {
+        case signIn, signUp, invite
+    }
+
+    private var isOpenRegistration: Bool {
+        vm.registrationMode == "open"
+    }
 
     var body: some View {
         ScrollView {
@@ -32,35 +41,48 @@ struct OnboardingView: View {
                     Spacer()
                 }
 
-                SankaCard {
-                    Text("1. Your Sanka Server")
-                        .font(.headline)
-                    TextField("https://sanka.yourdomain.com", text: $serverInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .padding(12)
-                        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+                if showCustomServer {
+                    SankaCard {
+                        HStack {
+                            Text("Self-Hosted Server").font(.headline)
+                            Spacer()
+                            Button("Use Sanka Cloud") {
+                                withAnimation {
+                                    showCustomServer = false
+                                    serverInput = SankaViewModel.defaultCloudURL
+                                }
+                                Task { await vm.checkServer(SankaViewModel.defaultCloudURL) }
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
 
-                    Button {
-                        Task { await vm.checkServer(serverInput) }
-                    } label: {
-                        Label(vm.serverChecked ? "Reconnect Server" : "Connect to Server", systemImage: "checkmark.icloud.fill")
-                    }
-                    .buttonStyle(SankaPrimaryButtonStyle())
+                        TextField("https://sanka.yourdomain.com", text: $serverInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .padding(12)
+                            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
 
-                    if vm.serverChecked {
-                        Text(vm.serverInitialized ? "Connected • Server v\(vm.serverVersion)" : "Fresh server detected • First user becomes Admin")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(SankaColors.brandPrimary)
+                        Button {
+                            Task { await vm.checkServer(serverInput) }
+                        } label: {
+                            Label(vm.serverChecked ? "Reconnect Server" : "Connect to Server", systemImage: "checkmark.icloud.fill")
+                        }
+                        .buttonStyle(SankaPrimaryButtonStyle())
+
+                        if vm.serverChecked {
+                            Text(vm.serverInitialized ? "Connected • Server v\(vm.serverVersion)" : "Fresh server detected • First user becomes Admin")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(SankaColors.brandPrimary)
+                        }
                     }
                 }
 
                 if vm.serverChecked {
                     SankaCard {
-                        if !vm.serverInitialized {
-                            Text("2. Create Admin Account")
+                        if !vm.serverInitialized && !isOpenRegistration {
+                            Text("Create Admin Account")
                                 .font(.headline)
                             Text("The first account becomes server Admin to generate friend invite links. Locations remain private unless explicitly shared in a group.")
                                 .font(.footnote)
@@ -76,38 +98,87 @@ struct OnboardingView: View {
                             .buttonStyle(SankaPrimaryButtonStyle())
                         } else {
                             HStack(spacing: 10) {
-                                Button("Sign In") { withAnimation { useInviteTab = false } }
-                                    .buttonStyle(useInviteTab ? AnyButtonStyle(SankaSecondaryButtonStyle()) : AnyButtonStyle(SankaPrimaryButtonStyle()))
-                                Button("Use Invite") { withAnimation { useInviteTab = true } }
-                                    .buttonStyle(useInviteTab ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                Button("Sign In") { withAnimation { authMode = .signIn } }
+                                    .buttonStyle(authMode == .signIn ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                if isOpenRegistration {
+                                    Button("Create Account") { withAnimation { authMode = .signUp } }
+                                        .buttonStyle(authMode == .signUp ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                } else {
+                                    Button("Use Invite") { withAnimation { authMode = .invite } }
+                                        .buttonStyle(authMode == .invite ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                }
                             }
 
-                            if useInviteTab {
+                            if authMode == .invite {
                                 SankaCodeField(text: $inviteToken, placeholder: "SNK-XXXX-XXXX or paste link", allowLinks: true)
                                     .frame(height: 22)
                                     .padding(12)
                                     .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
                                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+                            }
+                            if authMode == .signUp || authMode == .invite {
                                 styledField("Display Name", text: $displayName)
                             }
                             styledField("Username", text: $username)
-                            styledSecureField("Password", text: $password)
+                            styledSecureField(authMode == .signIn ? "Password" : "Password (min 8 chars)", text: $password)
 
-                            if useInviteTab {
-                                Button {
-                                    Task { await vm.registerWithInvite(token: inviteToken, username: username, displayName: displayName, password: password) }
-                                } label: {
-                                    Label("Create Account", systemImage: "key.fill")
-                                }
-                                .buttonStyle(SankaPrimaryButtonStyle())
-                            } else {
+                            switch authMode {
+                            case .signIn:
                                 Button {
                                     Task { await vm.login(username: username, password: password) }
                                 } label: {
                                     Label("Sign In", systemImage: "arrow.right.circle.fill")
                                 }
                                 .buttonStyle(SankaPrimaryButtonStyle())
+                            case .signUp:
+                                Button {
+                                    Task { await vm.registerOpen(username: username, displayName: displayName, password: password) }
+                                } label: {
+                                    Label("Create Account", systemImage: "person.badge.plus.fill")
+                                }
+                                .buttonStyle(SankaPrimaryButtonStyle())
+                            case .invite:
+                                Button {
+                                    Task { await vm.registerWithInvite(token: inviteToken, username: username, displayName: displayName, password: password) }
+                                } label: {
+                                    Label("Create Account", systemImage: "key.fill")
+                                }
+                                .buttonStyle(SankaPrimaryButtonStyle())
                             }
+
+                            if authMode == .signUp || authMode == .invite {
+                                HStack(spacing: 12) {
+                                    if let url = URL(string: vm.privacyURL) {
+                                        Link("Privacy Policy", destination: url)
+                                    }
+                                    if let url = URL(string: vm.termsURL) {
+                                        Link("Terms of Service", destination: url)
+                                    }
+                                }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                            }
+                        }
+                    }
+                } else if !showCustomServer {
+                    SankaCard {
+                        if vm.isLoading {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("Connecting to Sanka Cloud...")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 8)
+                        } else {
+                            Button {
+                                Task { await vm.checkServer(serverInput) }
+                            } label: {
+                                Label("Retry Connection", systemImage: "arrow.clockwise")
+                            }
+                            .buttonStyle(SankaPrimaryButtonStyle())
                         }
                     }
                 }
@@ -118,6 +189,17 @@ struct OnboardingView: View {
                         .foregroundStyle(.red)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+
+                if !showCustomServer {
+                    Button {
+                        withAnimation { showCustomServer = true }
+                    } label: {
+                        Label("Self-hosting? Connect to a custom server", systemImage: "server.rack")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 4)
+                }
             }
             .frame(maxWidth: 460)
             .padding(24)
@@ -125,16 +207,30 @@ struct OnboardingView: View {
         }
         .background(SankaColors.bgCanvas.ignoresSafeArea())
         .onAppear {
-            serverInput = vm.serverURL.isEmpty ? "https://" : vm.serverURL
+            let initial = vm.serverURL.isEmpty ? SankaViewModel.defaultCloudURL : vm.serverURL
+            serverInput = initial
+            if initial != SankaViewModel.defaultCloudURL {
+                showCustomServer = true
+            }
             if !vm.pendingInviteToken.isEmpty {
                 inviteToken = vm.pendingInviteToken
-                useInviteTab = true
+                authMode = .invite
+                showCustomServer = true
+            }
+            if !vm.serverChecked {
+                Task {
+                    await vm.checkServer(initial)
+                    if vm.registrationMode == "open" && authMode == .invite && inviteToken.isEmpty {
+                        authMode = .signUp
+                    }
+                }
             }
         }
         .onChange(of: vm.pendingInviteToken) { _, newValue in
             if !newValue.isEmpty {
                 inviteToken = newValue
-                useInviteTab = true
+                authMode = .invite
+                showCustomServer = true
             }
         }
     }

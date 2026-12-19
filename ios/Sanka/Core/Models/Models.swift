@@ -3,6 +3,49 @@ import Foundation
 struct SystemStatusResponse: Codable {
     let initialized: Bool
     let version: String
+    let registrationMode: String?
+    let billingEnabled: Bool?
+    let privacyURL: String?
+    let termsURL: String?
+    let supportURL: String?
+
+    enum CodingKeys: String, CodingKey {
+        case initialized, version
+        case registrationMode = "registration_mode"
+        case billingEnabled = "billing_enabled"
+        case privacyURL = "privacy_url"
+        case termsURL = "terms_url"
+        case supportURL = "support_url"
+    }
+}
+
+struct EntitlementsDto: Codable {
+    let billingEnabled: Bool
+    let tier: String
+    let isPro: Bool
+    let productId: String?
+    let status: String?
+    let autoRenew: Bool?
+    let expiresAt: String?
+    let circleGroupId: String?
+    let historyDays: Int
+    let maxGroups: Int
+    let maxBubbles: Int
+    let circleMaxMembers: Int
+
+    enum CodingKeys: String, CodingKey {
+        case tier, status
+        case billingEnabled = "billing_enabled"
+        case isPro = "is_pro"
+        case productId = "product_id"
+        case autoRenew = "auto_renew"
+        case expiresAt = "expires_at"
+        case circleGroupId = "circle_group_id"
+        case historyDays = "history_days"
+        case maxGroups = "max_groups"
+        case maxBubbles = "max_bubbles"
+        case circleMaxMembers = "circle_max_members"
+    }
 }
 
 struct UserDto: Codable, Identifiable {
@@ -620,6 +663,7 @@ struct DeleteHistoryResponse: Codable {
 
 struct APIErrorPayload: Codable {
     let error: String
+    let code: String?
 }
 
 struct ClearInvitesResponse: Codable {

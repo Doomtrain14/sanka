@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Doomtrain14/sanka/backend/internal/auth"
+	"github.com/Doomtrain14/sanka/backend/internal/billing"
 	"github.com/Doomtrain14/sanka/backend/internal/bubbles"
 	"github.com/Doomtrain14/sanka/backend/internal/chat"
 	"github.com/Doomtrain14/sanka/backend/internal/devices"
@@ -30,7 +31,16 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
+
+type ServerOptions struct {
+	RegistrationMode string
+	LegalPrivacyURL  string
+	LegalTermsURL    string
+	SupportURL       string
+	SupportEmail     string
+}
 
 type Server struct {
 	auth      *auth.Service
@@ -44,11 +54,29 @@ type Server struct {
 	inbox     *inbox.Service
 	chat      *chat.Service
 	routing   *routing.Service
+	billing   *billing.Service
+	rdb       *redis.Client
+	opts      ServerOptions
 }
 
 // SetRouting enables travel times (optional).
 func (s *Server) SetRouting(r *routing.Service) {
 	s.routing = r
+}
+
+// SetBilling attaches optional Sanka Cloud subscription & tier enforcement.
+func (s *Server) SetBilling(b *billing.Service) {
+	s.billing = b
+}
+
+// SetRedis attaches Redis for distributed auth rate limiting.
+func (s *Server) SetRedis(rdb *redis.Client) {
+	s.rdb = rdb
+}
+
+// SetOptions sets cloud registration mode and legal page metadata.
+func (s *Server) SetOptions(opts ServerOptions) {
+	s.opts = opts
 }
 
 func NewServer(
@@ -95,25 +123,33 @@ func (s *Server) Router() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version.Version})
 	})
 
-	// Embedded responsive web invite signup & static icons
-	web.RegisterRoutes(r)
+	// Embedded responsive web invite signup, legal pages & static icons
+	web.RegisterRoutes(r, s.opts.SupportEmail)
+
+	authLimiter := newRateLimiter(s.rdb, "auth", 30, time.Minute)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		// Public endpoints
 		r.Get("/system/status", s.handleSystemStatus)
-		r.Post("/auth/bootstrap-admin", s.handleBootstrapAdmin)
-		r.Post("/auth/register-invite", s.handleRegisterInvite)
-		r.Post("/auth/login", s.handleLogin)
-		r.Post("/auth/refresh", s.handleRefresh)
+		r.With(authLimiter.middleware).Post("/auth/bootstrap-admin", s.handleBootstrapAdmin)
+		r.With(authLimiter.middleware).Post("/auth/register", s.handleRegisterOpen)
+		r.With(authLimiter.middleware).Post("/auth/register-invite", s.handleRegisterInvite)
+		r.With(authLimiter.middleware).Post("/auth/login", s.handleLogin)
+		r.With(authLimiter.middleware).Post("/auth/refresh", s.handleRefresh)
 		r.Post("/auth/logout", s.handleLogout)
 		r.Get("/invites/{token}/preview", s.handlePreviewInvite)
 		r.Get("/users/{userId}/avatar", s.handleGetUserAvatar)
+		r.Post("/billing/apple/webhook", s.handleAppleWebhook)
 
 		// Authenticated endpoints
 		r.Group(func(r chi.Router) {
 			r.Use(s.auth.AuthenticateMiddleware)
 
 			r.Get("/me", s.handleGetMe)
+			r.Delete("/me", s.handleDeleteMe)
+			r.Get("/me/entitlements", s.handleGetEntitlements)
+			r.Post("/billing/apple/verify", s.handleVerifyApplePurchase)
+			r.Put("/billing/circle-pass/group", s.handleSetCircleGroup)
 			r.Patch("/me/profile", s.handleUpdateProfile)
 			r.Put("/me/avatar", s.handleUploadAvatar)
 			r.Delete("/me/avatar", s.handleDeleteAvatar)
@@ -191,16 +227,190 @@ func (s *Server) Router() http.Handler {
 	return r
 }
 
+func (s *Server) registrationMode() string {
+	if s.opts.RegistrationMode == "open" {
+		return "open"
+	}
+	return "invite_only"
+}
+
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	initialized, err := s.auth.IsInitialized(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed to query system status")
 		return
 	}
+	billingEnabled := s.billing != nil && s.billing.Enabled()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"initialized": initialized,
-		"version":     version.Version,
+		"initialized":       initialized,
+		"version":           version.Version,
+		"registration_mode": s.registrationMode(),
+		"billing_enabled":   billingEnabled,
+		"privacy_url":       s.opts.LegalPrivacyURL,
+		"terms_url":         s.opts.LegalTermsURL,
+		"support_url":       s.opts.SupportURL,
 	})
+}
+
+func (s *Server) handleRegisterOpen(w http.ResponseWriter, r *http.Request) {
+	if s.registrationMode() != "open" {
+		writeErr(w, http.StatusForbidden, auth.ErrRegistrationClosed.Error())
+		return
+	}
+	var body struct {
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+		DeviceID    string `json:"device_id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	pair, err := s.auth.RegisterOpen(r.Context(), body.Username, body.DisplayName, body.Password, body.DeviceID)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrUsernameTaken):
+			writeErr(w, http.StatusConflict, err.Error())
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "registration failed")
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, pair)
+}
+
+func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Password) == "" {
+		writeErr(w, http.StatusBadRequest, "password confirmation is required")
+		return
+	}
+	if err := s.auth.DeleteAccount(r.Context(), claims.UserID, body.Password); err != nil {
+		switch {
+		case errors.Is(err, auth.ErrInvalidCredentials):
+			writeErr(w, http.StatusUnauthorized, "incorrect password")
+		case errors.Is(err, auth.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "account not found")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to delete account")
+		}
+		return
+	}
+	if s.hub != nil {
+		s.hub.DisconnectUser(claims.UserID)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleGetEntitlements(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	if s.billing == nil {
+		writeJSON(w, http.StatusOK, billing.Entitlements{
+			BillingEnabled:   false,
+			Tier:             billing.TierUnlimited,
+			IsPro:            true,
+			HistoryDays:      30,
+			MaxGroups:        0,
+			MaxBubbles:       0,
+			CircleMaxMembers: 6,
+		})
+		return
+	}
+	ent, err := s.billing.GetEntitlements(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load entitlements")
+		return
+	}
+	writeJSON(w, http.StatusOK, ent)
+}
+
+func (s *Server) handleVerifyApplePurchase(w http.ResponseWriter, r *http.Request) {
+	if s.billing == nil || !s.billing.Enabled() {
+		writeErr(w, http.StatusNotImplemented, billing.ErrBillingDisabled.Error())
+		return
+	}
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		SignedTransaction string `json:"signed_transaction"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.SignedTransaction) == "" {
+		writeErr(w, http.StatusBadRequest, "signed_transaction is required")
+		return
+	}
+	ent, err := s.billing.VerifyAndRecordAppleTransaction(r.Context(), claims.UserID, body.SignedTransaction)
+	if err != nil {
+		if errors.Is(err, billing.ErrInvalidReceipt) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to verify purchase")
+		return
+	}
+	writeJSON(w, http.StatusOK, ent)
+}
+
+func (s *Server) handleAppleWebhook(w http.ResponseWriter, r *http.Request) {
+	if s.billing == nil || !s.billing.Enabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored"})
+		return
+	}
+	var body struct {
+		SignedPayload string `json:"signedPayload"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.SignedPayload) == "" {
+		writeErr(w, http.StatusBadRequest, "signedPayload is required")
+		return
+	}
+	if err := s.billing.HandleAppleWebhook(r.Context(), body.SignedPayload); err != nil {
+		if errors.Is(err, billing.ErrInvalidReceipt) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to process notification")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleSetCircleGroup(w http.ResponseWriter, r *http.Request) {
+	if s.billing == nil || !s.billing.Enabled() {
+		writeErr(w, http.StatusNotImplemented, billing.ErrBillingDisabled.Error())
+		return
+	}
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		GroupID string `json:"group_id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	gid, err := uuid.Parse(body.GroupID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid group_id")
+		return
+	}
+	ent, err := s.billing.SetCircleGroup(r.Context(), claims.UserID, gid)
+	if err != nil {
+		switch {
+		case errors.Is(err, billing.ErrNoCirclePass):
+			writeErr(w, http.StatusPaymentRequired, err.Error())
+		case errors.Is(err, billing.ErrGroupNotMember):
+			writeErr(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, billing.ErrCircleGroupTooBig):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to update circle pass group")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, ent)
 }
 
 func (s *Server) handleBootstrapAdmin(w http.ResponseWriter, r *http.Request) {
@@ -714,6 +924,19 @@ func (s *Server) handleAdminSetUserActive(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
+	if s.billing != nil {
+		if err := s.billing.CanCreateGroup(r.Context(), claims.UserID); err != nil {
+			if errors.Is(err, billing.ErrUpgradeRequired) {
+				writeJSON(w, http.StatusPaymentRequired, map[string]string{
+					"error": err.Error(),
+					"code":  "upgrade_required",
+				})
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "failed to verify subscription limits")
+			return
+		}
+	}
 	var body struct {
 		Name        string `json:"name"`
 		Icon        string `json:"icon"`
@@ -1145,7 +1368,17 @@ func (s *Server) handleMemberHistory(w http.ResponseWriter, r *http.Request) {
 		to = parsed
 	}
 
-	hist, err := s.locations.GetMemberHistory(r.Context(), claims.UserID, gid, subjectID, from, to)
+	var hist *locations.MemberHistoryResponse
+	if s.billing != nil && s.billing.Enabled() {
+		ent, entErr := s.billing.GetEntitlements(r.Context(), claims.UserID)
+		if entErr != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to check subscription entitlements")
+			return
+		}
+		hist, err = s.locations.GetMemberHistoryForDays(r.Context(), claims.UserID, gid, subjectID, from, to, ent.HistoryDays)
+	} else {
+		hist, err = s.locations.GetMemberHistory(r.Context(), claims.UserID, gid, subjectID, from, to)
+	}
 	if err != nil {
 		if errors.Is(err, locations.ErrForbidden) {
 			writeErr(w, http.StatusForbidden, "location history is private or sharing is paused")
@@ -1223,6 +1456,19 @@ func (s *Server) handleRouteETA(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateBubble(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
+	if s.billing != nil {
+		if err := s.billing.CanCreateBubble(r.Context(), claims.UserID); err != nil {
+			if errors.Is(err, billing.ErrUpgradeRequired) {
+				writeJSON(w, http.StatusPaymentRequired, map[string]string{
+					"error": err.Error(),
+					"code":  "upgrade_required",
+				})
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "failed to verify subscription limits")
+			return
+		}
+	}
 	var body bubbles.CreateBubbleInput
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid bubble payload")

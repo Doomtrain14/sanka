@@ -11,21 +11,45 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-//go:embed invite.html static/*
+//go:embed invite.html legal.html static/*
 var assets embed.FS
 
 var inviteTmpl = template.Must(template.ParseFS(assets, "invite.html"))
+var legalTmpl = template.Must(template.ParseFS(assets, "legal.html"))
 
 type invitePageData struct {
 	Token    string
 	DeepLink template.URL
 }
 
-func RegisterRoutes(r chi.Router) {
+type legalPageData struct {
+	Title        string
+	Page         string
+	SupportEmail string
+}
+
+func RegisterRoutes(r chi.Router, supportEmail string) {
+	if strings.TrimSpace(supportEmail) == "" {
+		supportEmail = "support@sanka.app"
+	}
 	staticSub, err := fs.Sub(assets, "static")
 	if err == nil {
 		r.Handle("/static/*", http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))))
 	}
+
+	renderLegal := func(page, title string) http.HandlerFunc {
+		return func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_ = legalTmpl.Execute(w, legalPageData{
+				Title:        title,
+				Page:         page,
+				SupportEmail: supportEmail,
+			})
+		}
+	}
+	r.Get("/privacy", renderLegal("privacy", "Privacy Policy"))
+	r.Get("/terms", renderLegal("terms", "Terms of Service"))
+	r.Get("/support", renderLegal("support", "Support"))
 
 	r.Get("/invite/{token}", func(w http.ResponseWriter, req *http.Request) {
 		token := strings.TrimSpace(chi.URLParam(req, "token"))

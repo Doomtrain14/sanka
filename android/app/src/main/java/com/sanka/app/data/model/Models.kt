@@ -6,7 +6,25 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class SystemStatusResponse(
     val initialized: Boolean,
-    val version: String = ""
+    val version: String = "",
+    @SerialName("registration_mode") val registrationMode: String = "invite_only",
+    @SerialName("billing_enabled") val billingEnabled: Boolean = false,
+    @SerialName("privacy_url") val privacyUrl: String = "",
+    @SerialName("terms_url") val termsUrl: String = "",
+    @SerialName("support_url") val supportUrl: String = ""
+)
+
+@Serializable
+data class DeleteAccountRequest(
+    val password: String
+)
+
+@Serializable
+data class RegisterOpenRequest(
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    val password: String,
+    @SerialName("device_id") val deviceId: String
 )
 
 @Serializable

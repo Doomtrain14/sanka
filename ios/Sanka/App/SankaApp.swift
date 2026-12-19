@@ -200,6 +200,9 @@ struct SankaRootShell: View {
                     }
             }
         }
+        .sheet(isPresented: $vm.showPaywall) {
+            PaywallView(vm: vm, storeKit: vm.storeKit)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && vm.isAuthenticated {
                 vm.resumeRealtime()

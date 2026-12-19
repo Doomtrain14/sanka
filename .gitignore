@@ -5,6 +5,7 @@
 deploy/.env
 deploy/.env.*
 !deploy/.env.example
+!deploy/.env.cloud.example
 *.pem
 *.p8
 *.p12

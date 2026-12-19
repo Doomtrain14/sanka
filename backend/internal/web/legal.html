@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{.Title}} — Sanka</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 32px 20px 64px;
+      line-height: 1.65;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #0b1120; color: #e2e8f0; }
+      .card { background: #111827; border-color: #1f2937; }
+      a { color: #2dd4bf; }
+    }
+    .card {
+      max-width: 740px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 18px;
+      padding: 28px 32px;
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.06);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .brand img { width: 40px; height: 40px; border-radius: 10px; }
+    h1 { margin: 0; font-size: 1.6rem; }
+    h2 { margin-top: 24px; font-size: 1.15rem; }
+    nav { margin-top: 28px; padding-top: 16px; border-top: 1px solid #e2e8f0; display: flex; gap: 16px; font-size: 0.92rem; }
+    a { color: #0d9488; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    ul { padding-left: 20px; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <img src="/static/sanka-icon.svg" alt="Sanka" />
+      <div>
+        <h1>{{.Title}}</h1>
+        <div style="font-size:0.9rem;opacity:0.7;">Sanka — Private Friend Location Sharing</div>
+      </div>
+    </div>
+
+    {{if eq .Page "privacy"}}
+    <p>Sanka is built for private, consent-based location sharing between friends and family.</p>
+    <h2>1. Data We Collect</h2>
+    <ul>
+      <li><strong>Account information</strong>: Username, display name, password hash (Argon2id), and optional profile photo.</li>
+      <li><strong>Location &amp; motion activity</strong>: GPS coordinates, speed, accuracy, and detected activity (walking, running, driving, stationary) solely to display live pins, path history, and Bubble arrival/departure alerts for groups you explicitly join and enable.</li>
+      <li><strong>Device status</strong>: Battery level, charging state, network type, device model, OS version, and push notification tokens (APNs/FCM) to keep status fresh and deliver alerts.</li>
+      <li><strong>Messages &amp; notifications</strong>: Private chats and inbox alerts between mutual group members.</li>
+    </ul>
+    <h2>2. Privacy Controls &amp; Zero-Trust Visibility</h2>
+    <p>Your location is only visible to members of private groups where you have enabled location sharing. You can toggle sharing per group, pause globally using Ghost Mode, clear your location history at any time, or permanently delete your account inside <strong>Settings &rarr; Delete Account</strong>.</p>
+    <h2>3. Data Retention &amp; Deletion</h2>
+    <p>Location history is automatically purged after your plan's retention window (3 days on Free, 30 days on Pro, or the server administrator's setting on self-hosted instances). Deleting your account permanently removes your profile, location points, segments, bubbles, messages, push tokens, and notifications.</p>
+    <h2>4. Map &amp; Place Naming Services</h2>
+    <p>To name stops along your routes (e.g., nearby landmarks or neighborhoods), coordinates without user identities may be resolved via OpenStreetMap-based geocoding/routing services and cached by area.</p>
+    <h2>5. Contact</h2>
+    <p>Privacy questions or data requests: <a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a>.</p>
+    {{else if eq .Page "terms"}}
+    <p>By using Sanka, you agree to these Terms of Service.</p>
+    <h2>1. Consent-Based Location Sharing</h2>
+    <p>Sanka may only be used with the knowledge and explicit consent of every person sharing their location. Secret tracking, stalking, or unauthorized monitoring is strictly prohibited and will result in account termination.</p>
+    <h2>2. Subscriptions &amp; Billing</h2>
+    <ul>
+      <li>Sanka offers optional auto-renewable subscriptions (<strong>Sanka Pro Individual</strong> and <strong>Sanka Circle Pass</strong>) billed through your Apple App Store or Google Play account.</li>
+      <li>Subscriptions automatically renew unless canceled at least 24 hours before the end of the current billing period.</li>
+      <li>You can manage or cancel your subscription anytime in your device's App Store / Play Store Account Settings.</li>
+      <li>Circle Pass unlocks Pro benefits for all members of one selected private group (up to 6 members) while the pass remains active.</li>
+    </ul>
+    <h2>3. Account Termination</h2>
+    <p>You may permanently delete your account at any time inside the app under <strong>Settings &rarr; Delete Account</strong>.</p>
+    <h2>4. Contact</h2>
+    <p>Support and billing inquiries: <a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a>.</p>
+    {{else}}
+    <p>Need help with Sanka Cloud, subscriptions, self-hosting, or account issues?</p>
+    <h2>Contact Support</h2>
+    <p>Email us at <a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a> and include your username and app version (found in <strong>Settings &rarr; Server &amp; Build</strong>).</p>
+    <h2>Common Topics</h2>
+    <ul>
+      <li><strong>Manage or Cancel Subscription</strong>: Open iOS <em>Settings &rarr; Apple Account &rarr; Subscriptions &rarr; Sanka</em>.</li>
+      <li><strong>Restore Purchases</strong>: Open Sanka &rarr; <em>Settings &rarr; Sanka Pro &rarr; Restore Purchases</em>.</li>
+      <li><strong>Delete Account &amp; Data</strong>: Open Sanka &rarr; <em>Settings &rarr; Delete Account</em> to permanently erase your account and location history.</li>
+      <li><strong>Background Location</strong>: Set iOS <em>Settings &rarr; Sanka &rarr; Location</em> to <em>Always</em> and enable <em>Precise Location</em>.</li>
+    </ul>
+    {{end}}
+
+    <nav>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/terms">Terms of Service</a>
+      <a href="/support">Support</a>
+    </nav>
+  </main>
+</body>
+</html>

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Doomtrain14/sanka/backend/internal/api"
 	"github.com/Doomtrain14/sanka/backend/internal/auth"
+	"github.com/Doomtrain14/sanka/backend/internal/billing"
 	"github.com/Doomtrain14/sanka/backend/internal/bubbles"
 	"github.com/Doomtrain14/sanka/backend/internal/chat"
 	"github.com/Doomtrain14/sanka/backend/internal/config"
@@ -77,7 +78,23 @@ func main() {
 	hub.StartRedisSubscriber(ctx)
 	notifier := notify.NewDispatcher(cfg, devSvc)
 
-	locSvc.StartRetentionWorker(ctx, cfg.LocationRetentionDays, cfg.RetentionSweepInterval)
+	billingSvc := billing.NewService(pool, billing.Config{
+		Enabled:          cfg.BillingEnabled,
+		FreeHistoryDays:  cfg.FreeHistoryDays,
+		ProHistoryDays:   cfg.ProHistoryDays,
+		FreeMaxGroups:    cfg.FreeMaxGroups,
+		FreeMaxBubbles:   cfg.FreeMaxBubbles,
+		CircleMaxMembers: cfg.CircleMaxMembers,
+		AppleBundleID:    cfg.AppleBundleID,
+		AllowSandbox:     cfg.AppleAllowSandbox,
+	})
+
+	if cfg.BillingEnabled {
+		locSvc.SetHistoryDays(cfg.ProHistoryDays)
+		locSvc.StartTieredRetentionWorker(ctx, cfg.FreeHistoryDays, cfg.ProHistoryDays, cfg.RetentionSweepInterval, billingSvc.ActiveProUserIDs)
+	} else {
+		locSvc.StartRetentionWorker(ctx, cfg.LocationRetentionDays, cfg.RetentionSweepInterval)
+	}
 
 	placeSvc := places.NewService(pool, places.Config{
 		Enabled:      cfg.GeocoderEnabled,
@@ -91,6 +108,15 @@ func main() {
 
 	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier, inbox.NewService(pool), chat.NewService(pool))
 	srv.SetRouting(routing.NewService(cfg.RouterEnabled, cfg.RouterOSRMURL, geocoderUserAgent(cfg.GeocoderUserAgent)))
+	srv.SetBilling(billingSvc)
+	srv.SetRedis(rdb)
+	srv.SetOptions(api.ServerOptions{
+		RegistrationMode: cfg.RegistrationMode,
+		LegalPrivacyURL:  cfg.LegalPrivacyURL,
+		LegalTermsURL:    cfg.LegalTermsURL,
+		SupportURL:       cfg.SupportURL,
+		SupportEmail:     cfg.SupportEmail,
+	})
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Router(),

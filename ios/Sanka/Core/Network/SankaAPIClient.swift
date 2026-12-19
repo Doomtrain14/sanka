@@ -3,12 +3,14 @@ import Foundation
 enum SankaAPIError: LocalizedError {
     case invalidURL
     case serverError(Int, String)
+    case upgradeRequired(String)
     case unauthorized
 
     var errorDescription: String? {
         switch self {
         case .invalidURL: return "Invalid server URL"
         case .serverError(_, let msg): return msg
+        case .upgradeRequired(let msg): return msg
         case .unauthorized: return "Session expired. Please sign in again."
         }
     }
@@ -99,6 +101,9 @@ final class SankaAPIClient: @unchecked Sendable {
                 throw SankaAPIError.unauthorized
             }
             if let apiErr = try? decoder.decode(APIErrorPayload.self, from: data) {
+                if http.statusCode == 402 || apiErr.code == "upgrade_required" {
+                    throw SankaAPIError.upgradeRequired(apiErr.error)
+                }
                 throw SankaAPIError.serverError(http.statusCode, apiErr.error)
             }
             if http.statusCode == 401 {

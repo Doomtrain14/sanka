@@ -24,6 +24,7 @@ import (
 
 var (
 	ErrAlreadyInitialized = errors.New("server is already initialized with an admin")
+	ErrRegistrationClosed = errors.New("public registration is disabled on this server")
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrAccountDisabled    = errors.New("account is disabled")
 	ErrInvalidInvite      = errors.New("invite link is invalid, expired, or already used")
@@ -503,6 +504,126 @@ func (s *Service) RegisterWithInvite(ctx context.Context, tokenOrCode, username,
 		return nil, err
 	}
 	return pair, nil
+}
+
+// RegisterOpen creates a standard member account without an invite token when the server
+// runs in cloud/open registration mode.
+func (s *Service) RegisterOpen(ctx context.Context, username, displayName, password, deviceID string) (*TokenPair, error) {
+	u, d, err := validateUserFields(username, displayName, password)
+	if err != nil {
+		return nil, err
+	}
+	pwHash, err := HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var user User
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users (username, display_name, avatar_color, password_hash, role, is_bootstrap_admin)
+		VALUES ($1, $2, $3, $4, 'member', FALSE)
+		RETURNING id, username, display_name, avatar_color, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+	`, u, d, pickAvatarColor(u), pwHash).Scan(
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &user.Role,
+		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
+	)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return nil, ErrUsernameTaken
+		}
+		return nil, err
+	}
+
+	pair, err := s.issueTokensTx(ctx, tx, user, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return pair, nil
+}
+
+// DeleteAccount permanently deletes the authenticated user and all associated data after
+// confirming their password. Groups created by the user are transferred to the next member
+// or removed if no other members remain.
+func (s *Service) DeleteAccount(ctx context.Context, userID uuid.UUID, password string) error {
+	var pwHash string
+	err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&pwHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !VerifyPassword(password, pwHash) {
+		return ErrInvalidCredentials
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `SELECT id FROM groups WHERE created_by = $1`, userID)
+	if err != nil {
+		return err
+	}
+	var ownedGroups []uuid.UUID
+	for rows.Next() {
+		var gid uuid.UUID
+		if err := rows.Scan(&gid); err != nil {
+			rows.Close()
+			return err
+		}
+		ownedGroups = append(ownedGroups, gid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, gid := range ownedGroups {
+		var successor uuid.UUID
+		err := tx.QueryRow(ctx, `
+			SELECT user_id FROM group_members
+			WHERE group_id = $1 AND user_id <> $2
+			ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_at ASC
+			LIMIT 1
+		`, gid, userID).Scan(&successor)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if _, err := tx.Exec(ctx, `DELETE FROM groups WHERE id = $1`, gid); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE groups SET created_by = $2, updated_at = NOW() WHERE id = $1`, gid, successor); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE group_members SET role = 'owner' WHERE group_id = $1 AND user_id = $2`, gid, successor); err != nil {
+			return err
+		}
+	}
+
+	tag, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Service) Login(ctx context.Context, username, password, deviceID string) (*TokenPair, error) {

@@ -31,6 +31,7 @@ type busPacket struct {
 type clientConn struct {
 	userID uuid.UUID
 	send   chan []byte
+	cancel context.CancelFunc
 	// background is set while the app isn't on screen (it says so with a presence message).
 	background atomic.Bool
 }
@@ -166,15 +167,16 @@ func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request, userID uui
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
 
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
 	client := &clientConn{
 		userID: userID,
 		send:   make(chan []byte, 64),
+		cancel: cancel,
 	}
 	h.register(client)
 	defer h.unregister(client)
-
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
 
 	// Writer goroutine with periodic heartbeat ping
 	go func() {
@@ -214,6 +216,21 @@ func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request, userID uui
 			return
 		}
 		client.handleMessage(data)
+	}
+}
+
+// DisconnectUser closes all active local WebSocket sessions for a user (used on account deletion).
+func (h *Hub) DisconnectUser(userID uuid.UUID) {
+	h.mu.RLock()
+	conns := make([]*clientConn, 0, len(h.clients[userID]))
+	for c := range h.clients[userID] {
+		conns = append(conns, c)
+	}
+	h.mu.RUnlock()
+	for _, c := range conns {
+		if c.cancel != nil {
+			c.cancel()
+		}
 	}
 }
 

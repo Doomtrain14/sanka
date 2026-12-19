@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import android.content.Context
 import android.content.Intent
@@ -45,6 +46,8 @@ fun SettingsScreen(
     onRequestStartTracking: () -> Unit
 ) {
     var confirmWipeAll by remember { mutableStateOf(false) }
+    var confirmDeleteAccount by remember { mutableStateOf(false) }
+    var deletePassword by remember { mutableStateOf("") }
     val user = state.currentUser
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -335,8 +338,53 @@ fun SettingsScreen(
                     onClick = { vm.logout() },
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(10.dp))
+                SankaSecondaryButton(
+                    text = "Delete Account",
+                    icon = Icons.Rounded.DeleteForever,
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = {
+                        deletePassword = ""
+                        confirmDeleteAccount = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
+    }
+
+    if (confirmDeleteAccount) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAccount = false },
+            title = { Text("Permanently Delete Account?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("This permanently erases your account, profile photo, location history, Bubbles, and chats.")
+                    OutlinedTextField(
+                        value = deletePassword,
+                        onValueChange = { deletePassword = it },
+                        label = { Text("Confirm Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                SankaPrimaryButton(
+                    text = "Delete Forever",
+                    onClick = {
+                        val pw = deletePassword
+                        deletePassword = ""
+                        confirmDeleteAccount = false
+                        vm.deleteAccount(pw)
+                    }
+                )
+            },
+            dismissButton = {
+                SankaSecondaryButton(text = "Cancel", onClick = { confirmDeleteAccount = false })
+            }
+        )
     }
 
     if (confirmWipeAll) {

@@ -34,6 +34,10 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        val cloudUrl = (project.findProperty("SANKA_CLOUD_URL") as? String)
+            ?: System.getenv("SANKA_CLOUD_URL")
+            ?: "https://api.sanka.app"
+        buildConfigField("String", "SANKA_CLOUD_URL", "\"$cloudUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true

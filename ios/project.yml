@@ -29,6 +29,8 @@ targets:
         SWIFT_VERSION: "5.10"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: Sanka/Sanka.entitlements
+        SANKA_CLOUD_URL: https://api.sanka.app
       configs:
         Release:
           DEPLOYMENT_POSTPROCESSING: YES
@@ -42,12 +44,14 @@ targets:
         CFBundleName: Sanka
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        SankaCloudURL: $(SANKA_CLOUD_URL)
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UIRequiresFullScreen: false
-        NSLocalNetworkUsageDescription: Sanka connects to your self-hosted Sanka server on your local network or VPN.
+        NSLocalNetworkUsageDescription: Sanka connects to your self-hosted Sanka server on your local network or VPN when custom server mode is enabled.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -60,6 +64,7 @@ targets:
         UIBackgroundModes:
           - location
           - fetch
+          - remote-notification
         BGTaskSchedulerPermittedIdentifiers:
           - com.sanka.app.refresh
         NSLocationWhenInUseUsageDescription: Sanka uses your location to show where you are on your private group map and display your walking and driving paths.
@@ -69,7 +74,7 @@ targets:
         NSMotionUsageDescription: Sanka uses motion activity data to distinguish walking, running, cycling, driving, and stationary stops on your map paths.
         NSCameraUsageDescription: Sanka uses the camera only to scan private group QR codes so you can join a group.
         NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
         CFBundleURLTypes:
           - CFBundleURLName: com.sanka.app.deeplink
             CFBundleURLSchemes:

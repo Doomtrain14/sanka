@@ -77,10 +77,25 @@ final class SankaViewModel: ObservableObject {
     let deviceMonitor = DeviceMonitor()
     let locationTracker = LocationTracker()
 
+    let storeKit = StoreKitManager()
+
+    static var defaultCloudURL: String {
+        let raw = Bundle.main.object(forInfoDictionaryKey: "SankaCloudURL") as? String ?? "https://api.sanka.app"
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return trimmed.isEmpty ? "https://api.sanka.app" : trimmed
+    }
+
     @Published var serverURL: String
     @Published var serverChecked: Bool = false
     @Published var serverInitialized: Bool = true
     @Published var serverVersion: String = ""
+    @Published var registrationMode: String = "invite_only"
+    @Published var billingEnabled: Bool = false
+    @Published var privacyURL: String = ""
+    @Published var termsURL: String = ""
+    @Published var supportURL: String = ""
+    @Published var entitlements: EntitlementsDto?
+    @Published var showPaywall: Bool = false
     @Published var pendingInviteToken: String = ""
 
     @Published var isAuthenticated: Bool
@@ -238,9 +253,12 @@ final class SankaViewModel: ObservableObject {
     }
 
     init() {
-        let initialURL = store.serverURL
+        let initialURL = store.serverURL.isEmpty ? Self.defaultCloudURL : store.serverURL
         let savedUser = store.loadUser()
         self.serverURL = initialURL
+        self.privacyURL = initialURL + "/privacy"
+        self.termsURL = initialURL + "/terms"
+        self.supportURL = initialURL + "/support"
         self.currentUser = savedUser
         self.isAuthenticated = (store.accessToken != nil) && (savedUser != nil)
         self.themeMode = store.themeMode
@@ -280,6 +298,10 @@ final class SankaViewModel: ObservableObject {
             Task { @MainActor in
                 self?.endExpiredSession()
             }
+        }
+
+        storeKit.onVerifiedJWS = { [weak self] jws in
+            await self?.verifyApplePurchase(jws: jws)
         }
 
         locationTracker.onPointRecorded = { [weak self] point, urgent in
@@ -512,8 +534,31 @@ final class SankaViewModel: ObservableObject {
             serverChecked = true
             serverInitialized = status.initialized
             serverVersion = status.version
+            registrationMode = status.registrationMode ?? "invite_only"
+            billingEnabled = status.billingEnabled ?? false
+            privacyURL = status.privacyURL ?? (norm + "/privacy")
+            termsURL = status.termsURL ?? (norm + "/terms")
+            supportURL = status.supportURL ?? (norm + "/support")
         } catch {
             errorMessage = "Cannot reach server: \(error.localizedDescription)"
+        }
+        isLoading = false
+    }
+
+    func registerOpen(username: String, displayName: String, password: String) async {
+        struct Req: Encodable { let username, display_name, password, device_id: String }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let pair: TokenPairResponse = try await api.request(
+                "POST", path: "/api/v1/auth/register",
+                body: Req(username: username, display_name: displayName, password: password, device_id: store.deviceID),
+                authenticated: false
+            )
+            completeLogin(pair)
+            await refreshAll()
+        } catch {
+            errorMessage = error.localizedDescription
         }
         isLoading = false
     }
@@ -654,6 +699,50 @@ final class SankaViewModel: ObservableObject {
         clearLocalSession()
     }
 
+    func deleteAccount(password: String) async -> Bool {
+        struct Req: Encodable { let password: String }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            try await api.requestVoid("DELETE", path: "/api/v1/me", body: Req(password: password))
+            locationTracker.stop()
+            clearLocalSession()
+            bannerMessage = "Your account and all data have been permanently deleted."
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func loadEntitlements() async {
+        if let ent: EntitlementsDto = try? await api.request("GET", path: "/api/v1/me/entitlements") {
+            entitlements = ent
+            billingEnabled = ent.billingEnabled
+        }
+    }
+
+    func verifyApplePurchase(jws: String) async {
+        guard isAuthenticated else { return }
+        struct Req: Encodable { let signed_transaction: String }
+        if let ent: EntitlementsDto = try? await api.request("POST", path: "/api/v1/billing/apple/verify", body: Req(signed_transaction: jws)) {
+            entitlements = ent
+            billingEnabled = ent.billingEnabled
+        }
+    }
+
+    func selectCircleGroup(_ groupId: String) async {
+        struct Req: Encodable { let group_id: String }
+        do {
+            let ent: EntitlementsDto = try await api.request("PUT", path: "/api/v1/billing/circle-pass/group", body: Req(group_id: groupId))
+            entitlements = ent
+            bannerMessage = "Circle Pass applied to group!"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     /// The server rejected this device's session (revoked, expired, or account disabled): ask to sign in again.
     private func endExpiredSession() {
         guard isAuthenticated else { return }
@@ -671,6 +760,8 @@ final class SankaViewModel: ObservableObject {
         store.clearSession()
         isAuthenticated = false
         currentUser = nil
+        entitlements = nil
+        showPaywall = false
         groups = []
         liveMembers = []
         bubbles = []
@@ -679,6 +770,7 @@ final class SankaViewModel: ObservableObject {
 
     func refreshAll() async {
         await refreshMe()
+        await loadEntitlements()
         inbox.catchUp(postAlerts: false)
         await loadGroups()
         await loadIncomingGroupInvites()
@@ -924,6 +1016,9 @@ final class SankaViewModel: ObservableObject {
             selectedGroupId = created.id
             bannerMessage = "Private group '\(created.name)' created"
             await loadGroups()
+        } catch SankaAPIError.upgradeRequired(let msg) {
+            errorMessage = msg
+            if billingEnabled { showPaywall = true }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1420,6 +1515,9 @@ final class SankaViewModel: ObservableObject {
                 bannerMessage = "Bubble '\(created.name)' created"
             }
             await loadBubbles()
+        } catch SankaAPIError.upgradeRequired(let msg) {
+            errorMessage = msg
+            if billingEnabled { showPaywall = true }
         } catch {
             errorMessage = error.localizedDescription
         }

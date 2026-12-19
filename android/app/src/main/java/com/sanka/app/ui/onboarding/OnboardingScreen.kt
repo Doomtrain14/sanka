@@ -10,7 +10,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.sanka.app.BuildConfig
 import com.sanka.app.R
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.components.SankaCard
@@ -31,15 +34,34 @@ fun OnboardingScreen(
     onCheckServer: (String) -> Unit,
     onBootstrapAdmin: (String, String, String) -> Unit,
     onLogin: (String, String) -> Unit,
+    onRegisterOpen: (String, String, String) -> Unit,
     onRegisterInvite: (String, String, String, String) -> Unit
 ) {
-    var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl.ifBlank { "https://" }) }
-    var useInviteTab by remember(state.pendingInviteToken) { mutableStateOf(state.pendingInviteToken.isNotBlank()) }
+    val defaultCloudUrl = BuildConfig.SANKA_CLOUD_URL.trimEnd('/')
+    val initialServer = state.serverUrl.ifBlank { defaultCloudUrl }
+    var serverInput by remember(state.serverUrl) { mutableStateOf(initialServer) }
+    var showCustomServer by remember(state.serverUrl, state.pendingInviteToken) {
+        mutableStateOf(
+            state.pendingInviteToken.isNotBlank() ||
+                (state.serverUrl.isNotBlank() && state.serverUrl.trimEnd('/') != defaultCloudUrl)
+        )
+    }
+    var useSecondaryAuthTab by remember(state.pendingInviteToken) {
+        mutableStateOf(state.pendingInviteToken.isNotBlank())
+    }
 
     var inviteToken by remember(state.pendingInviteToken) { mutableStateOf(state.pendingInviteToken) }
     var username by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+
+    val isOpenRegistration = state.registrationMode == "open"
+
+    LaunchedEffect(Unit) {
+        if (!state.serverChecked && initialServer.isNotBlank()) {
+            onCheckServer(initialServer)
+        }
+    }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(
@@ -74,46 +96,62 @@ fun OnboardingScreen(
                     }
                 }
 
-                SankaCard {
-                    Text("1. Your Sanka Server", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = serverInput,
-                        onValueChange = { serverInput = it },
-                        label = { Text("VPS Server URL") },
-                        placeholder = { Text("https://sanka.yourdomain.com") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    SankaPrimaryButton(
-                        text = if (state.serverChecked) "Reconnect Server" else "Connect to Server",
-                        icon = Icons.Rounded.CloudDone,
-                        loading = state.isLoading && !state.serverChecked,
-                        onClick = { onCheckServer(serverInput) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (state.serverChecked) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = if (state.serverInitialized) {
-                                "Connected • Server v${state.serverVersion}"
-                            } else {
-                                "Fresh server detected • First account becomes Admin"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                if (showCustomServer) {
+                    SankaCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Self-Hosted Server", style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = {
+                                showCustomServer = false
+                                serverInput = defaultCloudUrl
+                                onCheckServer(defaultCloudUrl)
+                            }) {
+                                Text("Use Sanka Cloud")
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = serverInput,
+                            onValueChange = { serverInput = it },
+                            label = { Text("VPS Server URL") },
+                            placeholder = { Text("https://sanka.yourdomain.com") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
                         )
+                        Spacer(Modifier.height(12.dp))
+                        SankaPrimaryButton(
+                            text = if (state.serverChecked) "Reconnect Server" else "Connect to Server",
+                            icon = Icons.Rounded.CloudDone,
+                            loading = state.isLoading && !state.serverChecked,
+                            onClick = { onCheckServer(serverInput) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (state.serverChecked) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = if (state.serverInitialized) {
+                                    "Connected • Server v${state.serverVersion}"
+                                } else {
+                                    "Fresh server detected • First account becomes Admin"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
 
                 if (state.serverChecked) {
                     SankaCard {
-                        AnimatedContent(targetState = state.serverInitialized, label = "onboardingMode") { initialized ->
-                            if (!initialized) {
+                        val needsAdminBootstrap = !state.serverInitialized && !isOpenRegistration
+                        AnimatedContent(targetState = needsAdminBootstrap, label = "onboardingMode") { bootstrap ->
+                            if (bootstrap) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text("2. Create Admin Account", style = MaterialTheme.typography.titleMedium)
+                                    Text("Create Admin Account", style = MaterialTheme.typography.titleMedium)
                                     Text(
                                         "As the first user, you will be the server Admin. You can generate invite links for friends, while locations remain private unless shared in a group.",
                                         style = MaterialTheme.typography.bodyMedium,
@@ -153,37 +191,38 @@ fun OnboardingScreen(
                                     )
                                 }
                             } else {
+                                val secondaryLabel = if (isOpenRegistration) "Create Account" else "Use Invite"
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        if (!useInviteTab) {
+                                        if (!useSecondaryAuthTab) {
                                             SankaPrimaryButton(
                                                 text = "Sign In",
-                                                onClick = { useInviteTab = false },
+                                                onClick = { useSecondaryAuthTab = false },
                                                 modifier = Modifier.weight(1f)
                                             )
                                             SankaSecondaryButton(
-                                                text = "Use Invite",
-                                                onClick = { useInviteTab = true },
+                                                text = secondaryLabel,
+                                                onClick = { useSecondaryAuthTab = true },
                                                 modifier = Modifier.weight(1f)
                                             )
                                         } else {
                                             SankaSecondaryButton(
                                                 text = "Sign In",
-                                                onClick = { useInviteTab = false },
+                                                onClick = { useSecondaryAuthTab = false },
                                                 modifier = Modifier.weight(1f)
                                             )
                                             SankaPrimaryButton(
-                                                text = "Use Invite",
-                                                onClick = { useInviteTab = true },
+                                                text = secondaryLabel,
+                                                onClick = { useSecondaryAuthTab = true },
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
                                     }
 
-                                    if (useInviteTab) {
+                                    if (useSecondaryAuthTab && !isOpenRegistration) {
                                         com.sanka.app.ui.components.SankaCodeField(
                                             value = inviteToken,
                                             onValueChange = { inviteToken = it },
@@ -192,6 +231,8 @@ fun OnboardingScreen(
                                             allowLinks = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
+                                    }
+                                    if (useSecondaryAuthTab) {
                                         OutlinedTextField(
                                             value = displayName,
                                             onValueChange = { displayName = it },
@@ -213,14 +254,22 @@ fun OnboardingScreen(
                                     OutlinedTextField(
                                         value = password,
                                         onValueChange = { password = it },
-                                        label = { Text("Password") },
+                                        label = { Text(if (useSecondaryAuthTab) "Password (min 8 chars)" else "Password") },
                                         visualTransformation = PasswordVisualTransformation(),
                                         singleLine = true,
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     )
 
-                                    if (useInviteTab) {
+                                    if (useSecondaryAuthTab && isOpenRegistration) {
+                                        SankaPrimaryButton(
+                                            text = "Create Account",
+                                            icon = Icons.Rounded.PersonAdd,
+                                            loading = state.isLoading,
+                                            onClick = { onRegisterOpen(username, displayName, password) },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else if (useSecondaryAuthTab) {
                                         SankaPrimaryButton(
                                             text = "Create Account",
                                             icon = Icons.Rounded.Key,
@@ -241,6 +290,27 @@ fun OnboardingScreen(
                             }
                         }
                     }
+                } else if (!showCustomServer) {
+                    SankaCard {
+                        if (state.isLoading) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Connecting to Sanka Cloud...", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        } else {
+                            SankaPrimaryButton(
+                                text = "Retry Connection",
+                                icon = Icons.Rounded.CloudDone,
+                                onClick = { onCheckServer(serverInput) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 }
 
                 if (!state.errorMessage.isNullOrBlank()) {
@@ -249,6 +319,14 @@ fun OnboardingScreen(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium
                     )
+                }
+
+                if (!showCustomServer) {
+                    TextButton(onClick = { showCustomServer = true }) {
+                        Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Self-hosting? Connect to a custom server")
+                    }
                 }
             }
         }

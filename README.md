@@ -40,5 +40,7 @@ sanka/
 - [System Architecture & Privacy Model](./docs/architecture.md)
 - [Design System & Tablet UX](./docs/design-system.md)
 - [OpenAPI & WebSocket Specification](./docs/api-spec.yaml)
-- [VPS Docker Deployment Guide](./docs/vps-deployment.md)
+- [VPS Docker Deployment Guide (Self-Hosted)](./docs/vps-deployment.md)
+- [Cloud Hosting & Scaling Guide (SaaS)](./docs/cloud-hosting-and-scaling.md)
+- [Apple App Store Publishing Guide (Windows + GitHub Actions)](./docs/appstore-publishing.md)
 - [Android APK & iOS IPA Signing & Releases](./docs/signing-and-releases.md)

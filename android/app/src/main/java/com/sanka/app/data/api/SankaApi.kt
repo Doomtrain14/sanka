@@ -11,6 +11,9 @@ interface SankaApi {
     @POST("api/v1/auth/bootstrap-admin")
     suspend fun bootstrapAdmin(@Body body: BootstrapAdminRequest): TokenPairResponse
 
+    @POST("api/v1/auth/register")
+    suspend fun registerOpen(@Body body: RegisterOpenRequest): TokenPairResponse
+
     @GET("api/v1/invites/{token}/preview")
     suspend fun previewInvite(@Path("token") token: String): InvitePreviewResponse
 
@@ -28,6 +31,9 @@ interface SankaApi {
 
     @GET("api/v1/me")
     suspend fun getMe(): UserDto
+
+    @HTTP(method = "DELETE", path = "api/v1/me", hasBody = true)
+    suspend fun deleteAccount(@Body body: DeleteAccountRequest): StatusResponse
 
     @PUT("api/v1/me/avatar")
     suspend fun uploadAvatar(@Body body: RequestBody): UserDto

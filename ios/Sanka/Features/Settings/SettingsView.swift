@@ -5,6 +5,8 @@ import UIKit
 struct SettingsView: View {
     @ObservedObject var vm: SankaViewModel
     @State private var confirmWipe = false
+    @State private var showDeleteAccount = false
+    @State private var deletePassword = ""
     @State private var pickedPhotoItem: PhotosPickerItem?
 
     private var appVersion: String {
@@ -164,7 +166,7 @@ struct SettingsView: View {
                     )) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Live Background Updates").font(.subheadline.weight(.medium))
-                            Text("Shares your moves live while Sanka is closed. When you stay put, Sanka rests until you leave, which saves battery and lets Sideloadly reinstall it.")
+                            Text("Shares your moves live while Sanka is closed. When you stay put, Sanka rests until you leave to save battery.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -291,14 +293,63 @@ struct SettingsView: View {
                     }
                 }
 
+                if vm.billingEnabled {
+                    Button {
+                        SankaHaptics.tap()
+                        vm.showPaywall = true
+                    } label: {
+                        SankaCard {
+                            HStack(spacing: 12) {
+                                Image(systemName: vm.entitlements?.isPro == true ? "checkmark.seal.fill" : "sparkles")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(SankaColors.brandPrimary)
+                                    .frame(width: 40, height: 40)
+                                    .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(vm.entitlements?.isPro == true ? "Sanka Pro Active" : "Upgrade to Sanka Pro")
+                                        .font(.headline)
+                                        .foregroundStyle(SankaColors.ink)
+                                    Text(subscriptionSubtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(SankaColors.muted)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(SankaColors.muted)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 SankaCard {
-                    Text("Server & Build").font(.headline)
+                    Text("Server & Account").font(.headline)
                     Text("Server: \(vm.serverURL)").font(.footnote).foregroundStyle(.secondary)
                     Text("App Version: \(appVersion)").font(.footnote).foregroundStyle(.secondary)
+                    HStack(spacing: 14) {
+                        if let url = URL(string: vm.privacyURL) {
+                            Link("Privacy Policy", destination: url).font(.footnote)
+                        }
+                        if let url = URL(string: vm.termsURL) {
+                            Link("Terms", destination: url).font(.footnote)
+                        }
+                        if let url = URL(string: vm.supportURL) {
+                            Link("Support", destination: url).font(.footnote)
+                        }
+                    }
                     Button {
                         Task { await vm.logout() }
                     } label: {
                         Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                    .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+
+                    Button {
+                        deletePassword = ""
+                        showDeleteAccount = true
+                    } label: {
+                        Label("Delete Account", systemImage: "trash.fill")
                     }
                     .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
                 }
@@ -313,6 +364,31 @@ struct SettingsView: View {
             }
         } message: {
             Text("This permanently deletes all of your recorded walking and driving paths from the server.")
+        }
+        .alert("Permanently Delete Account?", isPresented: $showDeleteAccount) {
+            SecureField("Enter your password", text: $deletePassword)
+            Button("Cancel", role: .cancel) { deletePassword = "" }
+            Button("Delete Forever", role: .destructive) {
+                let pw = deletePassword
+                deletePassword = ""
+                Task { _ = await vm.deleteAccount(password: pw) }
+            }
+        } message: {
+            Text("This permanently erases your account, profile photo, location history, Bubbles, and chats. Active App Store subscriptions should also be canceled in iOS Settings > Apple Account > Subscriptions.")
+        }
+    }
+
+    private var subscriptionSubtitle: String {
+        guard let ent = vm.entitlements else { return "30-day history, unlimited groups & Circle Pass" }
+        switch ent.tier {
+        case "pro_circle":
+            return "Circle Pass • \(ent.historyDays)-day history • Tap to manage group"
+        case "circle_member":
+            return "Unlocked via Group Circle Pass • \(ent.historyDays)-day history"
+        case "pro_individual":
+            return "Individual Pro • \(ent.historyDays)-day history"
+        default:
+            return "Free plan (\(ent.historyDays)-day history, \(ent.maxGroups) groups, \(ent.maxBubbles) Bubbles)"
         }
     }
 }

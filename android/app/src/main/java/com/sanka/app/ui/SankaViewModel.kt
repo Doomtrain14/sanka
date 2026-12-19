@@ -70,6 +70,8 @@ data class SankaUiState(
     val serverChecked: Boolean = false,
     val serverInitialized: Boolean = true,
     val serverVersion: String = "",
+    val registrationMode: String = "invite_only",
+    val billingEnabled: Boolean = false,
     val pendingInviteToken: String = "",
     val isAuthenticated: Boolean = false,
     val currentUser: UserDto? = null,
@@ -604,7 +606,9 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         serverUrl = normalized,
                         serverChecked = true,
                         serverInitialized = status.initialized,
-                        serverVersion = status.version
+                        serverVersion = status.version,
+                        registrationMode = status.registrationMode,
+                        billingEnabled = status.billingEnabled
                     )
                 }
             }.onFailure { err ->
@@ -630,6 +634,49 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 refreshAll()
             }.onFailure { err ->
                 _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Admin setup failed")) }
+            }
+        }
+    }
+
+    fun registerOpen(username: String, displayName: String, password: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                repo.apiFor(_state.value.serverUrl).registerOpen(
+                    RegisterOpenRequest(username.trim(), displayName.trim(), password, repo.store.deviceId)
+                )
+            }.onSuccess { pair ->
+                repo.persistAuth(_state.value.serverUrl, pair)
+                _state.update {
+                    it.copy(isLoading = false, isAuthenticated = true, currentUser = pair.user)
+                }
+                refreshAll()
+            }.onFailure { err ->
+                _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Registration failed")) }
+            }
+        }
+    }
+
+    fun deleteAccount(password: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                repo.apiFor().deleteAccount(DeleteAccountRequest(password))
+            }.onSuccess {
+                LocationForegroundService.stop(app)
+                historyCache.clear()
+                repo.endLocalSession()
+                inbox.reset()
+                _state.update {
+                    SankaUiState(
+                        serverUrl = repo.store.serverUrl,
+                        serverChecked = repo.store.serverUrl.isNotBlank(),
+                        themeMode = repo.store.themeMode,
+                        bannerMessage = "Your account and all data have been permanently deleted."
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Failed to delete account")) }
             }
         }
     }

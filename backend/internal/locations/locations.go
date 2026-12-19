@@ -669,6 +669,10 @@ func (s *Service) annotateLivePlaces(ctx context.Context, members []GroupMemberL
 }
 
 func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subjectID uuid.UUID, from, to time.Time) (*MemberHistoryResponse, error) {
+	return s.GetMemberHistoryForDays(ctx, viewerID, groupID, subjectID, from, to, s.historyDays)
+}
+
+func (s *Service) GetMemberHistoryForDays(ctx context.Context, viewerID, groupID, subjectID uuid.UUID, from, to time.Time, maxDays int) (*MemberHistoryResponse, error) {
 	allowed, err := s.privacy.CanViewUserTelemetry(ctx, viewerID, subjectID, &groupID)
 	if err != nil {
 		return nil, err
@@ -677,7 +681,10 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 		return nil, ErrForbidden
 	}
 
-	from, to = HistoryWindow(from, to, time.Now().UTC(), s.historyDays)
+	if maxDays < 1 || maxDays > s.historyDays {
+		maxDays = s.historyDays
+	}
+	from, to = HistoryWindow(from, to, time.Now().UTC(), maxDays)
 	pts, err := s.loadPoints(ctx, subjectID, from, to)
 	if err != nil {
 		return nil, err
@@ -696,7 +703,7 @@ func (s *Service) GetMemberHistory(ctx context.Context, viewerID, groupID, subje
 		Summary:     summary,
 		Segments:    segments,
 		Timeline:    BuildTimeline(segments, now),
-		HistoryDays: s.historyDays,
+		HistoryDays: maxDays,
 	}
 	s.annotatePlaces(ctx, hist)
 	return hist, nil
@@ -762,6 +769,60 @@ func (s *Service) PurgeExpiredHistory(ctx context.Context, retentionDays int) (i
 	}
 	_, _ = s.pool.Exec(ctx, `DELETE FROM bubble_events WHERE triggered_at < $1`, cutoff)
 	return tag.RowsAffected(), nil
+}
+
+// PurgeExpiredHistoryTiered purges points beyond proDays for everyone and beyond freeDays
+// for users not in proUserIDs (used when Sanka Cloud billing is enabled).
+func (s *Service) PurgeExpiredHistoryTiered(ctx context.Context, freeDays, proDays int, proUserIDs []uuid.UUID) (int64, error) {
+	total, err := s.PurgeExpiredHistory(ctx, proDays)
+	if err != nil {
+		return 0, err
+	}
+	if freeDays >= proDays {
+		return total, nil
+	}
+	freeCutoff := time.Now().UTC().AddDate(0, 0, -freeDays)
+	var tagTotal int64
+	if len(proUserIDs) == 0 {
+		tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE recorded_at < $1`, freeCutoff)
+		if err != nil {
+			return total, fmt.Errorf("purge free location_points: %w", err)
+		}
+		tagTotal = tag.RowsAffected()
+	} else {
+		tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE recorded_at < $1 AND NOT (user_id = ANY($2))`, freeCutoff, proUserIDs)
+		if err != nil {
+			return total, fmt.Errorf("purge free location_points: %w", err)
+		}
+		tagTotal = tag.RowsAffected()
+	}
+	return total + tagTotal, nil
+}
+
+func (s *Service) StartTieredRetentionWorker(ctx context.Context, freeDays, proDays int, interval time.Duration, proIDsFn func(context.Context) ([]uuid.UUID, error)) {
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				proIDs, err := proIDsFn(ctx)
+				if err != nil {
+					slog.Error("tiered retention pro lookup failed; falling back to pro retention", "error", err)
+					_, _ = s.PurgeExpiredHistory(ctx, proDays)
+					continue
+				}
+				deleted, err := s.PurgeExpiredHistoryTiered(ctx, freeDays, proDays, proIDs)
+				if err != nil {
+					slog.Error("tiered retention purge failed", "error", err)
+				} else if deleted > 0 {
+					slog.Info("tiered retention purge completed", "deleted_points", deleted, "free_days", freeDays, "pro_days", proDays)
+				}
+			}
+		}
+	}()
 }
 
 func (s *Service) StartRetentionWorker(ctx context.Context, retentionDays int, interval time.Duration) {
