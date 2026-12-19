@@ -11,19 +11,23 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.sanka.app.service.SankaNotifications
 import com.sanka.app.service.TrackingGuard
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.SankaSplashOverlay
 import com.sanka.app.ui.navigation.SankaAppShell
 import com.sanka.app.ui.theme.SankaTheme
+import com.sanka.app.ui.theme.ThemeMode
 
 class MainActivity : ComponentActivity() {
 
@@ -52,9 +56,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by vm.state.collectAsState()
             val windowSize = calculateWindowSizeClass(this)
+            val isDark = when (state.themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
 
-            LaunchedEffect(state.isAuthenticated) {
-                if (state.isAuthenticated) requestNotificationPermissionOnce()
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !isDark
+                controller.isAppearanceLightNavigationBars = !isDark
+            }
+
+            LaunchedEffect(state.isAuthenticated, state.showSetupWizard) {
+                if (state.isAuthenticated && !state.showSetupWizard) requestNotificationPermissionOnce()
             }
 
             SankaTheme(themeMode = state.themeMode, accentColorHex = state.accentColorHex) {

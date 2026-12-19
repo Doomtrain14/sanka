@@ -315,8 +315,8 @@ private struct OnboardingRadarBackdrop: View {
 
     var body: some View {
         Canvas { ctx, size in
-            let cx = focalCenter.map { Double($0.x) } ?? (size.width * 0.5)
-            let cy = focalCenter.map { Double($0.y) } ?? min(size.height * 0.28, 138.0)
+            let cx: Double = focalCenter.map { Double($0.x) } ?? Double(size.width * 0.5)
+            let cy: Double = focalCenter.map { Double($0.y) } ?? Double(min(size.height * 0.28, 138.0))
             let center = CGPoint(x: cx, y: cy)
 
             let glowRadius = 290.0

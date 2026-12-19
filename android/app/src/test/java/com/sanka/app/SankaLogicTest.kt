@@ -29,7 +29,9 @@ import com.sanka.app.service.CellularGeneration
 import com.sanka.app.data.model.BubbleDto
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.theme.SankaColors
+import com.sanka.app.ui.theme.ThemeMode
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -234,5 +236,13 @@ class SankaLogicTest {
         assertEquals("cellular_3g", CellularGeneration.classify(TelephonyManager.NETWORK_TYPE_HSPAP))
         assertEquals("cellular_2g", CellularGeneration.classify(TelephonyManager.NETWORK_TYPE_EDGE))
         assertEquals("cellular", CellularGeneration.classify(TelephonyManager.NETWORK_TYPE_UNKNOWN))
+    }
+
+    @Test
+    fun freshUiStateDefaultsToLightTheme() {
+        val state = SankaUiState()
+        assertEquals(ThemeMode.LIGHT, state.themeMode)
+        assertEquals(false, state.showSetupWizard)
+        assertEquals(0, state.setupWizardInitialStep)
     }
 }

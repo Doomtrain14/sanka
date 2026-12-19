@@ -547,4 +547,25 @@ final class SankaTests: XCTestCase {
             "running"
         )
     }
+
+    func testFreshInstallDefaultsToLightThemeAndUncompletedWizard() {
+        let defaults = UserDefaults.standard
+        let savedTheme = defaults.object(forKey: "sanka_theme_mode")
+        let savedWizard = defaults.object(forKey: "sanka_setup_wizard_completed")
+        defer {
+            if let savedTheme { defaults.set(savedTheme, forKey: "sanka_theme_mode") } else { defaults.removeObject(forKey: "sanka_theme_mode") }
+            if let savedWizard { defaults.set(savedWizard, forKey: "sanka_setup_wizard_completed") } else { defaults.removeObject(forKey: "sanka_setup_wizard_completed") }
+        }
+        defaults.removeObject(forKey: "sanka_theme_mode")
+        defaults.removeObject(forKey: "sanka_setup_wizard_completed")
+
+        let store = SessionStore()
+        XCTAssertEqual(store.themeMode, .light)
+        XCTAssertFalse(store.setupWizardCompleted)
+
+        store.themeMode = .dark
+        store.setupWizardCompleted = true
+        XCTAssertEqual(store.themeMode, .dark)
+        XCTAssertTrue(store.setupWizardCompleted)
+    }
 }

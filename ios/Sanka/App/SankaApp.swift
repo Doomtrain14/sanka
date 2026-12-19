@@ -122,6 +122,8 @@ struct SankaRootShell: View {
         ZStack(alignment: .top) {
             if !vm.isAuthenticated {
                 OnboardingView(vm: vm)
+            } else if vm.showSetupWizard {
+                SetupWizardView(vm: vm)
             } else if horizontalSizeClass == .regular {
                 // iPad Adaptive NavigationSplitView shell
                 NavigationSplitView {

@@ -284,6 +284,30 @@ struct SettingsView: View {
                 }
 
                 SankaCard {
+                    Text("Setup & App Tour").font(.headline)
+                    Text("Revisit theme & permission setup or take a quick tour of Sanka's features.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Button {
+                            SankaHaptics.tap()
+                            vm.openSetupWizard(startAtTour: false)
+                        } label: {
+                            Label("Setup Wizard", systemImage: "slider.horizontal.3")
+                        }
+                        .buttonStyle(SankaSecondaryButtonStyle())
+
+                        Button {
+                            SankaHaptics.tap()
+                            vm.openSetupWizard(startAtTour: true)
+                        } label: {
+                            Label("Quick Tour", systemImage: "safari.fill")
+                        }
+                        .buttonStyle(SankaSecondaryButtonStyle())
+                    }
+                }
+
+                SankaCard {
                     Text("Location History").font(.headline)
                     HStack(spacing: 8) {
                         Button("Clear >7d") { Task { await vm.clearHistory(hoursAgo: 7 * 24) } }

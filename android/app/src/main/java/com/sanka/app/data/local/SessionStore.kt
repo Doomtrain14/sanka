@@ -39,9 +39,13 @@ class SessionStore(context: Context) {
         set(value) = prefs.edit().putBoolean("high_precision_tracking", value).apply()
 
     var themeMode: ThemeMode
-        get() = runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", "SYSTEM") ?: "SYSTEM") }
-            .getOrDefault(ThemeMode.SYSTEM)
+        get() = runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", "LIGHT") ?: "LIGHT") }
+            .getOrDefault(ThemeMode.LIGHT)
         set(value) = prefs.edit().putString("theme_mode", value.name).apply()
+
+    var setupWizardCompleted: Boolean
+        get() = prefs.getBoolean("setup_wizard_completed", false)
+        set(value) = prefs.edit().putBoolean("setup_wizard_completed", value).apply()
 
     var accentColorHex: String
         get() = prefs.getString("accent_color_hex", "#448AFF") ?: "#448AFF"

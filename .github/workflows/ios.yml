@@ -48,9 +48,25 @@ jobs:
           xcodegen --version
 
       - name: Sync VERSION & generate Xcode project
+        env:
+          SECRET_CLOUD_URL: ${{ secrets.SANKA_CLOUD_URL }}
+          SECRET_BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
         run: |
           chmod +x ios/sync-version.sh
           ./ios/sync-version.sh
+          CLOUD_URL="${SECRET_CLOUD_URL:-https://api.sanka.app}"
+          BUNDLE_ID="${SECRET_BUNDLE_ID:-com.sanka.app}"
+          python3 - "$CLOUD_URL" "$BUNDLE_ID" <<'PY'
+          import pathlib, re, sys
+          cloud_url, bundle_id = sys.argv[1], sys.argv[2]
+          p = pathlib.Path("ios/project.yml")
+          text = p.read_text()
+          text = re.sub(r"SANKA_CLOUD_URL:\s*.*", f"SANKA_CLOUD_URL: {cloud_url}", text)
+          text = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER:\s*.*", f"PRODUCT_BUNDLE_IDENTIFIER: {bundle_id}", text)
+          text = text.replace("- com.sanka.app.refresh", f"- {bundle_id}.refresh")
+          p.write_text(text)
+          PY
+          echo "EFFECTIVE_BUNDLE_ID=${BUNDLE_ID}" >> "$GITHUB_ENV"
           cd ios && xcodegen generate
 
       - name: Run Swift unit tests on iOS Simulator
@@ -96,7 +112,7 @@ jobs:
             echo "No Apple signing secrets configured; skipping signed IPA."
             exit 0
           fi
-          EXPORT_METHOD="${APPLE_EXPORT_METHOD:-ad-hoc}"
+          EXPORT_METHOD="${APPLE_EXPORT_METHOD:-app-store-connect}"
           APP_VER="$(tr -d '[:space:]' < VERSION)"
           KEYCHAIN_PATH="$RUNNER_TEMP/sanka-signing.keychain-db"
           KEYCHAIN_PASS="$(openssl rand -hex 16)"
@@ -107,7 +123,9 @@ jobs:
 
           echo "$APPLE_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s "$KEYCHAIN_PATH"
 
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           PROFILE_PATH="$RUNNER_TEMP/sanka.mobileprovision"
@@ -126,7 +144,7 @@ jobs:
             <key>signingStyle</key><string>manual</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>com.sanka.app</key><string>${PROFILE_NAME}</string>
+              <key>${EFFECTIVE_BUNDLE_ID}</key><string>${PROFILE_NAME}</string>
             </dict>
           </dict>
           </plist>
@@ -139,6 +157,7 @@ jobs:
             -archivePath "$RUNNER_TEMP/Sanka.xcarchive" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
             PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
 
           xcodebuild -exportArchive \

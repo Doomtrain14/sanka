@@ -75,8 +75,10 @@ data class SankaUiState(
     val pendingInviteToken: String = "",
     val isAuthenticated: Boolean = false,
     val currentUser: UserDto? = null,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
     val accentColorHex: String = "#448AFF",
+    val showSetupWizard: Boolean = false,
+    val setupWizardInitialStep: Int = 0,
     val activeTab: SankaTab = SankaTab.MAP,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -208,6 +210,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             currentUser = repo.store.loadUser(),
             themeMode = repo.store.themeMode,
             accentColorHex = repo.store.accentColorHex,
+            showSetupWizard = !repo.store.setupWizardCompleted,
             trackingEnabled = repo.store.trackingEnabled,
             highPrecision = repo.store.highPrecisionTracking,
             showBubbleRadius = repo.store.showBubbleRadius
@@ -591,6 +594,21 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(accentColorHex = hex) }
     }
 
+    fun openSetupWizard(startAtTour: Boolean = false) {
+        _state.update { it.copy(showSetupWizard = true, setupWizardInitialStep = if (startAtTour) 2 else 0) }
+    }
+
+    fun completeSetupWizard() {
+        repo.store.setupWizardCompleted = true
+        _state.update { it.copy(showSetupWizard = false, setupWizardInitialStep = 0) }
+        val fineOrCoarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fineOrCoarse && !_state.value.trackingEnabled) {
+            setTrackingEnabled(true)
+        }
+        fetchOwnLocationOnce(centerCamera = true)
+    }
+
     fun checkServer(rawUrl: String) {
         val normalized = repo.normalizeServerUrl(rawUrl)
         if (normalized.isBlank()) {
@@ -632,7 +650,14 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { pair ->
                 repo.persistAuth(_state.value.serverUrl, pair)
                 _state.update {
-                    it.copy(isLoading = false, isAuthenticated = true, currentUser = pair.user, serverInitialized = true)
+                    it.copy(
+                        isLoading = false,
+                        isAuthenticated = true,
+                        currentUser = pair.user,
+                        serverInitialized = true,
+                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        setupWizardInitialStep = 0
+                    )
                 }
                 refreshAll()
             }.onFailure { err ->
@@ -651,7 +676,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { pair ->
                 repo.persistAuth(_state.value.serverUrl, pair)
                 _state.update {
-                    it.copy(isLoading = false, isAuthenticated = true, currentUser = pair.user)
+                    it.copy(
+                        isLoading = false,
+                        isAuthenticated = true,
+                        currentUser = pair.user,
+                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        setupWizardInitialStep = 0
+                    )
                 }
                 refreshAll()
             }.onFailure { err ->
@@ -695,7 +726,14 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { pair ->
                 repo.persistAuth(_state.value.serverUrl, pair)
                 _state.update {
-                    it.copy(isLoading = false, isAuthenticated = true, currentUser = pair.user, pendingInviteToken = "")
+                    it.copy(
+                        isLoading = false,
+                        isAuthenticated = true,
+                        currentUser = pair.user,
+                        pendingInviteToken = "",
+                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        setupWizardInitialStep = 0
+                    )
                 }
                 refreshAll()
             }.onFailure { err ->
@@ -713,7 +751,15 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }.onSuccess { pair ->
                 repo.persistAuth(_state.value.serverUrl, pair)
-                _state.update { it.copy(isLoading = false, isAuthenticated = true, currentUser = pair.user) }
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isAuthenticated = true,
+                        currentUser = pair.user,
+                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        setupWizardInitialStep = 0
+                    )
+                }
                 refreshAll()
             }.onFailure { err ->
                 _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Invalid credentials")) }

@@ -216,7 +216,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 @Composable
 fun SankaTheme(
-    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeMode: ThemeMode = ThemeMode.LIGHT,
     accentColorHex: String = "#448AFF",
     content: @Composable () -> Unit
 ) {

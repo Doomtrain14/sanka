@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import UserNotifications
 
 /// Routes Sanka's local notifications: shows banners while the app is open and turns taps into
@@ -25,8 +26,28 @@ final class SankaNotificationManager: NSObject, UNUserNotificationCenterDelegate
         if let pending { handler(pending) }
     }
 
-    func requestAuthorization() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    func requestAuthorization(completion: ((Bool) -> Void)? = nil) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            if granted {
+                DispatchQueue.main.async {
+                    UIApplication.shared.registerForRemoteNotifications()
+                }
+            }
+            DispatchQueue.main.async {
+                completion?(granted)
+            }
+        }
+    }
+
+    /// Registers for APNs on launch if the user has already granted notifications.
+    func registerIfAuthorized() {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+                DispatchQueue.main.async {
+                    UIApplication.shared.registerForRemoteNotifications()
+                }
+            }
+        }
     }
 
     private static func chatThreadIdentifier(_ threadId: String) -> String { "sanka.chat.\(threadId)" }

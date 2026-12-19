@@ -302,6 +302,34 @@ fun SettingsScreen(
             }
         }
 
+        // Setup Wizard & Quick Tour
+        item {
+            SankaCard {
+                Text("Setup & App Tour", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Revisit theme & permission setup or take a quick tour of Sanka's features.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SankaSecondaryButton(
+                        text = "Setup Wizard",
+                        icon = Icons.Rounded.Tune,
+                        onClick = { vm.openSetupWizard(startAtTour = false) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SankaSecondaryButton(
+                        text = "Quick Tour",
+                        icon = Icons.Rounded.Explore,
+                        onClick = { vm.openSetupWizard(startAtTour = true) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
         // History Retention & Self-Wipe
         item {
             SankaCard {

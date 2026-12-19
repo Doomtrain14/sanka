@@ -35,8 +35,13 @@ final class SessionStore {
     }
 
     var themeMode: SankaThemeMode {
-        get { SankaThemeMode(rawValue: defaults.string(forKey: "sanka_theme_mode") ?? "") ?? .system }
+        get { SankaThemeMode(rawValue: defaults.string(forKey: "sanka_theme_mode") ?? "") ?? .light }
         set { defaults.set(newValue.rawValue, forKey: "sanka_theme_mode") }
+    }
+
+    var setupWizardCompleted: Bool {
+        get { defaults.bool(forKey: "sanka_setup_wizard_completed") }
+        set { defaults.set(newValue, forKey: "sanka_setup_wizard_completed") }
     }
 
     var accentColorHex: String {

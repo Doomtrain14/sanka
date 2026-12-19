@@ -102,6 +102,8 @@ final class SankaViewModel: ObservableObject {
     @Published var currentUser: UserDto?
     @Published var themeMode: SankaThemeMode
     @Published var accentColorHex: String
+    @Published var showSetupWizard: Bool
+    @Published var setupWizardInitialStep: Int = 0
     @Published var activeTab: SankaTab = .map
     @Published var isLoading: Bool = false
     @Published var errorMessage: String?
@@ -263,6 +265,7 @@ final class SankaViewModel: ObservableObject {
         self.isAuthenticated = (store.accessToken != nil) && (savedUser != nil)
         self.themeMode = store.themeMode
         self.accentColorHex = store.accentColorHex
+        self.showSetupWizard = !store.setupWizardCompleted
         SankaColors.activeAccentHex = store.accentColorHex
         self.trackingEnabled = store.trackingEnabled
         self.highPrecision = store.highPrecisionTracking
@@ -361,7 +364,11 @@ final class SankaViewModel: ObservableObject {
         if isAuthenticated {
             if !launchedInBackground {
                 ws.connect(baseURL: store.serverURL)
-                SankaNotificationManager.shared.requestAuthorization()
+                if store.setupWizardCompleted {
+                    SankaNotificationManager.shared.requestAuthorization()
+                } else {
+                    SankaNotificationManager.shared.registerIfAuthorized()
+                }
             }
             if trackingEnabled {
                 locationTracker.start(highPrecision: highPrecision)
@@ -530,6 +537,45 @@ final class SankaViewModel: ObservableObject {
         SankaColors.activeAccentHex = hex
     }
 
+    func openSetupWizard(startAtTour: Bool = false) {
+        setupWizardInitialStep = startAtTour ? 2 : 0
+        showSetupWizard = true
+    }
+
+    func completeSetupWizard() {
+        store.setupWizardCompleted = true
+        showSetupWizard = false
+        setupWizardInitialStep = 0
+        syncLocationAuthState()
+        if (locationAuthStatus == .authorizedAlways || locationAuthStatus == .authorizedWhenInUse) && !trackingEnabled {
+            setTrackingEnabled(true)
+        }
+        SankaNotificationManager.shared.registerIfAuthorized()
+    }
+
+    func requestLocationFromWizard() {
+        syncLocationAuthState()
+        switch locationAuthStatus {
+        case .notDetermined:
+            setTrackingEnabled(true)
+        case .authorizedWhenInUse:
+            if !trackingEnabled {
+                setTrackingEnabled(true)
+            }
+            requestAlwaysOrOpenSettings()
+        case .denied, .restricted:
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+        case .authorizedAlways:
+            if !trackingEnabled {
+                setTrackingEnabled(true)
+            }
+        @unknown default:
+            setTrackingEnabled(true)
+        }
+    }
+
     func checkServer(_ rawURL: String) async {
         let norm = SankaAPIClient.normalizeServerURL(rawURL)
         guard !norm.isEmpty else {
@@ -637,8 +683,14 @@ final class SankaViewModel: ObservableObject {
         currentUser = pair.user
         isAuthenticated = true
         serverInitialized = true
+        setupWizardInitialStep = 0
+        showSetupWizard = !store.setupWizardCompleted
         ws.connect(baseURL: store.serverURL)
-        SankaNotificationManager.shared.requestAuthorization()
+        if store.setupWizardCompleted {
+            SankaNotificationManager.shared.requestAuthorization()
+        } else {
+            SankaNotificationManager.shared.registerIfAuthorized()
+        }
     }
 
     /// While Sanka follows a move in the background it keeps running, so the socket stays open

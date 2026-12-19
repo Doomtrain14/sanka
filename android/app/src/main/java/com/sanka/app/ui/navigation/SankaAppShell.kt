@@ -47,6 +47,7 @@ import com.sanka.app.ui.inbox.ChatConversation
 import com.sanka.app.ui.inbox.InboxScreen
 import com.sanka.app.ui.maphub.MapHubScreen
 import com.sanka.app.ui.onboarding.OnboardingScreen
+import com.sanka.app.ui.onboarding.SetupWizardScreen
 import com.sanka.app.ui.settings.SettingsScreen
 import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.theme.ThemeMode
@@ -84,6 +85,17 @@ fun SankaAppShell(
             onLogin = { u, p -> vm.login(u, p) },
             onRegisterOpen = { u, d, p -> vm.registerOpen(u, d, p) },
             onRegisterInvite = { tok, u, d, p -> vm.registerWithInvite(tok, u, d, p) }
+        )
+        return
+    }
+
+    if (state.showSetupWizard) {
+        SetupWizardScreen(
+            state = state,
+            initialStep = state.setupWizardInitialStep,
+            onSelectTheme = { vm.setThemeMode(it) },
+            onSelectAccent = { vm.setAccentColor(it) },
+            onFinish = { vm.completeSetupWizard() }
         )
         return
     }
