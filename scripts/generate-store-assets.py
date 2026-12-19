@@ -1218,6 +1218,16 @@ def main() -> int:
         render_png(browser, html, path, w, h)
         with Image.open(path) as im:
             print(f"OK  {path.relative_to(REPO_ROOT)}  ({im.size[0]}x{im.size[1]}, {im.mode}, {path.stat().st_size // 1024} KB)")
+
+    # Also export 6.3" iPhone with Dynamic Island (medium display: 1206x2622 RGB)
+    med_dir = OUT_ROOT / "iphone-6.3"
+    med_dir.mkdir(parents=True, exist_ok=True)
+    for src in sorted((OUT_ROOT / "iphone-6.9").glob("*.png")):
+        dst = med_dir / src.name
+        with Image.open(src) as im:
+            resized = im.resize((1206, 2622), Image.Resampling.LANCZOS).convert("RGB")
+            resized.save(dst, format="PNG", optimize=True)
+        print(f"OK  {dst.relative_to(REPO_ROOT)}  (1206x2622, RGB, {dst.stat().st_size // 1024} KB)")
     return 0
 
 
