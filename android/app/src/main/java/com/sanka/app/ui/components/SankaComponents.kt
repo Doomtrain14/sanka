@@ -454,16 +454,15 @@ fun MemberAvatar(
         }
     }
 
-    val transition = rememberInfiniteTransition(label = "avatarPulse")
-    val pulseScale by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.24f,
-        animationSpec = infiniteRepeatable(tween(1300), RepeatMode.Reverse),
-        label = "pulseScale"
-    )
-
     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size + 8.dp)) {
         if (isMoving) {
+            val transition = rememberInfiniteTransition(label = "avatarPulse")
+            val pulseScale by transition.animateFloat(
+                initialValue = 1f,
+                targetValue = 1.24f,
+                animationSpec = infiniteRepeatable(tween(1300), RepeatMode.Reverse),
+                label = "pulseScale"
+            )
             Canvas(modifier = Modifier.size(size)) {
                 drawCircle(
                     color = bgColor.copy(alpha = 0.24f),

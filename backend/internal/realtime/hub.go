@@ -178,10 +178,16 @@ func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request, userID uui
 	h.register(client)
 	defer h.unregister(client)
 
-	// Writer goroutine with periodic heartbeat ping
+	// Writer goroutine with periodic heartbeat ping. Foreground sockets ping every 30 s for fast
+	// dead-connection detection; background sockets ping every 3 min so cellular radios stay idle.
 	go func() {
-		ticker := time.NewTicker(30 * time.Second)
+		const (
+			fgPingInterval = 30 * time.Second
+			bgPingInterval = 3 * time.Minute
+		)
+		ticker := time.NewTicker(fgPingInterval)
 		defer ticker.Stop()
+		lastPing := time.Now()
 		for {
 			select {
 			case <-ctx.Done():
@@ -198,6 +204,14 @@ func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request, userID uui
 					return
 				}
 			case <-ticker.C:
+				want := fgPingInterval
+				if client.background.Load() {
+					want = bgPingInterval
+				}
+				if time.Since(lastPing) < want {
+					continue
+				}
+				lastPing = time.Now()
 				pingCtx, pCancel := context.WithTimeout(ctx, 5*time.Second)
 				err := conn.Ping(pingCtx)
 				pCancel()

@@ -66,6 +66,7 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 ## Motion & Animations
 
 - **Launch**: the system splash is just the canvas color; the logo then builds itself from the icon's shapes over 1.3 s (radar rings spring out, the S-pin drops in with a bounce and its shadow spreads, the friend dots orbit into place, the blue eye pops, a sonar pulse goes out) and zooms away (1.25x, fading) to reveal the map. Once per app start; skipped with Reduce Motion (iOS) or animations off (Android).
+- **Login & Server Selection**: centered `88` Sanka app-icon squircle (vector S-pin, breathing blue eye, orbiting inner dots) above the centered title and interactive server pill, set over a full-screen 30 fps ambient radar backdrop with expanding sonar waves and three orbiting friend beacons.
 - **Sheet & Panel Springs**: Snappy, zero-jank spring (`response: 0.34, dampingFraction: 0.84` on iOS; `Spring.DampingRatioNoBouncy, StiffnessMediumLow` on Android).
 - **Friend Map Markers**: Smooth coordinate interpolation between updates + subtle breathing pulse ring when actively moving.
 - **Pin Merge / Split Recoil**: Damped spring (2.4 Hz, damping 0.42, ~23% overshoot) for scale and position over 0.8 s, plus a decaying ±8–10° wobble pivoting on the pin's tip.

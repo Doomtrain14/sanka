@@ -34,7 +34,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /** The S-pin of the launcher icon (108-unit viewport), the same path as ic_launcher_foreground. */
-private const val S_PIN = "M54,24 C42.8,24 33.8,33.0 33.8,44.2 C33.8,47.2 34.4,50.2 35.4,53.0 L54,53.0 " +
+internal const val SANKA_S_PIN_PATH = "M54,24 C42.8,24 33.8,33.0 33.8,44.2 C33.8,47.2 34.4,50.2 35.4,53.0 L54,53.0 " +
     "A4.5,4.5 0,1 1,54,62.0 L39.2,62.0 C43.4,69.6 49.4,76.8 52.8,80.2 C53.5,80.9 54.5,80.9 55.2,80.2 " +
     "C62.6,72.8 74.2,57.6 74.2,44.2 C74.2,44.0 74.2,43.8 74.2,43.6 L54,43.6 A5.0,5.0 0,1 1,54,33.6 " +
     "L71.8,33.6 C68.0,27.8 61.5,24 54,24 Z"
@@ -76,7 +76,7 @@ fun SankaSplashOverlay() {
     }
     val background = MaterialTheme.colorScheme.background
     val dark = background.luminance() < 0.5f
-    val pin = remember { PathParser().parsePathString(S_PIN).toPath() }
+    val pin = remember { PathParser().parsePathString(SANKA_S_PIN_PATH).toPath() }
     Canvas(
         Modifier
             .fillMaxSize()

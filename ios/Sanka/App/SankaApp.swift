@@ -14,6 +14,7 @@ final class SankaAppDelegate: NSObject, UIApplicationDelegate {
     /// Made at launch rather than with the first window: iOS also starts Sanka in the background
     /// for location events (leaving a place), and tracking and uploads must pick up then too.
     private(set) lazy var vm = SankaViewModel()
+    private var launchBackgroundWork: BackgroundWork?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Set before launch completes so a notification tap that started the app is routed too.
@@ -28,12 +29,21 @@ final class SankaAppDelegate: NSObject, UIApplicationDelegate {
             }
             if ok { Self.registeredRefreshId = taskId }
         }
+        // When locationd relaunches Sanka in the background after termination/Recents removal,
+        // hold a background task so iOS cannot suspend Sanka before GPS locks and uploads.
+        if launchOptions?[.location] != nil || application.applicationState == .background {
+            launchBackgroundWork = BackgroundWork(name: "sanka-bg-relaunch", maxSeconds: 24)
+        }
         _ = vm
         return true
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
         scheduleAppRefresh()
+    }
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        vm.prepareForTermination()
     }
 
     private func scheduleAppRefresh() {
@@ -202,6 +212,11 @@ struct SankaRootShell: View {
         }
         .sheet(isPresented: $vm.showPaywall) {
             PaywallView(vm: vm, storeKit: vm.storeKit)
+        }
+        .onAppear {
+            if scenePhase == .active && vm.isAuthenticated {
+                vm.resumeRealtime()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && vm.isAuthenticated {

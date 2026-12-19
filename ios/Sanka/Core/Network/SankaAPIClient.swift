@@ -38,6 +38,7 @@ private actor RefreshCoordinator {
 final class SankaAPIClient: @unchecked Sendable {
     private let store: SessionStore
     private let session: URLSession
+    private let connectivitySession: URLSession
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
     private let refreshCoordinator = RefreshCoordinator()
@@ -49,6 +50,17 @@ final class SankaAPIClient: @unchecked Sendable {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
         self.session = URLSession(configuration: cfg)
+
+        // Background location uploads often fire right at the edge of home/office Wi-Fi while the
+        // phone hands off to 5G/LTE; waiting briefly for connectivity prevents dropping the upload.
+        let bgCfg = URLSessionConfiguration.default
+        bgCfg.waitsForConnectivity = true
+        bgCfg.timeoutIntervalForRequest = 18
+        bgCfg.timeoutIntervalForResource = 22
+        bgCfg.allowsCellularAccess = true
+        bgCfg.allowsExpensiveNetworkAccess = true
+        bgCfg.allowsConstrainedNetworkAccess = true
+        self.connectivitySession = URLSession(configuration: bgCfg)
     }
 
     static func normalizeServerURL(_ raw: String) -> String {
@@ -66,7 +78,8 @@ final class SankaAPIClient: @unchecked Sendable {
         body: Encodable? = nil,
         baseURLOverride: String? = nil,
         authenticated: Bool = true,
-        allowRetry: Bool = true
+        allowRetry: Bool = true,
+        waitForConnectivity: Bool = false
     ) async throws -> T {
         let base = Self.normalizeServerURL(baseURLOverride ?? store.serverURL)
         guard !base.isEmpty, let url = URL(string: base + path) else {
@@ -84,16 +97,17 @@ final class SankaAPIClient: @unchecked Sendable {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
-        let (data, resp) = try await session.data(for: req)
+        let urlSession = waitForConnectivity ? connectivitySession : session
+        let (data, resp) = try await urlSession.data(for: req)
         guard let http = resp as? HTTPURLResponse else {
             throw SankaAPIError.serverError(0, "Unexpected response")
         }
 
-        if http.statusCode == 401 && authenticated && allowRetry, let refreshed = await tryRefresh(base: base) {
+        if http.statusCode == 401 && authenticated && allowRetry, let refreshed = await tryRefresh(base: base, waitForConnectivity: waitForConnectivity) {
             store.accessToken = refreshed.accessToken
             store.refreshToken = refreshed.refreshToken
             store.saveUser(refreshed.user)
-            return try await request(method, path: path, body: body, baseURLOverride: base, authenticated: true, allowRetry: false)
+            return try await request(method, path: path, body: body, baseURLOverride: base, authenticated: true, allowRetry: false, waitForConnectivity: waitForConnectivity)
         }
 
         guard (200...299).contains(http.statusCode) else {
@@ -170,7 +184,7 @@ final class SankaAPIClient: @unchecked Sendable {
         return try decoder.decode(T.self, from: respData)
     }
 
-    private func tryRefresh(base: String) async -> TokenPairResponse? {
+    private func tryRefresh(base: String, waitForConnectivity: Bool = false) async -> TokenPairResponse? {
         await refreshCoordinator.refresh { [self] in
             guard let refresh = store.refreshToken, !refresh.isEmpty else {
                 if store.accessToken?.isEmpty == false { onSessionExpired?() }
@@ -185,7 +199,8 @@ final class SankaAPIClient: @unchecked Sendable {
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try? encoder.encode(RefreshPayload(refresh_token: refresh, device_id: store.deviceID))
-            guard let (data, resp) = try? await session.data(for: req),
+            let urlSession = waitForConnectivity ? connectivitySession : session
+            guard let (data, resp) = try? await urlSession.data(for: req),
                   let http = resp as? HTTPURLResponse else { return nil }
             if http.statusCode == 401 || http.statusCode == 403 {
                 onSessionExpired?()

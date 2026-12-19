@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 struct OnboardingView: View {
     @ObservedObject var vm: SankaViewModel
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var serverInput: String = ""
     @State private var showCustomServer: Bool = false
@@ -10,6 +12,8 @@ struct OnboardingView: View {
     @State private var username: String = ""
     @State private var displayName: String = ""
     @State private var password: String = ""
+    @State private var animOrigin = Date()
+    @State private var iconCenter: CGPoint? = nil
 
     enum AuthMode {
         case signIn, signUp, invite
@@ -19,193 +23,228 @@ struct OnboardingView: View {
         vm.registrationMode == "open"
     }
 
+    private var serverLabel: String {
+        let clean = serverInput.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let cloud = SankaViewModel.defaultCloudURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if clean.isEmpty || clean.caseInsensitiveCompare(cloud) == .orderedSame {
+            return "Sanka Cloud"
+        }
+        let withScheme = (clean.hasPrefix("http://") || clean.hasPrefix("https://")) ? clean : "https://\(clean)"
+        return URL(string: withScheme)?.host ?? clean
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                HStack(spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(LinearGradient(colors: [SankaColors.brandPrimary, SankaColors.brandSecondary], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 60, height: 60)
-                        Image(systemName: "location.circle.fill")
-                            .font(.system(size: 30))
-                            .foregroundStyle(.white)
+        let isDark = colorScheme == .dark
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+
+        ZStack {
+            SankaColors.bgCanvas.ignoresSafeArea()
+
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+                let seconds = reduceMotion ? 0.0 : timeline.date.timeIntervalSince(animOrigin)
+                OnboardingRadarBackdrop(seconds: seconds, isDark: isDark, focalCenter: iconCenter)
+                    .ignoresSafeArea()
+            }
+            .allowsHitTesting(false)
+
+            ScrollView {
+                VStack(spacing: 18) {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+                        let seconds = reduceMotion ? 0.0 : timeline.date.timeIntervalSince(animOrigin)
+                        OnboardingHeroHeader(
+                            seconds: seconds,
+                            isDark: isDark,
+                            serverLabel: serverLabel,
+                            serverChecked: vm.serverChecked,
+                            isLoading: vm.isLoading,
+                            showCustomServer: showCustomServer,
+                            onToggleServerCard: {
+                                SankaHaptics.tap()
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                    showCustomServer.toggle()
+                                }
+                            }
+                        )
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Sanka")
-                            .font(.title.bold())
-                        Text("\"Saan ka?\" — Private friend tracking")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
 
-                if showCustomServer {
-                    SankaCard {
-                        HStack {
-                            Text("Self-Hosted Server").font(.headline)
-                            Spacer()
-                            Button("Use Sanka Cloud") {
-                                withAnimation {
-                                    showCustomServer = false
-                                    serverInput = SankaViewModel.defaultCloudURL
-                                }
-                                Task { await vm.checkServer(SankaViewModel.defaultCloudURL) }
-                            }
-                            .font(.caption.weight(.semibold))
-                        }
-
-                        TextField("https://sanka.yourdomain.com", text: $serverInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                            .padding(12)
-                            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
-
-                        Button {
-                            Task { await vm.checkServer(serverInput) }
-                        } label: {
-                            Label(vm.serverChecked ? "Reconnect Server" : "Connect to Server", systemImage: "checkmark.icloud.fill")
-                        }
-                        .buttonStyle(SankaPrimaryButtonStyle())
-
-                        if vm.serverChecked {
-                            Text(vm.serverInitialized ? "Connected • Server v\(vm.serverVersion)" : "Fresh server detected • First user becomes Admin")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(SankaColors.brandPrimary)
-                        }
-                    }
-                }
-
-                if vm.serverChecked {
-                    SankaCard {
-                        if !vm.serverInitialized && !isOpenRegistration {
-                            Text("Create Admin Account")
-                                .font(.headline)
-                            Text("The first account becomes server Admin to generate friend invite links. Locations remain private unless explicitly shared in a group.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            styledField("Admin Username", text: $username)
-                            styledField("Display Name", text: $displayName)
-                            styledSecureField("Password (min 8 chars)", text: $password)
-                            Button {
-                                Task { await vm.bootstrapAdmin(username: username, displayName: displayName, password: password) }
-                            } label: {
-                                Label("Create Admin Account", systemImage: "shield.checkered")
-                            }
-                            .buttonStyle(SankaPrimaryButtonStyle())
-                        } else {
-                            HStack(spacing: 10) {
-                                Button("Sign In") { withAnimation { authMode = .signIn } }
-                                    .buttonStyle(authMode == .signIn ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
-                                if isOpenRegistration {
-                                    Button("Create Account") { withAnimation { authMode = .signUp } }
-                                        .buttonStyle(authMode == .signUp ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
-                                } else {
-                                    Button("Use Invite") { withAnimation { authMode = .invite } }
-                                        .buttonStyle(authMode == .invite ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
-                                }
-                            }
-
-                            if authMode == .invite {
-                                SankaCodeField(text: $inviteToken, placeholder: "SNK-XXXX-XXXX or paste link", allowLinks: true)
-                                    .frame(height: 22)
-                                    .padding(12)
-                                    .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
-                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
-                            }
-                            if authMode == .signUp || authMode == .invite {
-                                styledField("Display Name", text: $displayName)
-                            }
-                            styledField("Username", text: $username)
-                            styledSecureField(authMode == .signIn ? "Password" : "Password (min 8 chars)", text: $password)
-
-                            switch authMode {
-                            case .signIn:
-                                Button {
-                                    Task { await vm.login(username: username, password: password) }
-                                } label: {
-                                    Label("Sign In", systemImage: "arrow.right.circle.fill")
-                                }
-                                .buttonStyle(SankaPrimaryButtonStyle())
-                            case .signUp:
-                                Button {
-                                    Task { await vm.registerOpen(username: username, displayName: displayName, password: password) }
-                                } label: {
-                                    Label("Create Account", systemImage: "person.badge.plus.fill")
-                                }
-                                .buttonStyle(SankaPrimaryButtonStyle())
-                            case .invite:
-                                Button {
-                                    Task { await vm.registerWithInvite(token: inviteToken, username: username, displayName: displayName, password: password) }
-                                } label: {
-                                    Label("Create Account", systemImage: "key.fill")
-                                }
-                                .buttonStyle(SankaPrimaryButtonStyle())
-                            }
-
-                            if authMode == .signUp || authMode == .invite {
-                                HStack(spacing: 12) {
-                                    if let url = URL(string: vm.privacyURL) {
-                                        Link("Privacy Policy", destination: url)
+                    if showCustomServer {
+                        SankaCard {
+                            HStack {
+                                Text("Server Selection").font(.headline)
+                                Spacer()
+                                Button("Use Sanka Cloud") {
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                        showCustomServer = false
+                                        serverInput = SankaViewModel.defaultCloudURL
                                     }
-                                    if let url = URL(string: vm.termsURL) {
-                                        Link("Terms of Service", destination: url)
-                                    }
+                                    Task { await vm.checkServer(SankaViewModel.defaultCloudURL) }
                                 }
+                                .font(.caption.weight(.semibold))
+                            }
+
+                            Text("Connect to Sanka Cloud or enter your own self-hosted VPS server URL.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                            }
-                        }
-                    }
-                } else if !showCustomServer {
-                    SankaCard {
-                        if vm.isLoading {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                Text("Connecting to Sanka Cloud...")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 8)
-                        } else {
+
+                            TextField("https://sanka.yourdomain.com", text: $serverInput)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                                .padding(12)
+                                .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+
                             Button {
                                 Task { await vm.checkServer(serverInput) }
                             } label: {
-                                Label("Retry Connection", systemImage: "arrow.clockwise")
+                                Label(vm.serverChecked ? "Reconnect Server" : "Connect to Server", systemImage: "checkmark.icloud.fill")
                             }
                             .buttonStyle(SankaPrimaryButtonStyle())
+
+                            if vm.serverChecked {
+                                Text(vm.serverInitialized ? "Connected • Server v\(vm.serverVersion)" : "Fresh server detected • First user becomes Admin")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(SankaColors.brandPrimary)
+                            }
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
+                    if vm.serverChecked {
+                        SankaCard {
+                            if !vm.serverInitialized && !isOpenRegistration {
+                                Text("Create Admin Account")
+                                    .font(.headline)
+                                Text("The first account becomes server Admin to generate friend invite links. Locations remain private unless explicitly shared in a group.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                styledField("Admin Username", text: $username)
+                                styledField("Display Name", text: $displayName)
+                                styledSecureField("Password (min 8 chars)", text: $password)
+                                Button {
+                                    Task { await vm.bootstrapAdmin(username: username, displayName: displayName, password: password) }
+                                } label: {
+                                    Label("Create Admin Account", systemImage: "shield.checkered")
+                                }
+                                .buttonStyle(SankaPrimaryButtonStyle())
+                            } else {
+                                HStack(spacing: 10) {
+                                    Button("Sign In") { withAnimation { authMode = .signIn } }
+                                        .buttonStyle(authMode == .signIn ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                    if isOpenRegistration {
+                                        Button("Create Account") { withAnimation { authMode = .signUp } }
+                                            .buttonStyle(authMode == .signUp ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                    } else {
+                                        Button("Use Invite") { withAnimation { authMode = .invite } }
+                                            .buttonStyle(authMode == .invite ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                    }
+                                }
+
+                                if authMode == .invite {
+                                    SankaCodeField(text: $inviteToken, placeholder: "SNK-XXXX-XXXX or paste link", allowLinks: true)
+                                        .frame(height: 22)
+                                        .padding(12)
+                                        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+                                }
+                                if authMode == .signUp || authMode == .invite {
+                                    styledField("Display Name", text: $displayName)
+                                }
+                                styledField("Username", text: $username)
+                                styledSecureField(authMode == .signIn ? "Password" : "Password (min 8 chars)", text: $password)
+
+                                switch authMode {
+                                case .signIn:
+                                    Button {
+                                        Task { await vm.login(username: username, password: password) }
+                                    } label: {
+                                        Label("Sign In", systemImage: "arrow.right.circle.fill")
+                                    }
+                                    .buttonStyle(SankaPrimaryButtonStyle())
+                                case .signUp:
+                                    Button {
+                                        Task { await vm.registerOpen(username: username, displayName: displayName, password: password) }
+                                    } label: {
+                                        Label("Create Account", systemImage: "person.badge.plus.fill")
+                                    }
+                                    .buttonStyle(SankaPrimaryButtonStyle())
+                                case .invite:
+                                    Button {
+                                        Task { await vm.registerWithInvite(token: inviteToken, username: username, displayName: displayName, password: password) }
+                                    } label: {
+                                        Label("Create Account", systemImage: "key.fill")
+                                    }
+                                    .buttonStyle(SankaPrimaryButtonStyle())
+                                }
+
+                                if authMode == .signUp || authMode == .invite {
+                                    HStack(spacing: 12) {
+                                        if let url = URL(string: vm.privacyURL) {
+                                            Link("Privacy Policy", destination: url)
+                                        }
+                                        if let url = URL(string: vm.termsURL) {
+                                            Link("Terms of Service", destination: url)
+                                        }
+                                    }
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .center)
+                                }
+                            }
+                        }
+                    } else if !showCustomServer {
+                        SankaCard {
+                            if vm.isLoading {
+                                HStack(spacing: 10) {
+                                    ProgressView()
+                                    Text("Connecting to Sanka Cloud...")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 8)
+                            } else {
+                                Button {
+                                    Task { await vm.checkServer(serverInput) }
+                                } label: {
+                                    Label("Retry Connection", systemImage: "arrow.clockwise")
+                                }
+                                .buttonStyle(SankaPrimaryButtonStyle())
+                            }
                         }
                     }
-                }
 
-                if let err = vm.errorMessage {
-                    Text(err)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                if !showCustomServer {
-                    Button {
-                        withAnimation { showCustomServer = true }
-                    } label: {
-                        Label("Self-hosting? Connect to a custom server", systemImage: "server.rack")
+                    if let err = vm.errorMessage {
+                        Text(err)
                             .font(.footnote.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
                     }
-                    .padding(.top, 4)
+
+                    if !showCustomServer {
+                        Button {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { showCustomServer = true }
+                        } label: {
+                            Label("Self-hosting? Connect to a custom server", systemImage: "server.rack")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 4)
+                    }
                 }
+                .frame(maxWidth: 460)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 30)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 460)
-            .padding(24)
-            .frame(maxWidth: .infinity)
         }
-        .background(SankaColors.bgCanvas.ignoresSafeArea())
+        .coordinateSpace(name: "onboardingRoot")
+        .onPreferenceChange(OnboardingIconCenterKey.self) { pt in
+            guard let pt else { return }
+            if let cur = iconCenter, hypot(pt.x - cur.x, pt.y - cur.y) < 0.5 { return }
+            iconCenter = pt
+        }
         .onAppear {
             let initial = vm.serverURL.isEmpty ? SankaViewModel.defaultCloudURL : vm.serverURL
             serverInput = initial
@@ -249,6 +288,209 @@ struct OnboardingView: View {
             .padding(12)
             .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+    }
+}
+
+private struct OnboardingIconCenterKey: PreferenceKey {
+    static var defaultValue: CGPoint? = nil
+    static func reduce(value: inout CGPoint?, nextValue: () -> CGPoint?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+/// Ambient radar rings, sonar ripples, and orbiting friend beacons behind Login and Server Selection.
+private struct OnboardingRadarBackdrop: View {
+    let seconds: Double
+    let isDark: Bool
+    var focalCenter: CGPoint? = nil
+
+    private static let blue = Color(hex: "#448AFF")
+    private static let coral = Color(hex: "#EA4335")
+    private static let amber = Color(hex: "#F59E0B")
+    private static let green = SankaColors.activityWalking
+
+    private func circle(_ cx: Double, _ cy: Double, _ r: Double) -> Path {
+        Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            let cx = focalCenter.map { Double($0.x) } ?? (size.width * 0.5)
+            let cy = focalCenter.map { Double($0.y) } ?? min(size.height * 0.28, 138.0)
+            let center = CGPoint(x: cx, y: cy)
+
+            let glowRadius = 290.0
+            ctx.fill(
+                circle(cx, cy, glowRadius),
+                with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: Self.blue.opacity(isDark ? 0.15 : 0.10), location: 0),
+                        .init(color: Self.coral.opacity(isDark ? 0.08 : 0.05), location: 0.48),
+                        .init(color: .clear, location: 1)
+                    ]),
+                    center: center,
+                    startRadius: 0,
+                    endRadius: glowRadius
+                )
+            )
+
+            // Subtle map crosshair lines
+            let axisAlpha = isDark ? 0.06 : 0.05
+            let axisLen = 270.0
+            var hLine = Path()
+            hLine.move(to: CGPoint(x: cx - axisLen, y: cy))
+            hLine.addLine(to: CGPoint(x: cx + axisLen, y: cy))
+            ctx.stroke(hLine, with: .color(Self.blue.opacity(axisAlpha)), lineWidth: 1)
+
+            var vLine = Path()
+            vLine.move(to: CGPoint(x: cx, y: max(0, cy - axisLen)))
+            vLine.addLine(to: CGPoint(x: cx, y: cy + axisLen))
+            ctx.stroke(vLine, with: .color(Self.blue.opacity(axisAlpha)), lineWidth: 1)
+
+            // Three concentric radar rings
+            let r1 = 82.0
+            let r2 = 148.0
+            let r3 = 222.0
+            let ringAlpha = isDark ? 0.18 : 0.13
+            ctx.stroke(circle(cx, cy, r1), with: .color(Self.blue.opacity(ringAlpha)), lineWidth: 1.2)
+            ctx.stroke(circle(cx, cy, r2), with: .color(Self.coral.opacity(ringAlpha * 0.85)), style: StrokeStyle(lineWidth: 1.1, dash: [8, 8]))
+            ctx.stroke(circle(cx, cy, r3), with: .color(Self.blue.opacity(ringAlpha * 0.65)), lineWidth: 1.0)
+
+            // Two staggered sonar waves expanding outward
+            let period = 4.8
+            for waveIdx in 0...1 {
+                let phase = ((seconds / period) + Double(waveIdx) * 0.5).truncatingRemainder(dividingBy: 1.0)
+                let waveR = 46.0 + (r3 - 34.0) * phase
+                let waveAlpha = (1 - phase) * (1 - phase) * (isDark ? 0.28 : 0.22)
+                let tint = waveIdx == 0 ? Self.blue : Self.coral
+                ctx.stroke(circle(cx, cy, waveR), with: .color(tint.opacity(waveAlpha)), lineWidth: 1.8 - 0.9 * phase)
+            }
+
+            // Orbiting friend beacons along the radar rings
+            let beacons: [(Double, Double, Double, Color)] = [
+                (r1, seconds * 0.38 - 0.55, 4.5, Self.blue),
+                (r2, -seconds * 0.24 + 2.35, 4.0, Self.amber),
+                (r3, seconds * 0.16 + 0.85, 4.2, Self.green)
+            ]
+            for (radius, angle, dotR, color) in beacons {
+                let bx = cx + radius * cos(angle)
+                let by = cy + radius * sin(angle)
+                let south = max(0, sin(angle))
+                let vis = min(1, max(0.25, 1 - 0.72 * south * south))
+                ctx.fill(circle(bx, by, dotR * 2.4), with: .color(color.opacity((isDark ? 0.26 : 0.20) * vis)))
+                ctx.fill(circle(bx, by, dotR + 1.4), with: .color(.white.opacity(0.92 * vis)))
+                ctx.fill(circle(bx, by, dotR), with: .color(color.opacity(vis)))
+            }
+        }
+    }
+}
+
+/// Centered Sanka icon badge + title + tappable server chip.
+private struct OnboardingHeroHeader: View {
+    let seconds: Double
+    let isDark: Bool
+    let serverLabel: String
+    let serverChecked: Bool
+    let isLoading: Bool
+    let showCustomServer: Bool
+    let onToggleServerCard: () -> Void
+
+    private let pin = SankaSplashOverlay.sPin()
+    private static let blue = Color(hex: "#448AFF")
+    private static let coral = Color(hex: "#EA4335")
+    private static let amber = Color(hex: "#F59E0B")
+
+    private func circle(_ cx: Double, _ cy: Double, _ r: Double) -> Path {
+        Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+    }
+
+    var body: some View {
+        let tileBg = isDark ? Color(hex: "#21252B") : Color.white
+        let border = isDark ? Color.white.opacity(0.14) : Color(hex: "#0F131A").opacity(0.10)
+
+        VStack(spacing: 10) {
+            Canvas { ctx, size in
+                let unit = min(size.width, size.height) / 108.0
+                let floatY = sin(seconds * 1.8) * 1.2
+                let breathe = 1.0 + 0.04 * sin(seconds * 2.4)
+
+                var g = ctx
+                g.scaleBy(x: unit, y: unit)
+                g.translateBy(x: 54, y: 54)
+                g.scaleBy(x: 1.24, y: 1.24)
+                g.translateBy(x: -54, y: -54)
+
+                // Inner icon radar rings + gently orbiting friend dots
+                g.stroke(circle(54, 54, 24 * breathe), with: .color(Self.blue.opacity(isDark ? 0.34 : 0.26)), lineWidth: 1.3)
+                g.stroke(circle(54, 54, 17), with: .color(Self.coral.opacity(isDark ? 0.28 : 0.20)), lineWidth: 1.1)
+
+                let a1 = -0.25 + seconds * 0.45
+                let a2 = 2.70 - seconds * 0.32
+                g.fill(circle(54 + 24 * cos(a1), 54 + 24 * sin(a1), 2.0), with: .color(Self.blue))
+                g.fill(circle(54 + 24 * cos(a2), 54 + 24 * sin(a2), 1.6), with: .color(Self.amber))
+
+                // Ground anchor shadow
+                g.fill(Path(ellipseIn: CGRect(x: 47, y: 80.7, width: 14, height: 3.6)), with: .color(Self.coral.opacity(0.24)))
+
+                // Coral-red S-Pin + blue beacon eye
+                var p = g
+                p.translateBy(x: 0, y: floatY)
+                p.fill(pin, with: .linearGradient(
+                    Gradient(stops: [
+                        .init(color: Color(hex: "#F25C50"), location: 0),
+                        .init(color: Color(hex: "#EA4335"), location: 0.55),
+                        .init(color: Color(hex: "#D13426"), location: 1)
+                    ]),
+                    startPoint: CGPoint(x: 38, y: 24),
+                    endPoint: CGPoint(x: 70, y: 81)
+                ))
+                let eyeAlpha = 0.22 * ((sin(seconds * 2.8) + 1) * 0.5)
+                p.fill(circle(54, 38.6, 4.8), with: .color(Self.blue.opacity(eyeAlpha)))
+                p.fill(circle(54, 38.6, 3.0), with: .color(Self.blue))
+            }
+            .frame(width: 88, height: 88)
+            .background(
+                GeometryReader { geo in
+                    let f = geo.frame(in: .named("onboardingRoot"))
+                    Color.clear.preference(key: OnboardingIconCenterKey.self, value: CGPoint(x: f.midX, y: f.midY))
+                }
+            )
+            .background(tileBg, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(border, lineWidth: 1))
+            .shadow(color: .black.opacity(isDark ? 0 : 0.08), radius: 12, y: 4)
+            .accessibilityLabel("Sanka Icon")
+
+            VStack(spacing: 4) {
+                Text("Sanka")
+                    .font(.sanka(30, weight: .bold))
+                    .foregroundStyle(SankaColors.ink)
+                Text("\"Saan ka?\" — Private friend location sharing")
+                    .font(.subheadline)
+                    .foregroundStyle(SankaColors.muted)
+                    .multilineTextAlignment(.center)
+            }
+
+            Button(action: onToggleServerCard) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(serverChecked ? SankaColors.activityWalking : (isLoading ? SankaColors.batteryMedium : SankaColors.muted))
+                        .frame(width: 7, height: 7)
+                    Text(serverLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(SankaColors.ink)
+                    Image(systemName: showCustomServer ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(SankaColors.muted)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(SankaColors.bgSurface.opacity(isDark ? 0.85 : 0.92), in: Capsule())
+                .overlay(Capsule().stroke(border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 4)
     }
 }
 

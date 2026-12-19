@@ -68,6 +68,7 @@ class LocationForegroundService : Service() {
     private var visibilityJob: Job? = null
     /** A Sanka screen is open: fixes are delivered as they come instead of in batches. */
     private var appVisible = true
+    private var latestOwnLocation: LiveLocationDto? = null
     private val flushLock = Mutex()
     private var wakeLock: PowerManager.WakeLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -155,6 +156,9 @@ class LocationForegroundService : Service() {
                 if (visible == appVisible) return@collect
                 launchOnMain {
                     appVisible = visible
+                    if (visible) {
+                        latestOwnLocation?.let { _liveOwnLocation.value = it }
+                    }
                     requestedMode?.let { applyMode(it, force = true) }
                 }
             }
@@ -163,12 +167,12 @@ class LocationForegroundService : Service() {
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
         locationCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
-                result.locations.forEach(::onLocation)
+                onLocations(result.locations)
             }
         }
         applyMode(TrackingPolicy.Mode.MOVING)
         try {
-            fusedClient.lastLocation.addOnSuccessListener { last -> last?.let(::onLocation) }
+            fusedClient.lastLocation.addOnSuccessListener { last -> last?.let { onLocations(listOf(it)) } }
         } catch (_: SecurityException) {
         }
 
@@ -183,21 +187,33 @@ class LocationForegroundService : Service() {
             }
         }
 
-        // Backup heartbeat for when no fix arrives at all (no signal, aggressive power saving).
+        // Backup heartbeat for when no fix arrives at all (deep sleep, unchanged Wi-Fi indoors).
+        // Sleeps until the next heartbeat is actually due instead of waking the CPU every 30 s, and
+        // uses low-power Wi-Fi/cell in STILL mode rather than burning 20 s of indoor GPS search.
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
             while (isActive) {
-                delay(30_000)
-                val p = policy ?: continue
+                val p = policy
+                val hb = p?.heartbeatMs ?: 120_000L
                 val now = System.currentTimeMillis()
-                if (now - lastFixMs >= p.heartbeatMs) {
-                    requestFreshFix()
-                    delay(25_000)
-                    if (System.currentTimeMillis() - lastFixMs >= p.heartbeatMs) {
-                        launchOnMain { p.keepAlive(System.currentTimeMillis())?.let { enqueue(it, "stationary", urgent = true) } }
+                val anchor = if (lastFixMs > 0L && lastFlushMs > 0L) minOf(lastFixMs, lastFlushMs) else now
+                val waitMs = (anchor + hb - now).coerceIn(30_000L, hb)
+                delay(waitMs)
+                val curPolicy = policy ?: continue
+                val t = System.currentTimeMillis()
+                if (t - lastFixMs >= curPolicy.heartbeatMs) {
+                    val wantGps = curPolicy.mode == TrackingPolicy.Mode.MOVING
+                    requestFreshFix(highAccuracy = wantGps)
+                    delay(if (wantGps) 10_000L else 6_000L)
+                    if (System.currentTimeMillis() - lastFixMs >= curPolicy.heartbeatMs) {
+                        launchOnMain {
+                            curPolicy.keepAlive(System.currentTimeMillis())?.let { beat ->
+                                enqueuePoints(listOf(toPointInput(beat, "stationary")), urgent = true)
+                            }
+                        }
                     }
                 }
-                if (System.currentTimeMillis() - lastFlushMs >= p.heartbeatMs) flushNow()
+                if (System.currentTimeMillis() - lastFlushMs >= curPolicy.heartbeatMs) flushNow()
             }
         }
     }
@@ -235,6 +251,7 @@ class LocationForegroundService : Service() {
                 .setMinUpdateIntervalMillis(30_000L)
                 .build()
         }
+        val prevMode = requestedMode
         try {
             fusedClient.removeLocationUpdates(callback)
             fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
@@ -243,8 +260,9 @@ class LocationForegroundService : Service() {
             stopSelf()
             return
         }
+        MotionActivity.setMovingMode(this, moving = mode == TrackingPolicy.Mode.MOVING)
         _status.update { it.copy(mode = mode) }
-        if (SankaNotifications.canPost(this)) {
+        if (prevMode != mode && SankaNotifications.canPost(this)) {
             runCatching {
                 NotificationManagerCompat.from(this).notify(
                     SankaNotifications.TRACKING_NOTIFICATION_ID,
@@ -258,101 +276,119 @@ class LocationForegroundService : Service() {
         if (mode == TrackingPolicy.Mode.MOVING) "Sharing your live location · on the move"
         else "Sharing your live location · checking in every ${if (highPrecision) "2 minutes" else "5 minutes"}"
 
-    private fun requestFreshFix() {
+    private fun requestFreshFix(highAccuracy: Boolean = true) {
         val request = CurrentLocationRequest.Builder()
-            .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
-            .setDurationMillis(20_000L)
+            .setPriority(if (highAccuracy) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY)
+            .setDurationMillis(if (highAccuracy) 10_000L else 5_000L)
             .setMaxUpdateAgeMillis(30_000L)
             .build()
         try {
             fusedClient.getCurrentLocation(request, CancellationTokenSource().token)
-                .addOnSuccessListener { fresh -> fresh?.let(::onLocation) }
+                .addOnSuccessListener { fresh -> fresh?.let { onLocations(listOf(it)) } }
         } catch (_: SecurityException) {
         }
     }
 
-    private fun onLocation(loc: Location) {
+    private fun onLocations(locations: List<Location>) {
+        if (locations.isEmpty()) return
         val p = policy ?: return
-        lastFixMs = System.currentTimeMillis()
-        val fix = TrackingPolicy.Fix(
-            lat = loc.latitude,
-            lng = loc.longitude,
-            accuracyM = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 999.0,
-            speedMps = if (loc.hasSpeed()) loc.speed.toDouble() else 0.0,
-            hasSpeed = loc.hasSpeed(),
-            timeMs = loc.time
-        )
-        val motion = MotionActivity.fresh()
-        val (steps, cadence) = MotionActivity.recentSteps(lastFixMs)
-        val hasSteps = steps >= 4
-        val decision = p.onFix(fix, motion, stepsInWindow = steps, stepCadenceSps = cadence, stepSensorAvailable = MotionActivity.stepSensorActive)
-        val highConfidence = (motion != null || hasSteps) && fix.accuracyM <= 25
-        decision.modeChange?.let { applyMode(it) }
-        if (p.mode == TrackingPolicy.Mode.MOVING && decision.modeChange == null && decision.position != null) {
-            val wantFast = decision.activity == "driving"
-            paceStreak = if (wantFast != fastPace) paceStreak + 1 else 0
-            if (paceStreak >= 3) {
-                fastPace = wantFast
-                paceStreak = 0
-                applyMode(TrackingPolicy.Mode.MOVING, force = true)
-            }
-        }
-        // A rough Wi-Fi/cell fix that doesn't match the still place: ask (at most once per
-        // heartbeat) for a precise one.
-        if (p.needsPreciseFix(fix) && lastFixMs - lastPreciseRequestMs >= p.heartbeatMs) {
-            lastPreciseRequestMs = lastFixMs
-            requestFreshFix()
-        }
+        val batchPoints = ArrayList<PointInputDto>(locations.size)
+        var anyUrgent = false
 
-        decision.position?.let { pos ->
-            _liveOwnLocation.value = LiveLocationDto(
-                latitude = pos.lat,
-                longitude = pos.lng,
-                accuracyM = pos.accuracyM,
-                altitudeM = loc.altitude,
-                speedMps = pos.speedMps,
-                headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
-                activityType = decision.activity,
-                activityConfidence = if (highConfidence) "high" else "medium",
-                recordedAt = Instant.ofEpochMilli(loc.time).toString()
+        for (loc in locations) {
+            lastFixMs = System.currentTimeMillis()
+            val fix = TrackingPolicy.Fix(
+                lat = loc.latitude,
+                lng = loc.longitude,
+                accuracyM = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 999.0,
+                speedMps = if (loc.hasSpeed()) loc.speed.toDouble() else 0.0,
+                hasSpeed = loc.hasSpeed(),
+                timeMs = loc.time
+            )
+            val motion = MotionActivity.fresh()
+            val (steps, cadence) = MotionActivity.recentSteps(lastFixMs)
+            val hasSteps = steps >= 4
+            val decision = p.onFix(fix, motion, stepsInWindow = steps, stepCadenceSps = cadence, stepSensorAvailable = MotionActivity.stepSensorActive)
+            val highConfidence = (motion != null || hasSteps) && fix.accuracyM <= 25
+            decision.modeChange?.let { applyMode(it) }
+            if (p.mode == TrackingPolicy.Mode.MOVING && decision.modeChange == null && decision.position != null) {
+                val wantFast = decision.activity == "driving"
+                paceStreak = if (wantFast != fastPace) paceStreak + 1 else 0
+                if (paceStreak >= 3) {
+                    fastPace = wantFast
+                    paceStreak = 0
+                    applyMode(TrackingPolicy.Mode.MOVING, force = true)
+                }
+            }
+            // A rough Wi-Fi/cell fix that doesn't match the still place: ask (at most once per
+            // heartbeat) for a precise one.
+            if (p.needsPreciseFix(fix) && lastFixMs - lastPreciseRequestMs >= p.heartbeatMs) {
+                lastPreciseRequestMs = lastFixMs
+                requestFreshFix(highAccuracy = true)
+            }
+
+            decision.position?.let { pos ->
+                val live = LiveLocationDto(
+                    latitude = pos.lat,
+                    longitude = pos.lng,
+                    accuracyM = pos.accuracyM,
+                    altitudeM = loc.altitude,
+                    speedMps = pos.speedMps,
+                    headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
+                    activityType = decision.activity,
+                    activityConfidence = if (highConfidence) "high" else "medium",
+                    recordedAt = Instant.ofEpochMilli(loc.time).toString()
+                )
+                latestOwnLocation = live
+                if (appVisible) _liveOwnLocation.value = live
+            }
+            if (appVisible) {
+                _status.update { it.copy(lastFixMs = lastFixMs, lastAccuracyM = fix.accuracyM, motion = motion ?: it.motion) }
+            } else {
+                _status.update { it.copy(lastFixMs = lastFixMs, lastAccuracyM = fix.accuracyM) }
+            }
+
+            val upload = decision.upload ?: continue
+            if (decision.modeChange != null) anyUrgent = true
+            batchPoints.add(
+                toPointInput(
+                    fix = upload,
+                    activity = decision.activity,
+                    altitudeM = loc.altitude,
+                    headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
+                    confidence = if (highConfidence) "high" else "medium"
+                )
             )
         }
-        _status.update { it.copy(lastFixMs = lastFixMs, lastAccuracyM = fix.accuracyM, motion = motion ?: it.motion) }
 
-        val upload = decision.upload ?: return
-        enqueue(
-            upload,
-            decision.activity,
-            urgent = decision.modeChange != null,
-            altitudeM = loc.altitude,
-            headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0,
-            confidence = if (highConfidence) "high" else "medium"
-        )
+        if (batchPoints.isNotEmpty()) {
+            enqueuePoints(batchPoints, urgent = anyUrgent)
+        }
     }
 
-    private fun enqueue(
+    private fun toPointInput(
         fix: TrackingPolicy.Fix,
         activity: String,
-        urgent: Boolean,
         altitudeM: Double = 0.0,
         headingDeg: Double = 0.0,
         confidence: String = "medium"
-    ) {
-        // Keep the CPU awake until the point has been handed to the server.
-        wakeLock?.acquire(30_000L)
-        val point = PointInputDto(
-            latitude = fix.lat,
-            longitude = fix.lng,
-            accuracyM = fix.accuracyM,
-            altitudeM = altitudeM,
-            speedMps = fix.speedMps,
-            headingDeg = headingDeg,
-            activityType = activity,
-            activityConfidence = confidence,
-            recordedAt = Instant.ofEpochMilli(fix.timeMs).toString()
-        )
+    ) = PointInputDto(
+        latitude = fix.lat,
+        longitude = fix.lng,
+        accuracyM = fix.accuracyM,
+        altitudeM = altitudeM,
+        speedMps = fix.speedMps,
+        headingDeg = headingDeg,
+        activityType = activity,
+        activityConfidence = confidence,
+        recordedAt = Instant.ofEpochMilli(fix.timeMs).toString()
+    )
+
+    private fun enqueuePoints(points: List<PointInputDto>, urgent: Boolean) {
         scope.launch {
-            repo.offlineQueue.enqueue(point)
+            for (point in points) {
+                repo.offlineQueue.enqueue(point)
+            }
             scheduleFlush(urgent)
         }
     }
@@ -382,6 +418,13 @@ class LocationForegroundService : Service() {
     private suspend fun flushNow() {
         flushLock.withLock {
             lastFlushMs = System.currentTimeMillis()
+            if (!DeviceInfoCollector.isOnline(this)) {
+                val pending = repo.offlineQueue.count()
+                _status.update { it.copy(pendingPoints = pending) }
+                return@withLock
+            }
+            // Hold a brief wakelock only for the actual upload burst, never across batch delays.
+            wakeLock?.acquire(15_000L)
             try {
                 val device = DeviceInfoCollector.collect(this, repo.store.deviceId)
                 var sent = 0

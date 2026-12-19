@@ -29,7 +29,7 @@ import kotlinx.coroutines.flow.SharedFlow
 object MotionActivity {
     private const val ACTION_TRANSITION = "com.sanka.app.action.ACTIVITY_TRANSITION"
     private const val ACTION_UPDATE = "com.sanka.app.action.ACTIVITY_UPDATE"
-    private const val UPDATE_INTERVAL_MS = 20_000L
+    private const val MOVING_UPDATE_INTERVAL_MS = 30_000L
     private const val MIN_CONFIDENCE = 55
     private const val STEP_WINDOW_MS = 12_000L
 
@@ -38,6 +38,7 @@ object MotionActivity {
     @Volatile private var updatedAtMs = 0L
     @Volatile var stepSensorActive: Boolean = false
         private set
+    @Volatile private var periodicUpdatesActive = false
 
     private val stepLock = Any()
     private val stepTimesMs = ArrayDeque<Long>()
@@ -120,17 +121,44 @@ object MotionActivity {
                 .build()
         }
         return try {
-            startStepSensor(context)
             client.requestActivityTransitionUpdates(ActivityTransitionRequest(transitions), pendingIntent(context, ACTION_TRANSITION))
-            client.requestActivityUpdates(UPDATE_INTERVAL_MS, pendingIntent(context, ACTION_UPDATE))
+            setMovingMode(context, moving = true)
             true
         } catch (_: SecurityException) {
             false
         }
     }
 
+    /**
+     * While moving, keep the hardware-batched step detector and 30 s AR updates running to tell
+     * slow traffic apart from footsteps. Once STILL, drop both and rely on the zero-power sensor-hub
+     * transition listener (`requestActivityTransitionUpdates`) to wake the service on movement.
+     */
+    fun setMovingMode(context: Context, moving: Boolean) {
+        if (moving) {
+            startStepSensor(context)
+            if (!periodicUpdatesActive && hasPermission(context)) {
+                runCatching {
+                    ActivityRecognition.getClient(context)
+                        .requestActivityUpdates(MOVING_UPDATE_INTERVAL_MS, pendingIntent(context, ACTION_UPDATE))
+                    periodicUpdatesActive = true
+                }
+            }
+        } else {
+            stopStepSensor(context)
+            if (periodicUpdatesActive && hasPermission(context)) {
+                runCatching {
+                    ActivityRecognition.getClient(context)
+                        .removeActivityUpdates(pendingIntent(context, ACTION_UPDATE))
+                }
+                periodicUpdatesActive = false
+            }
+        }
+    }
+
     fun stop(context: Context) {
         stopStepSensor(context)
+        periodicUpdatesActive = false
         if (!hasPermission(context)) return
         val client = ActivityRecognition.getClient(context)
         try {
@@ -144,8 +172,9 @@ object MotionActivity {
         val sm = context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
         val sensor = sm.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR) ?: return
         if (!stepListenerRegistered) {
+            // 5 s hardware FIFO batching lets the AP sleep while screen is off without losing steps.
             stepListenerRegistered = runCatching {
-                sm.registerListener(stepListener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+                sm.registerListener(stepListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, 5_000_000)
             }.getOrDefault(false)
         }
         stepSensorActive = stepListenerRegistered

@@ -305,11 +305,9 @@ final class SankaViewModel: ObservableObject {
         }
 
         locationTracker.onPointRecorded = { [weak self] point, urgent in
-            let work = MainActor.assumeIsolated {
-                UIApplication.shared.applicationState != .active ? BackgroundWork(name: "sanka-bg-point") : nil
-            }
+            let work = BackgroundWork(name: "sanka-bg-point", maxSeconds: 25)
             Task { @MainActor in
-                defer { work?.end() }
+                defer { work.end() }
                 guard let self else { return }
                 let live = LiveLocationDto(
                     latitude: point.latitude,
@@ -356,17 +354,29 @@ final class SankaViewModel: ObservableObject {
             }
         }
 
-        // iOS may start Sanka in the background for a location event.
-        ws.setBackground(UIApplication.shared.applicationState == .background)
+        // iOS may start Sanka headless in the background for a location event after termination:
+        // focus immediately on GPS + uploading queued points instead of fetching 7 UI endpoints.
+        let launchedInBackground = UIApplication.shared.applicationState == .background
+        ws.setBackground(launchedInBackground)
         if isAuthenticated {
-            ws.connect(baseURL: store.serverURL)
-            SankaNotificationManager.shared.requestAuthorization()
+            if !launchedInBackground {
+                ws.connect(baseURL: store.serverURL)
+                SankaNotificationManager.shared.requestAuthorization()
+            }
             if trackingEnabled {
                 locationTracker.start(highPrecision: highPrecision)
-            } else {
+            } else if !launchedInBackground {
                 locationTracker.requestOneShotFix()
             }
-            Task { await refreshAll() }
+            if launchedInBackground {
+                needsInitialForegroundRefresh = true
+                Task {
+                    await flushLocations()
+                    await pushDeviceStatus()
+                }
+            } else {
+                Task { await refreshAll() }
+            }
         }
 
         // Fallback for the map while it is on screen: realtime events do most of the work, so poll
@@ -385,6 +395,7 @@ final class SankaViewModel: ObservableObject {
 
     private var liveRefreshTask: Task<Void, Never>?
     private var lastLiveRefreshAt = Date.distantPast
+    private var needsInitialForegroundRefresh = false
 
     func refreshLiveNow() async {
         guard isAuthenticated, let gid = selectedGroupId else { return }
@@ -672,13 +683,23 @@ final class SankaViewModel: ObservableObject {
         inbox.backgroundPollIfDue()
     }
 
+    func prepareForTermination() {
+        locationTracker.prepareForTermination()
+        flushLocationsBeforeSuspend()
+    }
+
     func resumeRealtime() {
         syncLocationAuthState()
         inbox.isAppActive = true
         ws.setBackground(false)
         guard isAuthenticated, let token = store.accessToken, !token.isEmpty else { return }
         ws.connect(baseURL: store.serverURL)
-        inbox.catchUp(postAlerts: false)
+        if needsInitialForegroundRefresh {
+            needsInitialForegroundRefresh = false
+            Task { await refreshAll() }
+        } else {
+            inbox.catchUp(postAlerts: false)
+        }
     }
 
     private func backgroundMovingChanged(_ moving: Bool) {
@@ -914,7 +935,8 @@ final class SankaViewModel: ObservableObject {
             return
         }
         flushing = true
-        let work = UIApplication.shared.applicationState != .active ? BackgroundWork(name: "sanka-flush") : nil
+        let inBackground = UIApplication.shared.applicationState != .active
+        let work = inBackground ? BackgroundWork(name: "sanka-flush", maxSeconds: 26) : nil
         defer {
             flushing = false
             work?.end()
@@ -928,7 +950,14 @@ final class SankaViewModel: ObservableObject {
                 let batch = await offlineQueue.peekBatch(limit: 100)
                 guard !batch.isEmpty else { break }
                 let dev = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
-                guard let _: LocationBatchResponse = try? await api.request("POST", path: "/api/v1/locations/batch", body: BatchReq(points: batch, device: dev)) else { break }
+                let body = BatchReq(points: batch, device: dev)
+                var uploaded = (try? await api.request("POST", path: "/api/v1/locations/batch", body: body, waitForConnectivity: inBackground) as LocationBatchResponse) != nil
+                if !uploaded && inBackground {
+                    // One brief retry covers mid-handoff cellular transitions on geofence exit.
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    uploaded = (try? await api.request("POST", path: "/api/v1/locations/batch", body: body, waitForConnectivity: true) as LocationBatchResponse) != nil
+                }
+                guard uploaded else { break }
                 await offlineQueue.removeFirst(batch.count)
             }
         } while flushAgain
@@ -940,7 +969,7 @@ final class SankaViewModel: ObservableObject {
         flushTask = nil
         flushWork?.end()
         flushWork = nil
-        let work = BackgroundWork(name: "sanka-upload")
+        let work = BackgroundWork(name: "sanka-upload", maxSeconds: 26)
         Task { [weak self] in
             await self?.flushLocations()
             work.end()
@@ -1678,21 +1707,53 @@ final class SankaViewModel: ObservableObject {
     }
 }
 
-/// Keeps the app awake until a short piece of work (an upload) finishes as it heads into the
-/// background.
-@MainActor
-final class BackgroundWork {
+/// Keeps the app awake until a short piece of work (a location wake or upload) finishes in the
+/// background. Thread-safe so UIKit's expiration callback can run from any queue without trapping.
+final class BackgroundWork: @unchecked Sendable {
+    private let lock = NSLock()
     private var id: UIBackgroundTaskIdentifier = .invalid
 
-    init(name: String) {
-        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            MainActor.assumeIsolated { self?.end() }
+    init(name: String, maxSeconds: TimeInterval? = nil) {
+        let start = { [weak self] in
+            guard let self else { return }
+            let taskId = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+                self?.end()
+            }
+            self.lock.lock()
+            if self.id == .invalid {
+                self.id = taskId
+                self.lock.unlock()
+            } else {
+                self.lock.unlock()
+                if taskId != .invalid {
+                    UIApplication.shared.endBackgroundTask(taskId)
+                }
+            }
+        }
+        if Thread.isMainThread {
+            start()
+        } else {
+            DispatchQueue.main.sync(execute: start)
+        }
+        if let maxSeconds, maxSeconds > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + maxSeconds) { [weak self] in
+                self?.end()
+            }
         }
     }
 
     func end() {
-        guard id != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(id)
+        lock.lock()
+        let taskId = id
         id = .invalid
+        lock.unlock()
+        guard taskId != .invalid else { return }
+        if Thread.isMainThread {
+            UIApplication.shared.endBackgroundTask(taskId)
+        } else {
+            DispatchQueue.main.async {
+                UIApplication.shared.endBackgroundTask(taskId)
+            }
+        }
     }
 }

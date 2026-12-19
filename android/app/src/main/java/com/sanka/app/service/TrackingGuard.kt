@@ -19,7 +19,7 @@ import com.sanka.app.SankaApplication
 object TrackingGuard {
     private const val TAG = "SankaTracking"
     const val ACTION_WATCHDOG = "com.sanka.app.action.TRACKING_WATCHDOG"
-    private const val WATCHDOG_INTERVAL_MS = 15 * 60_000L
+    private const val WATCHDOG_INTERVAL_MS = 30 * 60_000L
 
     fun hasLocationPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -52,8 +52,10 @@ object TrackingGuard {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(context, TrackingRestartReceiver::class.java).setAction(ACTION_WATCHDOG)
         val pi = PendingIntent.getBroadcast(context, 7, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        // Non-wakeup inexact alarm: rides along with natural device wakeups instead of forcing the
+        // CPU out of deep sleep when the location service is already running.
         am.setInexactRepeating(
-            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            AlarmManager.ELAPSED_REALTIME,
             SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL_MS,
             WATCHDOG_INTERVAL_MS,
             pi

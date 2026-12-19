@@ -14,27 +14,40 @@ import androidx.core.content.ContextCompat
 object CellularGeneration {
     @Volatile private var displayNetworkType: Int = TelephonyManager.NETWORK_TYPE_UNKNOWN
     @Volatile private var overrideNetworkType: Int = TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE
-    @Volatile private var started = false
+    private var activeCallback: TelephonyCallback? = null
 
-    /** Registers for display-info updates (no phone permission needed on Android 12+). */
-    fun start(context: Context) {
-        if (started || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        started = true
-        runCatching { register(context.applicationContext) }.onFailure { started = false }
+    /** Registers for display-info updates while visible; pauses in background so 5G NSA idle
+     *  transitions don't wake the app's main thread every minute. */
+    @Synchronized
+    fun setForeground(context: Context, foreground: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (foreground) {
+            if (activeCallback == null) {
+                runCatching { register(context.applicationContext) }
+            }
+        } else {
+            val cb = activeCallback ?: return
+            activeCallback = null
+            runCatching {
+                (context.applicationContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager)
+                    ?.unregisterTelephonyCallback(cb)
+            }
+        }
     }
+
+    fun start(context: Context) = setForeground(context, true)
 
     @RequiresApi(Build.VERSION_CODES.S)
     private fun register(context: Context) {
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
-        tm.registerTelephonyCallback(
-            context.mainExecutor,
-            object : TelephonyCallback(), TelephonyCallback.DisplayInfoListener {
-                override fun onDisplayInfoChanged(info: TelephonyDisplayInfo) {
-                    displayNetworkType = info.networkType
-                    overrideNetworkType = info.overrideNetworkType
-                }
+        val cb = object : TelephonyCallback(), TelephonyCallback.DisplayInfoListener {
+            override fun onDisplayInfoChanged(info: TelephonyDisplayInfo) {
+                displayNetworkType = info.networkType
+                overrideNetworkType = info.overrideNetworkType
             }
-        )
+        }
+        tm.registerTelephonyCallback(context.mainExecutor, cb)
+        activeCallback = cb
     }
 
     /** Server network_type value for a cellular connection, e.g. "cellular_5g". */

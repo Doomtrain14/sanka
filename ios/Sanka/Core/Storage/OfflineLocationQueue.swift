@@ -15,9 +15,19 @@ actor OfflineLocationQueue {
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        )
         let fileURL = dir.appendingPathComponent("sanka_offline_points.jsonl")
         self.fileURL = fileURL
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: fileURL.path
+            )
+        }
         var loaded = Self.read(fileURL)
         // Before 0.1.28 the queue was a single JSON array.
         let legacyURL = dir.appendingPathComponent("sanka_offline_points.json")
@@ -63,7 +73,7 @@ actor OfflineLocationQueue {
             _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: line)
         } else {
-            try? line.write(to: fileURL, options: .atomic)
+            try? line.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
 
@@ -81,6 +91,6 @@ actor OfflineLocationQueue {
             data.append(line)
             data.append(0x0A)
         }
-        try? data.write(to: url, options: .atomic)
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }

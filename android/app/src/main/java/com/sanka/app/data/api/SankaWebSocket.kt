@@ -41,8 +41,9 @@ class SankaWebSocket(
     }
 
     private val client = OkHttpClient.Builder()
-        // The server pings every 30 s; this only catches dead connections, so it can be rare.
-        .pingInterval(120, TimeUnit.SECONDS)
+        // The server pings every 30 s (foreground) / 3 min (background); 4 min is a dead-socket safety net
+        // that avoids waking the cellular modem unnecessarily.
+        .pingInterval(240, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val json = Json { ignoreUnknownKeys = true }
@@ -57,6 +58,8 @@ class SankaWebSocket(
     /** The app isn't on screen: the server then skips live map traffic (see [setBackground]). */
     @Volatile
     private var background = true
+    @Volatile
+    private var networkAvailable = true
     private var reconnectJob: Job? = null
     private var activeBaseUrl: String = ""
     @Volatile
@@ -156,15 +159,30 @@ class SankaWebSocket(
         })
     }
 
+    /** Pauses reconnect attempts while offline and reconnects right away once connectivity returns. */
+    @Synchronized
+    fun setNetworkAvailable(online: Boolean) {
+        if (networkAvailable == online) return
+        networkAvailable = online
+        if (!online) {
+            reconnectJob?.cancel()
+        } else if (shouldRun && !_connected.value) {
+            reconnectJob?.cancel()
+            attempt = 0
+            openSocket()
+        }
+    }
+
     private fun scheduleReconnect(authRejected: Boolean) {
-        if (!shouldRun) return
+        if (!shouldRun || !networkAvailable) return
         reconnectJob?.cancel()
-        val waitMs = (2_000L shl attempt.coerceAtMost(4)).coerceAtMost(30_000L)
+        val maxWait = if (background) 120_000L else 30_000L
+        val waitMs = (2_000L shl attempt.coerceAtMost(6)).coerceAtMost(maxWait)
         attempt++
         reconnectJob = scope.launch(Dispatchers.IO) {
             if (authRejected) runCatching { onAuthRejected() }
             delay(waitMs)
-            if (shouldRun) openSocket()
+            if (shouldRun && networkAvailable) openSocket()
         }
     }
 }

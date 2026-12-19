@@ -301,15 +301,18 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun observeOwnLocation() {
         viewModelScope.launch {
-            LocationForegroundService.liveOwnLocation.collect { loc ->
-                if (loc != null) {
-                    val dev = DeviceInfoCollector.collect(app, repo.store.deviceId)
-                    _state.update { cur ->
-                        cur.copy(
-                            ownLocation = loc,
-                            ownDevice = dev,
-                            cameraTarget = cur.cameraTarget ?: CameraTarget(loc.latitude, loc.longitude, 15.0)
-                        )
+            inbox.foreground.collectLatest { visible ->
+                if (!visible) return@collectLatest
+                LocationForegroundService.liveOwnLocation.collect { loc ->
+                    if (loc != null) {
+                        val dev = DeviceInfoCollector.collect(app, repo.store.deviceId)
+                        _state.update { cur ->
+                            cur.copy(
+                                ownLocation = loc,
+                                ownDevice = dev,
+                                cameraTarget = cur.cameraTarget ?: CameraTarget(loc.latitude, loc.longitude, 15.0)
+                            )
+                        }
                     }
                 }
             }
