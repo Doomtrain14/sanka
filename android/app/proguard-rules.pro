@@ -28,3 +28,9 @@
 -dontwarn retrofit2.**
 -keepattributes Signature
 -keep class retrofit2.** { *; }
+
+# Jetpack Credential Manager & Google Sign-In (Play Services provider loaded via reflection)
+-keep class androidx.credentials.playservices.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.android.gms.auth.api.identity.** { *; }

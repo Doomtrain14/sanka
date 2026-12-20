@@ -1,5 +1,8 @@
 package com.sanka.app.ui.onboarding
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -46,9 +49,11 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.sanka.app.BuildConfig
 import com.sanka.app.ui.SankaUiState
@@ -272,15 +277,30 @@ fun OnboardingScreen(
                                             onClick = {
                                                 if (state.isLoading) return@Surface
                                                 scope.launch {
-                                                    runCatching {
-                                                        val googleIdOption = GetGoogleIdOption.Builder()
-                                                            .setFilterByAuthorizedAccounts(false)
-                                                            .setServerClientId(state.googleClientId)
+                                                    val activityContext: Context = context.findActivity() ?: context
+                                                    val credentialManager = CredentialManager.create(activityContext)
+                                                    val result = runCatching {
+                                                        // Explicit "Continue with Google" button flow (bypasses One-Tap cooldowns
+                                                        // and shows the full Google account picker even for first-time users).
+                                                        val signInOption = GetSignInWithGoogleOption.Builder(state.googleClientId)
                                                             .build()
                                                         val req = GetCredentialRequest.Builder()
-                                                            .addCredentialOption(googleIdOption)
+                                                            .addCredentialOption(signInOption)
                                                             .build()
-                                                        val resp = CredentialManager.create(context).getCredential(context, req)
+                                                        credentialManager.getCredential(activityContext, req)
+                                                    }.recoverCatching { firstErr ->
+                                                        if (firstErr is GetCredentialCancellationException) throw firstErr
+                                                        val fallbackOption = GetGoogleIdOption.Builder()
+                                                            .setFilterByAuthorizedAccounts(false)
+                                                            .setServerClientId(state.googleClientId)
+                                                            .setAutoSelectEnabled(false)
+                                                            .build()
+                                                        val fallbackReq = GetCredentialRequest.Builder()
+                                                            .addCredentialOption(fallbackOption)
+                                                            .build()
+                                                        credentialManager.getCredential(activityContext, fallbackReq)
+                                                    }
+                                                    result.onSuccess { resp ->
                                                         val cred = resp.credential
                                                         if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                                                             val g = GoogleIdTokenCredential.createFrom(cred.data)
@@ -295,7 +315,12 @@ fun OnboardingScreen(
                                                         }
                                                     }.onFailure { err ->
                                                         if (err !is GetCredentialCancellationException) {
-                                                            onOAuthError(err.localizedMessage ?: "Google Sign-In failed.")
+                                                            val msg = if (err is NoCredentialException) {
+                                                                "Google Sign-In unavailable on this device (ensure a Google account is signed in and the Android OAuth SHA-1 matches this APK)."
+                                                            } else {
+                                                                err.localizedMessage ?: "Google Sign-In failed."
+                                                            }
+                                                            onOAuthError(msg)
                                                         }
                                                     }
                                                 }
@@ -481,6 +506,12 @@ fun OnboardingScreen(
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 /** Official 4-color Google "G" vector logo rendered natively via Compose Canvas. */
