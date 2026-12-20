@@ -121,10 +121,13 @@ struct MemberPageView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
-                    .font(.sanka(16, weight: .semibold))
-                    .foregroundStyle(SankaColors.ink)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
+                        .font(.sanka(16, weight: .semibold))
+                        .foregroundStyle(SankaColors.ink)
+                        .lineLimit(1)
+                    AppVersionBadgeView(rawVersion: member.resolvedAppVersion)
+                }
                 if journey != nil {
                     Text("Journey · back to \(isSelf ? "your page" : firstName)")
                         .font(.sanka(11.5, weight: .medium))

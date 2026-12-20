@@ -85,7 +85,7 @@ func (s *Service) UpsertDeviceStatus(ctx context.Context, userID uuid.UUID, in D
 			device_model = EXCLUDED.device_model,
 			os_name = EXCLUDED.os_name,
 			os_version = EXCLUDED.os_version,
-			app_version = EXCLUDED.app_version,
+			app_version = CASE WHEN EXCLUDED.app_version <> '' THEN EXCLUDED.app_version ELSE device_status.app_version END,
 			battery_level = EXCLUDED.battery_level,
 			is_charging = EXCLUDED.is_charging,
 			battery_recorded_at = NULL,

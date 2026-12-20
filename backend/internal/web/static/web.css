@@ -62,18 +62,28 @@ body {
 body::before, body::after {
   content: "";
   position: fixed;
-  inset: 0;
+  inset: -3%;
   z-index: -2;
   pointer-events: none;
   background: url("/static/map.svg") center / cover no-repeat;
 }
-body::after { z-index: -1; background: var(--map-wash); }
+body::before {
+  will-change: transform;
+  animation: mapDrift 34s ease-in-out infinite alternate;
+}
+body::after {
+  inset: 0;
+  z-index: -1;
+  background: var(--map-wash);
+  animation: washGlow 20s ease-in-out infinite alternate;
+}
 [data-theme="dark"] body::before { filter: invert(1) hue-rotate(180deg) brightness(1.35) saturate(.8); }
 .glass, .card, dialog {
   background: var(--surface);
   border: 1px solid var(--rim);
   box-shadow: var(--shine), var(--shadow);
   border-radius: 24px;
+  transition: background-color .22s ease, border-color .22s ease, box-shadow .22s ease;
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .glass, .card, dialog {
@@ -172,7 +182,13 @@ button svg, .btn svg { width: 20px; height: 20px; flex: none; }
 .btn-danger { border: 1px solid currentColor; }
 @media (hover: hover) {
   .btn:not(:disabled):hover, .reveal:hover { box-shadow: inset 0 0 0 100px rgb(120 145 170 / 14%); }
-  .btn-primary:not(:disabled):hover { box-shadow: inset 0 0 0 60px rgb(0 35 45 / 9%), 0 5px 14px rgb(0 89 92 / 24%); }
+  .btn-primary:not(:disabled):hover {
+    box-shadow: inset 0 0 0 60px rgb(0 35 45 / 9%), 0 6px 18px rgb(0 89 92 / 26%);
+    transform: translateY(-1px);
+  }
+  .btn-primary:active:not(:disabled) { transform: scale(.98); }
+  .wordmark img:hover { transform: translateY(-2px) scale(1.05); }
+  .auth-icon:hover { transform: translateY(-2px) scale(1.03); }
   a:not(.btn):hover { text-decoration: underline; }
 }
 .error-banner { font-weight: 500; font-size: .92rem; }
@@ -188,9 +204,9 @@ button svg, .btn svg { width: 20px; height: 20px; flex: none; }
   gap: 28px;
 }
 .public-header, .wordmark { display: flex; align-items: center; }
-.public-header { width: 100%; justify-content: space-between; gap: 12px; }
+.public-header { width: 100%; justify-content: space-between; gap: 12px; animation: fadeDown .42s cubic-bezier(.22, 1, .36, 1) both; }
 .wordmark { gap: 6px; font-weight: 750; font-size: 1.6rem; letter-spacing: -.045em; }
-.wordmark img { width: 48px; height: 48px; flex: none; }
+.wordmark img { width: 48px; height: 48px; flex: none; transition: transform .24s cubic-bezier(.22, 1, .36, 1); }
 .appearance-wrap { position: relative; display: inline-flex; border-radius: 30px; }
 .appearance-wrap::before {
   content: "";
@@ -223,6 +239,7 @@ select.appearance {
   display: grid;
   gap: 24px;
   text-align: center;
+  animation: fadeUp .52s cubic-bezier(.22, 1, .36, 1) .05s both;
 }
 .auth-icon {
   display: grid;
@@ -234,6 +251,8 @@ select.appearance {
   color: var(--brand);
   box-shadow: var(--shine), 0 6px 16px #1c405012;
   border-radius: 20px;
+  animation: iconPop .56s cubic-bezier(.22, 1, .36, 1) .14s both;
+  transition: transform .24s cubic-bezier(.22, 1, .36, 1);
 }
 .auth-icon svg { width: 34px; height: 34px; }
 .auth-card h1 + p { margin-top: 6px; }
@@ -253,7 +272,7 @@ select.appearance {
 .auth-note svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
 .server-url { padding: 12px; background: var(--elevated); border-radius: 12px; user-select: all; }
 .success { color: var(--brand); font-weight: 600; }
-.public-nav { display: flex; flex-wrap: wrap; justify-content: center; padding: 0 10px; }
+.public-nav { display: flex; flex-wrap: wrap; justify-content: center; padding: 0 10px; animation: fadeUp .48s cubic-bezier(.22, 1, .36, 1) .12s both; }
 .public-nav a {
   color: var(--text);
   font-size: .88rem;
@@ -263,12 +282,43 @@ select.appearance {
   display: inline-flex;
   align-items: center;
   text-decoration: none;
+  transition: color .18s, transform .18s;
 }
 .public-nav [aria-current] { text-decoration: underline; color: var(--brand); }
 .reading {
   width: min(100%, 760px);
   padding: clamp(20px, 5vw, 52px);
   line-height: 1.7;
+  animation: fadeUp .52s cubic-bezier(.22, 1, .36, 1) .05s both;
+}
+#signupForm:not([hidden]), #successBox:not([hidden]), #loginForm:not(.hidden), #bootstrapForm:not(.hidden) {
+  animation: formReveal .32s cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes mapDrift {
+  0% { transform: scale(1.03) translate3d(0, 0, 0); }
+  50% { transform: scale(1.06) translate3d(-1.1%, -.8%, 0); }
+  100% { transform: scale(1.04) translate3d(1%, .9%, 0); }
+}
+@keyframes washGlow {
+  from { opacity: .9; }
+  to { opacity: 1; }
+}
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(14px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fadeDown {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes iconPop {
+  0% { opacity: 0; transform: scale(.78) translateY(8px); }
+  65% { opacity: 1; transform: scale(1.04) translateY(-1px); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes formReveal {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
 }
 .reading h1 { margin-bottom: 16px; }
 .reading h2 { margin: 28px 0 8px; }

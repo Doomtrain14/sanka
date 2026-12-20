@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import com.sanka.app.BuildConfig
 import com.sanka.app.SankaApplication
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.*
@@ -173,6 +174,7 @@ data class SankaUiState(
     val displayMembers: List<GroupMemberLiveDto>
         get() {
             val me = currentUser ?: return liveMembers
+            val myVersion = ownDevice?.appVersion?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
             val merged = liveMembers.map { m ->
                 if (m.userId == me.id) {
                     m.copy(
@@ -180,6 +182,7 @@ data class SankaUiState(
                         avatarColor = me.avatarColor,
                         avatarUrl = me.avatarUrl ?: m.avatarUrl,
                         sharingVisible = true,
+                        appVersion = myVersion,
                         location = ownLocation?.let { own ->
                             // Keep the server's place name while still near the spot it describes.
                             val serverLoc = m.location
@@ -205,6 +208,7 @@ data class SankaUiState(
                 avatarUrl = me.avatarUrl,
                 role = me.role,
                 sharingVisible = true,
+                appVersion = myVersion,
                 location = ownLocation,
                 device = ownDevice
             )
@@ -236,6 +240,9 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     init {
         observeOwnLocation()
         if (_state.value.isAuthenticated) {
+            _state.update { cur ->
+                cur.copy(ownDevice = cur.ownDevice ?: runCatching { DeviceInfoCollector.collect(app, repo.store.deviceId) }.getOrNull())
+            }
             repo.connectRealtimeIfAuthenticated()
             refreshAll()
             fetchOwnLocationOnce(centerCamera = true)
@@ -997,9 +1004,16 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pushCurrentDeviceStatus() {
+        val status = runCatching { DeviceInfoCollector.collect(app, repo.store.deviceId) }.getOrNull() ?: return
+        _state.update { it.copy(ownDevice = status) }
         viewModelScope.launch {
-            val status = DeviceInfoCollector.collect(app, repo.store.deviceId)
             runCatching { repo.apiFor().updateDevice(status) }
+                .onSuccess { updated ->
+                    _state.update { cur ->
+                        val merged = if (updated.appVersion.isBlank()) updated.copy(appVersion = status.appVersion) else updated
+                        cur.copy(ownDevice = merged)
+                    }
+                }
         }
     }
 

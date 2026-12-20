@@ -377,6 +377,8 @@ func (s *Server) handleSendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg.SenderName = sender.DisplayName
+	msg.SenderAvatarColor = sender.AvatarColor
+	msg.SenderAvatarURL = sender.AvatarURL
 	if !created {
 		writeJSON(w, http.StatusOK, msg)
 		return

@@ -7,6 +7,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.ui.components.CodeHyphenTransformation
+import com.sanka.app.ui.components.appVersionBadge
 import com.sanka.app.ui.components.appVersionLabel
 import com.sanka.app.ui.components.extractGroupJoinCode
 import com.sanka.app.ui.components.extractInviteToken
@@ -190,6 +191,77 @@ class SankaLogicTest {
         assertEquals("Sanka v1.2.3", appVersionLabel(member.appVersion, true))
         assertNull(appVersionLabel("", true))
         assertNull(appVersionLabel(null, true))
+    }
+
+    @Test
+    fun appVersionBadgeAndResolvedAppVersionWorkEvenWhenSharingIsPaused() {
+        assertEquals("v0.1.33", appVersionBadge("0.1.33"))
+        assertEquals("v1.2.3", appVersionBadge(" v1.2.3 "))
+        assertEquals("v2.0.0", appVersionBadge("V2.0.0"))
+        assertNull(appVersionBadge(""))
+        assertNull(appVersionBadge("   "))
+        assertNull(appVersionBadge(null))
+
+        val paused = Json.decodeFromString<GroupMemberLiveDto>(
+            """{"user_id":"a","username":"alex","display_name":"Alex","sharing_visible":false,"app_version":"0.1.34"}"""
+        )
+        assertEquals("0.1.34", paused.resolvedAppVersion)
+
+        val fallbackToDevice = Json.decodeFromString<GroupMemberLiveDto>(
+            """{"user_id":"b","username":"bea","display_name":"Bea","sharing_visible":true,"device":{"app_version":"0.1.32"}}"""
+        )
+        assertEquals("0.1.32", fallbackToDevice.resolvedAppVersion)
+
+        val topLevelWins = Json.decodeFromString<GroupMemberLiveDto>(
+            """{"user_id":"c","username":"cam","display_name":"Cam","sharing_visible":true,"app_version":"0.1.35","device":{"app_version":"0.1.31"}}"""
+        )
+        assertEquals("0.1.35", topLevelWins.resolvedAppVersion)
+
+        val none = Json.decodeFromString<GroupMemberLiveDto>(
+            """{"user_id":"d","username":"dan","display_name":"Dan","sharing_visible":false,"app_version":"  "}"""
+        )
+        assertNull(none.resolvedAppVersion)
+    }
+
+    @Test
+    fun chatMessageSenderAvatarDecodesAndFallsBackFromEventSender() {
+        val decoded = Json.decodeFromString<ChatMessageDto>(
+            """{"id":"m1","thread_id":"t","sender_id":"u1","body":"hello",
+                "sender_name":"Alex","sender_avatar_color":"#0D9488",
+                "sender_avatar_url":"/api/v1/users/u1/avatar?v=5"}"""
+        )
+        assertEquals("#0D9488", decoded.senderAvatarColor)
+        assertEquals("/api/v1/users/u1/avatar?v=5", decoded.senderAvatarUrl)
+
+        // When WS event message lacks sender avatar fields, withMessage fills them from event.sender.
+        val fallbackEvent = Json.decodeFromString<ChatMessageEvent>(
+            """{"thread_id":"t","group_id":"g","group_name":"Family",
+                "sender":{"user_id":"u1","display_name":"Alex","avatar_color":"#10B981","avatar_url":"/api/v1/users/u1/avatar?v=9"},
+                "message":{"id":"m2","thread_id":"t","body":"Hey","sender_id":"u1"}}"""
+        )
+        val afterFallback = InboxState().withMessage(fallbackEvent, mine = false, viewing = false)
+        val savedFallback = afterFallback.conversation("t").messages.single()
+        assertEquals("#10B981", savedFallback.senderAvatarColor)
+        assertEquals("/api/v1/users/u1/avatar?v=9", savedFallback.senderAvatarUrl)
+        assertEquals("Alex", savedFallback.senderName)
+
+        // Existing message avatar fields take precedence over event.sender.
+        val explicitEvent = fallbackEvent.copy(
+            message = decoded.copy(id = "m3")
+        )
+        val afterExplicit = InboxState().withMessage(explicitEvent, mine = false, viewing = false)
+        val savedExplicit = afterExplicit.conversation("t").messages.single()
+        assertEquals("#0D9488", savedExplicit.senderAvatarColor)
+        assertEquals("/api/v1/users/u1/avatar?v=5", savedExplicit.senderAvatarUrl)
+
+        // Mismatched event.sender (e.g. own message paired with peer) never overwrites avatar fields.
+        val mismatchEvent = fallbackEvent.copy(
+            message = ChatMessageDto(id = "m4", threadId = "t", senderId = "me", body = "Yo")
+        )
+        val afterMismatch = InboxState().withMessage(mismatchEvent, mine = true, viewing = true)
+        val savedMismatch = afterMismatch.conversation("t").messages.single()
+        assertNull(savedMismatch.senderAvatarColor)
+        assertNull(savedMismatch.senderAvatarUrl)
     }
 
     @Test

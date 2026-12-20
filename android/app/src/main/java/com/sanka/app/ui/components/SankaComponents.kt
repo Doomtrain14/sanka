@@ -678,10 +678,40 @@ private fun CompactStatusPill(
     }
 }
 
+internal fun appVersionBadge(raw: String?): String? {
+    val version = raw?.trim()?.removePrefix("v")?.removePrefix("V")?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    return "v$version"
+}
+
+@Composable
+fun AppVersionPill(
+    raw: String?,
+    modifier: Modifier = Modifier
+) {
+    val label = appVersionBadge(raw) ?: return
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+    ) {
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+        )
+    }
+}
+
 internal fun appVersionLabel(raw: String?, sharingVisible: Boolean): String? {
     if (!sharingVisible) return null
-    val version = raw?.trim()?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: return null
-    return "Sanka v$version"
+    val version = appVersionBadge(raw) ?: return null
+    return "Sanka $version"
 }
 
 fun shortenDeviceModel(raw: String?): String {

@@ -368,9 +368,13 @@ data class GroupMemberLiveDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     val role: String = "member",
     @SerialName("sharing_visible") val sharingVisible: Boolean = false,
+    @SerialName("app_version") val appVersion: String? = null,
     val location: LiveLocationDto? = null,
     val device: DeviceStatus? = null
-)
+) {
+    val resolvedAppVersion: String?
+        get() = appVersion?.takeIf { it.isNotBlank() } ?: device?.appVersion?.takeIf { it.isNotBlank() }
+}
 
 @Serializable
 data class GroupLiveResponse(
@@ -697,6 +701,8 @@ data class ChatMessageDto(
     @SerialName("client_id") val clientId: String? = null,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("sender_name") val senderName: String? = null,
+    @SerialName("sender_avatar_color") val senderAvatarColor: String? = null,
+    @SerialName("sender_avatar_url") val senderAvatarUrl: String? = null,
     val reactions: List<ChatReactionDto>? = null
 )
 

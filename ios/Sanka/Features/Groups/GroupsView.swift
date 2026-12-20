@@ -462,6 +462,13 @@ struct GroupsView: View {
                                 ForEach(detail.members) { member in
                                     let isSelf = member.userId == vm.currentUser?.id
                                     let avatarURL = AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL)
+                                    let resolvedVersion: String? = [
+                                        member.appVersion,
+                                        vm.displayMembers.first(where: { $0.userId == member.userId })?.resolvedAppVersion,
+                                        isSelf ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) : nil
+                                    ]
+                                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                    .first(where: { !$0.isEmpty })
                                     HStack(spacing: 10) {
                                         MemberAvatarView(
                                             displayName: member.displayName,
@@ -477,18 +484,15 @@ struct GroupsView: View {
                                                 Text(member.role.capitalized)
                                                     .font(.system(size: 10, weight: .semibold))
                                                     .foregroundStyle(SankaColors.brandPrimary)
+                                                    .fixedSize()
                                                     .padding(.horizontal, 6)
                                                     .padding(.vertical, 2)
                                                     .background(SankaColors.brandPrimary.opacity(0.14), in: Capsule())
+                                                AppVersionBadgeView(rawVersion: resolvedVersion)
                                             }
                                             Text("@\(member.username) • \(member.sharingEnabled ? "Sharing on" : "Sharing paused")")
                                                 .font(.caption)
                                                 .foregroundStyle(SankaColors.muted)
-                                            if isSelf || member.sharingEnabled, let version = SankaFormatting.appVersionLabel(member.appVersion) {
-                                                Text(version)
-                                                    .font(.caption)
-                                                    .foregroundStyle(SankaColors.muted)
-                                            }
                                         }
                                         Spacer()
                                         if !isSelf {

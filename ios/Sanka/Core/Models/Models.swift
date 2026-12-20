@@ -428,6 +428,17 @@ struct GroupMemberLiveDto: Codable, Identifiable {
     let sharingVisible: Bool
     let location: LiveLocationDto?
     let device: DeviceStatus?
+    var appVersion: String? = nil
+
+    var resolvedAppVersion: String? {
+        if let v = appVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+            return v
+        }
+        if let v = device?.appVersion.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+            return v
+        }
+        return nil
+    }
 
     enum CodingKeys: String, CodingKey {
         case username, role, location, device
@@ -436,6 +447,7 @@ struct GroupMemberLiveDto: Codable, Identifiable {
         case avatarColor = "avatar_color"
         case avatarURL = "avatar_url"
         case sharingVisible = "sharing_visible"
+        case appVersion = "app_version"
     }
 }
 
@@ -914,6 +926,8 @@ struct ChatMessageDto: Codable, Hashable, Identifiable {
     let clientId: String?
     let createdAt: String
     var senderName: String? = nil
+    var senderAvatarColor: String? = nil
+    var senderAvatarURL: String? = nil
     var reactions: [ChatReactionDto]? = nil
 
     enum CodingKeys: String, CodingKey {
@@ -921,6 +935,8 @@ struct ChatMessageDto: Codable, Hashable, Identifiable {
         case threadId = "thread_id"
         case senderId = "sender_id"
         case senderName = "sender_name"
+        case senderAvatarColor = "sender_avatar_color"
+        case senderAvatarURL = "sender_avatar_url"
         case clientId = "client_id"
         case createdAt = "created_at"
     }

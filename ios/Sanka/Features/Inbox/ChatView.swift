@@ -1,6 +1,17 @@
 import SwiftUI
 import UIKit
 
+private let chatAvatarSize: CGFloat = 28
+private let chatAvatarSpacing: CGFloat = 6
+private let chatBubbleLeadingInset: CGFloat = chatAvatarSize + chatAvatarSpacing
+
+private struct SelectedMessageOverlay: Equatable {
+    let message: ChatMessageDto
+    let mine: Bool
+    let clusterTop: Bool
+    let clusterBottom: Bool
+}
+
 private enum ChatRowItem: Identifiable {
     case day(label: String, key: String)
     case message(ChatMessageDto, mine: Bool, clusterTop: Bool, clusterBottom: Bool, receipt: String?)
@@ -28,6 +39,7 @@ struct ChatView: View {
     @FocusState private var composerFocused: Bool
     @State private var removingThread: ChatThreadDto?
     @State private var deletingMessage: ChatMessageDto?
+    @State private var selectedOverlay: SelectedMessageOverlay?
 
     private var myId: String? { vm.currentUser?.id }
 
@@ -84,7 +96,11 @@ struct ChatView: View {
                         )
                     }
                 } else {
-                    messagesList(rows: rows, thread: thread, loadingOlder: conv.loadingOlder)
+                    messagesList(rows: rows, thread: thread, canSend: canSend, loadingOlder: conv.loadingOlder)
+                }
+
+                if let sel = selectedOverlay {
+                    reactionPickerOverlay(sel, conv: conv, canSend: canSend)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -127,10 +143,19 @@ struct ChatView: View {
         } message: { _ in
             Text(isGroup ? "It will be removed for everyone in this group." : "It will be removed for both of you.")
         }
+        .onChange(of: threadId) { _, _ in
+            selectedOverlay = nil
+        }
+        .onChange(of: conv.messages.map(\.id)) { _, ids in
+            if let sel = selectedOverlay, !ids.contains(sel.message.id) {
+                selectedOverlay = nil
+            }
+        }
         .task(id: threadId) {
             await inbox.openConversation(threadId)
         }
         .onDisappear {
+            selectedOverlay = nil
             inbox.closeConversation(threadId)
         }
     }
@@ -206,7 +231,7 @@ struct ChatView: View {
         return rows
     }
 
-    private func messagesList(rows: [ChatRowItem], thread: ChatThreadDto?, loadingOlder: Bool) -> some View {
+    private func messagesList(rows: [ChatRowItem], thread: ChatThreadDto?, canSend: Bool, loadingOlder: Bool) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -214,7 +239,7 @@ struct ChatView: View {
                         ProgressView().padding(8)
                     }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        rowView(row, thread: thread)
+                        rowView(row, thread: thread, canSend: canSend)
                             .id(row.id)
                             .onAppear {
                                 if index == 0, rows.count > 12 { loadOlder(anchor: row.id, proxy: proxy) }
@@ -252,8 +277,179 @@ struct ChatView: View {
         }
     }
 
+    private func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    private func resolvedSenderAvatar(for message: ChatMessageDto, thread: ChatThreadDto?) -> (name: String, colorHex: String, avatarURL: URL?) {
+        if thread?.isGroup != true, let peer = thread?.peer {
+            let rawURL = nonEmpty(message.senderAvatarURL) ?? nonEmpty(peer.avatarURL)
+            let rawColor = nonEmpty(message.senderAvatarColor) ?? nonEmpty(peer.avatarColor) ?? "#448AFF"
+            return (
+                name: peer.nameOrUsername,
+                colorHex: rawColor,
+                avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: rawURL)
+            )
+        }
+        let liveMember = vm.displayMembers.first(where: { $0.userId == message.senderId })
+        let contact = inbox.contacts.first(where: { $0.userId == message.senderId })
+        let rawURL = nonEmpty(message.senderAvatarURL)
+            ?? nonEmpty(liveMember?.avatarURL)
+            ?? nonEmpty(contact?.avatarURL)
+        let rawColor = nonEmpty(message.senderAvatarColor)
+            ?? nonEmpty(liveMember?.avatarColor)
+            ?? nonEmpty(contact?.avatarColor)
+            ?? "#448AFF"
+        let name = nonEmpty(message.senderName)
+            ?? nonEmpty(liveMember?.displayName)
+            ?? nonEmpty(contact?.nameOrUsername)
+            ?? ChatLogic.senderLabel(message)
+        return (
+            name: name,
+            colorHex: rawColor,
+            avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: rawURL)
+        )
+    }
+
+    private func presentOverlay(for message: ChatMessageDto, mine: Bool, clusterTop: Bool, clusterBottom: Bool) {
+        SankaHaptics.medium()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            selectedOverlay = SelectedMessageOverlay(
+                message: message,
+                mine: mine,
+                clusterTop: clusterTop,
+                clusterBottom: clusterBottom
+            )
+        }
+    }
+
+    private func dismissOverlay() {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+            selectedOverlay = nil
+        }
+    }
+
     @ViewBuilder
-    private func rowView(_ row: ChatRowItem, thread: ChatThreadDto?) -> some View {
+    private func reactionPickerOverlay(_ sel: SelectedMessageOverlay, conv: ChatConversation, canSend: Bool) -> some View {
+        let currentMessage = conv.messages.first(where: { $0.id == sel.message.id }) ?? sel.message
+        let shape = bubbleShape(mine: sel.mine, top: sel.clusterTop, bottom: sel.clusterBottom)
+        let alignment: HorizontalAlignment = sel.mine ? .trailing : .leading
+        let frameAlignment: Alignment = sel.mine ? .trailing : .leading
+
+        ZStack {
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .opacity(0.85)
+                Color.black.opacity(0.26)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { dismissOverlay() }
+            .transition(.opacity)
+
+            VStack(alignment: alignment, spacing: 8) {
+                if canSend {
+                    HStack(spacing: 4) {
+                        ForEach(ChatLogic.reactionChoices, id: \.self) { emoji in
+                            let selected = currentMessage.reactions?.contains { $0.userId == myId && $0.emoji == emoji } == true
+                            Button {
+                                SankaHaptics.tap()
+                                dismissOverlay()
+                                Task { await inbox.react(threadId, messageId: currentMessage.id, emoji: emoji) }
+                            } label: {
+                                Text(emoji)
+                                    .font(.system(size: 24))
+                                    .frame(width: 40, height: 40)
+                                    .background(
+                                        selected ? SankaColors.brandPrimary.opacity(0.22) : Color.clear,
+                                        in: Circle()
+                                    )
+                                    .overlay(
+                                        Circle().stroke(selected ? SankaColors.brandPrimary : Color.clear, lineWidth: 1.5)
+                                    )
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(selected ? "Remove \(emoji) reaction" : "React with \(emoji)")
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .sankaGlass(Capsule(), interactive: true)
+                }
+
+                Text(currentMessage.body)
+                    .font(.sanka(15.5))
+                    .foregroundStyle(sel.mine ? .white : SankaColors.ink)
+                    .lineLimit(composerFocused ? 3 : 6)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .background(shape.fill(sel.mine ? SankaColors.brandPrimary : SankaColors.bgSurface))
+                    .overlay(shape.stroke(sel.mine ? .clear : SankaColors.borderSubtle, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+                    .padding(sel.mine ? .leading : .trailing, 40)
+
+                VStack(spacing: 0) {
+                    Button {
+                        SankaHaptics.tap()
+                        UIPasteboard.general.string = currentMessage.body
+                        dismissOverlay()
+                    } label: {
+                        HStack {
+                            Text("Copy")
+                                .font(.sanka(15, weight: .medium))
+                            Spacer()
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 15, weight: .medium))
+                        }
+                        .foregroundStyle(SankaColors.ink)
+                        .padding(.horizontal, 16)
+                        .frame(height: 42)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if sel.mine {
+                        Divider()
+                        Button(role: .destructive) {
+                            SankaHaptics.tap()
+                            dismissOverlay()
+                            deletingMessage = currentMessage
+                        } label: {
+                            HStack {
+                                Text("Delete")
+                                    .font(.sanka(15, weight: .medium))
+                                Spacer()
+                                Image(systemName: "trash")
+                                    .font(.system(size: 15, weight: .medium))
+                            }
+                            .foregroundStyle(SankaColors.photoPinRed)
+                            .padding(.horizontal, 16)
+                            .frame(height: 42)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(width: 196)
+                .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
+                .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: frameAlignment)
+            .transition(.scale(scale: 0.9, anchor: sel.mine ? .trailing : .leading).combined(with: .opacity))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .zIndex(20)
+    }
+
+    @ViewBuilder
+    private func rowView(_ row: ChatRowItem, thread: ChatThreadDto?, canSend: Bool) -> some View {
         switch row {
         case .day(let label, _):
             Text(label)
@@ -266,21 +462,26 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
         case .message(let msg, let mine, let clusterTop, let clusterBottom, let receipt):
+            let senderAvatar = resolvedSenderAvatar(for: msg, thread: thread)
             MessageBubbleRow(
                 message: msg,
                 mine: mine,
                 clusterTop: clusterTop,
                 clusterBottom: clusterBottom,
                 receipt: receipt,
-                peer: thread?.peer,
                 isGroup: thread?.isGroup == true,
+                canSend: canSend,
                 myId: myId,
-                serverURL: vm.serverURL,
+                senderAvatarName: senderAvatar.name,
+                senderAvatarColor: senderAvatar.colorHex,
+                senderAvatarURL: senderAvatar.avatarURL,
                 onReact: { emoji in
                     SankaHaptics.tap()
                     Task { await inbox.react(threadId, messageId: msg.id, emoji: emoji) }
                 },
-                onDelete: { deletingMessage = msg }
+                onLongPress: {
+                    presentOverlay(for: msg, mine: mine, clusterTop: clusterTop, clusterBottom: clusterBottom)
+                }
             )
             .transition(.asymmetric(
                 insertion: .scale(scale: 0.86, anchor: mine ? .bottomTrailing : .bottomLeading).combined(with: .opacity),
@@ -295,9 +496,24 @@ struct ChatView: View {
             )
             .transition(.scale(scale: 0.86, anchor: .bottomTrailing).combined(with: .opacity))
         case .typing:
-            HStack(alignment: .bottom, spacing: 4) {
+            HStack(alignment: .bottom, spacing: chatAvatarSpacing) {
                 if let thread {
-                    ChatAvatar(thread: thread, serverURL: vm.serverURL, size: 24)
+                    if thread.isGroup {
+                        Image(systemName: "person.3.fill")
+                            .font(.system(size: chatAvatarSize * 0.45, weight: .semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                            .frame(width: chatAvatarSize, height: chatAvatarSize)
+                            .background(SankaColors.brandPrimary.opacity(0.14), in: Circle())
+                    } else {
+                        CompactChatAvatar(
+                            displayName: thread.peer.nameOrUsername,
+                            colorHex: thread.peer.avatarColor,
+                            avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: thread.peer.avatarURL),
+                            size: chatAvatarSize
+                        )
+                    }
+                } else {
+                    Color.clear.frame(width: chatAvatarSize, height: 1)
                 }
                 TypingDots(color: SankaColors.muted)
                     .padding(.horizontal, 14)
@@ -413,18 +629,122 @@ private func bubbleShape(mine: Bool, top: Bool, bottom: Bool) -> UnevenRoundedRe
     return UnevenRoundedRectangle(topLeadingRadius: sideTop, bottomLeadingRadius: sideBottom, bottomTrailingRadius: big, topTrailingRadius: big, style: .continuous)
 }
 
+/// Fixed-size circular avatar for chat rows (no extra pulse frame padding so consecutive bubbles align).
+private struct CompactChatAvatar: View {
+    let displayName: String
+    let colorHex: String
+    var avatarURL: URL? = nil
+    var size: CGFloat = chatAvatarSize
+
+    @State private var loadedImage: UIImage?
+
+    private var initials: String {
+        let parts = displayName.split(separator: " ").prefix(2)
+        let res = parts.compactMap { $0.first.map { String($0).uppercased() } }.joined()
+        return res.isEmpty ? "?" : res
+    }
+
+    var body: some View {
+        let resolvedHex = colorHex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "#448AFF" : colorHex
+        Group {
+            if let uiImage = loadedImage ?? AvatarImageCache.shared.cachedImage(for: avatarURL) {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    Circle().fill(Color(hex: resolvedHex))
+                    Text(initials)
+                        .font(.system(size: size * 0.38, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(SankaColors.borderSubtle, lineWidth: 0.75))
+        .task(id: avatarURL?.absoluteString) {
+            guard let avatarURL else {
+                loadedImage = nil
+                return
+            }
+            loadedImage = AvatarImageCache.shared.cachedImage(for: avatarURL)
+            if loadedImage == nil {
+                loadedImage = await AvatarImageCache.shared.loadImage(from: avatarURL)
+            }
+        }
+    }
+}
+
+/// Positions a single horizontal reaction capsule on the bubble's outer bottom corner without clipping
+/// or overflowing past the avatar slot / screen edge on very short messages.
+private struct BubbleWithReactionLayout: Layout {
+    let mine: Bool
+    let overhangX: CGFloat = 6
+    let overhangY: CGFloat = 12
+    let bottomClearance: CGFloat = 14
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let bubble = subviews.first else { return .zero }
+        let bubbleSize = bubble.sizeThatFits(proposal)
+        guard subviews.count >= 2 else { return bubbleSize }
+        let badgeSize = subviews[1].sizeThatFits(.unspecified)
+        let maxWidth = proposal.width ?? .infinity
+        let width = min(maxWidth, max(bubbleSize.width, badgeSize.width))
+        return CGSize(width: width, height: bubbleSize.height + bottomClearance)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let bubble = subviews.first else { return }
+        let bubbleSize = bubble.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        if mine {
+            bubble.place(
+                at: CGPoint(x: bounds.maxX, y: bounds.minY),
+                anchor: .topTrailing,
+                proposal: ProposedViewSize(width: bubbleSize.width, height: bubbleSize.height)
+            )
+        } else {
+            bubble.place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bubbleSize.width, height: bubbleSize.height)
+            )
+        }
+        guard subviews.count >= 2 else { return }
+        let badge = subviews[1]
+        let badgeIdeal = badge.sizeThatFits(.unspecified)
+        let badgeWidth = min(badgeIdeal.width, bounds.width)
+        let badgeY = bounds.minY + bubbleSize.height + overhangY
+        let badgeX: CGFloat
+        if mine {
+            let idealX = bounds.maxX - bubbleSize.width - overhangX
+            badgeX = min(bounds.maxX - badgeWidth, idealX)
+        } else {
+            let idealX = bounds.minX + bubbleSize.width + overhangX - badgeWidth
+            badgeX = max(bounds.minX, idealX)
+        }
+        badge.place(
+            at: CGPoint(x: badgeX, y: badgeY),
+            anchor: .bottomLeading,
+            proposal: ProposedViewSize(width: badgeWidth, height: badgeIdeal.height)
+        )
+    }
+}
+
 private struct MessageBubbleRow: View {
     let message: ChatMessageDto
     let mine: Bool
     let clusterTop: Bool
     let clusterBottom: Bool
     let receipt: String?
-    let peer: ChatPeerDto?
     let isGroup: Bool
+    let canSend: Bool
     let myId: String?
-    let serverURL: String
+    let senderAvatarName: String
+    let senderAvatarColor: String
+    let senderAvatarURL: URL?
     let onReact: (String) -> Void
-    let onDelete: () -> Void
+    let onLongPress: () -> Void
 
     var body: some View {
         let shape = bubbleShape(mine: mine, top: clusterTop, bottom: clusterBottom)
@@ -435,61 +755,46 @@ private struct MessageBubbleRow: View {
                     .font(.sanka(12, weight: .semibold))
                     .foregroundStyle(SankaColors.brandPrimary)
                     .lineLimit(1)
-                    .padding(.leading, 32)
+                    .padding(.leading, chatBubbleLeadingInset)
             }
-            HStack(alignment: .bottom, spacing: 4) {
+            HStack(alignment: .bottom, spacing: chatAvatarSpacing) {
                 if mine { Spacer(minLength: 48) }
                 if !mine {
-                    if clusterBottom && isGroup {
-                        MemberAvatarView(displayName: ChatLogic.senderLabel(message), colorHex: "#448AFF", size: 24)
-                    } else if clusterBottom, let peer {
-                        MemberAvatarView(
-                            displayName: peer.nameOrUsername,
-                            colorHex: peer.avatarColor,
-                            avatarURL: AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: peer.avatarURL),
-                            size: 24
-                        )
-                    } else {
-                        Color.clear.frame(width: 24, height: 1)
+                    Group {
+                        if clusterBottom {
+                            CompactChatAvatar(
+                                displayName: senderAvatarName,
+                                colorHex: senderAvatarColor,
+                                avatarURL: senderAvatarURL,
+                                size: chatAvatarSize
+                            )
+                        } else {
+                            Color.clear.frame(width: chatAvatarSize, height: 1)
+                        }
+                    }
+                    .padding(.bottom, chips.isEmpty ? 0 : 14)
+                }
+                BubbleWithReactionLayout(mine: mine) {
+                    Text(message.body)
+                        .font(.sanka(15.5))
+                        .foregroundStyle(mine ? .white : SankaColors.ink)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background(shape.fill(mine ? SankaColors.brandPrimary : SankaColors.bgSurface))
+                        .overlay(shape.stroke(mine ? .clear : SankaColors.borderSubtle, lineWidth: 1))
+                        .contentShape(shape)
+                        .onTapGesture {}
+                        .onLongPressGesture(minimumDuration: 0.32) {
+                            onLongPress()
+                        }
+                        .accessibilityAction(named: "Message actions") {
+                            onLongPress()
+                        }
+                    if !chips.isEmpty {
+                        reactionBadge(chips)
                     }
                 }
-                Text(message.body)
-                    .font(.sanka(15.5))
-                    .foregroundStyle(mine ? .white : SankaColors.ink)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                    .background(shape.fill(mine ? SankaColors.brandPrimary : SankaColors.bgSurface))
-                    .overlay(shape.stroke(mine ? .clear : SankaColors.borderSubtle, lineWidth: 1))
-                    .contentShape(.contextMenuPreview, shape)
-                    .contextMenu {
-                        Section("React") {
-                            ForEach(ChatLogic.reactionChoices, id: \.self) { emoji in
-                                let selected = chips.contains { $0.emoji == emoji && $0.selected }
-                                Button(selected ? "Remove \(emoji)" : emoji) { onReact(emoji) }
-                            }
-                        }
-                        Button {
-                            UIPasteboard.general.string = message.body
-                        } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
-                        }
-                        if mine {
-                            Button(role: .destructive, action: onDelete) {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        }
-                    }
                 if !mine { Spacer(minLength: 48) }
-            }
-            if !chips.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    reactionRow(chips)
-                    VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-                        reactionRow(Array(chips.prefix(3)))
-                        reactionRow(Array(chips.dropFirst(3)))
-                    }
-                }
-                .padding(.leading, mine ? 0 : 28)
             }
             if clusterBottom {
                 HStack(spacing: 3) {
@@ -503,8 +808,8 @@ private struct MessageBubbleRow: View {
                 }
                 .font(.sanka(11))
                 .foregroundStyle(receipt == "Seen" ? SankaColors.brandPrimary : SankaColors.muted)
-                .padding(.leading, mine ? 0 : 36)
-                .padding(.trailing, 4)
+                .padding(.leading, mine ? 0 : chatBubbleLeadingInset)
+                .padding(.trailing, mine ? 4 : 0)
                 .animation(.easeInOut(duration: 0.25), value: receipt)
             }
         }
@@ -512,28 +817,40 @@ private struct MessageBubbleRow: View {
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 
-    private func reactionRow(_ chips: [ChatLogic.ReactionChip]) -> some View {
+    private func reactionBadge(_ chips: [ChatLogic.ReactionChip]) -> some View {
         HStack(spacing: 4) {
             ForEach(chips) { chip in
                 Button {
                     onReact(chip.emoji)
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 2) {
                         Text(chip.emoji)
-                        Text("\(chip.count)").font(.sanka(12, weight: .semibold))
+                            .font(.system(size: 13))
+                        if chip.count > 1 {
+                            Text("\(chip.count)")
+                                .font(.sanka(11, weight: .semibold))
+                                .foregroundStyle(chip.selected ? SankaColors.brandPrimary : SankaColors.muted)
+                        }
                     }
-                    .foregroundStyle(chip.selected ? SankaColors.brandPrimary : SankaColors.ink)
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 30)
-                    .background(chip.selected ? SankaColors.brandPrimary.opacity(0.14) : SankaColors.bgSurface, in: Capsule())
-                    .overlay(Capsule().stroke(chip.selected ? SankaColors.brandPrimary : SankaColors.borderSubtle, lineWidth: 1))
+                    .padding(.horizontal, chip.selected ? 5 : 2)
+                    .padding(.vertical, 2)
+                    .background(
+                        chip.selected ? SankaColors.brandPrimary.opacity(0.16) : Color.clear,
+                        in: Capsule()
+                    )
                 }
                 .buttonStyle(.plain)
+                .disabled(!canSend)
+                .accessibilityLabel("\(chip.emoji), \(chip.count)")
                 .accessibilityAddTraits(chip.selected ? .isSelected : [])
                 .accessibilityHint(chip.selected ? "Remove your reaction" : "React with \(chip.emoji)")
             }
         }
-        .fixedSize()
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(SankaColors.bgSurface, in: Capsule())
+        .overlay(Capsule().stroke(SankaColors.bgCanvas, lineWidth: 1.5))
+        .shadow(color: .black.opacity(0.14), radius: 4, y: 1.5)
     }
 }
 

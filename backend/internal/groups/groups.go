@@ -59,14 +59,14 @@ func NormalizeJoinCode(raw string) string {
 }
 
 type Group struct {
-	ID             uuid.UUID `json:"id"`
-	Name           string    `json:"name"`
-	Icon           string    `json:"icon"`
-	AccentColor    string    `json:"accent_color"`
-	MyRole         string    `json:"my_role"`
-	MySharing      bool      `json:"my_sharing_enabled"`
-	MemberCount    int       `json:"member_count"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	Icon        string    `json:"icon"`
+	AccentColor string    `json:"accent_color"`
+	MyRole      string    `json:"my_role"`
+	MySharing   bool      `json:"my_sharing_enabled"`
+	MemberCount int       `json:"member_count"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type Member struct {
@@ -87,16 +87,16 @@ type GroupDetail struct {
 }
 
 type GroupInvite struct {
-	ID              uuid.UUID `json:"id"`
-	GroupID         uuid.UUID `json:"group_id"`
-	GroupName       string    `json:"group_name"`
-	GroupIcon       string    `json:"group_icon"`
-	GroupColor      string    `json:"group_accent_color"`
-	InvitedByName   string    `json:"invited_by_name"`
-	JoinCode        string    `json:"join_code,omitempty"`
-	Status          string    `json:"status"`
-	ExpiresAt       time.Time `json:"expires_at"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID            uuid.UUID `json:"id"`
+	GroupID       uuid.UUID `json:"group_id"`
+	GroupName     string    `json:"group_name"`
+	GroupIcon     string    `json:"group_icon"`
+	GroupColor    string    `json:"group_accent_color"`
+	InvitedByName string    `json:"invited_by_name"`
+	JoinCode      string    `json:"join_code,omitempty"`
+	Status        string    `json:"status"`
+	ExpiresAt     time.Time `json:"expires_at"`
+	CreatedAt     time.Time `json:"created_at"`
 	// TargetUserID is set for direct (username) invites so the invitee can be notified.
 	TargetUserID uuid.UUID `json:"-"`
 }
@@ -220,13 +220,10 @@ func (s *Service) GetForMember(ctx context.Context, userID, groupID uuid.UUID) (
 		       COALESCE(d.app_version, '')
 		FROM group_members gm
 		JOIN users u ON u.id = gm.user_id
-		LEFT JOIN device_status d ON d.user_id = u.id AND (
-			u.id = $2 OR (gm.sharing_enabled AND u.global_sharing_enabled
-				AND (u.sharing_paused_until IS NULL OR u.sharing_paused_until <= NOW()))
-		)
+		LEFT JOIN device_status d ON d.user_id = u.id
 		WHERE gm.group_id = $1 AND u.is_active = TRUE
 		ORDER BY CASE gm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.display_name ASC
-	`, groupID, userID)
+	`, groupID)
 	if err != nil {
 		return nil, err
 	}

@@ -8,8 +8,8 @@
   <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg?pin" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?pin" />
   <script src="/static/appearance.js"></script>
-  <link rel="stylesheet" href="/static/web.css?pin" />
-  <link rel="stylesheet" href="/static/admin.css?compact" />
+  <link rel="stylesheet" href="/static/web.css?anim" />
+  <link rel="stylesheet" href="/static/admin.css?anim" />
 </head>
 <body>
   <section id="loginView" class="public-page">
@@ -821,12 +821,14 @@
         const h = Math.max(2, (padT + plotH) - p.y);
         const label = p.date ? p.date.slice(5) : "";
         const showLabel = i === 0 || i === pts.length - 1 || (i % 3 === 0 && i < pts.length - 2);
+        const barDelay = (i * 28).toFixed(0);
+        const dotDelay = (i * 28 + 160).toFixed(0);
         return `
           <g>
-            <rect x="${(p.x - barW / 2).toFixed(1)}" y="${p.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="5" fill="var(--brand)" opacity="0.22">
+            <rect class="chart-bar-anim" style="animation-delay:${barDelay}ms" x="${(p.x - barW / 2).toFixed(1)}" y="${p.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="5" fill="var(--brand)" opacity="0.22">
               <title>${esc(p.date)}: ${p.count} signup(s)</title>
             </rect>
-            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.6" fill="var(--brand)">
+            <circle class="chart-dot-anim" style="animation-delay:${dotDelay}ms" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.6" fill="var(--brand)">
               <title>${esc(p.date)}: ${p.count} signup(s)</title>
             </circle>
             ${showLabel ? `<text class="${i % 6 && i !== pts.length - 1 ? "minor-label" : ""}" x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--muted)">${esc(label)}</text>` : ""}
@@ -843,7 +845,7 @@
             </linearGradient>
           </defs>
           ${gridLines}
-          <path d="${areaPath}" fill="url(#sankaAreaGrad)" />
+          <path class="chart-area-anim" d="${areaPath}" fill="url(#sankaAreaGrad)" />
           <path class="chart-line-anim" d="${linePath}" fill="none" stroke="var(--brand)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
           ${bars}
         </svg>
@@ -864,10 +866,10 @@
         { label: "Circle Pass", count: circle, color: "#8B5CF6" }
       ];
       let offset = 0;
-      const arcs = segs.map((seg) => {
+      const arcs = segs.map((seg, i) => {
         const len = (seg.count / denom) * C;
         const dash = `${len.toFixed(1)} ${(C - len).toFixed(1)}`;
-        const el = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="${seg.color}" stroke-width="14" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 60 60)" />`;
+        const el = `<circle class="donut-arc-anim" style="animation-delay:${i * 90}ms" cx="60" cy="60" r="${R}" fill="none" stroke="${seg.color}" stroke-width="14" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 60 60)" />`;
         offset += len;
         return el;
       }).join("");
@@ -958,6 +960,30 @@
       $("recentLogsList").innerHTML = logTable(state.logs.slice(0, 5), "Recent activity");
     }
 
+    function animateStat(el, target) {
+      const next = Number(target) || 0;
+      const prev = Number(el.dataset.val);
+      el.dataset.val = String(next);
+      if (isNaN(prev) ? next === 0 : prev === next) {
+        el.textContent = String(next);
+        return;
+      }
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        el.textContent = String(next);
+        return;
+      }
+      const from = isNaN(prev) ? 0 : prev;
+      const start = performance.now();
+      const duration = 380;
+      function frame(now) {
+        const t = Math.min(1, (now - start) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        el.textContent = String(Math.round(from + (next - from) * eased));
+        if (t < 1) requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+
     function renderOverview() {
       const ov = state.overview;
       if (!ov) return;
@@ -970,14 +996,14 @@
       $("badgeUsers").textContent = s.total_users ?? 0;
       $("badgeInvites").textContent = s.active_invites ?? 0;
 
-      $("statTotalUsers").textContent = s.total_users ?? 0;
+      animateStat($("statTotalUsers"), s.total_users ?? 0);
       $("statUsersSub").textContent = `${s.active_users ?? 0} active • +${s.new_users_7d ?? 0} last 7d`;
-      $("statOnlineWS").textContent = ov.online_ws_users ?? 0;
-      $("statSubs").textContent = s.total_active_subs ?? 0;
+      animateStat($("statOnlineWS"), ov.online_ws_users ?? 0);
+      animateStat($("statSubs"), s.total_active_subs ?? 0);
       $("statSubsSub").textContent = `${s.pro_individual_subs ?? 0} Pro • ${s.pro_circle_subs ?? 0} Circle`;
-      $("statGroups").textContent = s.total_groups ?? 0;
-      $("statBubbles").textContent = s.total_bubbles ?? 0;
-      $("statInvites").textContent = s.active_invites ?? 0;
+      animateStat($("statGroups"), s.total_groups ?? 0);
+      animateStat($("statBubbles"), s.total_bubbles ?? 0);
+      animateStat($("statInvites"), s.active_invites ?? 0);
 
       renderSignupsChart(s.signups_14d);
       renderPlansAndAuth(s);

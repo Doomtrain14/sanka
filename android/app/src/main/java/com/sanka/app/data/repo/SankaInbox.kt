@@ -319,7 +319,9 @@ class SankaInbox(
         // Record even suppressed messages so unmuting doesn't replay them at the next catch-up.
         if (!seenMessages.add(msg.id) || muted || _state.value.thread(threadId)?.muted != false) return
         scope.launch {
-            val avatar = AvatarImageCache.load(avatarFor(sender.avatarUrl.takeIf { sender.userId == msg.senderId }))
+            val avatarPath = sender.avatarUrl.takeIf { sender.userId == msg.senderId && !it.isNullOrBlank() }
+                ?: msg.senderAvatarUrl?.takeIf { it.isNotBlank() }
+            val avatar = AvatarImageCache.load(avatarFor(avatarPath))
             val thread = _state.value.thread(threadId) ?: return@launch
             if (!thread.shouldAlert(visibleThreadId)) return@launch
             val senderName = if (sender.userId == msg.senderId) sender.displayName.ifBlank { sender.username } else msg.groupSender()

@@ -34,14 +34,16 @@ type Peer struct {
 }
 
 type Message struct {
-	ID         uuid.UUID  `json:"id"`
-	ThreadID   uuid.UUID  `json:"thread_id"`
-	SenderID   uuid.UUID  `json:"sender_id"`
-	Body       string     `json:"body"`
-	ClientID   string     `json:"client_id,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	SenderName string     `json:"sender_name,omitempty"`
-	Reactions  []Reaction `json:"reactions,omitempty"`
+	ID                uuid.UUID  `json:"id"`
+	ThreadID          uuid.UUID  `json:"thread_id"`
+	SenderID          uuid.UUID  `json:"sender_id"`
+	Body              string     `json:"body"`
+	ClientID          string     `json:"client_id,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	SenderName        string     `json:"sender_name,omitempty"`
+	SenderAvatarColor string     `json:"sender_avatar_color,omitempty"`
+	SenderAvatarURL   string     `json:"sender_avatar_url,omitempty"`
+	Reactions         []Reaction `json:"reactions,omitempty"`
 }
 
 type Reaction struct {
@@ -98,7 +100,7 @@ const threadSelect = `
 	SELECT t.id, COALESCE(lm.created_at, t.created_at), c.group_id, c.muted,
 	       COALESCE(p.id, g.id), COALESCE(p.username, ''), COALESCE(p.display_name, g.name),
 	       COALESCE(p.avatar_color, g.accent_color), p.avatar_updated_at,
-	       lm.id, lm.sender_id, lm.body, lm.created_at, lm.sender_name, lm.reactions,
+	       lm.id, lm.sender_id, lm.body, lm.created_at, lm.sender_name, lm.sender_avatar_color, lm.sender_avatar_updated_at, lm.reactions,
 	       (SELECT COUNT(*) FROM chat_messages m
 	        WHERE m.thread_id = t.id AND m.sender_id <> $1
 	          AND m.created_at > GREATEST(c.last_read_at, c.visible_after)),
@@ -108,7 +110,9 @@ const threadSelect = `
 	LEFT JOIN users p ON p.id = c.peer_id
 	LEFT JOIN groups g ON g.id = c.group_id
 	LEFT JOIN LATERAL (
-		SELECT m.id, m.sender_id, m.body, m.created_at, u.display_name AS sender_name, ` + reactionsSQL + ` AS reactions
+		SELECT m.id, m.sender_id, m.body, m.created_at, u.display_name AS sender_name,
+		       u.avatar_color AS sender_avatar_color, u.avatar_updated_at AS sender_avatar_updated_at,
+		       ` + reactionsSQL + ` AS reactions
 		FROM chat_messages m JOIN users u ON u.id = m.sender_id
 		WHERE m.thread_id = t.id AND m.created_at > c.visible_after
 		ORDER BY m.created_at DESC LIMIT 1
@@ -118,24 +122,39 @@ const threadSelect = `
 
 func scanThread(row pgx.Row) (*Thread, error) {
 	var (
-		t         Thread
-		avatarAt  *time.Time
-		lmID      *uuid.UUID
-		lmSender  *uuid.UUID
-		lmBody    *string
-		lmCreated *time.Time
-		lmName    *string
-		reactions []Reaction
+		t             Thread
+		avatarAt      *time.Time
+		lmID          *uuid.UUID
+		lmSender      *uuid.UUID
+		lmBody        *string
+		lmCreated     *time.Time
+		lmName        *string
+		lmAvatarColor *string
+		lmAvatarAt    *time.Time
+		reactions     []Reaction
 	)
 	if err := row.Scan(&t.ID, &t.UpdatedAt, &t.GroupID, &t.Muted,
 		&t.Peer.UserID, &t.Peer.Username, &t.Peer.DisplayName, &t.Peer.AvatarColor, &avatarAt,
-		&lmID, &lmSender, &lmBody, &lmCreated, &lmName, &reactions, &t.UnreadCount, &t.PeerLastReadAt, &t.CanSend); err != nil {
+		&lmID, &lmSender, &lmBody, &lmCreated, &lmName, &lmAvatarColor, &lmAvatarAt, &reactions, &t.UnreadCount, &t.PeerLastReadAt, &t.CanSend); err != nil {
 		return nil, err
 	}
 	t.Peer.AvatarURL = auth.FormatAvatarURL(t.Peer.UserID, avatarAt)
 	if lmID != nil {
-		t.LastMessage = &Message{ID: *lmID, ThreadID: t.ID, SenderID: *lmSender, Body: *lmBody,
-			CreatedAt: *lmCreated, SenderName: *lmName, Reactions: reactions}
+		color := ""
+		if lmAvatarColor != nil {
+			color = *lmAvatarColor
+		}
+		t.LastMessage = &Message{
+			ID:                *lmID,
+			ThreadID:          t.ID,
+			SenderID:          *lmSender,
+			Body:              *lmBody,
+			CreatedAt:         *lmCreated,
+			SenderName:        *lmName,
+			SenderAvatarColor: color,
+			SenderAvatarURL:   auth.FormatAvatarURL(*lmSender, lmAvatarAt),
+			Reactions:         reactions,
+		}
 	}
 	return &t, nil
 }
@@ -219,7 +238,7 @@ func (s *Service) Messages(ctx context.Context, me, threadID uuid.UUID, limit in
 	}
 	const pageSQL = `
 		SELECT m.id, m.thread_id, m.sender_id, m.body, COALESCE(m.client_id, ''), m.created_at,
-		       u.display_name, ` + reactionsSQL + `
+		       u.display_name, u.avatar_color, u.avatar_updated_at, ` + reactionsSQL + `
 		FROM chat_messages m
 		JOIN users u ON u.id = m.sender_id
 		JOIN chat_participants c ON c.thread_id = m.thread_id AND c.user_id = $1
@@ -237,10 +256,14 @@ func (s *Service) Messages(ctx context.Context, me, threadID uuid.UUID, limit in
 	defer rows.Close()
 	list := make([]Message, 0)
 	for rows.Next() {
-		var m Message
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.SenderID, &m.Body, &m.ClientID, &m.CreatedAt, &m.SenderName, &m.Reactions); err != nil {
+		var (
+			m        Message
+			avatarAt *time.Time
+		)
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.SenderID, &m.Body, &m.ClientID, &m.CreatedAt, &m.SenderName, &m.SenderAvatarColor, &avatarAt, &m.Reactions); err != nil {
 			return nil, err
 		}
+		m.SenderAvatarURL = auth.FormatAvatarURL(m.SenderID, avatarAt)
 		list = append(list, m)
 	}
 	if err := rows.Err(); err != nil {

@@ -233,6 +233,9 @@ final class SankaViewModel: ObservableObject {
     /// Always merges the signed-in user's latest avatar & live GPS fix so your own PhotoPin is always visible on the map.
     var displayMembers: [GroupMemberLiveDto] {
         guard let me = currentUser else { return liveMembers }
+        let selfAppVersion = [ownDevice?.appVersion, Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty })
         let merged = liveMembers.map { m -> GroupMemberLiveDto in
             if m.userId == me.id {
                 return GroupMemberLiveDto(
@@ -257,7 +260,8 @@ final class SankaViewModel: ObservableObject {
                         var named = own
                         named.deviceModel = name
                         return named
-                    } ?? m.device
+                    } ?? m.device,
+                    appVersion: selfAppVersion ?? m.appVersion
                 )
             }
             return m
@@ -277,7 +281,8 @@ final class SankaViewModel: ObservableObject {
             role: me.role,
             sharingVisible: true,
             location: ownLocation,
-            device: ownDevice
+            device: ownDevice,
+            appVersion: selfAppVersion
         )
         return [selfEntry] + merged
     }
@@ -383,6 +388,7 @@ final class SankaViewModel: ObservableObject {
             }
         }
         syncLocationAuthState()
+        self.ownDevice = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
         restoreLocationRequests()
         // Back online after a tunnel or a dead zone: send what piled up right away.
         deviceMonitor.onBackOnline = { [weak self] in
@@ -791,6 +797,7 @@ final class SankaViewModel: ObservableObject {
         store.saveUser(pair.user)
         currentUser = pair.user
         isAuthenticated = true
+        ownDevice = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
         serverInitialized = true
         setupWizardInitialStep = 0
         showSetupWizard = !store.setupWizardCompleted
@@ -1064,7 +1071,10 @@ final class SankaViewModel: ObservableObject {
 
     func pushDeviceStatus() async {
         let status = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
-        let _: DeviceStatus? = try? await api.request("PUT", path: "/api/v1/me/device", body: status)
+        ownDevice = status
+        if let updated: DeviceStatus = try? await api.request("PUT", path: "/api/v1/me/device", body: status) {
+            ownDevice = updated
+        }
     }
 
     func setTrackingEnabled(_ enabled: Bool) {

@@ -102,6 +102,7 @@ type GroupMemberLive struct {
 	DisplayName    string                `json:"display_name"`
 	AvatarColor    string                `json:"avatar_color"`
 	AvatarURL      string                `json:"avatar_url,omitempty"`
+	AppVersion     string                `json:"app_version,omitempty"`
 	Role           string                `json:"role"`
 	SharingVisible bool                  `json:"sharing_visible"`
 	Location       *LiveLocation         `json:"location,omitempty"`
@@ -609,6 +610,7 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 		if avatarUpdatedAt != nil {
 			m.AvatarURL = fmt.Sprintf("/api/v1/users/%s/avatar?v=%d", m.UserID.String(), avatarUpdatedAt.Unix())
 		}
+		m.AppVersion = derefStr(appVer)
 
 		if m.SharingVisible {
 			if lat != nil && lng != nil && recAt != nil {

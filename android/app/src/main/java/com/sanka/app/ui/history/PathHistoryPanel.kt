@@ -240,13 +240,20 @@ private fun MemberPageHeader(
             modifier = Modifier.weight(1f).clickable(onClick = if (journeyMode) onBack else onFocusMember),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                if (isSelf) "${member.displayName} (You)" else member.displayName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    if (isSelf) "${member.displayName} (You)" else member.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                AppVersionPill(member.resolvedAppVersion)
+            }
             if (journeyMode) {
                 Text(
                     "Journey · back to ${if (isSelf) "your page" else member.displayName.substringBefore(' ')}",
@@ -257,9 +264,6 @@ private fun MemberPageHeader(
                 )
             } else {
                 com.sanka.app.ui.maphub.MemberActivityPlace(member, bubbles)
-                appVersionLabel(member.device?.appVersion, member.sharingVisible)?.let { version ->
-                    Text(version, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 if (member.sharingVisible && loc != null) {
                     val since = if (moving) null else stillSince(history, System.currentTimeMillis())
                     val line = when {

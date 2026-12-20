@@ -39,6 +39,7 @@ let SANKA_ACCENT_PRESETS: [SankaAccentPreset] = [
 
 enum SankaHaptics {
     @MainActor static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    @MainActor static func medium() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
     @MainActor static func tick() { UISelectionFeedbackGenerator().selectionChanged() }
 }
 
@@ -629,10 +630,42 @@ struct QrCodeView: View {
     }
 }
 
+/// Compact version pill (e.g. `v0.1.54`) shown beside member names and roles.
+struct AppVersionBadgeView: View {
+    let rawVersion: String?
+
+    var body: some View {
+        if let badge = SankaFormatting.appVersionBadge(rawVersion) {
+            Text(badge)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(SankaColors.muted)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(SankaColors.muted.opacity(0.14), in: Capsule())
+                .overlay(Capsule().stroke(SankaColors.borderSubtle, lineWidth: 0.75))
+        }
+    }
+}
+
 enum SankaFormatting {
+    private static func cleanedAppVersion(_ raw: String?) -> String? {
+        guard var s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        if s.hasPrefix("v") || s.hasPrefix("V") {
+            s = String(s.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return s.isEmpty ? nil : s
+    }
+
+    static func appVersionBadge(_ raw: String?) -> String? {
+        guard let cleaned = cleanedAppVersion(raw) else { return nil }
+        return "v\(cleaned)"
+    }
+
     static func appVersionLabel(_ version: String?) -> String? {
-        guard let version = version?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty else { return nil }
-        return "Sanka \(version)"
+        guard let badge = appVersionBadge(version) else { return nil }
+        return "Sanka \(badge)"
     }
 
     private static let isoFractional: ISO8601DateFormatter = {

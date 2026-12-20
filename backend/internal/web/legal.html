@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg?pin" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?pin" />
   <script src="/static/appearance.js"></script>
-  <link rel="stylesheet" href="/static/web.css?pin" />
+  <link rel="stylesheet" href="/static/web.css?anim" />
 </head>
 <body class="public-page">
   <header class="public-header">
@@ -29,7 +29,7 @@
     <ul>
       <li><strong>Account information</strong>: Username, display name, password hash (Argon2id), and optional profile photo.</li>
       <li><strong>Location &amp; motion activity</strong>: GPS coordinates, speed, accuracy, and detected activity (walking, running, driving, stationary) solely to display live pins, path history, and Bubble arrival/departure alerts for groups you explicitly join and enable.</li>
-      <li><strong>Device status</strong>: Battery level, charging state, network type, device model, OS version, and app version. Your app version is visible to group members when you share device status with them. Push notification tokens (APNs/FCM) are used to deliver alerts.</li>
+      <li><strong>Device status</strong>: Battery level, charging state, network type, device model, OS version, and app version. Battery, network, and device details are shared only when sharing is active; your Sanka app version is visible in your private group member lists. Push notification tokens (APNs/FCM) are used to deliver alerts.</li>
       <li><strong>Messages &amp; notifications</strong>: Direct messages, private group chats, reactions, mute preferences, and inbox alerts. Group chat access follows membership: you can see messages sent after you join and lose access when you leave.</li>
     </ul>
     <h2>2. Privacy Controls &amp; Zero-Trust Visibility</h2>

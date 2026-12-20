@@ -706,4 +706,107 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(store.themeMode, .dark)
         XCTAssertTrue(store.setupWizardCompleted)
     }
+
+    @MainActor
+    func testChatMessageSenderAvatarDecodingAndRealtimeFallback() throws {
+        let withAvatar = try JSONDecoder().decode(ChatMessageDto.self, from: Data("""
+        {"id":"m1","thread_id":"t","sender_id":"u1","sender_name":"Ana",
+         "sender_avatar_color":"#0D9488","sender_avatar_url":"/api/v1/users/u1/avatar?v=3",
+         "body":"Hey","created_at":"2026-12-20T10:00:00Z"}
+        """.utf8))
+        XCTAssertEqual(withAvatar.senderAvatarColor, "#0D9488")
+        XCTAssertEqual(withAvatar.senderAvatarURL, "/api/v1/users/u1/avatar?v=3")
+
+        let legacy = try JSONDecoder().decode(ChatMessageDto.self, from: Data("""
+        {"id":"m0","thread_id":"t","sender_id":"u1","body":"Old","created_at":"2026-12-20T09:59:00Z"}
+        """.utf8))
+        XCTAssertNil(legacy.senderAvatarColor)
+        XCTAssertNil(legacy.senderAvatarURL)
+
+        let store = SankaInboxStore(api: SankaAPIClient(store: SessionStore()), currentUserId: { "me" }, isSignedIn: { true })
+        store.connected = true
+        let group = try JSONDecoder().decode(ChatThreadDto.self, from: Data(
+            #"{"id":"t","group_id":"g","peer":{"user_id":"g","display_name":"Family"}}"#.utf8
+        ))
+        store.applyThreads([group])
+
+        store.handle(SankaRealtimeEvent(type: "chat.message", payload: [
+            "thread_id": "t", "group_id": "g", "group_name": "Family",
+            "sender": [
+                "user_id": "a", "display_name": "Alex",
+                "avatar_color": "#10B981", "avatar_url": "/api/v1/users/a/avatar?v=2"
+            ],
+            "message": [
+                "id": "m2", "thread_id": "t", "sender_id": "a",
+                "body": "From WS", "created_at": "2026-12-20T10:01:00Z"
+            ]
+        ]))
+        let fallbackMsg = try XCTUnwrap(store.conversation("t").messages.first { $0.id == "m2" })
+        XCTAssertEqual(fallbackMsg.senderAvatarColor, "#10B981")
+        XCTAssertEqual(fallbackMsg.senderAvatarURL, "/api/v1/users/a/avatar?v=2")
+
+        store.handle(SankaRealtimeEvent(type: "chat.message", payload: [
+            "thread_id": "t", "group_id": "g", "group_name": "Family",
+            "sender": [
+                "user_id": "b", "display_name": "Bea",
+                "avatar_color": "#10B981", "avatar_url": "/api/v1/users/b/avatar?v=1"
+            ],
+            "message": [
+                "id": "m3", "thread_id": "t", "sender_id": "b",
+                "sender_avatar_color": "#7C3AED", "sender_avatar_url": "/api/v1/users/b/avatar?v=9",
+                "body": "Explicit", "created_at": "2026-12-20T10:02:00Z"
+            ]
+        ]))
+        let explicitMsg = try XCTUnwrap(store.conversation("t").messages.first { $0.id == "m3" })
+        XCTAssertEqual(explicitMsg.senderAvatarColor, "#7C3AED")
+        XCTAssertEqual(explicitMsg.senderAvatarURL, "/api/v1/users/b/avatar?v=9")
+    }
+
+    func testGroupMemberLiveResolvedAppVersion() throws {
+        let paused = try JSONDecoder().decode(GroupMemberLiveDto.self, from: Data("""
+        {"user_id":"u1","username":"ana","display_name":"Ana","avatar_color":"#0D9488",
+         "role":"member","sharing_visible":false,"app_version":"0.1.54"}
+        """.utf8))
+        XCTAssertEqual(paused.appVersion, "0.1.54")
+        XCTAssertNil(paused.device)
+        XCTAssertEqual(paused.resolvedAppVersion, "0.1.54")
+
+        let legacyDeviceOnly = try JSONDecoder().decode(GroupMemberLiveDto.self, from: Data("""
+        {"user_id":"u2","username":"ben","display_name":"Ben","avatar_color":"#448AFF",
+         "role":"member","sharing_visible":true,
+         "device":{"device_id":"d1","device_model":"iPhone","os_name":"iOS","os_version":"18.0",
+                   "app_version":"0.1.52","battery_level":80,"is_charging":false,
+                   "low_power_mode":false,"network_type":"wifi","location_permission":"always"}}
+        """.utf8))
+        XCTAssertNil(legacyDeviceOnly.appVersion)
+        XCTAssertEqual(legacyDeviceOnly.resolvedAppVersion, "0.1.52")
+
+        let blankTopLevel = try JSONDecoder().decode(GroupMemberLiveDto.self, from: Data("""
+        {"user_id":"u3","username":"cara","display_name":"Cara","avatar_color":"#F59E0B",
+         "role":"member","sharing_visible":true,"app_version":"   ",
+         "device":{"device_id":"d2","device_model":"iPhone","os_name":"iOS","os_version":"18.0",
+                   "app_version":"0.1.53","battery_level":55,"is_charging":true,
+                   "low_power_mode":false,"network_type":"wifi","location_permission":"always"}}
+        """.utf8))
+        XCTAssertEqual(blankTopLevel.resolvedAppVersion, "0.1.53")
+
+        let none = try JSONDecoder().decode(GroupMemberLiveDto.self, from: Data("""
+        {"user_id":"u4","username":"dan","display_name":"Dan","avatar_color":"#7C3AED",
+         "role":"member","sharing_visible":false}
+        """.utf8))
+        XCTAssertNil(none.resolvedAppVersion)
+    }
+
+    func testAppVersionFormattingBadgesAndLabels() {
+        XCTAssertEqual(SankaFormatting.appVersionBadge("0.1.54"), "v0.1.54")
+        XCTAssertEqual(SankaFormatting.appVersionBadge("v0.1.54"), "v0.1.54")
+        XCTAssertEqual(SankaFormatting.appVersionBadge(" V0.1.54 "), "v0.1.54")
+        XCTAssertNil(SankaFormatting.appVersionBadge("v"))
+        XCTAssertNil(SankaFormatting.appVersionBadge("   "))
+        XCTAssertNil(SankaFormatting.appVersionBadge(nil))
+
+        XCTAssertEqual(SankaFormatting.appVersionLabel("0.1.54"), "Sanka v0.1.54")
+        XCTAssertEqual(SankaFormatting.appVersionLabel("v0.1.54"), "Sanka v0.1.54")
+        XCTAssertNil(SankaFormatting.appVersionLabel(""))
+    }
 }

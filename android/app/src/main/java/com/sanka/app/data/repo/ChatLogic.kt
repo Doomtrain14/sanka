@@ -55,8 +55,24 @@ internal fun InboxState.withMessage(event: ChatMessageEvent, mine: Boolean, view
         val group = existing?.peer?.takeIf { existing.isGroup } ?: ChatPeerDto(groupId, displayName = "Group chat")
         group.copy(displayName = event.groupName?.takeIf { it.isNotBlank() } ?: group.displayName)
     } else existing?.peer ?: event.sender
-    val message = if (groupId != null && event.message.senderName.isNullOrBlank() && event.sender.userId == event.message.senderId) {
-        event.message.copy(senderName = event.sender.displayName.ifBlank { event.sender.username })
+    val senderMatches = event.sender.userId == event.message.senderId
+    val resolvedSenderName = if (groupId != null && event.message.senderName.isNullOrBlank() && senderMatches) {
+        event.sender.displayName.ifBlank { event.sender.username }
+    } else event.message.senderName
+    val resolvedAvatarColor = event.message.senderAvatarColor?.takeIf { it.isNotBlank() }
+        ?: event.sender.avatarColor.takeIf { senderMatches && it.isNotBlank() }
+    val resolvedAvatarUrl = event.message.senderAvatarUrl?.takeIf { it.isNotBlank() }
+        ?: event.sender.avatarUrl?.takeIf { senderMatches && it.isNotBlank() }
+    val message = if (
+        resolvedSenderName != event.message.senderName ||
+        resolvedAvatarColor != event.message.senderAvatarColor ||
+        resolvedAvatarUrl != event.message.senderAvatarUrl
+    ) {
+        event.message.copy(
+            senderName = resolvedSenderName,
+            senderAvatarColor = resolvedAvatarColor,
+            senderAvatarUrl = resolvedAvatarUrl
+        )
     } else event.message
     val updated = (existing ?: ChatThreadDto(id = id, peer = peer)).copy(
         peer = peer,

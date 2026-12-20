@@ -230,8 +230,8 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 			if m.AvatarURL != updatedAlice.AvatarURL {
 				t.Fatalf("expected Bob to see Alice's avatar_url %q, got %q", updatedAlice.AvatarURL, m.AvatarURL)
 			}
-			if m.Device.BatteryLevel != 82 || m.Device.DeviceModel != "iPhone 16 Pro" || m.Device.AppVersion != "0.1.43" {
-				t.Fatalf("unexpected device telemetry: %+v", m.Device)
+			if m.AppVersion != "0.1.43" || m.Device.BatteryLevel != 82 || m.Device.DeviceModel != "iPhone 16 Pro" || m.Device.AppVersion != "0.1.43" {
+				t.Fatalf("unexpected device telemetry: app=%q device=%+v", m.AppVersion, m.Device)
 			}
 		}
 	}
@@ -481,12 +481,23 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		}
 	})
 
-	// 10. Per-group sharing pause immediately hides Alice's location & device info from Bob
+	// 10. Per-group sharing pause immediately hides Alice's location & device info from Bob (app version remains visible to group members)
 	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/my-settings", alicePair.AccessToken, map[string]any{
 		"sharing_enabled": false,
 	}, http.StatusOK, nil)
 	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/members/"+alicePair.User.ID.String()+"/history", bobPair.AccessToken, nil, http.StatusForbidden, nil)
-	checkMemberVersion("")
+	checkMemberVersion("0.1.43")
+	var pausedLive struct {
+		Members []locations.GroupMemberLive `json:"members"`
+	}
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/live", bobPair.AccessToken, nil, http.StatusOK, &pausedLive)
+	for _, m := range pausedLive.Members {
+		if m.UserID == alicePair.User.ID {
+			if m.SharingVisible || m.Location != nil || m.Device != nil || m.AppVersion != "0.1.43" {
+				t.Fatalf("paused member must hide location/device while retaining app_version, got %+v", m)
+			}
+		}
+	}
 
 	// 11. Join codes: bare lowercase 8-char codes work and re-entering a code as an existing member never burns a use
 	var famGroup groups.Group
@@ -701,11 +712,26 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		}
 		doJSON(t, ts.Client(), http.MethodPost, chats, adminPair.AccessToken, map[string]any{"group_id": privGroup.ID}, http.StatusNotFound, nil)
 		base := chats + "/" + room.ID.String()
+		// Give Alice a profile photo so group chat messages carry sender_avatar_url and color.
+		putAv, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/v1/me/avatar", bytes.NewReader(png1x1))
+		putAv.Header.Set("Authorization", "Bearer "+alicePair.AccessToken)
+		putAv.Header.Set("Content-Type", "image/png")
+		putAvResp, err := ts.Client().Do(putAv)
+		if err != nil || putAvResp.StatusCode != http.StatusOK {
+			t.Fatalf("re-upload alice avatar failed: %v", err)
+		}
+		var aliceWithPhoto auth.User
+		_ = json.NewDecoder(putAvResp.Body).Decode(&aliceWithPhoto)
+		putAvResp.Body.Close()
+
 		doJSON(t, ts.Client(), http.MethodPut, base+"/mute", bobPair.AccessToken, map[string]bool{"muted": true}, http.StatusOK, nil)
 		silent := connect(t, bobPair, "bob-android")
 		audible := connect(t, adminPair, "adm-1")
 		var msg chat.Message
 		doJSON(t, ts.Client(), http.MethodPost, base+"/messages", alicePair.AccessToken, map[string]string{"body": "Everyone ready?"}, http.StatusCreated, &msg)
+		if msg.SenderAvatarURL != aliceWithPhoto.AvatarURL || msg.SenderAvatarColor == "" {
+			t.Fatalf("expected sender avatar metadata on sent group message, got %+v", msg)
+		}
 		for socket, wantMuted := range map[*websocket.Conn]bool{silent: true, audible: false} {
 			var event struct {
 				Type    string `json:"type"`
@@ -719,7 +745,8 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 			err := wsjson.Read(readCtx, socket, &event)
 			cancel()
 			if err != nil || event.Type != "chat.message" || event.Payload.GroupID != famGroup.ID ||
-				event.Payload.Muted != wantMuted || event.Payload.Message.ID != msg.ID {
+				event.Payload.Muted != wantMuted || event.Payload.Message.ID != msg.ID ||
+				event.Payload.Message.SenderAvatarURL != aliceWithPhoto.AvatarURL {
 				t.Fatalf("incorrect group message delivery: %+v, %v", event, err)
 			}
 		}
@@ -729,8 +756,13 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 			t.Fatalf("incorrect push and silent recipients: %+v, %v", recipients, err)
 		}
 		bobRoom := listChats(bobPair.AccessToken).Threads[0]
-		if bobRoom.ID != room.ID || !bobRoom.Muted || bobRoom.UnreadCount != 1 || bobRoom.LastMessage == nil || bobRoom.LastMessage.SenderName != "Alice" {
+		if bobRoom.ID != room.ID || !bobRoom.Muted || bobRoom.UnreadCount != 1 || bobRoom.LastMessage == nil ||
+			bobRoom.LastMessage.SenderName != "Alice" || bobRoom.LastMessage.SenderAvatarURL != aliceWithPhoto.AvatarURL {
 			t.Fatalf("missing group sender or unread in silent chat: %+v", bobRoom)
+		}
+		doJSON(t, ts.Client(), http.MethodGet, base+"/messages", bobPair.AccessToken, nil, http.StatusOK, &page)
+		if len(page.Messages) != 1 || page.Messages[0].SenderAvatarURL != aliceWithPhoto.AvatarURL || page.Messages[0].SenderAvatarColor == "" {
+			t.Fatalf("expected sender avatar metadata in group message history, got %+v", page.Messages)
 		}
 		reaction := base + "/messages/" + msg.ID.String() + "/reaction"
 		react := func(token, emoji string, count int) {

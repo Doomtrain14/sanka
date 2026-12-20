@@ -208,6 +208,14 @@ final class SankaInboxStore: ObservableObject {
         if let groupId = ev.groupId, removedGroupIds.contains(groupId) { return }
         var msg = ev.message
         if msg.senderName?.isEmpty != false { msg.senderName = ev.sender.nameOrUsername }
+        if msg.senderAvatarColor?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+           !ev.sender.avatarColor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            msg.senderAvatarColor = ev.sender.avatarColor
+        }
+        if msg.senderAvatarURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+           let url = ev.sender.avatarURL, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            msg.senderAvatarURL = url
+        }
         let mine = msg.senderId == currentUserId()
         let viewing = !mine && readingThreadId == ev.threadId
         let known = thread(ev.threadId) != nil
