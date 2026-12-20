@@ -76,12 +76,18 @@ fun OnboardingScreen(
     onOAuthError: (String) -> Unit = {}
 ) {
     val defaultCloudUrl = BuildConfig.SANKA_CLOUD_URL.trimEnd('/')
-    val initialServer = state.serverUrl.ifBlank { defaultCloudUrl }
-    var serverInput by rememberSaveable(state.serverUrl) { mutableStateOf(initialServer) }
+    val activeServerUrl = state.serverUrl.ifBlank { defaultCloudUrl }
+    fun isCloudUrl(url: String): Boolean {
+        val clean = url.trim().trimEnd('/')
+        return clean.isBlank() || clean.equals(defaultCloudUrl, ignoreCase = true)
+    }
+    var serverInput by rememberSaveable(state.serverUrl) {
+        mutableStateOf(if (isCloudUrl(state.serverUrl)) "" else state.serverUrl)
+    }
     var showCustomServer by rememberSaveable(state.serverUrl, state.pendingInviteToken) {
         mutableStateOf(
             state.pendingInviteToken.isNotBlank() ||
-                (state.serverUrl.isNotBlank() && state.serverUrl.trimEnd('/') != defaultCloudUrl)
+                (state.serverUrl.isNotBlank() && !isCloudUrl(state.serverUrl))
         )
     }
     var useSecondaryAuthTab by rememberSaveable(state.pendingInviteToken) {
@@ -94,14 +100,15 @@ fun OnboardingScreen(
     var password by rememberSaveable { mutableStateOf("") }
 
     val isOpenRegistration = state.registrationMode == "open"
+    val canSignUpWithUsername = isOpenRegistration && state.passwordSignupEnabled
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val animSeconds = rememberOnboardingClockSeconds()
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var iconCenter by remember { mutableStateOf<Offset?>(null) }
 
     LaunchedEffect(Unit) {
-        if (!state.serverChecked && initialServer.isNotBlank()) {
-            onCheckServer(initialServer)
+        if (!state.serverChecked && activeServerUrl.isNotBlank()) {
+            onCheckServer(activeServerUrl)
         }
     }
 
@@ -135,7 +142,7 @@ fun OnboardingScreen(
                     OnboardingHeroHeader(
                         seconds = animSeconds,
                         darkTheme = darkTheme,
-                        serverInput = serverInput,
+                        serverInput = activeServerUrl,
                         defaultCloudUrl = defaultCloudUrl,
                         serverChecked = state.serverChecked,
                         isLoading = state.isLoading,
@@ -146,7 +153,12 @@ fun OnboardingScreen(
                                 y = pos.y - rootOrigin.y + sz.height * 0.5f
                             )
                         },
-                        onToggleServerCard = { showCustomServer = !showCustomServer }
+                        onToggleServerCard = {
+                            showCustomServer = !showCustomServer
+                            if (showCustomServer && isCloudUrl(serverInput)) {
+                                serverInput = ""
+                            }
+                        }
                     )
 
                     AnimatedVisibility(visible = showCustomServer) {
@@ -159,7 +171,8 @@ fun OnboardingScreen(
                                 Text("Server Selection", style = MaterialTheme.typography.titleMedium)
                                 TextButton(onClick = {
                                     showCustomServer = false
-                                    serverInput = defaultCloudUrl
+                                    serverInput = ""
+                                    useSecondaryAuthTab = false
                                     onCheckServer(defaultCloudUrl)
                                 }) {
                                     Text("Use Sanka Cloud")
@@ -306,36 +319,40 @@ fun OnboardingScreen(
                                         }
                                     }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        if (!useSecondaryAuthTab) {
-                                            SankaPrimaryButton(
-                                                text = "Sign In",
-                                                onClick = { useSecondaryAuthTab = false },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            SankaSecondaryButton(
-                                                text = secondaryLabel,
-                                                onClick = { useSecondaryAuthTab = true },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        } else {
-                                            SankaSecondaryButton(
-                                                text = "Sign In",
-                                                onClick = { useSecondaryAuthTab = false },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            SankaPrimaryButton(
-                                                text = secondaryLabel,
-                                                onClick = { useSecondaryAuthTab = true },
-                                                modifier = Modifier.weight(1f)
-                                            )
+                                    val showSecondaryTab = canSignUpWithUsername || !isOpenRegistration
+                                    val effectiveSecondary = useSecondaryAuthTab && showSecondaryTab
+                                    if (showSecondaryTab) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            if (!effectiveSecondary) {
+                                                SankaPrimaryButton(
+                                                    text = "Sign In",
+                                                    onClick = { useSecondaryAuthTab = false },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                SankaSecondaryButton(
+                                                    text = secondaryLabel,
+                                                    onClick = { useSecondaryAuthTab = true },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            } else {
+                                                SankaSecondaryButton(
+                                                    text = "Sign In",
+                                                    onClick = { useSecondaryAuthTab = false },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                SankaPrimaryButton(
+                                                    text = secondaryLabel,
+                                                    onClick = { useSecondaryAuthTab = true },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
                                         }
                                     }
 
-                                    if (useSecondaryAuthTab && !isOpenRegistration) {
+                                    if (effectiveSecondary && !isOpenRegistration) {
                                         com.sanka.app.ui.components.SankaCodeField(
                                             value = inviteToken,
                                             onValueChange = { inviteToken = it },
@@ -345,7 +362,7 @@ fun OnboardingScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
-                                    if (useSecondaryAuthTab) {
+                                    if (effectiveSecondary) {
                                         OutlinedTextField(
                                             value = displayName,
                                             onValueChange = { displayName = it },
@@ -367,14 +384,14 @@ fun OnboardingScreen(
                                     OutlinedTextField(
                                         value = password,
                                         onValueChange = { password = it },
-                                        label = { Text(if (useSecondaryAuthTab) "Password (min 8 chars)" else "Password") },
+                                        label = { Text(if (effectiveSecondary) "Password (min 8 chars)" else "Password") },
                                         visualTransformation = PasswordVisualTransformation(),
                                         singleLine = true,
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     )
 
-                                    if (useSecondaryAuthTab && isOpenRegistration) {
+                                    if (effectiveSecondary && canSignUpWithUsername) {
                                         SankaPrimaryButton(
                                             text = "Create Account",
                                             icon = Icons.Rounded.PersonAdd,
@@ -382,7 +399,7 @@ fun OnboardingScreen(
                                             onClick = { onRegisterOpen(username, displayName, password) },
                                             modifier = Modifier.fillMaxWidth()
                                         )
-                                    } else if (useSecondaryAuthTab) {
+                                    } else if (effectiveSecondary) {
                                         SankaPrimaryButton(
                                             text = "Create Account",
                                             icon = Icons.Rounded.Key,
@@ -419,7 +436,7 @@ fun OnboardingScreen(
                             SankaPrimaryButton(
                                 text = "Retry Connection",
                                 icon = Icons.Rounded.CloudDone,
-                                onClick = { onCheckServer(serverInput) },
+                                onClick = { onCheckServer(serverInput.ifBlank { defaultCloudUrl }) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -436,7 +453,10 @@ fun OnboardingScreen(
                 }
 
                 if (!showCustomServer) {
-                    TextButton(onClick = { showCustomServer = true }) {
+                    TextButton(onClick = {
+                        if (isCloudUrl(serverInput)) serverInput = ""
+                        showCustomServer = true
+                    }) {
                         Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Self-hosting? Connect to a custom server")

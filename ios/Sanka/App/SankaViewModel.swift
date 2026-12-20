@@ -90,6 +90,7 @@ final class SankaViewModel: ObservableObject {
     @Published var serverInitialized: Bool = true
     @Published var serverVersion: String = ""
     @Published var registrationMode: String = "invite_only"
+    @Published var passwordSignupEnabled: Bool = false
     @Published var billingEnabled: Bool = false
     @Published var oauthProviders: [String] = []
     @Published var googleClientId: String = ""
@@ -503,6 +504,9 @@ final class SankaViewModel: ObservableObject {
 
     private func handleRealtimeEvent(_ ev: SankaRealtimeEvent) {
         switch ev.type {
+        case "session.revoked":
+            let reason = ev.payload["reason"] as? String
+            endExpiredSession(reason: reason)
         case "member.location", "member.device", "member.profile":
             requestLiveRefresh()
         case "bubble.triggered":
@@ -594,6 +598,7 @@ final class SankaViewModel: ObservableObject {
             serverInitialized = status.initialized
             serverVersion = status.version
             registrationMode = status.registrationMode ?? "invite_only"
+            passwordSignupEnabled = status.passwordSignupEnabled ?? (registrationMode != "open")
             billingEnabled = status.billingEnabled ?? false
             oauthProviders = status.oauthProviders ?? []
             googleClientId = status.googleClientId ?? ""
@@ -898,11 +903,18 @@ final class SankaViewModel: ObservableObject {
     }
 
     /// The server rejected this device's session (revoked, expired, or account disabled): ask to sign in again.
-    private func endExpiredSession() {
+    private func endExpiredSession(reason: String? = nil) {
         guard isAuthenticated else { return }
         locationTracker.stop()
         clearLocalSession()
-        errorMessage = "Your session expired. Please sign in again."
+        switch reason {
+        case "account_deleted":
+            errorMessage = "Your account was removed by an administrator."
+        case "account_suspended":
+            errorMessage = "Your account has been suspended by an administrator."
+        default:
+            errorMessage = "Your session expired. Please sign in again."
+        }
     }
 
     private func clearLocalSession() {

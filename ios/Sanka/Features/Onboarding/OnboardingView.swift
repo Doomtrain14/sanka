@@ -25,6 +25,10 @@ struct OnboardingView: View {
         vm.registrationMode == "open"
     }
 
+    private var canSignUpWithUsername: Bool {
+        isOpenRegistration && vm.passwordSignupEnabled
+    }
+
     private var supportsAppleOAuth: Bool {
         vm.oauthProviders.contains("apple")
     }
@@ -34,13 +38,19 @@ struct OnboardingView: View {
     }
 
     private var serverLabel: String {
-        let clean = serverInput.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let active = vm.serverURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let cloud = SankaViewModel.defaultCloudURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if clean.isEmpty || clean.caseInsensitiveCompare(cloud) == .orderedSame {
+        if active.isEmpty || active.caseInsensitiveCompare(cloud) == .orderedSame {
             return "Sanka Cloud"
         }
-        let withScheme = (clean.hasPrefix("http://") || clean.hasPrefix("https://")) ? clean : "https://\(clean)"
-        return URL(string: withScheme)?.host ?? clean
+        let withScheme = (active.hasPrefix("http://") || active.hasPrefix("https://")) ? active : "https://\(active)"
+        return URL(string: withScheme)?.host ?? active
+    }
+
+    private func isCloudURL(_ url: String) -> Bool {
+        let clean = url.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let cloud = SankaViewModel.defaultCloudURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return clean.isEmpty || clean.caseInsensitiveCompare(cloud) == .orderedSame
     }
 
     var body: some View {
@@ -72,6 +82,9 @@ struct OnboardingView: View {
                                 SankaHaptics.tap()
                                 withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                                     showCustomServer.toggle()
+                                    if showCustomServer && isCloudURL(serverInput) {
+                                        serverInput = ""
+                                    }
                                 }
                             }
                         )
@@ -85,7 +98,8 @@ struct OnboardingView: View {
                                 Button("Use Sanka Cloud") {
                                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                                         showCustomServer = false
-                                        serverInput = SankaViewModel.defaultCloudURL
+                                        serverInput = ""
+                                        if authMode == .invite { authMode = .signIn }
                                     }
                                     Task { await vm.checkServer(SankaViewModel.defaultCloudURL) }
                                 }
@@ -200,32 +214,36 @@ struct OnboardingView: View {
                                     }
                                 }
 
-                                HStack(spacing: 10) {
-                                    Button("Sign In") { withAnimation { authMode = .signIn } }
-                                        .buttonStyle(authMode == .signIn ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
-                                    if isOpenRegistration {
-                                        Button("Create Account") { withAnimation { authMode = .signUp } }
-                                            .buttonStyle(authMode == .signUp ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
-                                    } else {
-                                        Button("Use Invite") { withAnimation { authMode = .invite } }
-                                            .buttonStyle(authMode == .invite ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                if canSignUpWithUsername || !isOpenRegistration {
+                                    HStack(spacing: 10) {
+                                        Button("Sign In") { withAnimation { authMode = .signIn } }
+                                            .buttonStyle(authMode == .signIn ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                        if canSignUpWithUsername {
+                                            Button("Create Account") { withAnimation { authMode = .signUp } }
+                                                .buttonStyle(authMode == .signUp ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                        } else {
+                                            Button("Use Invite") { withAnimation { authMode = .invite } }
+                                                .buttonStyle(authMode == .invite ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                        }
                                     }
                                 }
 
-                                if authMode == .invite {
+                                let effectiveMode: AuthMode = (authMode == .signUp && !canSignUpWithUsername) ? .signIn : authMode
+
+                                if effectiveMode == .invite {
                                     SankaCodeField(text: $inviteToken, placeholder: "SNK-XXXX-XXXX or paste link", allowLinks: true)
                                         .frame(height: 22)
                                         .padding(12)
                                         .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
                                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
                                 }
-                                if authMode == .signUp || authMode == .invite {
+                                if effectiveMode == .signUp || effectiveMode == .invite {
                                     styledField("Display Name", text: $displayName)
                                 }
                                 styledField("Username", text: $username)
-                                styledSecureField(authMode == .signIn ? "Password" : "Password (min 8 chars)", text: $password)
+                                styledSecureField(effectiveMode == .signIn ? "Password" : "Password (min 8 chars)", text: $password)
 
-                                switch authMode {
+                                switch effectiveMode {
                                 case .signIn:
                                     Button {
                                         Task { await vm.login(username: username, password: password) }
@@ -249,7 +267,7 @@ struct OnboardingView: View {
                                     .buttonStyle(SankaPrimaryButtonStyle())
                                 }
 
-                                if authMode == .signUp || authMode == .invite {
+                                if effectiveMode == .signUp || effectiveMode == .invite || supportsAppleOAuth || supportsGoogleOAuth {
                                     HStack(spacing: 12) {
                                         if let url = URL(string: vm.privacyURL) {
                                             Link("Privacy Policy", destination: url)
@@ -277,7 +295,7 @@ struct OnboardingView: View {
                                 .padding(.vertical, 8)
                             } else {
                                 Button {
-                                    Task { await vm.checkServer(serverInput) }
+                                    Task { await vm.checkServer(serverInput.isEmpty ? SankaViewModel.defaultCloudURL : serverInput) }
                                 } label: {
                                     Label("Retry Connection", systemImage: "arrow.clockwise")
                                 }
@@ -296,7 +314,10 @@ struct OnboardingView: View {
 
                     if !showCustomServer {
                         Button {
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { showCustomServer = true }
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                if isCloudURL(serverInput) { serverInput = "" }
+                                showCustomServer = true
+                            }
                         } label: {
                             Label("Self-hosting? Connect to a custom server", systemImage: "server.rack")
                                 .font(.footnote.weight(.medium))
@@ -319,8 +340,10 @@ struct OnboardingView: View {
         }
         .onAppear {
             let initial = vm.serverURL.isEmpty ? SankaViewModel.defaultCloudURL : vm.serverURL
-            serverInput = initial
-            if initial != SankaViewModel.defaultCloudURL {
+            if isCloudURL(initial) {
+                serverInput = ""
+            } else {
+                serverInput = initial
                 showCustomServer = true
             }
             if !vm.pendingInviteToken.isEmpty {
@@ -332,7 +355,7 @@ struct OnboardingView: View {
                 Task {
                     await vm.checkServer(initial)
                     if vm.registrationMode == "open" && authMode == .invite && inviteToken.isEmpty {
-                        authMode = .signUp
+                        authMode = vm.passwordSignupEnabled ? .signUp : .signIn
                     }
                 }
             }

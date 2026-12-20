@@ -8,6 +8,7 @@ data class SystemStatusResponse(
     val initialized: Boolean,
     val version: String = "",
     @SerialName("registration_mode") val registrationMode: String = "invite_only",
+    @SerialName("password_signup_enabled") val passwordSignupEnabled: Boolean? = null,
     @SerialName("billing_enabled") val billingEnabled: Boolean = false,
     @SerialName("oauth_providers") val oauthProviders: List<String> = emptyList(),
     @SerialName("google_client_id") val googleClientId: String = "",

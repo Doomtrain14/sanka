@@ -1201,6 +1201,11 @@ func (s *Service) AuthenticateMiddleware(next http.Handler) http.Handler {
 			http.Error(w, `{"error":"invalid or expired token"}`, http.StatusUnauthorized)
 			return
 		}
+		var isActive bool
+		if err := s.pool.QueryRow(r.Context(), `SELECT is_active FROM users WHERE id = $1`, claims.UserID).Scan(&isActive); err != nil || !isActive {
+			http.Error(w, `{"error":"account is no longer active"}`, http.StatusUnauthorized)
+			return
+		}
 		ctx := context.WithValue(r.Context(), claimsContextKey, claims)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

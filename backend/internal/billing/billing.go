@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,6 +59,7 @@ type Entitlements struct {
 
 type Service struct {
 	pool *pgxpool.Pool
+	mu   sync.RWMutex
 	cfg  Config
 }
 
@@ -80,19 +83,70 @@ func NewService(pool *pgxpool.Pool, cfg Config) *Service {
 }
 
 func (s *Service) Enabled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.cfg.Enabled
 }
 
 func (s *Service) FreeHistoryDays() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.cfg.FreeHistoryDays
 }
 
 func (s *Service) ProHistoryDays() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.cfg.ProHistoryDays
 }
 
 func (s *Service) Settings() Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.cfg
+}
+
+// UpdateLimits applies live admin-configured tier limits safely at runtime.
+func (s *Service) UpdateLimits(freeHistoryDays, proHistoryDays, freeMaxGroups, freeMaxBubbles, circleMaxMembers *int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if freeHistoryDays != nil && *freeHistoryDays >= 1 && *freeHistoryDays <= 365 {
+		s.cfg.FreeHistoryDays = *freeHistoryDays
+	}
+	if proHistoryDays != nil && *proHistoryDays >= 1 && *proHistoryDays <= 365 {
+		s.cfg.ProHistoryDays = *proHistoryDays
+	}
+	if s.cfg.ProHistoryDays < s.cfg.FreeHistoryDays {
+		s.cfg.ProHistoryDays = s.cfg.FreeHistoryDays
+	}
+	if freeMaxGroups != nil && *freeMaxGroups >= 1 && *freeMaxGroups <= 100 {
+		s.cfg.FreeMaxGroups = *freeMaxGroups
+	}
+	if freeMaxBubbles != nil && *freeMaxBubbles >= 1 && *freeMaxBubbles <= 100 {
+		s.cfg.FreeMaxBubbles = *freeMaxBubbles
+	}
+	if circleMaxMembers != nil && *circleMaxMembers >= 2 && *circleMaxMembers <= 50 {
+		s.cfg.CircleMaxMembers = *circleMaxMembers
+	}
+}
+
+// ApplySavedSettings overlays persisted admin server_settings values onto billing limits at boot.
+func (s *Service) ApplySavedSettings(saved map[string]string) {
+	parseOpt := func(key string) *int {
+		if raw, ok := saved[key]; ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil {
+				return &n
+			}
+		}
+		return nil
+	}
+	s.UpdateLimits(
+		parseOpt("free_history_days"),
+		parseOpt("pro_history_days"),
+		parseOpt("free_max_groups"),
+		parseOpt("free_max_bubbles"),
+		parseOpt("circle_max_members"),
+	)
 }
 
 // SetManualSubscription lets an admin grant or revoke a manual Pro or Circle Pass entitlement.

@@ -71,6 +71,7 @@ data class SankaUiState(
     val serverInitialized: Boolean = true,
     val serverVersion: String = "",
     val registrationMode: String = "invite_only",
+    val passwordSignupEnabled: Boolean = false,
     val billingEnabled: Boolean = false,
     val oauthProviders: List<String> = emptyList(),
     val googleClientId: String = "",
@@ -233,23 +234,27 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         startLivePollFallback()
     }
 
+    private fun forceLogoutLocally(message: String) {
+        if (!_state.value.isAuthenticated) return
+        LocationForegroundService.stop(app)
+        historyCache.clear()
+        repo.endLocalSession()
+        inbox.reset()
+        _state.update {
+            SankaUiState(
+                serverUrl = repo.store.serverUrl,
+                serverChecked = repo.store.serverUrl.isNotBlank(),
+                themeMode = repo.store.themeMode,
+                accentColorHex = repo.store.accentColorHex,
+                errorMessage = message
+            )
+        }
+    }
+
     private fun observeSessionExpiry() {
         viewModelScope.launch {
             repo.sessionExpired.collect {
-                if (!_state.value.isAuthenticated) return@collect
-                LocationForegroundService.stop(app)
-                historyCache.clear()
-                repo.endLocalSession()
-                inbox.reset()
-                _state.update {
-                    SankaUiState(
-                        serverUrl = repo.store.serverUrl,
-                        serverChecked = repo.store.serverUrl.isNotBlank(),
-                        themeMode = repo.store.themeMode,
-                        accentColorHex = repo.store.accentColorHex,
-                        errorMessage = "Your session expired. Please sign in again."
-                    )
-                }
+                forceLogoutLocally("Your session expired. Please sign in again.")
             }
         }
     }
@@ -428,6 +433,15 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.realtimeEvents.collect { ev ->
                 when (ev.type) {
+                    "session.revoked" -> {
+                        val raw = ev.rawPayload
+                        val msg = when {
+                            raw.contains("account_deleted") -> "Your account was removed by an administrator."
+                            raw.contains("account_suspended") -> "Your account has been suspended by an administrator."
+                            else -> "Your session expired. Please sign in again."
+                        }
+                        forceLogoutLocally(msg)
+                    }
                     "member.location", "member.device", "member.profile" -> requestLiveRefresh()
                 }
             }
@@ -631,6 +645,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         serverInitialized = status.initialized,
                         serverVersion = status.version,
                         registrationMode = status.registrationMode,
+                        passwordSignupEnabled = status.passwordSignupEnabled ?: (status.registrationMode != "open"),
                         billingEnabled = status.billingEnabled,
                         oauthProviders = status.oauthProviders,
                         googleClientId = status.googleClientId

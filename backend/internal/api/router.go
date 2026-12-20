@@ -251,12 +251,102 @@ func (s *Server) registrationMode() string {
 	return "invite_only"
 }
 
+type runtimeServerConfig struct {
+	RegistrationMode      string `json:"registration_mode"`
+	AllowPasswordSignup   bool   `json:"allow_password_signup"`
+	AllowUsernameChange   bool   `json:"allow_username_change"`
+	AuditLogRetentionDays int    `json:"audit_log_retention_days"`
+	SupportEmail          string `json:"support_email"`
+	FreeHistoryDays       int    `json:"free_history_days"`
+	ProHistoryDays        int    `json:"pro_history_days"`
+	FreeMaxGroups         int    `json:"free_max_groups"`
+	FreeMaxBubbles        int    `json:"free_max_bubbles"`
+	CircleMaxMembers      int    `json:"circle_max_members"`
+}
+
+func (s *Server) loadRuntimeConfig(r *http.Request) runtimeServerConfig {
+	regMode := s.registrationMode()
+	// Sanka Cloud (open registration) disables username/password signup by default so cloud users
+	// sign in with Apple or Google, while admins can still toggle it live in /admin.
+	cfg := runtimeServerConfig{
+		RegistrationMode:      regMode,
+		AllowPasswordSignup:   regMode != "open",
+		AllowUsernameChange:   true,
+		AuditLogRetentionDays: 30,
+		SupportEmail:          s.opts.SupportEmail,
+		FreeHistoryDays:       3,
+		ProHistoryDays:        30,
+		FreeMaxGroups:         2,
+		FreeMaxBubbles:        2,
+		CircleMaxMembers:      6,
+	}
+	if s.billing != nil {
+		b := s.billing.Settings()
+		cfg.FreeHistoryDays = b.FreeHistoryDays
+		cfg.ProHistoryDays = b.ProHistoryDays
+		cfg.FreeMaxGroups = b.FreeMaxGroups
+		cfg.FreeMaxBubbles = b.FreeMaxBubbles
+		cfg.CircleMaxMembers = b.CircleMaxMembers
+	}
+	saved, err := s.auth.GetAllServerSettings(r.Context())
+	if err != nil {
+		return cfg
+	}
+	if v := strings.TrimSpace(saved["registration_mode"]); v == "open" || v == "invite_only" {
+		cfg.RegistrationMode = v
+		if _, explicit := saved["allow_password_signup"]; !explicit {
+			cfg.AllowPasswordSignup = v != "open"
+		}
+	}
+	if v, ok := saved["allow_password_signup"]; ok {
+		cfg.AllowPasswordSignup = strings.EqualFold(strings.TrimSpace(v), "true")
+	}
+	if v, ok := saved["allow_username_change"]; ok {
+		cfg.AllowUsernameChange = strings.EqualFold(strings.TrimSpace(v), "true")
+	}
+	if v, ok := saved["audit_log_retention_days"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
+			cfg.AuditLogRetentionDays = n
+		}
+	}
+	if v := strings.TrimSpace(saved["support_email"]); v != "" {
+		cfg.SupportEmail = v
+	}
+	if v, ok := saved["free_history_days"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
+			cfg.FreeHistoryDays = n
+		}
+	}
+	if v, ok := saved["pro_history_days"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
+			cfg.ProHistoryDays = n
+		}
+	}
+	if v, ok := saved["free_max_groups"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
+			cfg.FreeMaxGroups = n
+		}
+	}
+	if v, ok := saved["free_max_bubbles"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
+			cfg.FreeMaxBubbles = n
+		}
+	}
+	if v, ok := saved["circle_max_members"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 2 {
+			cfg.CircleMaxMembers = n
+		}
+	}
+	return cfg
+}
+
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	initialized, err := s.auth.IsInitialized(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed to query system status")
 		return
 	}
+	rcfg := s.loadRuntimeConfig(r)
 	billingEnabled := s.billing != nil && s.billing.Enabled()
 	oauthProviders := []string{}
 	googleClientID := ""
@@ -265,15 +355,16 @@ func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 		googleClientID = s.oauth.GoogleWebClientID()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"initialized":       initialized,
-		"version":           version.Version,
-		"registration_mode": s.registrationMode(),
-		"billing_enabled":   billingEnabled,
-		"oauth_providers":   oauthProviders,
-		"google_client_id":  googleClientID,
-		"privacy_url":       s.opts.LegalPrivacyURL,
-		"terms_url":         s.opts.LegalTermsURL,
-		"support_url":       s.opts.SupportURL,
+		"initialized":             initialized,
+		"version":                 version.Version,
+		"registration_mode":       rcfg.RegistrationMode,
+		"password_signup_enabled": rcfg.AllowPasswordSignup,
+		"billing_enabled":         billingEnabled,
+		"oauth_providers":         oauthProviders,
+		"google_client_id":        googleClientID,
+		"privacy_url":             s.opts.LegalPrivacyURL,
+		"terms_url":               s.opts.LegalTermsURL,
+		"support_url":             s.opts.SupportURL,
 	})
 }
 
@@ -294,6 +385,7 @@ func (s *Server) handleOAuthSignIn(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	rcfg := s.loadRuntimeConfig(r)
 	pair, created, err := s.auth.LoginOrRegisterOAuth(
 		r.Context(),
 		s.oauth,
@@ -303,7 +395,7 @@ func (s *Server) handleOAuthSignIn(w http.ResponseWriter, r *http.Request) {
 		body.DisplayName,
 		body.InviteToken,
 		body.DeviceID,
-		s.registrationMode() == "open",
+		rcfg.RegistrationMode == "open",
 	)
 	if err != nil {
 		switch {
@@ -334,8 +426,13 @@ func (s *Server) handleOAuthSignIn(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRegisterOpen(w http.ResponseWriter, r *http.Request) {
-	if s.registrationMode() != "open" {
+	rcfg := s.loadRuntimeConfig(r)
+	if rcfg.RegistrationMode != "open" {
 		writeErr(w, http.StatusForbidden, auth.ErrRegistrationClosed.Error())
+		return
+	}
+	if !rcfg.AllowPasswordSignup {
+		writeErr(w, http.StatusForbidden, "username registration is disabled on Sanka Cloud; please continue with Apple or Google")
 		return
 	}
 	var body struct {
@@ -366,6 +463,10 @@ func (s *Server) handleRegisterOpen(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleChangeUsernameOnce(w http.ResponseWriter, r *http.Request) {
+	if !s.loadRuntimeConfig(r).AllowUsernameChange {
+		writeErr(w, http.StatusForbidden, "username changes are disabled by the server administrator")
+		return
+	}
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var body struct {
 		Username string `json:"username"`
@@ -419,7 +520,7 @@ func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.hub != nil {
-		s.hub.DisconnectUser(claims.UserID)
+		s.hub.RevokeUser(r.Context(), claims.UserID, "account_deleted")
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -1024,28 +1125,18 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed to query admin overview")
 		return
 	}
-	retentionDays, _ := s.auth.GetAuditLogRetentionDays(r.Context())
+	rcfg := s.loadRuntimeConfig(r)
 	oauthProviders := []string{}
 	if s.oauth != nil {
 		oauthProviders = s.oauth.EnabledProviders()
 	}
 	billingEnabled := s.billing != nil && s.billing.Enabled()
 	limits := map[string]any{
-		"free_history_days":  3,
-		"pro_history_days":   30,
-		"free_max_groups":    2,
-		"free_max_bubbles":   2,
-		"circle_max_members": 6,
-	}
-	if s.billing != nil {
-		cfg := s.billing.Settings()
-		limits = map[string]any{
-			"free_history_days":  cfg.FreeHistoryDays,
-			"pro_history_days":   cfg.ProHistoryDays,
-			"free_max_groups":    cfg.FreeMaxGroups,
-			"free_max_bubbles":   cfg.FreeMaxBubbles,
-			"circle_max_members": cfg.CircleMaxMembers,
-		}
+		"free_history_days":  rcfg.FreeHistoryDays,
+		"pro_history_days":   rcfg.ProHistoryDays,
+		"free_max_groups":    rcfg.FreeMaxGroups,
+		"free_max_bubbles":   rcfg.FreeMaxBubbles,
+		"circle_max_members": rcfg.CircleMaxMembers,
 	}
 	redisConnected := false
 	if s.rdb != nil {
@@ -1053,15 +1144,17 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":                  version.Version,
-		"registration_mode":        s.registrationMode(),
+		"registration_mode":        rcfg.RegistrationMode,
+		"allow_password_signup":    rcfg.AllowPasswordSignup,
+		"allow_username_change":    rcfg.AllowUsernameChange,
 		"billing_enabled":          billingEnabled,
 		"oauth_providers":          oauthProviders,
 		"apns_enabled":             s.notifier.APNsEnabled(),
 		"fcm_enabled":              s.notifier.FCMEnabled(),
 		"redis_connected":          redisConnected,
 		"online_ws_users":          s.hub.OnlineUserCount(),
-		"support_email":            s.opts.SupportEmail,
-		"audit_log_retention_days": retentionDays,
+		"support_email":            rcfg.SupportEmail,
+		"audit_log_retention_days": rcfg.AuditLogRetentionDays,
 		"stats":                    stats,
 		"limits":                   limits,
 	})
@@ -1140,7 +1233,7 @@ func (s *Server) handleAdminSetUserActive(w http.ResponseWriter, r *http.Request
 	if body.IsActive != nil {
 		if !*body.IsActive {
 			if s.hub != nil {
-				s.hub.DisconnectUser(targetID)
+				s.hub.RevokeUser(r.Context(), targetID, "account_suspended")
 			}
 			s.auth.RecordAuditLog(r.Context(), &aid, "", "user.suspended", "@"+u.Username, "Account suspended and tokens revoked")
 		} else {
@@ -1240,7 +1333,7 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.hub != nil {
-		s.hub.DisconnectUser(targetID)
+		s.hub.RevokeUser(r.Context(), targetID, "account_deleted")
 	}
 	aid := claims.UserID
 	s.auth.RecordAuditLog(r.Context(), &aid, "", "user.deleted", targetLabel, "User deleted by admin")
@@ -1291,42 +1384,116 @@ func (s *Server) handleAdminClearLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request) {
-	retentionDays, err := s.auth.GetAuditLogRetentionDays(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "failed to load settings")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"audit_log_retention_days": retentionDays,
-	})
+	writeJSON(w, http.StatusOK, s.loadRuntimeConfig(r))
 }
 
 func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var body struct {
-		AuditLogRetentionDays *int `json:"audit_log_retention_days"`
+		RegistrationMode      *string `json:"registration_mode"`
+		AllowPasswordSignup   *bool   `json:"allow_password_signup"`
+		AllowUsernameChange   *bool   `json:"allow_username_change"`
+		AuditLogRetentionDays *int    `json:"audit_log_retention_days"`
+		SupportEmail          *string `json:"support_email"`
+		FreeHistoryDays       *int    `json:"free_history_days"`
+		ProHistoryDays        *int    `json:"pro_history_days"`
+		FreeMaxGroups         *int    `json:"free_max_groups"`
+		FreeMaxBubbles        *int    `json:"free_max_bubbles"`
+		CircleMaxMembers      *int    `json:"circle_max_members"`
 	}
-	if err := decodeJSON(r, &body); err != nil || body.AuditLogRetentionDays == nil {
-		writeErr(w, http.StatusBadRequest, "audit_log_retention_days is required")
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if err := s.auth.SetAuditLogRetentionDays(r.Context(), *body.AuditLogRetentionDays); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+	changes := make([]string, 0)
+	if body.RegistrationMode != nil {
+		m := strings.ToLower(strings.TrimSpace(*body.RegistrationMode))
+		if m != "open" && m != "invite_only" {
+			writeErr(w, http.StatusBadRequest, "registration_mode must be 'open' or 'invite_only'")
+			return
+		}
+		if err := s.auth.SetServerSetting(r.Context(), "registration_mode", m); err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to save registration_mode")
+			return
+		}
+		changes = append(changes, "registration_mode="+m)
 	}
-	// Apply immediately if a retention window > 0 was chosen
+	if body.AllowPasswordSignup != nil {
+		v := "false"
+		if *body.AllowPasswordSignup {
+			v = "true"
+		}
+		if err := s.auth.SetServerSetting(r.Context(), "allow_password_signup", v); err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to save allow_password_signup")
+			return
+		}
+		changes = append(changes, "allow_password_signup="+v)
+	}
+	if body.AllowUsernameChange != nil {
+		v := "false"
+		if *body.AllowUsernameChange {
+			v = "true"
+		}
+		if err := s.auth.SetServerSetting(r.Context(), "allow_username_change", v); err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to save allow_username_change")
+			return
+		}
+		changes = append(changes, "allow_username_change="+v)
+	}
 	var pruned int64
-	if *body.AuditLogRetentionDays > 0 {
-		pruned, _ = s.auth.ClearAuditLogs(r.Context(), *body.AuditLogRetentionDays)
+	if body.AuditLogRetentionDays != nil {
+		if err := s.auth.SetAuditLogRetentionDays(r.Context(), *body.AuditLogRetentionDays); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if *body.AuditLogRetentionDays > 0 {
+			pruned, _ = s.auth.ClearAuditLogs(r.Context(), *body.AuditLogRetentionDays)
+		}
+		changes = append(changes, fmt.Sprintf("audit_log_retention_days=%d", *body.AuditLogRetentionDays))
 	}
-	aid := claims.UserID
-	label := "Never"
-	if *body.AuditLogRetentionDays > 0 {
-		label = fmt.Sprintf("%d days", *body.AuditLogRetentionDays)
+	if body.SupportEmail != nil {
+		em := strings.TrimSpace(*body.SupportEmail)
+		if em != "" {
+			if err := s.auth.SetServerSetting(r.Context(), "support_email", em); err != nil {
+				writeErr(w, http.StatusInternalServerError, "failed to save support_email")
+				return
+			}
+			changes = append(changes, "support_email="+em)
+		}
 	}
-	s.auth.RecordAuditLog(r.Context(), &aid, "", "settings.updated", "audit_log_retention_days", fmt.Sprintf("Auto-clear set to %s (pruned %d)", label, pruned))
+	saveIntSetting := func(key string, ptr *int, minVal, maxVal int) bool {
+		if ptr == nil {
+			return true
+		}
+		if *ptr < minVal || *ptr > maxVal {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("%s must be between %d and %d", key, minVal, maxVal))
+			return false
+		}
+		if err := s.auth.SetServerSetting(r.Context(), key, strconv.Itoa(*ptr)); err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to save "+key)
+			return false
+		}
+		changes = append(changes, fmt.Sprintf("%s=%d", key, *ptr))
+		return true
+	}
+	if !saveIntSetting("free_history_days", body.FreeHistoryDays, 1, 365) ||
+		!saveIntSetting("pro_history_days", body.ProHistoryDays, 1, 365) ||
+		!saveIntSetting("free_max_groups", body.FreeMaxGroups, 1, 100) ||
+		!saveIntSetting("free_max_bubbles", body.FreeMaxBubbles, 1, 100) ||
+		!saveIntSetting("circle_max_members", body.CircleMaxMembers, 2, 50) {
+		return
+	}
+	if s.billing != nil {
+		s.billing.UpdateLimits(body.FreeHistoryDays, body.ProHistoryDays, body.FreeMaxGroups, body.FreeMaxBubbles, body.CircleMaxMembers)
+	}
+	if len(changes) > 0 {
+		aid := claims.UserID
+		s.auth.RecordAuditLog(r.Context(), &aid, "", "settings.updated", "server_config", strings.Join(changes, ", "))
+	}
+	updated := s.loadRuntimeConfig(r)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"audit_log_retention_days": *body.AuditLogRetentionDays,
+		"settings":                 updated,
+		"audit_log_retention_days": updated.AuditLogRetentionDays,
 		"pruned":                   pruned,
 	})
 }

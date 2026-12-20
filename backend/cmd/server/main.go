@@ -89,6 +89,9 @@ func main() {
 		AppleBundleID:    cfg.AppleBundleID,
 		AllowSandbox:     cfg.AppleAllowSandbox,
 	})
+	if savedSettings, err := authSvc.GetAllServerSettings(ctx); err == nil {
+		billingSvc.ApplySavedSettings(savedSettings)
+	}
 
 	if cfg.BillingEnabled {
 		locSvc.SetHistoryDays(cfg.ProHistoryDays)

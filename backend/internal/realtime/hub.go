@@ -162,8 +162,21 @@ func (h *Hub) deliverLocal(userIDs []uuid.UUID, eventType string, data []byte) {
 			default:
 				// Slow consumer: drop oldest frame rather than blocking hub
 			}
+			if eventType == "session.revoked" && c.cancel != nil {
+				cancel := c.cancel
+				time.AfterFunc(150*time.Millisecond, cancel)
+			}
 		}
 	}
+}
+
+// RevokeUser pushes a real-time session.revoked event to every active connection for userID
+// (across Redis nodes when enabled) and disconnects them shortly after so the app logs out immediately.
+func (h *Hub) RevokeUser(ctx context.Context, userID uuid.UUID, reason string) {
+	if h == nil {
+		return
+	}
+	h.Publish(ctx, []uuid.UUID{userID}, "session.revoked", map[string]string{"reason": reason})
 }
 
 func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {

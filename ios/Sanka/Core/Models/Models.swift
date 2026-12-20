@@ -4,6 +4,7 @@ struct SystemStatusResponse: Codable {
     let initialized: Bool
     let version: String
     let registrationMode: String?
+    let passwordSignupEnabled: Bool?
     let billingEnabled: Bool?
     let oauthProviders: [String]?
     let googleClientId: String?
@@ -14,6 +15,7 @@ struct SystemStatusResponse: Codable {
     enum CodingKeys: String, CodingKey {
         case initialized, version
         case registrationMode = "registration_mode"
+        case passwordSignupEnabled = "password_signup_enabled"
         case billingEnabled = "billing_enabled"
         case oauthProviders = "oauth_providers"
         case googleClientId = "google_client_id"

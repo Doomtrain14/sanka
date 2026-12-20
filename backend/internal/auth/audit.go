@@ -260,11 +260,32 @@ func (s *Service) SetAuditLogRetentionDays(ctx context.Context, days int) error 
 	if days < 0 || days > 3650 {
 		return fmt.Errorf("%w: audit_log_retention_days must be between 0 (never) and 3650", ErrInvalidInput)
 	}
+	return s.SetServerSetting(ctx, settingAuditLogRetentionDays, strconv.Itoa(days))
+}
+
+func (s *Service) GetAllServerSettings(ctx context.Context) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT key, value FROM server_settings`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) SetServerSetting(ctx context.Context, key, value string) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO server_settings (key, value, updated_at)
 		VALUES ($1, $2, NOW())
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
-	`, settingAuditLogRetentionDays, strconv.Itoa(days))
+	`, key, value)
 	return err
 }
 

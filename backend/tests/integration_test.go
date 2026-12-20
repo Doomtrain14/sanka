@@ -635,8 +635,20 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/users/"+adminPair.User.ID.String(), adminPair.AccessToken, nil, http.StatusBadRequest, nil)
 	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, map[string]any{"role": "admin"}, http.StatusOK, nil)
 	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, map[string]any{"role": "member", "is_active": false}, http.StatusOK, nil)
+	// Suspended user's existing JWT is rejected immediately
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/me", carolPair.AccessToken, nil, http.StatusUnauthorized, nil)
 	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, nil, http.StatusOK, nil)
+	// Deleted user's existing JWT is rejected immediately
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/me", carolPair.AccessToken, nil, http.StatusUnauthorized, nil)
 	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/users/"+createdByAdmin.ID.String(), adminPair.AccessToken, nil, http.StatusOK, nil)
+
+	// Open cloud mode disables username/password registration by default
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/settings", adminPair.AccessToken, map[string]any{
+		"registration_mode": "open", "allow_password_signup": false,
+	}, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/auth/register", "", map[string]any{
+		"username": "blocked_pw_user", "display_name": "Blocked", "password": "Password123!",
+	}, http.StatusForbidden, nil)
 }
 
 func doJSON(t *testing.T, client *http.Client, method, url, bearer string, body any, wantStatus int, out any) {
