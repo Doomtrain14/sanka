@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import android.util.Log
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -314,14 +315,22 @@ fun OnboardingScreen(
                                                             onOAuthError("Unexpected credential returned by Google Sign-In.")
                                                         }
                                                     }.onFailure { err ->
-                                                        if (err !is GetCredentialCancellationException) {
-                                                            val msg = if (err is NoCredentialException) {
+                                                        Log.e("SankaGoogle", "Google Sign-In failed: ${err.javaClass.name}: ${err.message}", err)
+                                                        val detail = err.message.orEmpty()
+                                                        val msg = when {
+                                                            detail.contains("16") || detail.contains("28444") ||
+                                                                detail.contains("reauth", ignoreCase = true) ||
+                                                                detail.contains("UNREGISTERED", ignoreCase = true) ->
+                                                                "Google rejected this app (Android OAuth client not registered). The server admin must add an Android OAuth client for com.sanka.app with this APK's SHA-1 in the same Google Cloud project as the web client ID."
+                                                            err is NoCredentialException ->
                                                                 "Google Sign-In unavailable on this device (ensure a Google account is signed in and the Android OAuth SHA-1 matches this APK)."
-                                                            } else {
-                                                                err.localizedMessage ?: "Google Sign-In failed."
-                                                            }
-                                                            onOAuthError(msg)
+                                                            // Google reports post-selection auth failures (e.g. unregistered
+                                                            // package/SHA-1) as a cancellation, so never fail silently here.
+                                                            err is GetCredentialCancellationException ->
+                                                                "Google Sign-In did not complete. If you selected an account, this app may not be registered with Google (Android OAuth client / SHA-1)."
+                                                            else -> err.localizedMessage ?: "Google Sign-In failed."
                                                         }
+                                                        onOAuthError(msg)
                                                     }
                                                 }
                                             },
