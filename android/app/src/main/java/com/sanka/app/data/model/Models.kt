@@ -155,7 +155,8 @@ data class AdminUsersListResponse(val users: List<AdminUserDto> = emptyList())
 @Serializable
 data class SetUserActiveRequest(
     @SerialName("is_active") val isActive: Boolean? = null,
-    val role: String? = null
+    val role: String? = null,
+    @SerialName("display_name") val displayName: String? = null
 )
 
 @Serializable

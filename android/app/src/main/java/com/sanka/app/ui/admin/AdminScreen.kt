@@ -63,6 +63,8 @@ fun AdminScreen(
     var newRole by remember { mutableStateOf("member") }
 
     var planTarget by remember { mutableStateOf<AdminUserDto?>(null) }
+    var editNameTarget by remember { mutableStateOf<AdminUserDto?>(null) }
+    var editNameInput by remember { mutableStateOf("") }
     var resetPwTarget by remember { mutableStateOf<AdminUserDto?>(null) }
     var resetPwInput by remember { mutableStateOf("") }
     var deleteUserTarget by remember { mutableStateOf<AdminUserDto?>(null) }
@@ -256,6 +258,11 @@ fun AdminScreen(
                                     Icon(Icons.Rounded.MoreVert, contentDescription = "User actions")
                                 }
                                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Change Display Name") },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                        onClick = { menuOpen = false; editNameInput = u.displayName; editNameTarget = u }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("Manage Plan") },
                                         leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null) },
@@ -530,6 +537,32 @@ fun AdminScreen(
                 ) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showCreateUser = false }) { Text("Cancel") } }
+        )
+    }
+
+    editNameTarget?.let { u ->
+        AlertDialog(
+            onDismissRequest = { editNameTarget = null },
+            title = { Text("Change Display Name (@${u.username})") },
+            text = {
+                OutlinedTextField(
+                    value = editNameInput,
+                    onValueChange = { editNameInput = it },
+                    label = { Text("Display Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editNameInput.trim().isNotEmpty(),
+                    onClick = {
+                        vm.adminSetDisplayName(u.id, editNameInput)
+                        editNameTarget = null
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editNameTarget = null }) { Text("Cancel") } }
         )
     }
 

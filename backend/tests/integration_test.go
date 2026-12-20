@@ -631,8 +631,13 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		t.Fatalf("expected 5 users in admin list, got %d", len(adminUsers.Users))
 	}
 
-	// Admin cannot delete self, can promote/demote and delete other users
+	// Admin cannot delete self, can edit display name, promote/demote and delete other users
 	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/users/"+adminPair.User.ID.String(), adminPair.AccessToken, nil, http.StatusBadRequest, nil)
+	var renamedUser auth.AdminUserView
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, map[string]any{"display_name": "Carol Updated"}, http.StatusOK, &renamedUser)
+	if renamedUser.DisplayName != "Carol Updated" {
+		t.Fatalf("expected display_name 'Carol Updated', got %q", renamedUser.DisplayName)
+	}
 	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, map[string]any{"role": "admin"}, http.StatusOK, nil)
 	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, map[string]any{"role": "member", "is_active": false}, http.StatusOK, nil)
 	// Suspended user's existing JWT is rejected immediately

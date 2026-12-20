@@ -511,6 +511,8 @@ final class SankaViewModel: ObservableObject {
             endExpiredSession(reason: reason)
         case "member.location", "member.device", "member.profile":
             requestLiveRefresh()
+        case "bubbles.updated":
+            Task { await loadBubbles() }
         case "bubble.triggered":
             let bubbleName = ev.payload["bubble_name"] as? String ?? "Bubble"
             let subject = ev.payload["subject_name"] as? String ?? "Friend"
@@ -922,6 +924,8 @@ final class SankaViewModel: ObservableObject {
     private func clearLocalSession() {
         ws.disconnect()
         historyCache.removeAll()
+        if let dir = Self.historyDiskDir { try? FileManager.default.removeItem(at: dir) }
+        if let file = Self.bubblesCacheFile { try? FileManager.default.removeItem(at: file) }
         inbox.reset()
         activeChatThreadId = nil
         showAdminConsole = false
@@ -937,15 +941,18 @@ final class SankaViewModel: ObservableObject {
     }
 
     func refreshAll() async {
-        await refreshMe()
-        await loadEntitlements()
+        // Run independent startup/foreground fetches concurrently instead of waiting on 10+ serial round-trips.
+        loadCachedBubblesIfEmpty()
+        async let meTask: Void = refreshMe()
+        async let entTask: Void = loadEntitlements()
+        async let grpTask: Void = loadGroups()
+        async let invTask: Void = loadIncomingGroupInvites()
+        async let bubTask: Void = loadBubbles()
+        async let evTask: Void = loadBubbleEvents()
+        async let devTask: Void = pushDeviceStatus()
         inbox.catchUp(postAlerts: false)
-        await loadGroups()
-        await loadIncomingGroupInvites()
-        await loadBubbles()
-        await loadBubbleEvents()
-        await pushDeviceStatus()
         locationTracker.requestOneShotFix()
+        _ = await (meTask, entTask, grpTask, invTask, bubTask, evTask, devTask)
         if currentUser?.role == "admin" {
             await loadAdminData()
         }
@@ -968,11 +975,15 @@ final class SankaViewModel: ObservableObject {
         }
         do {
             let updated: UserDto = try await api.uploadRaw("PUT", path: "/api/v1/me/avatar", contentType: "image/jpeg", data: jpeg)
+            // Cache the uploaded JPEG under its new versioned URL right away so no re-download is needed.
+            if let newURL = AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: updated.avatarURL) {
+                AvatarImageCache.shared.store(data: jpeg, for: newURL)
+            }
             store.saveUser(updated)
             currentUser = updated
             bannerMessage = "Profile picture updated — your PhotoPin is live!"
             if let gid = selectedGroupId {
-                await loadGroupLive(gid)
+                Task { await loadGroupLive(gid) }
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -1366,17 +1377,37 @@ final class SankaViewModel: ObservableObject {
     }
     private var historyCache: [String: CachedHistory] = [:]
 
+    private static var historyDiskDir: URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = caches.appendingPathComponent("sanka_history", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func loadDiskHistory(userId: String) -> MemberHistoryResponse? {
+        guard let file = Self.historyDiskDir?.appendingPathComponent("\(userId).json"),
+              let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode(MemberHistoryResponse.self, from: data)
+    }
+
+    private func saveDiskHistory(_ hist: MemberHistoryResponse, userId: String) {
+        guard let file = Self.historyDiskDir?.appendingPathComponent("\(userId).json"),
+              let data = try? JSONEncoder().encode(hist) else { return }
+        try? data.write(to: file, options: .atomic)
+    }
+
     /// Opens a member's page: the map goes to them, and everything the server keeps for them (the
     /// retention period its admin set) loads as journeys. A history seen in the last few minutes
-    /// shows right away and is refreshed behind it.
+    /// (or cached on disk from a prior session) shows right away and is refreshed behind it.
     func openMemberHistory(_ member: GroupMemberLiveDto) async {
         guard let gid = selectedGroupId else { return }
         placesRefreshTask?.cancel()
         journeyPlacesTask?.cancel()
         journeyPlaces = []
         let cached = historyCache[member.userId].flatMap { $0.groupId == gid && Date().timeIntervalSince($0.at) < 600 ? $0 : nil }
+        let diskCached = cached == nil ? loadDiskHistory(userId: member.userId) : nil
         historyMember = member
-        historyResponse = cached?.history
+        historyResponse = cached?.history ?? diskCached
         historyError = nil
         selectedJourneyId = nil
         encounters = nil
@@ -1404,6 +1435,7 @@ final class SankaViewModel: ObservableObject {
         do {
             let hist: MemberHistoryResponse = try await api.request("GET", path: path)
             historyCache[member.userId] = CachedHistory(groupId: gid, at: Date(), history: hist)
+            saveDiskHistory(hist, userId: member.userId)
             guard historyMember?.userId == member.userId else { return }
             let hadHistory = historyResponse != nil
             historyResponse = hist
@@ -1592,9 +1624,27 @@ final class SankaViewModel: ObservableObject {
 
     // MARK: - Bubble Map Spaces
 
+    private static var bubblesCacheFile: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("sanka_bubbles.json")
+    }
+
+    private func loadCachedBubblesIfEmpty() {
+        guard bubbles.isEmpty, let file = Self.bubblesCacheFile,
+              let data = try? Data(contentsOf: file),
+              let saved = try? JSONDecoder().decode([BubbleDto].self, from: data) else { return }
+        bubbles = saved
+    }
+
+    private func persistBubblesCache(_ list: [BubbleDto]) {
+        guard let file = Self.bubblesCacheFile,
+              let data = try? JSONEncoder().encode(list) else { return }
+        try? data.write(to: file, options: .atomic)
+    }
+
     func loadBubbles() async {
         if let res: BubblesListResponse = try? await api.request("GET", path: "/api/v1/bubbles") {
             bubbles = res.bubbles
+            persistBubblesCache(res.bubbles)
         }
     }
 
@@ -1665,6 +1715,12 @@ final class SankaViewModel: ObservableObject {
                     )
                 )
                 bubbleDraft = BubbleDraft(active: false)
+                if let idx = bubbles.firstIndex(where: { $0.id == updated.id }) {
+                    bubbles[idx] = updated
+                } else {
+                    bubbles.insert(updated, at: 0)
+                }
+                persistBubblesCache(bubbles)
                 bannerMessage = "Bubble '\(updated.name)' updated"
             } else {
                 struct CreateReq: Encodable {
@@ -1688,9 +1744,10 @@ final class SankaViewModel: ObservableObject {
                     )
                 )
                 bubbleDraft = BubbleDraft(active: false)
+                bubbles.insert(created, at: 0)
+                persistBubblesCache(bubbles)
                 bannerMessage = "Bubble '\(created.name)' created"
             }
-            await loadBubbles()
         } catch SankaAPIError.upgradeRequired(let msg) {
             errorMessage = msg
             if billingEnabled { showPaywall = true }
@@ -1700,9 +1757,17 @@ final class SankaViewModel: ObservableObject {
     }
 
     func deleteBubble(_ id: String) async {
-        try? await api.requestVoid("DELETE", path: "/api/v1/bubbles/\(id)")
-        await loadBubbles()
-        bannerMessage = "Bubble deleted"
+        let before = bubbles
+        bubbles.removeAll { $0.id == id }
+        persistBubblesCache(bubbles)
+        do {
+            try await api.requestVoid("DELETE", path: "/api/v1/bubbles/\(id)")
+            bannerMessage = "Bubble deleted"
+        } catch {
+            bubbles = before
+            persistBubblesCache(before)
+            errorMessage = error.localizedDescription
+        }
     }
 
     func toggleBubbleMute(_ bubble: BubbleDto) async {
@@ -1718,17 +1783,25 @@ final class SankaViewModel: ObservableObject {
 
     func loadAdminData() async {
         guard currentUser?.role == "admin" else { return }
-        if let ov: AdminOverviewResponse = try? await api.request("GET", path: "/api/v1/admin/overview") {
-            adminOverview = ov
-        }
-        if let res: AdminInvitesListResponse = try? await api.request("GET", path: "/api/v1/admin/invites") {
-            adminInvites = res.invites
-        }
-        if let res: AdminUsersListResponse = try? await api.request("GET", path: "/api/v1/admin/users") {
-            adminUsers = res.users
-        }
-        if let res: AdminLogsResponse = try? await api.request("GET", path: "/api/v1/admin/logs?limit=60") {
-            adminLogs = res.logs
+        async let ovReq: AdminOverviewResponse? = try? api.request("GET", path: "/api/v1/admin/overview")
+        async let invReq: AdminInvitesListResponse? = try? api.request("GET", path: "/api/v1/admin/invites")
+        async let usrReq: AdminUsersListResponse? = try? api.request("GET", path: "/api/v1/admin/users")
+        async let logReq: AdminLogsResponse? = try? api.request("GET", path: "/api/v1/admin/logs?limit=60")
+        let (ov, inv, usr, log) = await (ovReq, invReq, usrReq, logReq)
+        if let ov { adminOverview = ov }
+        if let inv { adminInvites = inv.invites }
+        if let usr { adminUsers = usr.users }
+        if let log { adminLogs = log.logs }
+    }
+
+    func adminSetDisplayName(id: String, displayName: String) async {
+        struct Req: Encodable { let display_name: String }
+        do {
+            let _: AdminUserDto = try await api.request("PATCH", path: "/api/v1/admin/users/\(id)", body: Req(display_name: displayName.trimmingCharacters(in: .whitespacesAndNewlines)))
+            bannerMessage = "Display name updated"
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

@@ -933,10 +933,10 @@ func (s *Service) GetAdminOverviewStats(ctx context.Context) (*AdminOverviewStat
 }
 
 func (s *Service) SetUserActiveAdmin(ctx context.Context, adminID, targetUserID uuid.UUID, isActive bool) (*AdminUserView, error) {
-	return s.UpdateUserAdmin(ctx, adminID, targetUserID, &isActive, nil)
+	return s.UpdateUserAdmin(ctx, adminID, targetUserID, &isActive, nil, nil)
 }
 
-func (s *Service) UpdateUserAdmin(ctx context.Context, adminID, targetUserID uuid.UUID, isActive *bool, role *string) (*AdminUserView, error) {
+func (s *Service) UpdateUserAdmin(ctx context.Context, adminID, targetUserID uuid.UUID, isActive *bool, role *string, displayName *string) (*AdminUserView, error) {
 	if isActive != nil && adminID == targetUserID && !*isActive {
 		return nil, fmt.Errorf("%w: admin cannot deactivate own account", ErrInvalidInput)
 	}
@@ -950,17 +950,25 @@ func (s *Service) UpdateUserAdmin(ctx context.Context, adminID, targetUserID uui
 		}
 		*role = r
 	}
+	if displayName != nil {
+		d := strings.TrimSpace(*displayName)
+		if len(d) < 1 || len(d) > 64 {
+			return nil, fmt.Errorf("%w: display name must be 1-64 characters", ErrInvalidInput)
+		}
+		*displayName = d
+	}
 
 	var u AdminUserView
 	var avatarUpdatedAt *time.Time
 	err := s.pool.QueryRow(ctx, `
 		UPDATE users
-		SET is_active  = COALESCE($2, is_active),
-		    role       = COALESCE($3, role),
-		    updated_at = NOW()
+		SET is_active    = COALESCE($2, is_active),
+		    role         = COALESCE($3, role),
+		    display_name = COALESCE($4, display_name),
+		    updated_at   = NOW()
 		WHERE id = $1
 		RETURNING id, username, display_name, avatar_color, avatar_updated_at, role, is_active, (password_hash <> ''), created_at
-	`, targetUserID, isActive, role).Scan(
+	`, targetUserID, isActive, role, displayName).Scan(
 		&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &avatarUpdatedAt, &u.Role, &u.IsActive, &u.HasPassword, &u.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -37,7 +37,11 @@ func RegisterRoutes(r chi.Router, supportEmail string) {
 	}
 	staticSub, err := fs.Sub(assets, "static")
 	if err == nil {
-		r.Handle("/static/*", http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))))
+		fsHandler := http.StripPrefix("/static/", http.FileServer(http.FS(staticSub)))
+		r.Handle("/static/*", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Cache-Control", "public, max-age=604800")
+			fsHandler.ServeHTTP(w, req)
+		}))
 	}
 
 	renderLegal := func(page, title string) http.HandlerFunc {

@@ -10,12 +10,32 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 
 object AvatarImageCache {
     private val cache = object : LruCache<String, Bitmap>(24 * 1024) { // ~24 MB cap (KB units)
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
+
+    @Volatile
+    private var diskDir: File? = null
+
+    fun init(context: Context) {
+        if (diskDir != null) return
+        val dir = File(context.applicationContext.cacheDir, "sanka_avatars")
+        dir.mkdirs()
+        diskDir = dir
+    }
+
+    private fun diskFile(fullUrl: String): File? {
+        val dir = diskDir ?: return null
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(fullUrl.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(dir, "$hash.img")
     }
 
     private val client = OkHttpClient.Builder()
@@ -34,12 +54,31 @@ object AvatarImageCache {
 
     fun getCached(fullUrl: String?): Bitmap? {
         if (fullUrl.isNullOrBlank()) return null
-        return cache.get(fullUrl)
+        cache.get(fullUrl)?.let { return it }
+        val file = diskFile(fullUrl)
+        if (file != null && file.exists()) {
+            val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+            if (bmp != null) {
+                cache.put(fullUrl, bmp)
+                return bmp
+            }
+        }
+        return null
+    }
+
+    /** Pre-populates RAM & disk cache immediately after uploading a new profile picture. */
+    fun put(fullUrl: String?, bytes: ByteArray) {
+        if (fullUrl.isNullOrBlank() || bytes.isEmpty()) return
+        val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+        if (bmp != null) cache.put(fullUrl, bmp)
+        diskFile(fullUrl)?.let { file ->
+            runCatching { file.writeBytes(bytes) }
+        }
     }
 
     suspend fun load(fullUrl: String?): Bitmap? {
         if (fullUrl.isNullOrBlank()) return null
-        cache.get(fullUrl)?.let { return it }
+        getCached(fullUrl)?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder().url(fullUrl).build()
@@ -48,6 +87,7 @@ object AvatarImageCache {
                     val bytes = resp.body?.bytes() ?: return@use null
                     val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
                     cache.put(fullUrl, bmp)
+                    diskFile(fullUrl)?.let { file -> runCatching { file.writeBytes(bytes) } }
                     bmp
                 }
             }.getOrNull()

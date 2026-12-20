@@ -1,12 +1,28 @@
+import CryptoKit
 import Foundation
 import UIKit
 
 final class AvatarImageCache {
     static let shared = AvatarImageCache()
     private let cache = NSCache<NSString, UIImage>()
+    private let diskDir: URL?
 
     private init() {
-        cache.countLimit = 80
+        cache.countLimit = 120
+        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let dir = caches.appendingPathComponent("sanka_avatars", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            diskDir = dir
+        } else {
+            diskDir = nil
+        }
+    }
+
+    private func diskFileURL(for url: URL) -> URL? {
+        guard let diskDir else { return nil }
+        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+        let name = digest.map { String(format: "%02x", $0) }.joined() + ".img"
+        return diskDir.appendingPathComponent(name)
     }
 
     static func resolveFullURL(serverURL: String, avatarURL: String?) -> URL? {
@@ -24,13 +40,31 @@ final class AvatarImageCache {
 
     func cachedImage(for url: URL?) -> UIImage? {
         guard let url else { return nil }
-        return cache.object(forKey: url.absoluteString as NSString)
+        let key = url.absoluteString as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+        if let file = diskFileURL(for: url),
+           let data = try? Data(contentsOf: file),
+           let img = UIImage(data: data) {
+            cache.setObject(img, forKey: key)
+            return img
+        }
+        return nil
+    }
+
+    /// Pre-populates both RAM and disk caches (used right after avatar upload so no re-download is needed).
+    func store(data: Data, for url: URL?) {
+        guard let url, let image = UIImage(data: data) else { return }
+        cache.setObject(image, forKey: url.absoluteString as NSString)
+        if let file = diskFileURL(for: url) {
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     func loadImage(from url: URL?) async -> UIImage? {
         guard let url else { return nil }
-        let key = url.absoluteString as NSString
-        if let hit = cache.object(forKey: key) {
+        if let hit = cachedImage(for: url) {
             return hit
         }
         do {
@@ -39,7 +73,10 @@ final class AvatarImageCache {
                   let image = UIImage(data: data) else {
                 return nil
             }
-            cache.setObject(image, forKey: key)
+            cache.setObject(image, forKey: url.absoluteString as NSString)
+            if let file = diskFileURL(for: url) {
+                try? data.write(to: file, options: .atomic)
+            }
             return image
         } catch {
             return nil

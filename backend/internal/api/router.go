@@ -1,7 +1,10 @@
 package api
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -867,7 +870,11 @@ func (s *Server) handleGetUserAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", av.ContentType)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if r.URL.Query().Get("v") != "" {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	w.Header().Set("ETag", etag)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(av.Data)
@@ -1002,6 +1009,7 @@ func (s *Server) handleDeleteOwnHistory(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, "failed to clear history")
 		return
 	}
+	s.bumpHistoryCacheVersion(r.Context(), claims.UserID)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted_points": deleted})
 }
 
@@ -1206,18 +1214,19 @@ func (s *Server) handleAdminSetUserActive(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var body struct {
-		IsActive *bool   `json:"is_active"`
-		Role     *string `json:"role"`
+		IsActive    *bool   `json:"is_active"`
+		Role        *string `json:"role"`
+		DisplayName *string `json:"display_name"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if body.IsActive == nil && body.Role == nil {
-		writeErr(w, http.StatusBadRequest, "provide is_active or role to update")
+	if body.IsActive == nil && body.Role == nil && body.DisplayName == nil {
+		writeErr(w, http.StatusBadRequest, "provide is_active, role, or display_name to update")
 		return
 	}
-	u, err := s.auth.UpdateUserAdmin(r.Context(), claims.UserID, targetID, body.IsActive, body.Role)
+	u, err := s.auth.UpdateUserAdmin(r.Context(), claims.UserID, targetID, body.IsActive, body.Role, body.DisplayName)
 	if err != nil {
 		switch {
 		case errors.Is(err, auth.ErrInvalidInput):
@@ -1242,6 +1251,12 @@ func (s *Server) handleAdminSetUserActive(w http.ResponseWriter, r *http.Request
 	}
 	if body.Role != nil {
 		s.auth.RecordAuditLog(r.Context(), &aid, "", "user.role_changed", "@"+u.Username, fmt.Sprintf("Role set to %s", u.Role))
+	}
+	if body.DisplayName != nil {
+		s.auth.RecordAuditLog(r.Context(), &aid, "", "user.display_name_changed", "@"+u.Username, fmt.Sprintf("Display name set to %q", u.DisplayName))
+		if full, err := s.auth.GetUser(r.Context(), targetID); err == nil {
+			s.notifyProfileUpdated(r, full)
+		}
 	}
 	writeJSON(w, http.StatusOK, u)
 }
@@ -1818,6 +1833,9 @@ func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed to ingest locations")
 		return
 	}
+	if accepted > 0 {
+		s.bumpHistoryCacheVersion(r.Context(), claims.UserID)
+	}
 
 	triggeredCount := 0
 	if latest != nil {
@@ -1945,13 +1963,37 @@ func (s *Server) handleMemberHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var hist *locations.MemberHistoryResponse
+	historyDays := 0
 	if s.billing != nil && s.billing.Enabled() {
 		ent, entErr := s.billing.GetEntitlements(r.Context(), claims.UserID)
 		if entErr != nil {
 			writeErr(w, http.StatusInternalServerError, "failed to check subscription entitlements")
 			return
 		}
-		hist, err = s.locations.GetMemberHistoryForDays(r.Context(), claims.UserID, gid, subjectID, from, to, ent.HistoryDays)
+		historyDays = ent.HistoryDays
+	}
+
+	// Serve unchanged 30-day histories from Redis (invalidated immediately when subject ingests new points)
+	// and honor HTTP ETag / If-None-Match so mobile clients avoid re-downloading unchanged journeys.
+	cacheKey := ""
+	if s.rdb != nil && claims.UserID != uuid.Nil {
+		ver, _ := s.rdb.Get(r.Context(), "sanka:histver:"+subjectID.String()).Result()
+		cacheKey = fmt.Sprintf("sanka:hist:%s:%s:%d:%s", gid.String(), subjectID.String(), historyDays, ver)
+		if cachedBytes, cErr := s.rdb.Get(r.Context(), cacheKey).Bytes(); cErr == nil && len(cachedBytes) > 0 {
+			// Verify viewer still has privacy access before serving cached payload.
+			canView := claims.UserID == subjectID
+			if !canView {
+				canView, _ = s.privacy.CanViewUserTelemetry(r.Context(), claims.UserID, subjectID, &gid)
+			}
+			if canView {
+				writeCachedRawJSON(w, r, cachedBytes)
+				return
+			}
+		}
+	}
+
+	if historyDays > 0 {
+		hist, err = s.locations.GetMemberHistoryForDays(r.Context(), claims.UserID, gid, subjectID, from, to, historyDays)
 	} else {
 		hist, err = s.locations.GetMemberHistory(r.Context(), claims.UserID, gid, subjectID, from, to)
 	}
@@ -1963,7 +2005,15 @@ func (s *Server) handleMemberHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed to load location history")
 		return
 	}
-	writeJSON(w, http.StatusOK, hist)
+	encoded, err := json.Marshal(hist)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to encode location history")
+		return
+	}
+	if cacheKey != "" && s.rdb != nil && !hist.PlacesPending {
+		_ = s.rdb.Set(r.Context(), cacheKey, encoded, 30*time.Second).Err()
+	}
+	writeCachedRawJSON(w, r, encoded)
 }
 
 // handleMemberEncounters says how often the caller and a member were together, or nearly.
@@ -1991,7 +2041,7 @@ func (s *Server) handleMemberEncounters(w http.ResponseWriter, r *http.Request) 
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, stats)
+	writeCachedJSON(w, r, stats)
 }
 
 // handleRouteETA estimates the drive between two points (?from=lat,lng&to=lat,lng). Only the
@@ -2062,6 +2112,7 @@ func (s *Server) handleCreateBubble(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.notifyBubblesUpdated(r, claims.UserID, b.GroupID)
 	writeJSON(w, http.StatusCreated, b)
 }
 
@@ -2072,7 +2123,7 @@ func (s *Server) handleListBubbles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed to list bubbles")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"bubbles": list})
+	writeCachedJSON(w, r, map[string]any{"bubbles": list})
 }
 
 func (s *Server) handleUpdateBubble(w http.ResponseWriter, r *http.Request) {
@@ -2101,6 +2152,7 @@ func (s *Server) handleUpdateBubble(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.notifyBubblesUpdated(r, claims.UserID, b.GroupID)
 	writeJSON(w, http.StatusOK, b)
 }
 
@@ -2122,7 +2174,63 @@ func (s *Server) handleDeleteBubble(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.notifyBubblesUpdated(r, claims.UserID, nil)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) notifyBubblesUpdated(r *http.Request, actorID uuid.UUID, groupID *uuid.UUID) {
+	if s.hub == nil {
+		return
+	}
+	seen := map[uuid.UUID]struct{}{actorID: {}}
+	if groupID != nil && s.groups != nil {
+		if detail, err := s.groups.GetForMember(r.Context(), actorID, *groupID); err == nil {
+			for _, m := range detail.Members {
+				seen[m.UserID] = struct{}{}
+			}
+		}
+	} else if s.privacy != nil {
+		if viewers, err := s.privacy.EligibleViewersForSubject(r.Context(), actorID); err == nil {
+			for vid := range viewers {
+				seen[vid] = struct{}{}
+			}
+		}
+	}
+	ids := make([]uuid.UUID, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	s.hub.Publish(r.Context(), ids, "bubbles.updated", map[string]any{"actor_id": actorID})
+}
+
+func (s *Server) bumpHistoryCacheVersion(ctx context.Context, userID uuid.UUID) {
+	if s.rdb == nil {
+		return
+	}
+	_ = s.rdb.Incr(ctx, "sanka:histver:"+userID.String()).Err()
+}
+
+func writeCachedJSON(w http.ResponseWriter, r *http.Request, payload any) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to encode response")
+		return
+	}
+	writeCachedRawJSON(w, r, encoded)
+}
+
+func writeCachedRawJSON(w http.ResponseWriter, r *http.Request, encoded []byte) {
+	sum := sha256.Sum256(encoded)
+	etag := `W/"` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(encoded)
 }
 
 func (s *Server) handleUpsertBubbleSubscription(w http.ResponseWriter, r *http.Request) {

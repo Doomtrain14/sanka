@@ -147,7 +147,9 @@ class SankaRepository(context: Context) {
             }
         }
 
+        val httpCache = okhttp3.Cache(java.io.File(appContext.cacheDir, "sanka_http_cache"), 64L * 1024 * 1024)
         val client = OkHttpClient.Builder()
+            .cache(httpCache)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)

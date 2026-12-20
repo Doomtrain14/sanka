@@ -20,6 +20,8 @@ struct AdminView: View {
 
     @State private var resetPwUser: AdminUserDto?
     @State private var resetPwText = ""
+    @State private var editNameUser: AdminUserDto?
+    @State private var editNameText = ""
     @State private var deleteUserTarget: AdminUserDto?
 
     enum AdminSection: String, CaseIterable, Identifiable {
@@ -81,6 +83,21 @@ struct AdminView: View {
         .background(SankaColors.bgCanvas.ignoresSafeArea())
         .refreshable { await vm.loadAdminData() }
         .sheet(isPresented: $showCreateUser) { createUserSheet }
+        .alert(
+            "Change Display Name",
+            isPresented: Binding(get: { editNameUser != nil }, set: { if !$0 { editNameUser = nil; editNameText = "" } }),
+            presenting: editNameUser
+        ) { u in
+            TextField("New display name", text: $editNameText)
+            Button("Cancel", role: .cancel) { editNameText = "" }
+            Button("Save") {
+                let name = editNameText
+                editNameText = ""
+                Task { await vm.adminSetDisplayName(id: u.id, displayName: name) }
+            }
+        } message: { u in
+            Text("Update the display name shown for @\(u.username).")
+        }
         .alert(
             "Reset Password",
             isPresented: Binding(get: { resetPwUser != nil }, set: { if !$0 { resetPwUser = nil; resetPwText = "" } }),
@@ -233,6 +250,12 @@ struct AdminView: View {
                     }
                     Spacer()
                     Menu {
+                        Button {
+                            editNameText = u.displayName
+                            editNameUser = u
+                        } label: {
+                            Label("Change Display Name", systemImage: "pencil")
+                        }
                         Menu("Manage Plan") {
                             Button("Grant Pro (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 30) } }
                             Button("Grant Pro (1 year)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 365) } }

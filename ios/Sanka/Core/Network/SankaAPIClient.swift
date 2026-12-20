@@ -49,6 +49,8 @@ final class SankaAPIClient: @unchecked Sendable {
         self.store = store
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
+        cfg.requestCachePolicy = .useProtocolCachePolicy
+        cfg.urlCache = URLCache(memoryCapacity: 24 * 1024 * 1024, diskCapacity: 64 * 1024 * 1024, diskPath: "sanka_http_cache")
         self.session = URLSession(configuration: cfg)
 
         // Background location uploads often fire right at the edge of home/office Wi-Fi while the

@@ -234,12 +234,20 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         observeInbox()
         observeSessionExpiry()
         startLivePollFallback()
+        AvatarImageCache.init(app)
+        loadCachedBubblesIfEmpty()
+    }
+
+    private fun clearDiskCaches() {
+        runCatching { java.io.File(app.cacheDir, "sanka_history").deleteRecursively() }
+        runCatching { bubblesDiskFile().delete() }
     }
 
     private fun forceLogoutLocally(message: String) {
         if (!_state.value.isAuthenticated) return
         LocationForegroundService.stop(app)
         historyCache.clear()
+        clearDiskCaches()
         repo.endLocalSession()
         inbox.reset()
         _state.update {
@@ -445,6 +453,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         forceLogoutLocally(msg)
                     }
                     "member.location", "member.device", "member.profile" -> requestLiveRefresh()
+                    "bubbles.updated" -> loadBubbles()
                 }
             }
         }
@@ -859,6 +868,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun logout() {
         LocationForegroundService.stop(app)
         historyCache.clear()
+        clearDiskCaches()
         viewModelScope.launch {
             repo.logout()
             inbox.reset()
@@ -907,6 +917,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 val body = jpegBytes.toRequestBody("image/jpeg".toMediaType())
                 repo.apiFor().uploadAvatar(body)
             }.onSuccess { updated ->
+                val fullUrl = AvatarImageCache.resolveFullUrl(_state.value.serverUrl, updated.avatarUrl)
+                AvatarImageCache.put(fullUrl, jpegBytes)
                 repo.store.saveUser(updated)
                 _state.update {
                     it.copy(
@@ -1223,11 +1235,52 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     private data class CachedHistory(val groupId: String, val atMs: Long, val history: MemberHistoryResponse)
     private val historyCache = HashMap<String, CachedHistory>()
+    private val diskJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private fun historyDiskFile(userId: String): java.io.File {
+        val dir = java.io.File(app.cacheDir, "sanka_history")
+        dir.mkdirs()
+        return java.io.File(dir, "$userId.json")
+    }
+
+    private fun loadDiskHistory(userId: String): MemberHistoryResponse? = runCatching {
+        val f = historyDiskFile(userId)
+        if (!f.exists()) return null
+        diskJson.decodeFromString<MemberHistoryResponse>(f.readText())
+    }.getOrNull()
+
+    private fun saveDiskHistory(userId: String, hist: MemberHistoryResponse) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                historyDiskFile(userId).writeText(diskJson.encodeToString(MemberHistoryResponse.serializer(), hist))
+            }
+        }
+    }
+
+    private fun bubblesDiskFile(): java.io.File = java.io.File(app.cacheDir, "sanka_bubbles.json")
+
+    private fun loadCachedBubblesIfEmpty() {
+        if (_state.value.bubbles.isNotEmpty()) return
+        runCatching {
+            val f = bubblesDiskFile()
+            if (!f.exists()) return
+            val list = diskJson.decodeFromString<BubblesListResponse>(f.readText()).bubbles
+            if (list.isNotEmpty()) _state.update { it.copy(bubbles = list) }
+        }
+    }
+
+    private fun persistBubblesCache(list: List<BubbleDto>) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                bubblesDiskFile().writeText(diskJson.encodeToString(BubblesListResponse.serializer(), BubblesListResponse(list)))
+            }
+        }
+    }
 
     /**
      * Opens a member's page: the map goes to them, and everything the server keeps for them (the
      * retention period its admin set) loads as journeys. A history seen in the last few minutes
-     * shows right away and is refreshed behind it.
+     * (or cached on disk from a prior session) shows right away and is refreshed behind it.
      */
     fun openMemberHistory(member: GroupMemberLiveDto) {
         val gid = _state.value.selectedGroupId ?: return
@@ -1235,10 +1288,11 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         journeyPlacesJob?.cancel()
         val now = System.currentTimeMillis()
         val cached = historyCache[member.userId]?.takeIf { it.groupId == gid && now - it.atMs < 10 * 60_000L }
+        val diskCached = if (cached == null) loadDiskHistory(member.userId) else null
         _state.update {
             it.copy(
                 historyMember = member,
-                historyResponse = cached?.history,
+                historyResponse = cached?.history ?: diskCached,
                 historyError = null,
                 selectedJourneyId = null,
                 journeyPlaces = emptyList(),
@@ -1262,6 +1316,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 repo.apiFor().getMemberHistory(gid, member.userId, from.toString(), to.toString())
             }.onSuccess { hist ->
                 historyCache[member.userId] = CachedHistory(gid, System.currentTimeMillis(), hist)
+                saveDiskHistory(member.userId, hist)
                 if (_state.value.historyMember?.userId != member.userId) return@onSuccess
                 // Without a live position, show where they last went.
                 val latest = hist.timelineOrEmpty.lastOrNull { it.isJourney } ?: hist.timelineOrEmpty.lastOrNull()
@@ -1456,7 +1511,10 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun loadBubbles() {
         viewModelScope.launch {
             runCatching { repo.apiFor().listBubbles().bubbles }
-                .onSuccess { list -> _state.update { it.copy(bubbles = list) } }
+                .onSuccess { list ->
+                    _state.update { it.copy(bubbles = list) }
+                    persistBubblesCache(list)
+                }
         }
     }
 
@@ -1557,13 +1615,18 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onSuccess { saved ->
+                val updatedList = _state.value.bubbles.toMutableList().apply {
+                    val idx = indexOfFirst { it.id == saved.id }
+                    if (idx >= 0) set(idx, saved) else add(0, saved)
+                }
                 _state.update {
                     it.copy(
+                        bubbles = updatedList,
                         bubbleDraft = BubbleDraft(active = false),
                         bannerMessage = if (editId != null) "Bubble '${saved.name}' updated" else "Bubble '${saved.name}' created"
                     )
                 }
-                loadBubbles()
+                persistBubblesCache(updatedList)
             }.onFailure { err ->
                 _state.update { it.copy(errorMessage = err.apiMessage("Failed to save bubble")) }
             }
@@ -1571,13 +1634,19 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteBubble(bubbleId: String) {
+        val before = _state.value.bubbles
+        val after = before.filterNot { it.id == bubbleId }
+        _state.update { it.copy(bubbles = after) }
+        persistBubblesCache(after)
         viewModelScope.launch {
             runCatching { repo.apiFor().deleteBubble(bubbleId) }
                 .onSuccess {
-                    loadBubbles()
                     _state.update { it.copy(bannerMessage = "Bubble deleted") }
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+                .onFailure { err ->
+                    _state.update { it.copy(bubbles = before, errorMessage = err.apiMessage()) }
+                    persistBubblesCache(before)
+                }
         }
     }
 
@@ -1597,14 +1666,21 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun loadAdminData() {
         if (_state.value.currentUser?.role != "admin") return
         viewModelScope.launch {
-            runCatching { repo.apiFor().adminOverview() }
-                .onSuccess { ov -> _state.update { it.copy(adminOverview = ov) } }
-            runCatching { repo.apiFor().adminListInvites().invites }
-                .onSuccess { list -> _state.update { it.copy(adminInvites = list) } }
-            runCatching { repo.apiFor().adminListUsers().users }
-                .onSuccess { list -> _state.update { it.copy(adminUsers = list) } }
-            runCatching { repo.apiFor().adminListLogs(60).logs }
-                .onSuccess { list -> _state.update { it.copy(adminLogs = list) } }
+            launch { runCatching { repo.apiFor().adminOverview() }.onSuccess { ov -> _state.update { it.copy(adminOverview = ov) } } }
+            launch { runCatching { repo.apiFor().adminListInvites().invites }.onSuccess { list -> _state.update { it.copy(adminInvites = list) } } }
+            launch { runCatching { repo.apiFor().adminListUsers().users }.onSuccess { list -> _state.update { it.copy(adminUsers = list) } } }
+            launch { runCatching { repo.apiFor().adminListLogs(60).logs }.onSuccess { list -> _state.update { it.copy(adminLogs = list) } } }
+        }
+    }
+
+    fun adminSetDisplayName(userId: String, displayName: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminSetUserActive(userId, SetUserActiveRequest(displayName = displayName.trim())) }
+                .onSuccess {
+                    _state.update { it.copy(bannerMessage = "Display name updated") }
+                    loadAdminData()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 

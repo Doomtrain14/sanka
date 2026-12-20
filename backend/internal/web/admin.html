@@ -1445,7 +1445,7 @@
     </div>
 
     <div class="login-stack">
-      <img class="hero-icon" src="/static/sanka-icon.svg" alt="Sanka" />
+      <img class="hero-icon" src="/static/sanka-icon.svg?v=2" alt="Sanka" />
       <div class="hero-title">
         <h1 id="authHeroHeading">Sanka Admin</h1>
         <p id="authHeroSub">Cloud dashboard &amp; account controls</p>
@@ -1502,7 +1502,7 @@
   <div id="appView" class="app-shell hidden">
     <aside class="sidebar">
       <div class="brand-row">
-        <img src="/static/sanka-icon.svg" alt="Sanka" />
+        <img src="/static/sanka-icon.svg?v=2" alt="Sanka" />
         <div>
           <div class="title">Sanka</div>
           <div class="sub" id="sidebarVersion">Admin Console</div>
@@ -1581,7 +1581,7 @@
               <circle cx="240" cy="90" r="6" fill="currentColor" />
             </svg>
             <div class="hero-banner-content">
-              <img src="/static/sanka-icon.svg" alt="Sanka" />
+              <img src="/static/sanka-icon.svg?v=2" alt="Sanka" />
               <div>
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
                   <span style="font-size:19px;font-weight:700;letter-spacing:-0.02em" id="heroModeTitle">Sanka Cloud Control Center</span>
@@ -1972,6 +1972,22 @@
       <div class="modal-actions">
         <button class="btn btn-secondary" type="button" id="createUserCancelBtn">Cancel</button>
         <button class="btn btn-primary" type="submit" id="createUserSubmitBtn">Create User</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- EDIT DISPLAY NAME MODAL -->
+  <div id="editNameModal" class="modal-backdrop hidden">
+    <form class="modal-card" id="editNameForm">
+      <h3>Change Display Name</h3>
+      <div class="modal-sub" id="editNameUser">User</div>
+      <div class="field">
+        <label for="editNameInput">New Display Name (1–64 chars)</label>
+        <input class="input" id="editNameInput" required minlength="1" maxlength="64" placeholder="Display Name" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button" id="editNameCancelBtn">Cancel</button>
+        <button class="btn btn-primary" type="submit" id="editNameSaveBtn">Save Name</button>
       </div>
     </form>
   </div>
@@ -2598,6 +2614,10 @@
       const isSelf = state.me && u.id === state.me.id;
       const menu = $("actionMenu");
       const items = [
+        `<button type="button" onclick="closeActionMenu();openEditNameModal('${esc(u.id)}')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          Change Display Name
+        </button>`,
         `<button type="button" onclick="closeActionMenu();openPlanModal('${esc(u.id)}')">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           Manage Plan
@@ -2944,6 +2964,34 @@
         showToast(err.message, true);
       } finally {
         $("createUserSubmitBtn").disabled = false;
+      }
+    });
+
+    // Edit Display Name modal
+    window.openEditNameModal = (userId) => {
+      const u = state.users.find((x) => x.id === userId);
+      if (!u) return;
+      state.editNameTarget = u;
+      $("editNameUser").textContent = `@${u.username}`;
+      $("editNameInput").value = u.display_name || "";
+      $("editNameModal").classList.remove("hidden");
+    };
+    $("editNameCancelBtn").addEventListener("click", () => $("editNameModal").classList.add("hidden"));
+    $("editNameForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.editNameTarget) return;
+      $("editNameSaveBtn").disabled = true;
+      try {
+        await api("PATCH", `/api/v1/admin/users/${encodeURIComponent(state.editNameTarget.id)}`, {
+          display_name: $("editNameInput").value.trim()
+        });
+        $("editNameModal").classList.add("hidden");
+        showToast(`Display name updated for @${state.editNameTarget.username}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("editNameSaveBtn").disabled = false;
       }
     });
 
