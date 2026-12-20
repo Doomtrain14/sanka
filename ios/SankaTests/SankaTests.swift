@@ -150,8 +150,9 @@ final class SankaTests: XCTestCase {
                                                avatarURL: nil, role: "member", sharingVisible: true,
                                                location: original.location, device: androidAlways)
         XCTAssertTrue(MemberRefreshTrigger.manual.needsReport(androidMember, viewer: "self", now: at.addingTimeInterval(30)))
-        var androidWhenInUse = androidAlways
-        androidWhenInUse.locationPermission = "when_in_use"
+        let androidWhenInUse = DeviceStatus(userId: "other", deviceId: "droid", deviceModel: "Pixel", osName: "Android", osVersion: "15",
+                                            appVersion: "1", batteryLevel: 80, isCharging: false, lowPowerMode: false,
+                                            networkType: "wifi", locationPermission: "when_in_use", updatedAt: "2026-12-16T01:01:59Z")
         let androidLimited = GroupMemberLiveDto(userId: "other", username: "other", displayName: "Other", avatarColor: "#448AFF",
                                                 avatarURL: nil, role: "member", sharingVisible: true,
                                                 location: original.location, device: androidWhenInUse)
