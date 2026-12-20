@@ -25,10 +25,7 @@
   --rim: rgb(255 255 255 / 78%);
   --shine: inset 0 1px 0 #fff, inset 0 -1px 1px rgb(255 255 255 / 42%);
   --shadow: 0 18px 52px -16px rgb(19 58 89 / 24%), 0 3px 12px rgb(19 58 89 / 5%);
-  --sky: radial-gradient(circle at 76% 26%, #fffdf1 0 3.8vmin, transparent 4vmin),
-    radial-gradient(ellipse at 76% 32%, #ffdfc5, transparent 34%),
-    radial-gradient(ellipse at 16% 30%, #d9f5fa, transparent 40%),
-    linear-gradient(#a6cdef, #e3e8f7 28%, #f6eae6 45%, #c2e0ec);
+  --map-wash: linear-gradient(120deg, #a3e1e577, #effaff26 45%, #bccafa73);
 }
 [data-theme="dark"] {
   color-scheme: dark;
@@ -50,9 +47,7 @@
   --rim: rgb(216 242 255 / 21%);
   --shine: inset 0 1px 0 rgb(255 255 255 / 8%);
   --shadow: 0 16px 46px -12px rgb(0 7 22 / 48%);
-  --sky: radial-gradient(circle at 76% 26%, #e0ecff 0 3.8vmin, transparent 4vmin),
-    radial-gradient(ellipse at 76% 26%, #5673a8, transparent 34%),
-    linear-gradient(#09172e, #21375d 28%, #766889 45%, #1d405c);
+  --map-wash: linear-gradient(120deg, #003a438c, #10244955 45%, #26366085);
 }
 
 * { box-sizing: border-box; }
@@ -70,13 +65,10 @@ body::before, body::after {
   inset: 0;
   z-index: -2;
   pointer-events: none;
-  background: var(--sky);
+  background: url("/static/map.svg") center / cover no-repeat;
 }
-body::after {
-  z-index: -1;
-  background: url("/static/landscape.svg") center / 100% 100% no-repeat;
-}
-[data-theme="dark"] body::after { filter: brightness(.41) saturate(1.35) hue-rotate(19deg); }
+body::after { z-index: -1; background: var(--map-wash); }
+[data-theme="dark"] body::before { filter: invert(1) hue-rotate(180deg) brightness(1.35) saturate(.8); }
 .glass, .card, dialog {
   background: var(--surface);
   border: 1px solid var(--rim);
@@ -197,8 +189,8 @@ button svg, .btn svg { width: 20px; height: 20px; flex: none; }
 }
 .public-header, .wordmark { display: flex; align-items: center; }
 .public-header { width: 100%; justify-content: space-between; gap: 12px; }
-.wordmark { gap: 10px; font-weight: 700; font-size: 1.45rem; letter-spacing: -.04em; }
-.wordmark img { width: 40px; border-radius: 26%; box-shadow: 0 2px 8px #16365220; }
+.wordmark { gap: 6px; font-weight: 750; font-size: 1.6rem; letter-spacing: -.045em; }
+.wordmark img { width: 44px; height: 44px; filter: drop-shadow(0 3px 4px #14283b24); }
 .appearance-wrap { position: relative; display: inline-flex; border-radius: 30px; }
 .appearance-wrap::before {
   content: "";

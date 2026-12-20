@@ -67,7 +67,9 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 
 The admin console, invitation form, privacy policy, terms and support pages share `backend/internal/web/static/web.css` and `appearance.js`. They default to **System**, including on the first visit after the redesign. The previous toggle saved Light automatically, so its value is not imported. An explicit System, Light or Dark choice applies across pages on the same server. Only System follows device appearance changes.
 
-Use backdrop blur on navigation, panels and dialogs, not on each row or field. Keep text legible over the landscape in both palettes. Provide opaque surfaces when blur is unavailable or transparency is reduced. Keep primary buttons 48 CSS pixels tall, touch targets at least 44 pixels and form text at least 16 pixels. Label important actions directly and separate destructive actions from routine ones.
+Use the coral S-pin web mark and a locally drawn street map. The map is decorative: it uses no live locations or external map services. Apply backdrop blur to navigation, panels and dialogs, not individual rows or fields. Keep text legible in both palettes and use opaque surfaces when blur is unavailable or transparency is reduced.
+
+In the admin console, use 14px corners for panels, 8px for controls and 6px for badges. Pair badge icons with readable labels so color is never the only cue. Align activity by action, actor, target, details and timestamp; in narrow panels, use labeled rows instead. Keep primary buttons 48 CSS pixels tall, touch targets at least 44 pixels and form text at least 16 pixels. Label important actions directly and separate destructive actions from routine ones.
 
 ## Motion & Animations
 

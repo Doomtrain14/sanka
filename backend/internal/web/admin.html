@@ -5,15 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Sanka Admin Console</title>
   <link rel="icon" type="image/png" href="/static/favicon-64.png" />
+  <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
   <script src="/static/appearance.js"></script>
-  <link rel="stylesheet" href="/static/web.css" />
-  <link rel="stylesheet" href="/static/admin.css" />
+  <link rel="stylesheet" href="/static/web.css?map" />
+  <link rel="stylesheet" href="/static/admin.css?columns" />
 </head>
 <body>
   <section id="loginView" class="public-page">
     <header class="public-header">
-      <div class="wordmark"><img src="/static/sanka-icon.svg?v=2" alt="" />Sanka</div>
+      <div class="wordmark"><img src="/static/sanka-mark.svg" alt="" />Sanka</div>
       <label class="appearance-wrap glass">
         <select class="appearance" aria-label="Appearance">
           <option value="system">System</option>
@@ -80,7 +81,7 @@
   </section>
   <div id="appView" class="app-shell hidden">
     <aside class="sidebar glass">
-      <div class="wordmark"><img src="/static/sanka-icon.svg?v=2" alt="" />Sanka</div>
+      <div class="wordmark"><img src="/static/sanka-mark.svg" alt="" />Sanka</div>
       <nav class="nav-list" aria-label="Admin" id="sideNav">
         <button class="nav-btn active" data-tab="overview" aria-current="page">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>
@@ -113,6 +114,7 @@
     </aside>
     <div class="main-area">
       <header class="topbar glass">
+        <img class="mobile-mark" src="/static/sanka-mark.svg" alt="Sanka" />
         <h1 id="pageTitle" tabindex="-1">Overview</h1>
         <button type="button" class="btn btn-sm btn-secondary" id="refreshBtn" aria-label="Refresh">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>
@@ -244,7 +246,7 @@
                 </div>
                 <button class="btn btn-secondary btn-sm" type="button" id="quickLogsBtn">All Logs</button>
               </div>
-              <div class="list-stack" id="recentLogsList"></div>
+              <div class="log-list" id="recentLogsList"></div>
             </div>
           </div>
 
@@ -275,7 +277,7 @@
               </div>
             </div>
 
-            <div class="list-stack" id="usersList"></div>
+            <div id="usersList"></div>
           </div>
         </section>
 
@@ -347,7 +349,7 @@
               </div>
             </div>
 
-            <div class="list-stack" id="logsList"></div>
+            <div class="log-list" id="logsList"></div>
             <div class="danger-zone">
               <button class="btn btn-sm btn-danger" id="clearAllLogsBtn" aria-haspopup="dialog">Clear all logs</button>
             </div>
@@ -902,12 +904,6 @@
       ).join("");
     }
 
-    function fmtDateTime(iso) {
-      if (!iso) return "";
-      const d = new Date(iso);
-      return isNaN(d) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-    }
-
     function actionPillClass(action) {
       if (action.includes("delete") || action.includes("suspend") || action.includes("revoke") || action.includes("clear")) return "pill-danger";
       if (action.includes("plan") || action.includes("role")) return "pill-indigo";
@@ -916,19 +912,33 @@
       return "pill-teal";
     }
 
-    function renderLogRow(l) {
+    function logTable(entries, label) {
       return `
-        <div class="log-row">
-          <div class="log-main">
-            <div class="log-head">
-              <span class="pill ${actionPillClass(l.action)}">${esc(l.action)}</span>
-              <strong>@${esc(l.actor_username || "system")}</strong>
-              ${l.target_label ? `<span style="color:var(--muted)">→ ${esc(l.target_label)}</span>` : ""}
-            </div>
-            ${l.details ? `<div class="log-detail">${esc(l.details)}</div>` : ""}
-          </div>
-          <div class="log-time">${esc(fmtDateTime(l.created_at))}</div>
-        </div>
+        <table class="log-table" aria-label="${label}">
+          <thead>
+            <tr>
+              <th scope="col">Action</th>
+              <th scope="col">Actor</th>
+              <th scope="col">Target</th>
+              <th scope="col">Details</th>
+              <th scope="col">Date &amp; time</th>
+            </tr>
+          </thead>
+          <tbody>${entries.map(entry => {
+            const { action, actor_username, target_label, details, created_at } = entry;
+            const event = action.replace(/[._]/g, " ").replace(/\boauth\b/g, "OAuth").replace(/^./, c => c.toUpperCase());
+            const date = fmtDate(created_at);
+            const time = date && new Date(created_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+            return `
+              <tr>
+                <td><span class="pill ${actionPillClass(action)}" title="${esc(action)}">${esc(event || "—")}</span></td>
+                <td class="log-actor" data-label="Actor">@${esc(actor_username || "system")}</td>
+                <td class="log-target" data-label="Target">${esc(target_label || "—")}</td>
+                <td class="log-detail" data-label="Details">${esc(details || "—")}</td>
+                <td class="log-time">${date ? `<time datetime="${esc(created_at)}">${esc(date)}<br>${esc(time)}</time>` : "—"}</td>
+              </tr>`;
+          }).join("")}</tbody>
+        </table>
       `;
     }
 
@@ -944,8 +954,8 @@
         $("recentLogsList").innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:13.5px">No recent events yet.</div>`;
         return;
       }
-      $("logsList").innerHTML = state.logs.map(renderLogRow).join("");
-      $("recentLogsList").innerHTML = state.logs.slice(0, 5).map(renderLogRow).join("");
+      $("logsList").innerHTML = logTable(state.logs, "Activity logs");
+      $("recentLogsList").innerHTML = logTable(state.logs.slice(0, 5), "Recent activity");
     }
 
     function renderOverview() {
@@ -1014,25 +1024,40 @@
       return isNaN(d) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
     }
 
+    const badgeIcons = {
+      admin: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6",
+      member: "M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2",
+      active: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7.5 12l3 3 6-6",
+      suspended: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M5 5l14 14",
+      free: "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
+      pro: "M12 2l3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5L7 14.5l-5-5 7-1Z",
+      circle: "M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M1 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 4a4 4 0 0 1 0 8M18 15q5 0 5 6",
+      password: "M14 4a6 6 0 1 1-2 10l-2 2v2H7v3H3v-4l7-7a6 6 0 0 1 4-6ZM17 8h.1",
+      signin: "M13 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6M3 12h12M10 7l5 5-5 5"
+    };
+
+    function userBadge(kind, label) {
+      return `<span class="user-badge badge-${kind}">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="${badgeIcons[kind]}"/></svg>
+        ${esc(label)}
+      </span>`;
+    }
+
     function subBadge(u) {
-      if (u.subscription_tier === "pro_circle") {
-        const exp = u.subscription_expires_at ? ` • exp ${fmtDate(u.subscription_expires_at)}` : "";
-        return `<span class="pill pill-violet">Circle Pass${u.subscription_provider === "manual" ? " (Manual)" : ""}${esc(exp)}</span>`;
-      }
-      if (u.subscription_tier === "pro_individual") {
-        const exp = u.subscription_expires_at ? ` • exp ${fmtDate(u.subscription_expires_at)}` : "";
-        return `<span class="pill pill-indigo">Pro${u.subscription_provider === "manual" ? " (Manual)" : ""}${esc(exp)}</span>`;
-      }
-      return `<span class="pill pill-muted">Free</span>`;
+      const circle = u.subscription_tier === "pro_circle";
+      if (!circle && u.subscription_tier !== "pro_individual") return userBadge("free", "Free");
+      const name = circle ? userBadge("circle", "Circle Pass") : userBadge("pro", "Pro");
+      const info = [];
+      if (u.subscription_provider === "manual") info.push("Manual");
+      if (u.subscription_expires_at) info.push(`Expires ${fmtDate(u.subscription_expires_at)}`);
+      return name + (info.length ? `<span class="plan-info">${esc(info.join(" · "))}</span>` : "");
     }
 
     function providerBadges(u) {
-      const list = u.auth_providers || [];
-      return list.map((p) => {
-        if (p === "apple") return `<span class="pill pill-muted">Apple</span>`;
-        if (p === "google") return `<span class="pill pill-teal">Google</span>`;
-        return `<span class="pill pill-muted">Password</span>`;
-      }).join("");
+      return (u.auth_providers || []).map(provider => {
+        if (provider === "password") return userBadge("password", "Password");
+        return userBadge("signin", provider.replace(/^./, c => c.toUpperCase()));
+      }).join("") || "—";
     }
 
     function renderUsers() {
@@ -1053,32 +1078,30 @@
 
       const myID = state.me ? state.me.id : "";
       const focused = document.activeElement.dataset;
-      $("usersList").innerHTML = filtered.map((u) => {
+      const headings = `<div class="user-grid user-head" aria-hidden="true">
+        <span>Account</span><span>Role &amp; status</span><span>Plan</span><span>Sign-in</span><span>Actions</span>
+      </div>`;
+      $("usersList").innerHTML = headings + filtered.map((u) => {
         const isSelf = u.id === myID;
         const avatarInner = u.avatar_url
           ? `<img src="${esc(u.avatar_url)}" alt="" />`
           : esc((u.display_name || u.username || "?").slice(0, 1).toUpperCase());
-        const rolePill = u.role === "admin" ? `<span class="pill pill-teal">Admin</span>` : "";
-        const statusPill = u.is_active ? `<span class="pill pill-ok">Active</span>` : `<span class="pill pill-danger">Suspended</span>`;
+        const role = u.role === "admin" ? userBadge("admin", "Admin") : userBadge("member", "Member");
+        const status = u.is_active ? userBadge("active", "Active") : userBadge("suspended", "Suspended");
 
         return `
-          <div class="row-card">
+          <div class="user-grid user-row">
             <div class="row-left">
               <div class="avatar" style="background:${esc(u.avatar_color || "#0D9488")}">${avatarInner}</div>
               <div class="row-info">
-                <div class="row-title">
-                  <span>${esc(u.display_name || u.username)}</span>
-                  <span style="color:var(--muted);font-weight:500;font-size:13.5px">@${esc(u.username)}</span>
-                  ${rolePill}
-                  ${statusPill}
-                  ${subBadge(u)}
-                </div>
-                <div class="row-meta">
-                  <span>Joined ${esc(fmtDate(u.created_at))}</span>
-                  ${providerBadges(u)}
-                </div>
+                <div class="row-title">${esc(u.display_name || u.username)}</div>
+                <div class="muted">@${esc(u.username)}</div>
+                <div class="row-meta">Joined ${esc(fmtDate(u.created_at))}</div>
               </div>
             </div>
+            <div class="badges" data-label="Access">${role}${status}</div>
+            <div class="badges" data-label="Plan">${subBadge(u)}</div>
+            <div class="badges" data-label="Sign-in">${providerBadges(u)}</div>
             <div class="actions">
               <button class="btn btn-sm btn-secondary" data-plan="${esc(u.id)}" aria-haspopup="dialog" aria-label="Manage plan for @${esc(u.username)}">Manage plan</button>
               <button class="btn btn-sm btn-secondary" data-actions="${esc(u.id)}" aria-haspopup="dialog" aria-label="${isSelf ? "My actions" : "Actions"} for @${esc(u.username)}">

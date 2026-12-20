@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <pattern id="blocks" width="190" height="156" patternUnits="userSpaceOnUse" patternTransform="rotate(-24)">
+      <path d="M0 0H190V156H0Z" fill="#e3ebee"/>
+      <path d="M0 0H190V156H0ZM0 52H190M0 104H190M92 0V156M45 0V52M148 52v104M36 104v52" fill="none" stroke="#fff" stroke-width="5"/>
+    </pattern>
+    <pattern id="district" href="#blocks" patternTransform="rotate(16) scale(.85)"/>
+    <path id="river" d="M-100 870C188 930 229 682 445 670S746 763 918 577 942 317 1143 257 1444 277 1660 91"/>
+    <path id="roads" d="M-50 459 487 220Q543 194 592 208L1281 405Q1336 419 1365 464L1630 848M355-40 547 390Q573 453 559 502L384 1100M831-50 608 726Q596 780 564 824L402 1040M-50 210 528 788 1207 984M-10 618 550 368 1070 516Q1106 526 1156 543L1644 735M805 1040 1191 466Q1238 395 1260 315L1372-60M50 1040 260 720 393 422Q430 343 512 335L1688 175M1389 1023 1432 696Q1440 602 1365 464L1090-28M0 966 240 839Q323 795 431 807L821 850Q917 858 973 813L1330 533Q1384 498 1430 510L1640 550"/>
+    <path id="route" d="M222 537 321 493Q339 485 347 467L404 399Q430 345 512 335L698 310Q723 307 739 331L840 489Q854 507 872 513L1126 603Q1150 612 1165 595L1292 456"/>
+    <g id="point">
+      <circle r="57" fill="#008a96" fill-opacity=".1" stroke="#008a96" stroke-opacity=".24" stroke-width="2"/>
+      <circle r="25" fill="#008a96" fill-opacity=".16"/>
+      <circle r="13" fill="#008a96" stroke="white" stroke-width="5"/>
+    </g>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#blocks)"/>
+  <path fill="url(#district)" d="M440 1000 560 492 499 239 537 19 870 0H1600V1000Z"/>
+  <path fill="#b8decf" d="m-15 180 149-67 40 89-51 23 44 97-182 81ZM112 689l108-48 42 91-38 55-69 31Zm663-605 86-54 129 36-39 134-201-57Zm296 633 230-181 74 97-71 53-29 116-183-52Zm-563 273 59-133 70 28-36 123Zm944-522-57-104 147-77 87 71v151Z"/>
+  <g fill="none">
+    <use href="#river" stroke="#a6d7e7" stroke-width="106"/>
+    <use href="#river" stroke="#bee4f1" stroke-width="94"/>
+    <use href="#roads" stroke="#cbdbe2" stroke-width="17"/>
+    <use href="#roads" stroke="#fff" stroke-width="13"/>
+    <use href="#route" stroke="#fff" stroke-width="12"/>
+    <use href="#route" stroke="#1696a1" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <use href="#point" x="222" y="537"/>
+  <use href="#point" x="1292" y="456"/>
+  <g transform="translate(1292 456)">
+    <path d="M0 0C-8-8-29-26-29-45a29 29 0 0 1 58 0C29-26 8-8 0 0Z" fill="#f9544e" stroke="white" stroke-width="5"/>
+    <circle cy="-45" r="10" fill="#fff"/>
+  </g>
+</svg>
