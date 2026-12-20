@@ -91,6 +91,39 @@ func (s *Service) ProHistoryDays() int {
 	return s.cfg.ProHistoryDays
 }
 
+func (s *Service) Settings() Config {
+	return s.cfg
+}
+
+// SetManualSubscription lets an admin grant or revoke a manual Pro or Circle Pass entitlement.
+func (s *Service) SetManualSubscription(ctx context.Context, userID uuid.UUID, tier string, durationDays int) (*Entitlements, error) {
+	txID := "manual:" + userID.String()
+	switch strings.ToLower(strings.TrimSpace(tier)) {
+	case "", TierFree:
+		if _, err := s.pool.Exec(ctx, `
+			UPDATE subscriptions
+			SET status = 'revoked', auto_renew = FALSE, updated_at = NOW()
+			WHERE user_id = $1 AND provider = 'manual' AND status IN ('active', 'grace_period')
+		`, userID); err != nil {
+			return nil, err
+		}
+		return s.GetEntitlements(ctx, userID)
+	case TierProIndividual, TierProCircle:
+		var expiresAt *time.Time
+		if durationDays > 0 {
+			t := time.Now().UTC().Add(time.Duration(durationDays) * 24 * time.Hour)
+			expiresAt = &t
+		}
+		productID := "manual." + tier
+		if err := s.UpsertSubscription(ctx, userID, "manual", productID, txID, tier, "active", "Manual", expiresAt, false); err != nil {
+			return nil, err
+		}
+		return s.GetEntitlements(ctx, userID)
+	default:
+		return nil, fmt.Errorf("invalid subscription tier %q", tier)
+	}
+}
+
 // ProductTier maps StoreKit / Play product identifiers to a Sanka subscription tier.
 func ProductTier(productID string) (string, bool) {
 	id := strings.ToLower(strings.TrimSpace(productID))

@@ -217,9 +217,10 @@ func (s *Server) Router() http.Handler {
 			// Real-time WebSocket stream
 			r.Get("/ws", s.handleWS)
 
-			// Admin-only account & invite management (ZERO location/device access)
+			// Admin-only account, subscription & invite management (ZERO location/device access)
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(auth.RequireAdminMiddleware)
+				r.Get("/overview", s.handleAdminOverview)
 				r.Post("/invites", s.handleAdminCreateInvite)
 				r.Get("/invites", s.handleAdminListInvites)
 				r.Delete("/invites", s.handleAdminClearInvites)
@@ -227,6 +228,8 @@ func (s *Server) Router() http.Handler {
 				r.Post("/invites/{inviteId}/revoke", s.handleAdminRevokeInvite)
 				r.Get("/users", s.handleAdminListUsers)
 				r.Patch("/users/{userId}", s.handleAdminSetUserActive)
+				r.Post("/users/{userId}/subscription", s.handleAdminSetUserSubscription)
+				r.Delete("/users/{userId}", s.handleAdminDeleteUser)
 			})
 		})
 	})
@@ -956,6 +959,53 @@ func (s *Server) handleAdminClearInvites(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }
 
+func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.auth.GetAdminOverviewStats(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to query admin overview")
+		return
+	}
+	oauthProviders := []string{}
+	if s.oauth != nil {
+		oauthProviders = s.oauth.EnabledProviders()
+	}
+	billingEnabled := s.billing != nil && s.billing.Enabled()
+	limits := map[string]any{
+		"free_history_days":  3,
+		"pro_history_days":   30,
+		"free_max_groups":    2,
+		"free_max_bubbles":   2,
+		"circle_max_members": 6,
+	}
+	if s.billing != nil {
+		cfg := s.billing.Settings()
+		limits = map[string]any{
+			"free_history_days":  cfg.FreeHistoryDays,
+			"pro_history_days":   cfg.ProHistoryDays,
+			"free_max_groups":    cfg.FreeMaxGroups,
+			"free_max_bubbles":   cfg.FreeMaxBubbles,
+			"circle_max_members": cfg.CircleMaxMembers,
+		}
+	}
+	redisConnected := false
+	if s.rdb != nil {
+		redisConnected = s.rdb.Ping(r.Context()).Err() == nil
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":           version.Version,
+		"registration_mode": s.registrationMode(),
+		"billing_enabled":   billingEnabled,
+		"oauth_providers":   oauthProviders,
+		"apns_enabled":      s.notifier.APNsEnabled(),
+		"fcm_enabled":       s.notifier.FCMEnabled(),
+		"redis_connected":   redisConnected,
+		"online_ws_users":   s.hub.OnlineUserCount(),
+		"support_email":     s.opts.SupportEmail,
+		"stats":             stats,
+		"limits":            limits,
+	})
+}
+
 func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := s.auth.ListUsersAdmin(r.Context())
 	if err != nil {
@@ -973,13 +1023,18 @@ func (s *Server) handleAdminSetUserActive(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var body struct {
-		IsActive bool `json:"is_active"`
+		IsActive *bool   `json:"is_active"`
+		Role     *string `json:"role"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	u, err := s.auth.SetUserActiveAdmin(r.Context(), claims.UserID, targetID, body.IsActive)
+	if body.IsActive == nil && body.Role == nil {
+		writeErr(w, http.StatusBadRequest, "provide is_active or role to update")
+		return
+	}
+	u, err := s.auth.UpdateUserAdmin(r.Context(), claims.UserID, targetID, body.IsActive, body.Role)
 	if err != nil {
 		switch {
 		case errors.Is(err, auth.ErrInvalidInput):
@@ -991,7 +1046,60 @@ func (s *Server) handleAdminSetUserActive(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
+	if body.IsActive != nil && !*body.IsActive && s.hub != nil {
+		s.hub.DisconnectUser(targetID)
+	}
 	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) handleAdminSetUserSubscription(w http.ResponseWriter, r *http.Request) {
+	if s.billing == nil {
+		writeErr(w, http.StatusNotImplemented, billing.ErrBillingDisabled.Error())
+		return
+	}
+	targetID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	var body struct {
+		Tier         string `json:"tier"`
+		DurationDays int    `json:"duration_days"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	ent, err := s.billing.SetManualSubscription(r.Context(), targetID, body.Tier, body.DurationDays)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ent)
+}
+
+func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	targetID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	if err := s.auth.DeleteUserAdmin(r.Context(), claims.UserID, targetID); err != nil {
+		switch {
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, auth.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "user not found")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to delete user")
+		}
+		return
+	}
+	if s.hub != nil {
+		s.hub.DisconnectUser(targetID)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {

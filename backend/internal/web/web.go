@@ -14,6 +14,9 @@ import (
 //go:embed invite.html legal.html static/*
 var assets embed.FS
 
+//go:embed admin.html
+var adminHTML []byte
+
 var inviteTmpl = template.Must(template.ParseFS(assets, "invite.html"))
 var legalTmpl = template.Must(template.ParseFS(assets, "legal.html"))
 
@@ -50,6 +53,14 @@ func RegisterRoutes(r chi.Router, supportEmail string) {
 	r.Get("/privacy", renderLegal("privacy", "Privacy Policy"))
 	r.Get("/terms", renderLegal("terms", "Terms of Service"))
 	r.Get("/support", renderLegal("support", "Support"))
+
+	renderAdmin := func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(adminHTML)
+	}
+	r.Get("/admin", renderAdmin)
+	r.Get("/admin/", renderAdmin)
 
 	r.Get("/invite/{token}", func(w http.ResponseWriter, req *http.Request) {
 		token := strings.TrimSpace(chi.URLParam(req, "token"))

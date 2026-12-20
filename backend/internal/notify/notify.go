@@ -95,6 +95,14 @@ func NewDispatcher(cfg *config.Config, devSvc *devices.Service) *Dispatcher {
 	return d
 }
 
+func (d *Dispatcher) APNsEnabled() bool {
+	return d != nil && d.apnsKey != nil
+}
+
+func (d *Dispatcher) FCMEnabled() bool {
+	return d != nil && d.fcmKey != nil
+}
+
 func (d *Dispatcher) SendToUsers(ctx context.Context, userIDs []uuid.UUID, msg PushMessage) {
 	if len(userIDs) == 0 || (d.apnsKey == nil && d.fcmKey == nil) {
 		return

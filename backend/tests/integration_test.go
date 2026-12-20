@@ -558,6 +558,39 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		t.Fatalf("expected one (empty) entry per point, got %+v", lookup)
 	}
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/places/lookup", "", map[string]any{"points": []any{}}, http.StatusUnauthorized, nil)
+
+	// 16. Admin web dashboard (/admin) & zero-trust admin overview/user controls
+	adminPageResp, err := ts.Client().Get(ts.URL + "/admin")
+	if err != nil {
+		t.Fatalf("GET /admin failed: %v", err)
+	}
+	adminPageResp.Body.Close()
+	if adminPageResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for /admin, got %d", adminPageResp.StatusCode)
+	}
+
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/admin/overview", bobPair.AccessToken, nil, http.StatusForbidden, nil)
+	var overview struct {
+		Stats auth.AdminOverviewStats `json:"stats"`
+	}
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/admin/overview", adminPair.AccessToken, nil, http.StatusOK, &overview)
+	if overview.Stats.TotalUsers != 4 || overview.Stats.AdminUsers != 1 {
+		t.Fatalf("unexpected admin overview stats: %+v", overview.Stats)
+	}
+
+	var adminUsers struct {
+		Users []auth.AdminUserView `json:"users"`
+	}
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/admin/users", adminPair.AccessToken, nil, http.StatusOK, &adminUsers)
+	if len(adminUsers.Users) != 4 {
+		t.Fatalf("expected 4 users in admin list, got %d", len(adminUsers.Users))
+	}
+
+	// Admin cannot delete self, can promote/demote and delete another user (Carol)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/users/"+adminPair.User.ID.String(), adminPair.AccessToken, nil, http.StatusBadRequest, nil)
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, map[string]any{"role": "admin"}, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, map[string]any{"role": "member", "is_active": false}, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, nil, http.StatusOK, nil)
 }
 
 func doJSON(t *testing.T, client *http.Client, method, url, bearer string, body any, wantStatus int, out any) {

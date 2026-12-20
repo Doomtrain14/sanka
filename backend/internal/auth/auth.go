@@ -58,17 +58,39 @@ type User struct {
 	CreatedAt            time.Time  `json:"created_at"`
 }
 
-// AdminUserView intentionally exposes ONLY identity metadata — zero location,
+// AdminUserView intentionally exposes ONLY identity & account metadata — zero location,
 // path history, or device telemetry fields.
 type AdminUserView struct {
-	ID          uuid.UUID `json:"id"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name"`
-	AvatarColor string    `json:"avatar_color"`
-	AvatarURL   string    `json:"avatar_url,omitempty"`
-	Role        string    `json:"role"`
-	IsActive    bool      `json:"is_active"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID                    uuid.UUID  `json:"id"`
+	Username              string     `json:"username"`
+	DisplayName           string     `json:"display_name"`
+	AvatarColor           string     `json:"avatar_color"`
+	AvatarURL             string     `json:"avatar_url,omitempty"`
+	Role                  string     `json:"role"`
+	IsActive              bool       `json:"is_active"`
+	HasPassword           bool       `json:"has_password"`
+	AuthProviders         []string   `json:"auth_providers"`
+	SubscriptionTier      string     `json:"subscription_tier"`
+	SubscriptionProvider  string     `json:"subscription_provider,omitempty"`
+	SubscriptionExpiresAt *time.Time `json:"subscription_expires_at,omitempty"`
+	CreatedAt             time.Time  `json:"created_at"`
+}
+
+// AdminOverviewStats contains aggregate account/SaaS counts — zero location or device telemetry.
+type AdminOverviewStats struct {
+	TotalUsers        int `json:"total_users"`
+	ActiveUsers       int `json:"active_users"`
+	DisabledUsers     int `json:"disabled_users"`
+	AdminUsers        int `json:"admin_users"`
+	NewUsers7d        int `json:"new_users_7d"`
+	ProIndividualSubs int `json:"pro_individual_subs"`
+	ProCircleSubs     int `json:"pro_circle_subs"`
+	TotalActiveSubs   int `json:"total_active_subs"`
+	TotalGroups       int `json:"total_groups"`
+	TotalBubbles      int `json:"total_bubbles"`
+	ActiveInvites     int `json:"active_invites"`
+	OAuthAppleUsers   int `json:"oauth_apple_users"`
+	OAuthGoogleUsers  int `json:"oauth_google_users"`
 }
 
 type AvatarData struct {
@@ -814,9 +836,28 @@ func (s *Service) UpdateGlobalSharing(ctx context.Context, userID uuid.UUID, ena
 // ListUsersAdmin returns identity-only account rows for the Admin console.
 func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, username, display_name, avatar_color, avatar_updated_at, role, is_active, created_at
-		FROM users
-		ORDER BY created_at ASC
+		SELECT
+			u.id, u.username, u.display_name, u.avatar_color, u.avatar_updated_at,
+			u.role, u.is_active, (u.password_hash <> ''), u.created_at,
+			COALESCE((
+				SELECT ARRAY_AGG(DISTINCT ui.provider ORDER BY ui.provider)
+				FROM user_identities ui
+				WHERE ui.user_id = u.id
+			), ARRAY[]::TEXT[]) AS oauth_providers,
+			COALESCE(sub.tier, 'free') AS sub_tier,
+			COALESCE(sub.provider, '') AS sub_provider,
+			sub.expires_at
+		FROM users u
+		LEFT JOIN LATERAL (
+			SELECT s.tier, s.provider, s.expires_at
+			FROM subscriptions s
+			WHERE s.user_id = u.id
+			  AND s.status IN ('active', 'grace_period')
+			  AND (s.expires_at IS NULL OR s.expires_at > NOW())
+			ORDER BY CASE s.tier WHEN 'pro_circle' THEN 0 ELSE 1 END, s.expires_at DESC NULLS FIRST
+			LIMIT 1
+		) sub ON TRUE
+		ORDER BY u.created_at DESC
 	`)
 	if err != nil {
 		return nil, err
@@ -827,27 +868,86 @@ func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
 	for rows.Next() {
 		var u AdminUserView
 		var avatarUpdatedAt *time.Time
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &avatarUpdatedAt, &u.Role, &u.IsActive, &u.CreatedAt); err != nil {
+		var oauthProviders []string
+		if err := rows.Scan(
+			&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &avatarUpdatedAt,
+			&u.Role, &u.IsActive, &u.HasPassword, &u.CreatedAt,
+			&oauthProviders, &u.SubscriptionTier, &u.SubscriptionProvider, &u.SubscriptionExpiresAt,
+		); err != nil {
 			return nil, err
 		}
 		u.AvatarURL = FormatAvatarURL(u.ID, avatarUpdatedAt)
+		providers := make([]string, 0, len(oauthProviders)+1)
+		providers = append(providers, oauthProviders...)
+		if u.HasPassword {
+			providers = append(providers, "password")
+		}
+		u.AuthProviders = providers
 		users = append(users, u)
 	}
 	return users, rows.Err()
 }
 
+func (s *Service) GetAdminOverviewStats(ctx context.Context) (*AdminOverviewStats, error) {
+	var st AdminOverviewStats
+	err := s.pool.QueryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM users),
+			(SELECT COUNT(*) FROM users WHERE is_active = TRUE),
+			(SELECT COUNT(*) FROM users WHERE is_active = FALSE),
+			(SELECT COUNT(*) FROM users WHERE role = 'admin'),
+			(SELECT COUNT(*) FROM users WHERE created_at >= NOW() - INTERVAL '7 days'),
+			(SELECT COUNT(DISTINCT user_id) FROM subscriptions WHERE tier = 'pro_individual' AND status IN ('active', 'grace_period') AND (expires_at IS NULL OR expires_at > NOW())),
+			(SELECT COUNT(DISTINCT user_id) FROM subscriptions WHERE tier = 'pro_circle' AND status IN ('active', 'grace_period') AND (expires_at IS NULL OR expires_at > NOW())),
+			(SELECT COUNT(*) FROM groups),
+			(SELECT COUNT(*) FROM bubbles),
+			(SELECT COUNT(*) FROM user_invites WHERE revoked_at IS NULL AND expires_at > NOW() AND use_count < max_uses),
+			(SELECT COUNT(DISTINCT user_id) FROM user_identities WHERE provider = 'apple'),
+			(SELECT COUNT(DISTINCT user_id) FROM user_identities WHERE provider = 'google')
+	`).Scan(
+		&st.TotalUsers, &st.ActiveUsers, &st.DisabledUsers, &st.AdminUsers, &st.NewUsers7d,
+		&st.ProIndividualSubs, &st.ProCircleSubs,
+		&st.TotalGroups, &st.TotalBubbles, &st.ActiveInvites,
+		&st.OAuthAppleUsers, &st.OAuthGoogleUsers,
+	)
+	if err != nil {
+		return nil, err
+	}
+	st.TotalActiveSubs = st.ProIndividualSubs + st.ProCircleSubs
+	return &st, nil
+}
+
 func (s *Service) SetUserActiveAdmin(ctx context.Context, adminID, targetUserID uuid.UUID, isActive bool) (*AdminUserView, error) {
-	if adminID == targetUserID && !isActive {
+	return s.UpdateUserAdmin(ctx, adminID, targetUserID, &isActive, nil)
+}
+
+func (s *Service) UpdateUserAdmin(ctx context.Context, adminID, targetUserID uuid.UUID, isActive *bool, role *string) (*AdminUserView, error) {
+	if isActive != nil && adminID == targetUserID && !*isActive {
 		return nil, fmt.Errorf("%w: admin cannot deactivate own account", ErrInvalidInput)
 	}
+	if role != nil {
+		r := strings.ToLower(strings.TrimSpace(*role))
+		if r != "admin" && r != "member" {
+			return nil, fmt.Errorf("%w: role must be 'admin' or 'member'", ErrInvalidInput)
+		}
+		if adminID == targetUserID && r != "admin" {
+			return nil, fmt.Errorf("%w: admin cannot demote own account", ErrInvalidInput)
+		}
+		*role = r
+	}
+
 	var u AdminUserView
 	var avatarUpdatedAt *time.Time
 	err := s.pool.QueryRow(ctx, `
 		UPDATE users
-		SET is_active = $2, updated_at = NOW()
+		SET is_active  = COALESCE($2, is_active),
+		    role       = COALESCE($3, role),
+		    updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, username, display_name, avatar_color, avatar_updated_at, role, is_active, created_at
-	`, targetUserID, isActive).Scan(&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &avatarUpdatedAt, &u.Role, &u.IsActive, &u.CreatedAt)
+		RETURNING id, username, display_name, avatar_color, avatar_updated_at, role, is_active, (password_hash <> ''), created_at
+	`, targetUserID, isActive, role).Scan(
+		&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &avatarUpdatedAt, &u.Role, &u.IsActive, &u.HasPassword, &u.CreatedAt,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -855,10 +955,74 @@ func (s *Service) SetUserActiveAdmin(ctx context.Context, adminID, targetUserID 
 		return nil, err
 	}
 	u.AvatarURL = FormatAvatarURL(u.ID, avatarUpdatedAt)
-	if !isActive {
+	if isActive != nil && !*isActive {
 		_, _ = s.pool.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`, targetUserID)
 	}
 	return &u, nil
+}
+
+// DeleteUserAdmin permanently deletes a user account (admin cannot delete themselves).
+func (s *Service) DeleteUserAdmin(ctx context.Context, adminID, targetUserID uuid.UUID) error {
+	if adminID == targetUserID {
+		return fmt.Errorf("%w: admin cannot delete own account from admin panel", ErrInvalidInput)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `SELECT id FROM groups WHERE created_by = $1`, targetUserID)
+	if err != nil {
+		return err
+	}
+	var ownedGroups []uuid.UUID
+	for rows.Next() {
+		var gid uuid.UUID
+		if err := rows.Scan(&gid); err != nil {
+			rows.Close()
+			return err
+		}
+		ownedGroups = append(ownedGroups, gid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, gid := range ownedGroups {
+		var successor uuid.UUID
+		err := tx.QueryRow(ctx, `
+			SELECT user_id FROM group_members
+			WHERE group_id = $1 AND user_id <> $2
+			ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_at ASC
+			LIMIT 1
+		`, gid, targetUserID).Scan(&successor)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if _, err := tx.Exec(ctx, `DELETE FROM groups WHERE id = $1`, gid); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE groups SET created_by = $2, updated_at = NOW() WHERE id = $1`, gid, successor); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE group_members SET role = 'owner' WHERE group_id = $1 AND user_id = $2`, gid, successor); err != nil {
+			return err
+		}
+	}
+
+	tag, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, targetUserID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Service) SetAvatar(ctx context.Context, userID uuid.UUID, data []byte) (*User, error) {

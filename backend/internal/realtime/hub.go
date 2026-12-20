@@ -80,6 +80,15 @@ func NewHub(rdb *redis.Client) *Hub {
 	}
 }
 
+func (h *Hub) OnlineUserCount() int {
+	if h == nil {
+		return 0
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients)
+}
+
 func (h *Hub) StartRedisSubscriber(ctx context.Context) {
 	if h.rdb == nil {
 		return
