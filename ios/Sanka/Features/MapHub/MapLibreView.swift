@@ -802,7 +802,7 @@ struct MapLibreView: UIViewRepresentable {
         for m in members {
             s += "#\(m.userId),\(m.displayName),\(m.avatarColor),\(m.avatarURL ?? "")"
             if let l = m.location {
-                s += ",\(l.latitude),\(l.longitude),\(l.activityType),\(l.speedMPS),\(l.recordedAt)"
+                s += ",\(l.latitude),\(l.longitude),\(l.displayActivity),\(l.speedMPS),\(l.recordedAt)"
             }
         }
         return s

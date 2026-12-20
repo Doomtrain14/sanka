@@ -1,0 +1,45 @@
+include:
+  - project.yml
+
+targets:
+  Sanka:
+    dependencies:
+      - target: SankaLocationPush
+        embed: true
+    info:
+      properties:
+        SankaRefreshGroup: group.$(SANKA_HOST_BUNDLE_ID).location-refresh
+        NSLocationAlwaysAndWhenInUseUsageDescription: Sanka shares your trips and place alerts with groups you choose. With your permission, those members can also request a one-time location while Sanka is closed.
+
+  SankaLocationPush:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - LocationPush/LocationPushService.swift
+      - Sanka/Services/LocationRefresh.swift
+      - Sanka/Services/MotionActivityService.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SANKA_HOST_BUNDLE_ID).LocationPush
+        PROVISIONING_PROFILE_SPECIFIER: $(SANKA_LOCATION_PROFILE)
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.10"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: LocationPush/LocationPush.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(SANKA_HOST_BUNDLE_ID).location-refresh
+    info:
+      path: LocationPush/Info.plist
+      properties:
+        CFBundleDisplayName: Sanka Location
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        SankaRefreshGroup: group.$(SANKA_HOST_BUNDLE_ID).location-refresh
+        NSMotionUsageDescription: Sanka uses allowed motion activity to include movement in a one-time location update.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.location.push.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).LocationPushService

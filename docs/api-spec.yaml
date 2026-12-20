@@ -52,6 +52,18 @@ paths:
       summary: Register APNs (iOS) or FCM (Android) push notification token
     delete:
       summary: Remove push token on logout
+  /me/location-refresh:
+    put:
+      summary: Opt in this signed-in iOS installation with device_id, a random 32-byte hex credential and optional location_token (not the alert token)
+    delete:
+      summary: Disable requests for device_id in the JSON body and invalidate its pending request
+  /location-refresh/check:
+    post:
+      summary: Check the opaque request_id before sampling, with the installation credential as bearer (not the account token)
+  /location-refresh/respond:
+    post:
+      summary: Answer request_id once within 15 seconds using the same credential, with optional point and battery samples
+      description: A point uses batch point fields with a real recorded_at and accuracy. Battery contains battery_level, is_charging and recorded_at. No journey points or bubble alerts.
   /me/history:
     delete:
       summary: Delete authenticated user's own location history (optional before timestamp)
@@ -61,7 +73,7 @@ paths:
     post:
       summary: Admin-only generation of a new expiring user creation link
     delete:
-      summary: Admin-only bulk delete of invite links (`?scope=inactive` for used, expired or revoked links (default), `?scope=all` for every link); returns `{"deleted": n}`
+      summary: 'Admin-only bulk delete of invite links (`?scope=inactive` for used, expired or revoked links (default), `?scope=all` for every link); returns `{"deleted": n}`'
   /admin/invites/{id}:
     delete:
       summary: Admin-only permanent delete of one invite link
@@ -109,10 +121,15 @@ paths:
       summary: Upload a batch of GPS + motion activity points (plus optional device status snapshot)
   /groups/{id}/live:
     get:
+      description: Read only. `supports_location_refresh` advertises the separate POST. Optional `location.activity_recorded_at` and `device.battery_recorded_at` distinguish sample ages from location and device update times.
       summary: Get live coordinates, current activity, and basic device info of sharing members in a private group. `location.place` names where a member is (nearby establishment, area, city; omitted while driving) and `device.device_model` is the retail name (e.g. "iPhone 14 Pro Max" for iPhone15,3, "Galaxy S24 Ultra" for SM-S928B)
+  /groups/{id}/refresh:
+    post:
+      summary: Request a best-effort one-time report for the selected group or one member
+      description: JSON trigger is map (missing or at least 120 seconds old), manual or member (30 seconds). Only member requires member_id. Returns 202 without disclosing individual eligibility. One request per installation per five minutes across all groups. Without a location push, location.request goes only to the matching X-Sanka-Device-ID socket. Observe normal member.location and member.device events and reread live.
   /groups/{id}/members/{userId}/history:
     get:
-      summary: Get segmented walking/driving/cycling/stop path history for a sharing group member. Also returns `timeline` (stays and journeys from place A to place B, each listing its segment indexes) and named places (`start_place`/`end_place` per entry, `place` per stop/walk segment) with a nearby establishment, street, area and city. `places_pending: true` means some names are still being looked up; fetch the same window again in a few seconds
+      summary: 'Get segmented walking/driving/cycling/stop path history for a sharing group member. Also returns `timeline` (stays and journeys from place A to place B, each listing its segment indexes) and named places (`start_place`/`end_place` per entry, `place` per stop/walk segment) with a nearby establishment, street, area and city. `places_pending: true` means some names are still being looked up; fetch the same window again in a few seconds'
   /bubbles:
     get:
       summary: List personal bubbles and shared bubbles across joined groups
@@ -136,7 +153,7 @@ paths:
       summary: Clear the inbox (`?scope=all` default, or `?scope=read`)
   /notifications/read:
     post:
-      summary: Mark notifications read (`{"ids": [...]}`, or empty to mark everything read)
+      summary: 'Mark notifications read (`{"ids": [...]}`, or empty to mark everything read)'
   /notifications/{id}:
     delete:
       summary: Delete one notification
@@ -144,7 +161,7 @@ paths:
     get:
       summary: Direct conversations with unread counts, last message and peer read receipt
     post:
-      summary: Open (or create) the conversation with a user who shares a group with you (`{"user_id": ...}`)
+      summary: 'Open (or create) the conversation with a user who shares a group with you (`{"user_id": ...}`)'
   /chats/contacts:
     get:
       summary: People who share at least one group with you
@@ -166,7 +183,7 @@ paths:
       summary: Mark the conversation read (drives the peer's "Seen" receipt)
   /chats/{threadId}/typing:
     post:
-      summary: Broadcast a typing indicator (`{"typing": true|false}`) to the other participant
+      summary: 'Broadcast a typing indicator (`{"typing": true|false}`) to the other participant'
   /ws:
     get:
       summary: Authenticated WebSocket stream (member.location, member.device, member.profile, bubble.triggered, notification.new, notification.state, chat.message, chat.read, chat.typing, chat.deleted, chat.cleared)

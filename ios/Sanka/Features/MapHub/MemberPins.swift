@@ -88,9 +88,11 @@ enum PinClustering {
 
     /// Current speed in km/h when the person is walking, running or driving right now, else nil.
     static func movingSpeedKmh(_ loc: LiveLocationDto?, now: Date = Date()) -> Int? {
-        guard let loc, SankaColors.activityBucket(loc.activityType) != "stationary" else { return nil }
+        guard let loc else { return nil }
+        let activity = loc.displayActivity(at: now)
+        guard activity != "unknown", activity != "stationary" else { return nil }
         let kmh = loc.speedMPS * 3.6
-        guard kmh >= 1.5, let at = SankaFormatting.parseISO(loc.recordedAt), now.timeIntervalSince(at) <= 600 else { return nil }
+        guard kmh >= 1.5 else { return nil }
         return Int(kmh.rounded())
     }
 }
@@ -255,7 +257,7 @@ final class MemberPinsController: NSObject {
         let now = Date()
         if group.count == 1, let m = group.first, let loc = m.location {
             let (img, tag) = photo(m, missing: &missing)
-            let bucket = SankaColors.activityBucket(loc.activityType)
+            let bucket = loc.displayActivity(at: now)
             let isSelf = m.userId == selfId
             let speed = PinClustering.movingSpeedKmh(loc, now: now)
             let iconKey = "sanka-pin-\(m.userId)-\(bucket)-\(isSelf ? "me" : "fr")-\(tag.hashValue)-\(m.displayName.hashValue)-\(speed.map(String.init) ?? "s")"
@@ -280,7 +282,7 @@ final class MemberPinsController: NSObject {
         var tagKey = ""
         for m in group {
             let (img, tag) = photo(m, missing: &missing)
-            let bucket = SankaColors.activityBucket(m.location?.activityType ?? "")
+            let bucket = m.location?.displayActivity(at: now) ?? "unknown"
             let first = m.displayName.split(separator: " ").first.map(String.init) ?? m.displayName
             parts.append(PhotoPinRenderer.TogetherMember(
                 avatar: img,

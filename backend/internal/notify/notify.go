@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -156,10 +157,6 @@ func (d *Dispatcher) getAPNsToken() (string, error) {
 }
 
 func (d *Dispatcher) sendAPNs(ctx context.Context, deviceToken string, msg PushMessage) error {
-	bearer, err := d.getAPNsToken()
-	if err != nil {
-		return err
-	}
 	payload := map[string]any{
 		"aps": map[string]any{
 			"alert": map[string]string{
@@ -172,23 +169,55 @@ func (d *Dispatcher) sendAPNs(ctx context.Context, deviceToken string, msg PushM
 	for k, v := range msg.Data {
 		payload[k] = v
 	}
-	body, _ := json.Marshal(payload)
+	return d.postAPNs(ctx, deviceToken, "alert", d.apnsBundleID, payload)
+}
 
+var (
+	ErrLocationPushRejected = errors.New("APNs location push rejected")
+	ErrInvalidLocationToken = fmt.Errorf("%w: invalid token", ErrLocationPushRejected)
+)
+
+func (d *Dispatcher) RequestLocation(ctx context.Context, token string, requestID uuid.UUID) error {
+	return d.postAPNs(ctx, token, "location", d.apnsBundleID+".location-query", map[string]any{
+		"aps": map[string]any{}, "request_id": requestID,
+	})
+}
+
+func (d *Dispatcher) postAPNs(ctx context.Context, deviceToken, pushType, topic string, payload map[string]any) error {
+	bearer, err := d.getAPNsToken()
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.apnsBaseURL+"/3/device/"+deviceToken, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "bearer "+bearer)
-	req.Header.Set("apns-topic", d.apnsBundleID)
-	req.Header.Set("apns-push-type", "alert")
+	req.Header.Set("apns-topic", topic)
+	req.Header.Set("apns-push-type", pushType)
+	if pushType == "location" {
+		req.Header.Set("apns-expiration", "0")
+	}
 	req.Header.Set("apns-priority", "10")
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		return err
+		return errors.New("APNs transport failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
+		if pushType == "location" {
+			var rejection struct{ Reason string }
+			if resp.StatusCode == http.StatusGone || (json.NewDecoder(resp.Body).Decode(&rejection) == nil &&
+				(rejection.Reason == "BadDeviceToken" || rejection.Reason == "DeviceTokenNotForTopic")) {
+				return ErrInvalidLocationToken
+			}
+			return fmt.Errorf("%w: status %d", ErrLocationPushRejected, resp.StatusCode)
+		}
 		return fmt.Errorf("apns status %d", resp.StatusCode)
 	}
 	return nil

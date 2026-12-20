@@ -58,6 +58,8 @@ openssl pkcs12 -export -inkey ios_distribution.key -in distribution.pem -out san
 2. Select your App ID and your **Apple Distribution** certificate.
 3. Name it `Sanka App Store` and download `Sanka_App_Store.mobileprovision`.
 
+For one-time location requests while the app is not running, follow the [location push signing steps](./signing-and-releases.md#optional-ios-location-pushes) **before** creating profiles. Enable the host capability, share the App Group with the `.LocationPush` extension and generate a separate App Store profile for each. Without the extension, requests require a connected app.
+
 ### C. APNs Push Notification Key (`.p8`) — for Sanka Cloud Server
 1. **Developer Portal → Keys → +**.
 2. Enable **Apple Push Notifications service (APNs)** (Production).
@@ -93,6 +95,7 @@ Add these secrets under **GitHub Repo → Settings → Secrets and variables →
 | `APPLE_CERT_P12_BASE64` | Base64 of `sanka-dist.p12` |
 | `APPLE_CERT_PASSWORD` | Password chosen when exporting `.p12` |
 | `APPLE_PROVISIONING_PROFILE_BASE64` | Base64 of `Sanka_App_Store.mobileprovision` |
+| `APPLE_LOCATION_PROFILE_BASE64` | Optional: base64 of the separate `.LocationPush` App Store provisioning profile |
 | `APPLE_TEAM_ID` | 10-character Apple Developer Team ID |
 | `APPLE_BUNDLE_ID` | Registered Bundle ID (e.g. `com.sanka.app` or `com.yourdomain.sanka`) |
 | `SANKA_CLOUD_URL` | Your production Cloud API URL (e.g. `https://api.sanka.app`) |

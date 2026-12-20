@@ -220,12 +220,16 @@ struct SankaRootShell: View {
                 vm.resumeRealtime()
             }
         }
+        .task(id: activeMapGroup) {
+            vm.checkingMembers = [:]
+            if let gid = activeMapGroup { await vm.loadGroupLive(gid, trigger: .map) }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && vm.isAuthenticated {
                 vm.resumeRealtime()
                 Task {
                     await vm.pushDeviceStatus()
-                    if let gid = vm.selectedGroupId {
+                    if vm.activeTab != .map, let gid = vm.selectedGroupId {
                         await vm.loadGroupLive(gid)
                     }
                 }
@@ -235,6 +239,10 @@ struct SankaRootShell: View {
         }
     }
 
+    private var activeMapGroup: String? {
+        scenePhase == .active && vm.isAuthenticated && !vm.showSetupWizard && vm.activeTab == .map ? vm.selectedGroupId : nil
+    }
+
     private func selectTab(_ tab: SankaTab) {
         guard tab != vm.activeTab else { return }
         SankaHaptics.tick()
@@ -242,7 +250,7 @@ struct SankaRootShell: View {
         Task {
             switch tab {
             case .map:
-                if let gid = vm.selectedGroupId { await vm.loadGroupLive(gid) }
+                break // The active map task also handles deep links and group changes.
             case .groups:
                 await vm.loadGroups()
                 await vm.loadIncomingGroupInvites()

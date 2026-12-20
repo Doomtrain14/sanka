@@ -97,7 +97,7 @@ struct MemberPageView: View {
     // MARK: - Header
 
     private var header: some View {
-        let moving = member.location.map { $0.activityType != "stationary" && $0.activityType != "unknown" } ?? false
+        let moving = member.location.map { $0.displayActivity != "stationary" && $0.displayActivity != "unknown" } ?? false
         return HStack(spacing: 12) {
             ZStack {
                 if journey != nil {
@@ -142,7 +142,9 @@ struct MemberPageView: View {
                 } else {
                     MemberActivityPlace(member: member, bubbles: vm.bubbles)
                     // Third line: how fast they are going, or how long they have been where they are.
-                    if member.sharingVisible, let l = member.location, let line = motionLine(l, moving: moving) {
+                    if vm.checkingMembers[member.userId] != nil {
+                        Text("Checking for an update...").font(.caption).foregroundStyle(.secondary)
+                    } else if member.sharingVisible, let l = member.location, let line = motionLine(l, moving: moving) {
                         HStack(spacing: 4) {
                             Image(systemName: moving ? "gauge.with.dots.needle.67percent" : "clock")
                                 .font(.system(size: 10, weight: .semibold))
@@ -176,7 +178,11 @@ struct MemberPageView: View {
     }
 
     private func motionLine(_ l: LiveLocationDto, moving: Bool) -> String? {
-        if moving { return "\(Int((l.speedMPS * 3.6).rounded())) km/h" }
+        if l.activityType == "unknown" { return nil }
+        if l.displayActivity == "unknown" {
+            return "Last: \(SankaColors.activityLabel(l.activityType)) · \(SankaFormatting.relativeTime(l.activityRecordedAt ?? l.recordedAt))"
+        }
+        if moving { return PinClustering.movingSpeedKmh(l).map { "\($0) km/h" } }
         return MemberPageMath.stillSince(vm.historyResponse, now: Date()).map {
             MemberPageMath.sinceLabel($0, now: Date(), calendar: .current)
         }
@@ -216,9 +222,11 @@ struct MemberPageView: View {
                     : d.batteryLevel >= 75 ? "battery.100"
                     : d.batteryLevel >= 40 ? "battery.75"
                     : d.batteryLevel >= 20 ? "battery.50" : "battery.25"
-                let caption = d.isCharging ? "Charging" : d.lowPowerMode ? "Low Power" : "Battery"
+                let caption = !isSelf && d.batteryIsStale ? "Last · \(d.batteryAge)" : d.isCharging ? "Charging" : d.lowPowerMode ? "Low Power" : "Battery"
                 cells.append(StatCell(symbol: symbol, value: "\(d.batteryLevel)%", caption: caption,
-                                      tint: d.isCharging ? SankaColors.chargingBlue : SankaColors.batteryColor(d.batteryLevel)))
+                                      tint: !isSelf && d.batteryIsStale ? SankaColors.muted : d.isCharging ? SankaColors.chargingBlue : SankaColors.batteryColor(d.batteryLevel)))
+            } else if !isSelf {
+                cells.append(StatCell(symbol: "battery.0", value: "-", caption: "Battery", tint: SankaColors.muted))
             }
             if let net = MemberPresence.network(d.networkType) {
                 let type = d.networkType.lowercased()
@@ -234,12 +242,12 @@ struct MemberPageView: View {
                                       tint: Self.phoneViolet, valueLines: 2))
             }
         }
-        let updatedISO = member.location?.recordedAt ?? member.device?.updatedAt
+        let updatedISO = member.location?.recordedAt
         if let at = SankaFormatting.parseISO(updatedISO) {
             let age = max(0, Date().timeIntervalSince(at))
             let tint = age < 5 * 60 ? SankaColors.batteryHigh : age < 3600 ? SankaColors.batteryMedium : SankaColors.batteryLow
             let value = age < 45 ? "Now" : SankaFormatting.relativeTime(updatedISO).replacingOccurrences(of: " ago", with: "")
-            cells.append(StatCell(symbol: "clock.arrow.circlepath", value: value, caption: "Updated", tint: tint))
+            cells.append(StatCell(symbol: "clock.arrow.circlepath", value: value, caption: "Location", tint: tint))
         }
         if let l = member.location {
             if !isSelf, let me = myLocation {

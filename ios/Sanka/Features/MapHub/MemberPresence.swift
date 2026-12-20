@@ -121,13 +121,13 @@ struct MemberActivityPlace: View {
                 ? (serverArea ?? places.name(latitude: loc.latitude, longitude: loc.longitude))
                 : nil
             let hasPlace = bubble != nil || establishment != nil || placeName != nil
-            let color = SankaColors.activityColor(loc.activityType)
+            let color = SankaColors.activityColor(loc.displayActivity)
             HStack(spacing: 4) {
-                Image(systemName: SankaColors.activitySymbol(loc.activityType))
+                Image(systemName: SankaColors.activitySymbol(loc.displayActivity))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(color)
                 if !compact || !hasPlace {
-                    Text(SankaColors.activityLabel(loc.activityType))
+                    Text(SankaColors.activityLabel(loc.displayActivity))
                         .font(.sanka(12, weight: .semibold))
                         .foregroundStyle(color)
                         .fixedSize()
@@ -181,7 +181,7 @@ struct MemberDeviceLine: View {
                         : d.batteryLevel >= 75 ? "battery.100"
                         : d.batteryLevel >= 40 ? "battery.75"
                         : d.batteryLevel >= 20 ? "battery.50" : "battery.25"
-                    stat(icon, "\(d.batteryLevel)%", tint: color)
+                    stat(icon, "\(d.batteryLevel)%" + (d.batteryIsStale ? " · \(d.batteryAge)" : ""), tint: d.batteryIsStale ? SankaColors.muted : color)
                         .fixedSize()
                 }
                 if let net = MemberPresence.network(d.networkType) {

@@ -465,7 +465,7 @@ struct MapHubView: View {
                     Button {
                         vm.locationTracker.requestOneShotFix()
                         if let gid = vm.selectedGroupId {
-                            Task { await vm.loadGroupLive(gid) }
+                            Task { await vm.loadGroupLive(gid, trigger: .manual) }
                         }
                     } label: {
                         Label("Refresh locations", systemImage: "arrow.clockwise")
@@ -691,7 +691,7 @@ struct MapHubView: View {
                     .font(.sanka(16, weight: .semibold))
                     .foregroundStyle(SankaColors.ink)
                     .lineLimit(1)
-                Text(selectedGroup != nil ? "\(live) of \(vm.displayMembers.count) sharing live · tap to locate" : "Join a private group to see friends")
+                Text(selectedGroup != nil ? "\(live) of \(vm.displayMembers.count) on map · tap to locate" : "Join a private group to see friends")
                     .font(.sanka(11.5))
                     .foregroundStyle(SankaColors.muted)
                     .lineLimit(1)
@@ -740,6 +740,7 @@ struct MapHubView: View {
                     } label: {
                         MemberStripChip(
                             member: member,
+                            checking: vm.checkingMembers[member.userId] != nil,
                             isSelf: member.userId == vm.currentUser?.id,
                             focused: member.userId == vm.historyMember?.userId,
                             serverURL: vm.serverURL
@@ -781,6 +782,7 @@ struct MapHubView: View {
                 ForEach(vm.displayMembers) { member in
                     MemberListRow(
                         member: member,
+                        checking: vm.checkingMembers[member.userId] != nil,
                         isSelf: member.userId == vm.currentUser?.id,
                         focused: member.userId == vm.historyMember?.userId,
                         serverURL: vm.serverURL,
@@ -798,6 +800,7 @@ struct MapHubView: View {
 
 private struct MemberStripChip: View {
     let member: GroupMemberLiveDto
+    let checking: Bool
     let isSelf: Bool
     let focused: Bool
     let serverURL: String
@@ -806,14 +809,16 @@ private struct MemberStripChip: View {
     private var meta: String {
         if !member.sharingVisible { return "Paused" }
         var parts: [String] = []
-        if let battery = member.device?.batteryLevel, battery >= 0 { parts.append("\(battery)%") }
+        if !checking, let d = member.device, d.batteryLevel >= 0, isSelf || !d.batteryIsStale {
+            parts.append("\(d.batteryLevel)%")
+        }
         let ago = SankaFormatting.compactRelativeTime(member.location?.recordedAt)
         if !ago.isEmpty { parts.append(ago) }
         return parts.isEmpty ? " " : parts.joined(separator: " · ")
     }
 
     var body: some View {
-        let moving = member.location.map { $0.activityType != "stationary" && $0.activityType != "unknown" } ?? false
+        let moving = member.location.map { $0.displayActivity != "stationary" && $0.displayActivity != "unknown" } ?? false
         VStack(spacing: 3) {
             ZStack(alignment: .bottomTrailing) {
                 MemberAvatarView(
@@ -829,7 +834,7 @@ private struct MemberStripChip: View {
                         .frame(width: 56, height: 56)
                 )
                 ActivityStatusBadge(
-                    activityType: member.location?.activityType ?? "stationary",
+                    activityType: member.location?.displayActivity ?? "unknown",
                     paused: !member.sharingVisible,
                     size: 20
                 )
@@ -839,10 +844,15 @@ private struct MemberStripChip: View {
                 .font(.sanka(12.5, weight: .semibold))
                 .foregroundStyle(SankaColors.ink)
                 .lineLimit(1)
-            Text(meta)
-                .font(.sanka(10.5))
-                .foregroundStyle(SankaColors.muted)
-                .lineLimit(1)
+            HStack(spacing: 3) {
+                if checking {
+                    ProgressView().controlSize(.mini).accessibilityLabel("Checking location")
+                }
+                Text(meta)
+                    .font(.sanka(10.5))
+                    .foregroundStyle(SankaColors.muted)
+                    .lineLimit(1)
+            }
         }
         .frame(width: 72)
         .contentShape(Rectangle())
@@ -851,6 +861,7 @@ private struct MemberStripChip: View {
 
 private struct MemberListRow: View {
     let member: GroupMemberLiveDto
+    let checking: Bool
     let isSelf: Bool
     let focused: Bool
     let serverURL: String
@@ -858,8 +869,8 @@ private struct MemberListRow: View {
     let onFocus: () -> Void
 
     var body: some View {
-        let moving = member.location.map { $0.activityType != "stationary" && $0.activityType != "unknown" } ?? false
-        let updated = SankaFormatting.relativeTime(member.location?.recordedAt ?? member.device?.updatedAt)
+        let moving = member.location.map { $0.displayActivity != "stationary" && $0.displayActivity != "unknown" } ?? false
+        let updated = SankaFormatting.relativeTime(member.location?.recordedAt)
         HStack(spacing: 10) {
             MemberAvatarView(
                 displayName: member.displayName,
@@ -881,7 +892,7 @@ private struct MemberListRow: View {
                     SplitLine(trailingMaxFraction: 0.35) {
                         MemberDeviceLine(device: member.device)
                     } trailing: {
-                        Text(updated)
+                        Text(checking ? "Checking... \(SankaFormatting.compactRelativeTime(member.location?.recordedAt))" : updated)
                             .font(.sanka(11.5, weight: .medium))
                             .foregroundStyle(SankaColors.muted)
                             .lineLimit(1)

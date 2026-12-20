@@ -24,14 +24,16 @@ type EventEnvelope struct {
 
 type busPacket struct {
 	TargetUserIDs []uuid.UUID     `json:"target_user_ids"`
+	DeviceID      string          `json:"device_id,omitempty"`
 	Type          string          `json:"type,omitempty"`
 	Event         json.RawMessage `json:"event"`
 }
 
 type clientConn struct {
-	userID uuid.UUID
-	send   chan []byte
-	cancel context.CancelFunc
+	userID   uuid.UUID
+	deviceID string
+	send     chan []byte
+	cancel   context.CancelFunc
 	// background is set while the app isn't on screen (it says so with a presence message).
 	background atomic.Bool
 }
@@ -109,7 +111,7 @@ func (h *Hub) StartRedisSubscriber(ctx context.Context) {
 				if err := json.Unmarshal([]byte(msg.Payload), &pkt); err != nil {
 					continue
 				}
-				h.deliverLocal(pkt.TargetUserIDs, pkt.Type, pkt.Event)
+				h.deliverLocal(pkt.TargetUserIDs, pkt.DeviceID, pkt.Type, pkt.Event)
 			}
 		}
 	}()
@@ -117,6 +119,18 @@ func (h *Hub) StartRedisSubscriber(ctx context.Context) {
 
 // Publish sends an event exclusively to the specified authorized user IDs.
 func (h *Hub) Publish(ctx context.Context, targetUserIDs []uuid.UUID, eventType string, payload any) {
+	h.publish(ctx, targetUserIDs, "", eventType, payload)
+}
+
+func (h *Hub) RequestLocation(ctx context.Context, userID uuid.UUID, deviceID string, requestID uuid.UUID) {
+	if deviceID == "" {
+		slog.Error("missing installation for location request")
+		return
+	}
+	h.publish(ctx, []uuid.UUID{userID}, deviceID, "location.request", map[string]uuid.UUID{"request_id": requestID})
+}
+
+func (h *Hub) publish(ctx context.Context, targetUserIDs []uuid.UUID, deviceID, eventType string, payload any) {
 	if len(targetUserIDs) == 0 {
 		return
 	}
@@ -133,6 +147,7 @@ func (h *Hub) Publish(ctx context.Context, targetUserIDs []uuid.UUID, eventType 
 	if h.rdb != nil {
 		pktBytes, err := json.Marshal(busPacket{
 			TargetUserIDs: targetUserIDs,
+			DeviceID:      deviceID,
 			Type:          eventType,
 			Event:         encoded,
 		})
@@ -142,10 +157,10 @@ func (h *Hub) Publish(ctx context.Context, targetUserIDs []uuid.UUID, eventType 
 			}
 		}
 	}
-	h.deliverLocal(targetUserIDs, eventType, encoded)
+	h.deliverLocal(targetUserIDs, deviceID, eventType, encoded)
 }
 
-func (h *Hub) deliverLocal(userIDs []uuid.UUID, eventType string, data []byte) {
+func (h *Hub) deliverLocal(userIDs []uuid.UUID, deviceID, eventType string, data []byte) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, uid := range userIDs {
@@ -154,7 +169,7 @@ func (h *Hub) deliverLocal(userIDs []uuid.UUID, eventType string, data []byte) {
 			continue
 		}
 		for c := range conns {
-			if !c.wants(eventType) {
+			if (deviceID != "" && c.deviceID != deviceID) || !c.wants(eventType) {
 				continue
 			}
 			select {
@@ -193,9 +208,10 @@ func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request, userID uui
 	defer cancel()
 
 	client := &clientConn{
-		userID: userID,
-		send:   make(chan []byte, 64),
-		cancel: cancel,
+		userID:   userID,
+		deviceID: r.Header.Get("X-Sanka-Device-ID"),
+		send:     make(chan []byte, 64),
+		cancel:   cancel,
 	}
 	h.register(client)
 	defer h.unregister(client)

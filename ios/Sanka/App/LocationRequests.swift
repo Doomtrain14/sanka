@@ -1,0 +1,227 @@
+import CoreLocation
+import Foundation
+import Security
+import UIKit
+
+enum MemberRefreshTrigger {
+    case map, manual, member(String)
+
+    var memberID: String? {
+        if case .member(let id) = self { return id }
+        return nil
+    }
+
+    var body: [String: String] {
+        switch self {
+        case .map: return ["trigger": "map"]
+        case .manual: return ["trigger": "manual"]
+        case .member(let id): return ["trigger": "member", "member_id": id]
+        }
+    }
+
+    func needsReport(_ member: GroupMemberLiveDto, viewer: String, now: Date) -> Bool {
+        guard member.sharingVisible, member.userId != viewer,
+              let device = member.device, device.locationPermission == "always",
+              ["ios", "ipados", "iphone os"].contains(device.osName.lowercased()) else { return false }
+        if let memberID, memberID != member.userId { return false }
+        guard let recorded = SankaFormatting.parseISO(member.location?.recordedAt) else { return true }
+        if case .map = self { return now.timeIntervalSince(recorded) >= 120 }
+        return now.timeIntervalSince(recorded) >= 30
+    }
+}
+
+struct MemberCheck {
+    let batch: UUID
+    let baseline: Date
+    let deviceID: String
+    let memberOnly: Bool
+
+    func isPending(for member: GroupMemberLiveDto) -> Bool {
+        guard member.sharingVisible, member.device?.deviceId == deviceID,
+              member.device?.locationPermission == "always" else { return false }
+        return (SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast) == baseline
+    }
+}
+
+extension SankaViewModel {
+    func checkMembers(in group: String, trigger: MemberRefreshTrigger, viewer: String) async {
+        guard activeTab == .map, UIApplication.shared.applicationState == .active, !showSetupWizard else { return }
+        if let id = trigger.memberID, historyMember?.userId != id { return }
+        let now = Date()
+        let batch = UUID()
+        var checks = checkingMembers
+        for member in liveMembers where checks[member.userId] == nil && trigger.needsReport(member, viewer: viewer, now: now) {
+            guard let device = member.device else { continue }
+            checks[member.userId] = MemberCheck(batch: batch,
+                baseline: SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast,
+                deviceID: device.deviceId, memberOnly: trigger.memberID != nil)
+        }
+        guard checks.count > checkingMembers.count else { return }
+        checkingMembers = checks
+        // A later member tap must not inherit the map's earlier deadline.
+        Task { [weak self] in
+            try await Task.sleep(for: .seconds(12))
+            guard let self, self.checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
+            await self.loadGroupLive(group)
+        }
+        Task { [weak self] in
+            try await Task.sleep(for: .seconds(15))
+            self?.endMemberCheck(batch)
+        }
+        do {
+            try await api.requestVoid("POST", path: "/api/v1/groups/\(group)/refresh", body: trigger.body)
+        } catch {
+            guard !Task.isCancelled, checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
+            endMemberCheck(batch)
+            errorMessage = "Could not request an update. Showing last known reports."
+        }
+    }
+
+    func updateMemberChecks() {
+        guard !checkingMembers.isEmpty else { return }
+        checkingMembers = checkingMembers.filter { id, check in
+            liveMembers.contains { $0.userId == id && check.isPending(for: $0) }
+        }
+    }
+
+    private func endMemberCheck(_ batch: UUID) {
+        guard checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
+        checkingMembers = checkingMembers.filter { $0.value.batch != batch }
+    }
+
+    var canAnswerLocationRequests: Bool {
+        isAuthenticated && trackingEnabled && liveBackground && locationAuthStatus == .authorizedAlways &&
+            !preciseLocationOff && serverURL.hasPrefix("https://")
+    }
+
+    func restoreLocationRequests() {
+        guard !store.pendingLocationOptOut else {
+            clearLocationRequests()
+            return
+        }
+        do {
+            guard let registration = try RefreshRegistration.load() else { return }
+            guard isAuthenticated, registration.server == serverURL, registration.userID == currentUser?.id,
+                  registration.deviceID == store.deviceID else {
+                clearLocationRequests()
+                return
+            }
+            guard canAnswerLocationRequests else {
+                setLocationRequests(false)
+                return
+            }
+            allowLocationRequests = true
+            if #available(iOS 18, *), RefreshRegistration.group != nil {
+                locationPushSession = CLServiceSession(authorization: .always)
+            }
+        } catch {
+            errorMessage = "Could not read location request settings."
+        }
+    }
+
+    func clearLocationRequests() {
+        allowLocationRequests = false
+        registrationTask?.cancel()
+        responseTask?.cancel()
+        locationPushSession = nil
+        if RefreshRegistration.group != nil { locationPushManager.stopMonitoringLocationPushes() }
+        do {
+            try RefreshRegistration.clear()
+        } catch {
+            errorMessage = "Could not clear location request settings."
+        }
+    }
+
+    func setLocationRequests(_ enabled: Bool) {
+        if !enabled {
+            store.pendingLocationOptOut = true
+            clearLocationRequests()
+            unregisterLocationRequests()
+            return
+        }
+        guard canAnswerLocationRequests, let userID = currentUser?.id else {
+            errorMessage = "Location requests need HTTPS, live background tracking and Always with Precise Location."
+            return
+        }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            errorMessage = "Could not create a location request credential."
+            return
+        }
+        do {
+            let credential = bytes.map { String(format: "%02x", $0) }.joined()
+            try RefreshRegistration(server: serverURL, userID: userID, deviceID: store.deviceID, credential: credential).save()
+            store.pendingLocationOptOut = false
+            allowLocationRequests = true
+            registerLocationRequests()
+        } catch {
+            clearLocationRequests()
+            errorMessage = "Could not save location request settings."
+        }
+    }
+
+    func unregisterLocationRequests() {
+        guard isAuthenticated, !allowLocationRequests, store.pendingLocationOptOut else { return }
+        let device = store.deviceID
+        registrationTask?.cancel()
+        registrationTask = Task {
+            do {
+                try Task.checkCancellation()
+                try await api.requestVoid("DELETE", path: "/api/v1/me/location-refresh", body: ["device_id": device])
+                if !Task.isCancelled { store.pendingLocationOptOut = false }
+            } catch {
+                if !Task.isCancelled { errorMessage = "Requests disabled on this phone. Sanka will retry removing the server registration." }
+            }
+        }
+    }
+
+    func registerLocationRequests() {
+        guard canAnswerLocationRequests, allowLocationRequests else { return }
+        registrationTask?.cancel()
+        registrationTask = Task {
+            do {
+                try Task.checkCancellation()
+                guard let registration = try RefreshRegistration.load(), registration.server == serverURL,
+                      registration.userID == currentUser?.id, registration.deviceID == store.deviceID else {
+                    clearLocationRequests()
+                    return
+                }
+                var body = ["device_id": registration.deviceID, "credential": registration.credential]
+                if RefreshRegistration.group != nil {
+                    if #available(iOS 18, *), locationPushSession == nil {
+                        locationPushSession = CLServiceSession(authorization: .always)
+                    }
+                    do {
+                        let token = try await locationPushManager.startMonitoringLocationPushes()
+                        body["location_token"] = token.map { String(format: "%02x", $0) }.joined()
+                    } catch {
+                        if !Task.isCancelled { bannerMessage = "Location push unavailable. Requests require a live connection." }
+                    }
+                }
+                try Task.checkCancellation()
+                guard allowLocationRequests, canAnswerLocationRequests, try RefreshRegistration.load() == registration else { return }
+                try await api.requestVoid("PUT", path: "/api/v1/me/location-refresh", body: body)
+            } catch SankaAPIError.serverError(404, _) {
+                guard !Task.isCancelled else { return }
+                clearLocationRequests()
+                errorMessage = "This server does not support one-time location requests."
+            } catch {
+                if !Task.isCancelled { errorMessage = "Could not register location requests. Sanka will retry when reopened." }
+            }
+        }
+    }
+
+    func answerLocationRequest(_ id: String) {
+        guard allowLocationRequests, canAnswerLocationRequests, responseTask == nil,
+              currentUser?.globalSharingEnabled == true,
+              (SankaFormatting.parseISO(currentUser?.sharingPausedUntil) ?? .distantPast) <= Date() else { return }
+        responseTask = Task {
+            defer { responseTask = nil }
+            do {
+                try await LocationRefresh().respond(to: id)
+            } catch {
+                if !Task.isCancelled { NSLog("One-time location request could not be completed.") }
+            }
+        }
+    }
+}

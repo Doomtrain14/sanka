@@ -28,6 +28,11 @@ final class SessionStore {
         set { defaults.set(newValue, forKey: "sanka_follow_in_background") }
     }
 
+    var pendingLocationOptOut: Bool {
+        get { defaults.bool(forKey: "sanka_pending_location_opt_out") }
+        set { defaults.set(newValue, forKey: "sanka_pending_location_opt_out") }
+    }
+
     /// Draw bubble circles on the map (default on); the bubble icons show either way.
     var showBubbleRadius: Bool {
         get { defaults.object(forKey: "sanka_show_bubble_radius") as? Bool ?? true }
@@ -84,6 +89,7 @@ final class SessionStore {
         refreshToken = nil
         defaults.removeObject(forKey: "sanka_user_dto")
         trackingEnabled = false
+        pendingLocationOptOut = false
     }
 
     private func writeKeychain(account: String, value: String?) {

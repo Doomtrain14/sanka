@@ -1,0 +1,202 @@
+import CoreLocation
+import CoreMotion
+import Foundation
+import UIKit
+
+/// The extension never receives an account token or an upload URL from a push.
+struct RefreshRegistration: Codable, Equatable {
+    let server: String
+    let userID: String
+    let deviceID: String
+    let credential: String
+
+    static var group: String? {
+        Bundle.main.object(forInfoDictionaryKey: "SankaRefreshGroup") as? String
+    }
+
+    private static func file() throws -> URL {
+        let files = FileManager.default
+        let base: URL
+        if let group {
+            guard let container = files.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+                throw CocoaError(.fileReadNoPermission)
+            }
+            base = container
+        } else {
+            base = try files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        }
+        return base.appendingPathComponent("location-refresh.json")
+    }
+
+    static func load() throws -> Self? {
+        let url = try file()
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    }
+
+    static func clear() throws {
+        let url = try file()
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+
+    func save() throws {
+        var url = try Self.file()
+        try JSONEncoder().encode(self).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+    }
+}
+
+@MainActor
+final class LocationRefresh: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private let motion = CMMotionActivityManager()
+    private var activity: CMMotionActivity?
+    private var pending: CheckedContinuation<CLLocation?, Never>?
+    private var timeout: Task<Void, Never>?
+    private var samplingSince = Date.distantFuture
+    private var session: AnyObject?
+
+    struct Point: Encodable {
+        let latitude, longitude, accuracy_m, altitude_m, speed_mps, heading_deg: Double
+        let activity_type, activity_confidence, recorded_at: String
+    }
+
+    struct Battery: Encodable {
+        let battery_level: Int
+        let is_charging: Bool
+        let recorded_at: String
+    }
+
+    private struct Report: Encodable {
+        let request_id: String
+        var point: Point?
+        var battery: Battery?
+    }
+
+    private var allowed: Bool {
+        manager.authorizationStatus == .authorizedAlways && manager.accuracyAuthorization == .fullAccuracy
+    }
+
+    nonisolated static func valid(_ location: CLLocation, since: Date, now: Date) -> Bool {
+        CLLocationCoordinate2DIsValid(location.coordinate) && location.horizontalAccuracy > 0 &&
+            location.horizontalAccuracy <= 120 && location.timestamp >= since && location.timestamp <= now
+    }
+
+    nonisolated static func activityType(motion: CMMotionActivity?, speed: Double, accuracy: Double) -> String {
+        if let motion, motion.confidence != .low {
+            if motion.automotive || motion.cycling { return "driving" }
+            if motion.running { return "running" }
+            if motion.walking { return "walking" }
+            if motion.stationary && speed < 1 { return "stationary" }
+        }
+        guard speed >= 0, accuracy >= 0, accuracy <= 2 else { return "unknown" }
+        return MotionActivityService.classifyFromSpeed(speed)
+    }
+
+    func respond(to id: String) async throws {
+        guard UUID(uuidString: id) != nil, allowed, let registration = try RefreshRegistration.load() else { return }
+        if #available(iOS 18, *), RefreshRegistration.group != nil { session = CLServiceSession(authorization: .always) }
+        defer { session = nil }
+        var report = Report(request_id: id)
+        try await send(report, to: registration, check: true)
+        try Task.checkCancellation()
+        guard allowed, try RefreshRegistration.load() == registration else { return }
+        let dev = UIDevice.current
+        let monitoring = dev.isBatteryMonitoringEnabled
+        dev.isBatteryMonitoringEnabled = true
+        defer { dev.isBatteryMonitoringEnabled = monitoring }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let fix = await sample() {
+            let motion = activity?.confidence == .low ? nil : activity
+            let type = Self.activityType(motion: motion, speed: fix.speed, accuracy: fix.speedAccuracy)
+            report.point = Point(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude,
+                                 accuracy_m: fix.horizontalAccuracy, altitude_m: fix.altitude,
+                                 speed_mps: max(0, fix.speed), heading_deg: max(0, fix.course),
+                                 activity_type: type, activity_confidence: motion == nil || type == "unknown" ? "low" : "medium",
+                                 recorded_at: iso.string(from: fix.timestamp))
+        }
+        try Task.checkCancellation()
+        guard allowed, try RefreshRegistration.load() == registration else { return }
+        let state = dev.batteryState
+        let level = dev.batteryLevel
+        if state != .unknown, level >= 0 {
+            report.battery = Battery(battery_level: Int((level * 100).rounded()), is_charging: state == .charging || state == .full,
+                                     recorded_at: iso.string(from: Date()))
+        }
+        if report.point != nil || report.battery != nil {
+            try await send(report, to: registration, check: false)
+        }
+    }
+
+    private func send(_ report: Report, to registration: RefreshRegistration, check: Bool) async throws {
+        let action = check ? "check" : "respond"
+        guard let url = URL(string: registration.server + "/api/v1/location-refresh/" + action),
+              url.scheme == "https", url.host != nil else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, timeoutInterval: 3)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + registration.credential, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(report)
+        let (_, response) = try await URLSession.shared.data(for: request, delegate: NoRefreshRedirect())
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+    }
+
+    private func sample() async -> CLLocation? {
+        samplingSince = Date()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        if CMMotionActivityManager.authorizationStatus() == .authorized && CMMotionActivityManager.isActivityAvailable() {
+            motion.startActivityUpdates(to: .main) { [weak self] activity in
+                Task { @MainActor in self?.activity = activity }
+            }
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                pending = continuation
+                timeout = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(7))
+                    if !Task.isCancelled { self?.finish(nil) }
+                }
+                // A cached first callback is common. Stop at the first fresh fix or the deadline.
+                manager.startUpdatingLocation()
+            }
+        } onCancel: {
+            Task { @MainActor in self.finish(nil) }
+        }
+    }
+
+    private func finish(_ fix: CLLocation?) {
+        guard let continuation = pending else { return }
+        pending = nil
+        timeout?.cancel()
+        manager.stopUpdatingLocation()
+        motion.stopActivityUpdates()
+        continuation.resume(returning: fix)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        if let fix = locations.last(where: { Self.valid($0, since: samplingSince, now: Date()) }) {
+            finish(fix)
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if (error as? CLError)?.code == .locationUnknown { return }
+        NSLog("Location refresh: Core Location error %ld", (error as NSError).code)
+        finish(nil)
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        if !allowed { finish(nil) }
+    }
+}
+
+private final class NoRefreshRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}

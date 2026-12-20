@@ -139,6 +139,7 @@ enum SankaColors {
     }
 
     static func activitySymbol(_ type: String) -> String {
+        if type == "unknown" { return "questionmark.circle" }
         switch activityBucket(type) {
         case "walking": return "figure.walk"
         case "running": return "figure.run"
@@ -149,6 +150,7 @@ enum SankaColors {
 
     /// Glyph for badges drawn on a colored disc (stop reads as a pause sign).
     static func activityGlyph(_ type: String) -> String {
+        if type == "unknown" { return "questionmark" }
         switch activityBucket(type) {
         case "walking": return "figure.walk"
         case "running": return "figure.run"
@@ -158,6 +160,7 @@ enum SankaColors {
     }
 
     static func activityLabel(_ type: String) -> String {
+        if type == "unknown" { return "Activity unknown" }
         switch activityBucket(type) {
         case "walking": return "Walking"
         case "running": return "Running"
@@ -675,6 +678,7 @@ enum SankaFormatting {
         guard let date = parseISO(iso) else { return "" }
         let secs = max(0, Int(Date().timeIntervalSince(date)))
         if secs < 45 { return "Just now" }
+        if secs < 60 { return "\(secs)s ago" }
         if secs < 3600 { return "\(secs / 60)m ago" }
         if secs < 86400 { return "\(secs / 3600)h ago" }
         return "\(secs / 86400)d ago"

@@ -349,6 +349,7 @@ struct DeviceStatus: Codable {
     let networkType: String
     let locationPermission: String
     let updatedAt: String?
+    var batteryRecordedAt: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case userId = "user_id"
@@ -362,6 +363,7 @@ struct DeviceStatus: Codable {
         case lowPowerMode = "low_power_mode"
         case networkType = "network_type"
         case locationPermission = "location_permission"
+        case batteryRecordedAt = "battery_recorded_at"
         case updatedAt = "updated_at"
     }
 }
@@ -378,6 +380,7 @@ struct LiveLocationDto: Codable {
     let recordedAt: String
     /// Server-side name of where the member is (e.g. a nearby establishment); absent while driving.
     var place: PlaceDto? = nil
+    var activityRecordedAt: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case latitude, longitude, place
@@ -388,6 +391,27 @@ struct LiveLocationDto: Codable {
         case activityType = "activity_type"
         case activityConfidence = "activity_confidence"
         case recordedAt = "recorded_at"
+        case activityRecordedAt = "activity_recorded_at"
+    }
+}
+
+extension DeviceStatus {
+    var batteryAge: String { SankaFormatting.compactRelativeTime(batteryRecordedAt ?? updatedAt) }
+    var batteryIsStale: Bool { batteryIsStale(at: Date()) }
+
+    func batteryIsStale(at now: Date) -> Bool {
+        guard let at = SankaFormatting.parseISO(batteryRecordedAt ?? updatedAt) else { return userId != nil }
+        return now.timeIntervalSince(at) >= 120
+    }
+}
+
+extension LiveLocationDto {
+    var displayActivity: String { displayActivity(at: Date()) }
+
+    func displayActivity(at now: Date) -> String {
+        guard activityType != "unknown", activityRecordedAt == nil,
+              let at = SankaFormatting.parseISO(recordedAt), now.timeIntervalSince(at) < 120 else { return "unknown" }
+        return SankaColors.activityBucket(activityType)
     }
 }
 
@@ -416,10 +440,12 @@ struct GroupMemberLiveDto: Codable, Identifiable {
 struct GroupLiveResponse: Codable {
     let groupId: String
     let members: [GroupMemberLiveDto]
+    var supportsLocationRefresh: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case groupId = "group_id"
         case members
+        case supportsLocationRefresh = "supports_location_refresh"
     }
 }
 

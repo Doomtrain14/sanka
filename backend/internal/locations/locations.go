@@ -15,6 +15,7 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/places"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -81,15 +82,16 @@ type MemberHistoryResponse struct {
 }
 
 type LiveLocation struct {
-	Latitude           float64   `json:"latitude"`
-	Longitude          float64   `json:"longitude"`
-	AccuracyM          float64   `json:"accuracy_m"`
-	AltitudeM          float64   `json:"altitude_m"`
-	SpeedMPS           float64   `json:"speed_mps"`
-	HeadingDeg         float64   `json:"heading_deg"`
-	ActivityType       string    `json:"activity_type"`
-	ActivityConfidence string    `json:"activity_confidence"`
-	RecordedAt         time.Time `json:"recorded_at"`
+	Latitude           float64    `json:"latitude"`
+	Longitude          float64    `json:"longitude"`
+	AccuracyM          float64    `json:"accuracy_m"`
+	AltitudeM          float64    `json:"altitude_m"`
+	SpeedMPS           float64    `json:"speed_mps"`
+	HeadingDeg         float64    `json:"heading_deg"`
+	ActivityType       string     `json:"activity_type"`
+	ActivityConfidence string     `json:"activity_confidence"`
+	RecordedAt         time.Time  `json:"recorded_at"`
+	ActivityRecordedAt *time.Time `json:"activity_recorded_at,omitempty"`
 	// Place names where the member is now (not while driving), e.g. a nearby establishment.
 	Place *places.Place `json:"place,omitempty"`
 }
@@ -510,26 +512,7 @@ func (s *Service) IngestBatch(ctx context.Context, userID uuid.UUID, raw []Point
 	}
 
 	latest := cleaned[len(cleaned)-1]
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO user_latest_locations (
-			user_id, geom, latitude, longitude, accuracy_m, altitude_m,
-			speed_mps, heading_deg, activity_type, activity_confidence, recorded_at, updated_at
-		) VALUES (
-			$1, ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW()
-		)
-		ON CONFLICT (user_id) DO UPDATE SET
-			geom = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.geom ELSE user_latest_locations.geom END,
-			latitude = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.latitude ELSE user_latest_locations.latitude END,
-			longitude = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.longitude ELSE user_latest_locations.longitude END,
-			accuracy_m = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.accuracy_m ELSE user_latest_locations.accuracy_m END,
-			altitude_m = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.altitude_m ELSE user_latest_locations.altitude_m END,
-			speed_mps = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.speed_mps ELSE user_latest_locations.speed_mps END,
-			heading_deg = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.heading_deg ELSE user_latest_locations.heading_deg END,
-			activity_type = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.activity_type ELSE user_latest_locations.activity_type END,
-			activity_confidence = CASE WHEN EXCLUDED.recorded_at >= user_latest_locations.recorded_at THEN EXCLUDED.activity_confidence ELSE user_latest_locations.activity_confidence END,
-			recorded_at = GREATEST(user_latest_locations.recorded_at, EXCLUDED.recorded_at),
-			updated_at = NOW()
-	`, userID, latest.Latitude, latest.Longitude, latest.AccuracyM, latest.AltitudeM, latest.SpeedMPS, latest.HeadingDeg, latest.ActivityType, latest.ActivityConfidence, latest.RecordedAt); err != nil {
+	if _, err := upsertLatest(ctx, tx, userID, latest, false); err != nil {
 		return nil, 0, err
 	}
 
@@ -550,6 +533,28 @@ func (s *Service) IngestBatch(ctx context.Context, userID uuid.UUID, raw []Point
 	}, len(cleaned), nil
 }
 
+func upsertLatest(ctx context.Context, tx pgx.Tx, userID uuid.UUID, p PointInput, requested bool) (bool, error) {
+	tag, err := tx.Exec(ctx, `
+			INSERT INTO user_latest_locations AS old (
+				user_id, geom, latitude, longitude, accuracy_m, altitude_m,
+				speed_mps, heading_deg, activity_type, activity_confidence, recorded_at
+			) VALUES (
+				$1, ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography, $2, $3, $4, $5, $6, $7, $8, $9, $10
+			)
+			ON CONFLICT (user_id) DO UPDATE SET
+				geom = EXCLUDED.geom, latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude,
+				accuracy_m = EXCLUDED.accuracy_m, altitude_m = EXCLUDED.altitude_m,
+				speed_mps = EXCLUDED.speed_mps, heading_deg = EXCLUDED.heading_deg,
+				activity_type = CASE WHEN $11 THEN old.activity_type ELSE EXCLUDED.activity_type END,
+				activity_confidence = CASE WHEN $11 THEN old.activity_confidence ELSE EXCLUDED.activity_confidence END,
+				activity_recorded_at = CASE WHEN $11 THEN COALESCE(old.activity_recorded_at, old.recorded_at) END,
+				recorded_at = EXCLUDED.recorded_at, updated_at = NOW()
+			WHERE EXCLUDED.recorded_at > old.recorded_at OR (NOT $12 AND EXCLUDED.recorded_at = old.recorded_at)
+		`, userID, p.Latitude, p.Longitude, p.AccuracyM, p.AltitudeM, p.SpeedMPS, p.HeadingDeg, p.ActivityType, p.ActivityConfidence, p.RecordedAt,
+		requested && p.ActivityType == "unknown", requested)
+	return tag.RowsAffected() > 0, err
+}
+
 // GetGroupLive returns live locations and basic device info for members of a private group.
 // Members who paused sharing globally or in this group have nil Location and nil Device.
 func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID) ([]GroupMemberLive, error) {
@@ -566,7 +571,8 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 			u.id, u.username, u.display_name, u.avatar_color, u.avatar_updated_at, gm.role,
 			(u.id = $1 OR (u.global_sharing_enabled = TRUE AND (u.sharing_paused_until IS NULL OR u.sharing_paused_until <= NOW()) AND gm.sharing_enabled = TRUE)) AS visible,
 			l.latitude, l.longitude, l.accuracy_m, l.altitude_m, l.speed_mps, l.heading_deg, l.activity_type, l.activity_confidence, l.recorded_at,
-			d.device_id, d.device_model, d.os_name, d.os_version, d.app_version, d.battery_level, d.is_charging, d.low_power_mode, d.network_type, d.location_permission, d.updated_at
+			d.device_id, d.device_model, d.os_name, d.os_version, d.app_version, d.battery_level, d.is_charging, d.low_power_mode, d.network_type, d.location_permission, d.updated_at,
+			l.activity_recorded_at, d.battery_recorded_at
 		FROM group_members gm
 		JOIN users u ON u.id = gm.user_id
 		LEFT JOIN user_latest_locations l ON l.user_id = u.id
@@ -590,12 +596,13 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 		var devID, devModel, osName, osVer, appVer, netType, locPerm *string
 		var batt *int
 		var charging, lowPow *bool
-		var devUpdated *time.Time
+		var devUpdated, activityAt, batteryAt *time.Time
 
 		if err := rows.Scan(
 			&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &avatarUpdatedAt, &m.Role, &m.SharingVisible,
 			&lat, &lng, &acc, &alt, &spd, &hdg, &act, &conf, &recAt,
 			&devID, &devModel, &osName, &osVer, &appVer, &batt, &charging, &lowPow, &netType, &locPerm, &devUpdated,
+			&activityAt, &batteryAt,
 		); err != nil {
 			return nil, err
 		}
@@ -615,6 +622,10 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 					ActivityType:       NormalizeActivity(derefStr(act), derefFloat(spd)),
 					ActivityConfidence: derefStr(conf),
 					RecordedAt:         *recAt,
+					ActivityRecordedAt: activityAt,
+				}
+				if derefStr(act) == "unknown" {
+					m.Location.ActivityType = "unknown"
 				}
 			}
 			if devUpdated != nil {
@@ -630,6 +641,7 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 					NetworkType:        derefStr(netType),
 					LocationPermission: derefStr(locPerm),
 					UpdatedAt:          *devUpdated,
+					BatteryRecordedAt:  batteryAt,
 				}
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -40,24 +41,7 @@ func (s *Service) CanViewUserTelemetry(ctx context.Context, viewerID, subjectID 
 	}
 
 	if groupID != nil {
-		var allowed bool
-		err := s.pool.QueryRow(ctx, `
-			SELECT EXISTS(
-				SELECT 1
-				FROM users subj
-				JOIN group_members gm_subj ON gm_subj.user_id = subj.id AND gm_subj.group_id = $3
-				JOIN group_members gm_view ON gm_view.user_id = $1 AND gm_view.group_id = $3
-				WHERE subj.id = $2
-				  AND subj.is_active = TRUE
-				  AND subj.global_sharing_enabled = TRUE
-				  AND (subj.sharing_paused_until IS NULL OR subj.sharing_paused_until <= NOW())
-				  AND gm_subj.sharing_enabled = TRUE
-			)
-		`, viewerID, subjectID, *groupID).Scan(&allowed)
-		if err != nil {
-			return false, fmt.Errorf("check group telemetry visibility: %w", err)
-		}
-		return allowed, nil
+		return sharedInGroup(ctx, s.pool, viewerID, subjectID, *groupID, "")
 	}
 
 	var allowed bool
@@ -76,6 +60,35 @@ func (s *Service) CanViewUserTelemetry(ctx context.Context, viewerID, subjectID 
 	`, viewerID, subjectID).Scan(&allowed)
 	if err != nil {
 		return false, fmt.Errorf("check mutual telemetry visibility: %w", err)
+	}
+	return allowed, nil
+}
+
+// SharingSubjectsSQL lists subjects sharing with viewer $1 in group $2. Use the
+// same predicate for individual authorization and atomic group reservations.
+const SharingSubjectsSQL = `
+	SELECT subj.id
+	FROM users subj
+	JOIN group_members gm_subj ON gm_subj.user_id = subj.id AND gm_subj.group_id = $2
+	JOIN group_members gm_view ON gm_view.user_id = $1 AND gm_view.group_id = $2
+	JOIN users viewer ON viewer.id = gm_view.user_id AND viewer.is_active
+	WHERE subj.is_active AND subj.global_sharing_enabled
+	  AND (subj.sharing_paused_until IS NULL OR subj.sharing_paused_until <= NOW())
+	  AND gm_subj.sharing_enabled`
+
+// LockSharing holds the same consent and membership rows through a requested live write.
+func LockSharing(ctx context.Context, tx pgx.Tx, viewerID, subjectID, groupID uuid.UUID) (bool, error) {
+	return sharedInGroup(ctx, tx, viewerID, subjectID, groupID, " FOR SHARE")
+}
+
+func sharedInGroup(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, viewerID, subjectID, groupID uuid.UUID, lock string) (bool, error) {
+	var allowed bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (`+SharingSubjectsSQL+` AND subj.id = $3`+lock+`)`,
+		viewerID, groupID, subjectID).Scan(&allowed)
+	if err != nil {
+		return false, fmt.Errorf("check group telemetry visibility: %w", err)
 	}
 	return allowed, nil
 }

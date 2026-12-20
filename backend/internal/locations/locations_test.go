@@ -5,6 +5,28 @@ import (
 	"time"
 )
 
+func TestRefreshRequiresFreshMeasuredFields(t *testing.T) {
+	now := time.Now().UTC()
+	start := now.Add(-time.Second)
+	point := PointInput{Latitude: 14.6, Longitude: 121, AccuracyM: 6, ActivityType: "unknown", RecordedAt: now}
+	if err := (RefreshReport{Point: &point}).validate(start, now); err != nil || point.ActivityType != "unknown" {
+		t.Fatalf("missing motion evidence should not imply a stop: %v", err)
+	}
+	level := 80
+	for _, report := range []RefreshReport{
+		{},
+		{Battery: &BatterySample{Level: &level, RecordedAt: now}},
+		{Point: &PointInput{AccuracyM: 5, ActivityType: "walking"}},
+		{Point: &PointInput{AccuracyM: 5, ActivityType: "walking", RecordedAt: start.Add(-time.Millisecond)}},
+		{Point: &PointInput{AccuracyM: 121, ActivityType: "stationary", RecordedAt: now}},
+		{Point: &PointInput{AccuracyM: 5, Latitude: 95, ActivityType: "driving", RecordedAt: now}},
+	} {
+		if err := report.validate(start, now); err != ErrInvalid {
+			t.Fatalf("invalid report accepted: %+v", report)
+		}
+	}
+}
+
 func TestFilterLocationBatchDropsNoiseAndTeleports(t *testing.T) {
 	base := time.Now().UTC().Add(-10 * time.Minute)
 	input := []PointInput{

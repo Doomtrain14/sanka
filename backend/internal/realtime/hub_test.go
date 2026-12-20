@@ -7,6 +7,20 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestLocationRequestOnlyReachesSelectedConnectedPhone(t *testing.T) {
+	h := NewHub(nil)
+	user := uuid.New()
+	first := &clientConn{userID: user, deviceID: "phone", send: make(chan []byte, 1)}
+	second := &clientConn{userID: user, deviceID: "tablet", send: make(chan []byte, 1)}
+	first.background.Store(true)
+	h.register(first)
+	h.register(second)
+	h.RequestLocation(context.Background(), user, "phone", uuid.New())
+	if len(first.send) != 1 || len(second.send) != 0 {
+		t.Fatalf("unexpected location request recipients: %d, %d", len(first.send), len(second.send))
+	}
+}
+
 func TestBackgroundAppsSkipLiveMapEvents(t *testing.T) {
 	h := NewHub(nil)
 	uid := uuid.New()

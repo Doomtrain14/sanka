@@ -65,7 +65,7 @@ jobs:
           text = p.read_text()
           text = re.sub(r"SANKA_CLOUD_URL:\s*.*", f"SANKA_CLOUD_URL: {cloud_url}", text)
           text = re.sub(r"GOOGLE_IOS_CLIENT_ID:\s*.*", f"GOOGLE_IOS_CLIENT_ID: \"{google_ios_id}\"", text)
-          text = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER:\s*.*", f"PRODUCT_BUNDLE_IDENTIFIER: {bundle_id}", text)
+          text = re.sub(r"SANKA_HOST_BUNDLE_ID:\s*.*", f"SANKA_HOST_BUNDLE_ID: {bundle_id}", text)
           text = text.replace("- com.sanka.app.refresh", f"- {bundle_id}.refresh")
           p.write_text(text)
           PY
@@ -108,6 +108,7 @@ jobs:
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
           APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_LOCATION_PROFILE_BASE64: ${{ secrets.APPLE_LOCATION_PROFILE_BASE64 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_EXPORT_METHOD: ${{ secrets.APPLE_EXPORT_METHOD }}
         run: |
@@ -159,6 +160,7 @@ jobs:
           </plist>
           EOF
 
+          source ios/configure-location-push.sh
           xcodebuild archive \
             -project ios/Sanka.xcodeproj \
             -scheme Sanka \
@@ -167,8 +169,10 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="Apple Distribution" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
+            SANKA_APP_PROFILE="$PROFILE_NAME" \
+            SANKA_LOCATION_PROFILE="$LOCATION_PROFILE_NAME"
 
+          verify_location_push_archive
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Sanka.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \

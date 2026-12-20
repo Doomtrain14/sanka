@@ -22,6 +22,7 @@ final class SankaWebSocketClient: NSObject, URLSessionWebSocketDelegate, @unchec
     private var openTask: URLSessionWebSocketTask?
 
     var tokenProvider: (() -> String?)?
+    var deviceID: String?
     var onEvent: ((SankaRealtimeEvent) -> Void)?
     var onConnectionChange: ((Bool) -> Void)?
     /// Invoked after a 401 handshake so the API client can rotate the access token.
@@ -85,6 +86,7 @@ final class SankaWebSocketClient: NSObject, URLSessionWebSocketDelegate, @unchec
 
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue(deviceID, forHTTPHeaderField: "X-Sanka-Device-ID")
 
         let ws = session.webSocketTask(with: req)
         lock.lock()

@@ -147,6 +147,9 @@ func (s *Server) Router() http.Handler {
 		r.With(authLimiter.middleware).Post("/auth/login", s.handleLogin)
 		r.With(authLimiter.middleware).Post("/auth/refresh", s.handleRefresh)
 		r.Post("/auth/logout", s.handleLogout)
+		// Uses an installation credential and a pending query, never an account refresh token.
+		r.Post("/location-refresh/check", s.handleLocationRefreshResponse)
+		r.Post("/location-refresh/respond", s.handleLocationRefreshResponse)
 		r.Get("/invites/{token}/preview", s.handlePreviewInvite)
 		r.Get("/users/{userId}/avatar", s.handleGetUserAvatar)
 		r.Post("/billing/apple/webhook", s.handleAppleWebhook)
@@ -168,6 +171,8 @@ func (s *Server) Router() http.Handler {
 			r.Put("/me/device", s.handleUpdateDevice)
 			r.Put("/me/push-token", s.handleUpsertPushToken)
 			r.Delete("/me/push-token", s.handleDeletePushToken)
+			r.Put("/me/location-refresh", s.handleLocationRefreshRegistration)
+			r.Delete("/me/location-refresh", s.handleLocationRefreshRegistration)
 			r.Delete("/me/history", s.handleDeleteOwnHistory)
 			r.Get("/me/group-invites", s.handleListIncomingGroupInvites)
 
@@ -186,6 +191,7 @@ func (s *Server) Router() http.Handler {
 			// Locations & Activity Paths
 			r.Post("/locations/batch", s.handleLocationBatch)
 			r.Get("/groups/{groupId}/live", s.handleGroupLive)
+			r.With(newRateLimiter(s.rdb, "location-refresh", 60, time.Minute).middleware).Post("/groups/{groupId}/refresh", s.handleRequestLocationRefresh)
 			// A month of paths is a large JSON document; it shrinks several times over gzipped.
 			r.With(middleware.Compress(5, "application/json")).Get("/groups/{groupId}/members/{userId}/history", s.handleMemberHistory)
 			r.Get("/groups/{groupId}/members/{userId}/encounters", s.handleMemberEncounters)
@@ -1900,7 +1906,7 @@ func (s *Server) handleGroupLive(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed to load live group locations")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"group_id": gid, "members": members})
+	writeJSON(w, http.StatusOK, map[string]any{"group_id": gid, "members": members, "supports_location_refresh": true})
 }
 
 // handleLookupPlaces names up to 40 points (public map data only: nothing about any member).

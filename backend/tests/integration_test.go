@@ -25,6 +25,9 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/notify"
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
 	"github.com/Doomtrain14/sanka/backend/internal/realtime"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/google/uuid"
 )
 
 // TestZeroTrustAdminPrivacyAndCoreFlows exercises the full HTTP API against PostGIS.
@@ -258,6 +261,213 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 			}
 		}
 	}
+
+	t.Run("OneTimeLocationRefresh", func(t *testing.T) {
+		refresh := ts.URL + "/api/v1/groups/" + privGroup.ID.String() + "/refresh"
+		device := ts.URL + "/api/v1/me/location-refresh"
+		answer := ts.URL + "/api/v1/location-refresh/"
+		credential := strings.Repeat("ab", 32)
+		manual := map[string]string{"trigger": "manual"}
+		member := map[string]string{"trigger": "member", "member_id": alicePair.User.ID.String()}
+		registration := map[string]string{"device_id": "alice-ios", "credential": credential}
+		connect := func(pair auth.TokenPair, id string) *websocket.Conn {
+			t.Helper()
+			socket, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/api/v1/ws", &websocket.DialOptions{
+				HTTPHeader: http.Header{"Authorization": {"Bearer " + pair.AccessToken}, "X-Sanka-Device-Id": {id}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { socket.CloseNow() })
+			return socket
+		}
+		expectEvent := func(socket *websocket.Conn, kind, key, value string) {
+			t.Helper()
+			readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			var event struct {
+				Type    string            `json:"type"`
+				Payload map[string]string `json:"payload"`
+			}
+			if err := wsjson.Read(readCtx, socket, &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Type != kind || len(event.Payload) != 1 || event.Payload[key] != value {
+				t.Fatalf("unexpected %s event", kind)
+			}
+		}
+		phone := connect(alicePair, "alice-ios")
+		viewer := connect(bobPair, "bob-android")
+		pending := func() string {
+			t.Helper()
+			var id string
+			if err := pool.QueryRow(ctx, `SELECT COALESCE(request_id::text,'') FROM location_refresh_devices
+				WHERE user_id=$1 AND device_id='alice-ios'`, alicePair.User.ID).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		exec := func(sql string) {
+			t.Helper()
+			if _, err := pool.Exec(ctx, sql, alicePair.User.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		doJSON(t, ts.Client(), http.MethodPut, device, bobPair.AccessToken, registration, http.StatusForbidden, nil)
+		doJSON(t, ts.Client(), http.MethodPut, device, alicePair.AccessToken, registration, http.StatusOK, nil)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, adminPair.AccessToken, manual, http.StatusForbidden, nil)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, alicePair.AccessToken, manual, http.StatusAccepted, nil)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, map[string]string{
+			"trigger": "member", "member_id": adminPair.User.ID.String(),
+		}, http.StatusAccepted, nil)
+		exec(`UPDATE user_latest_locations SET recorded_at=NOW()-INTERVAL '29 seconds' WHERE user_id=$1`)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, member, http.StatusAccepted, nil)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, manual, http.StatusAccepted, nil)
+		exec(`UPDATE user_latest_locations SET recorded_at=NOW()-INTERVAL '119 seconds' WHERE user_id=$1`)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, map[string]string{"trigger": "map"}, http.StatusAccepted, nil)
+		if pending() != "" {
+			t.Fatal("self or fresh map triggered a request")
+		}
+		exec(`UPDATE user_latest_locations SET recorded_at=NOW()-INTERVAL '120 seconds' WHERE user_id=$1`)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, map[string]string{"trigger": "map"}, http.StatusAccepted, nil)
+		id := pending()
+		if id == "" {
+			t.Fatal("missing location request")
+		}
+		expectEvent(phone, "location.request", "request_id", id)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, manual, http.StatusAccepted, nil)
+		if pending() != id {
+			t.Fatal("manual refresh bypassed cooldown")
+		}
+		check := map[string]string{"request_id": id}
+		doJSON(t, ts.Client(), http.MethodPost, answer+"check", strings.Repeat("cd", 32), check, http.StatusForbidden, nil)
+		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusOK, nil)
+		at := time.Now().UTC()
+		point := map[string]any{"latitude": 14.609, "longitude": 120.9842, "accuracy_m": 7, "activity_type": "unknown", "recorded_at": now}
+		report := map[string]any{"request_id": id, "point": point, "battery": map[string]any{
+			"battery_level": 71, "is_charging": true, "recorded_at": at,
+		}}
+		doJSON(t, ts.Client(), http.MethodPost, answer+"respond", credential, report, http.StatusBadRequest, nil)
+		point["recorded_at"] = at
+		doJSON(t, ts.Client(), http.MethodPost, answer+"respond", credential, report, http.StatusOK, nil)
+		expectEvent(viewer, "member.location", "user_id", alicePair.User.ID.String())
+		doJSON(t, ts.Client(), http.MethodPost, answer+"respond", credential, report, http.StatusForbidden, nil)
+		doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/live", bobPair.AccessToken, nil, http.StatusOK, &liveResp)
+		var updated bool
+		for _, m := range liveResp.Members {
+			if m.UserID == alicePair.User.ID && m.Location != nil && m.Device != nil {
+				updated = m.Location.Latitude == 14.609 && m.Location.ActivityRecordedAt != nil &&
+					m.Location.ActivityRecordedAt.Before(m.Location.RecordedAt) && m.Device.BatteryRecordedAt != nil &&
+					m.Device.BatteryLevel == 71 && m.Device.IsCharging
+			}
+		}
+		var points, alerts int
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM location_points WHERE user_id=$1),
+			(SELECT count(*) FROM bubble_events)`, alicePair.User.ID).Scan(&points, &alerts); err != nil {
+			t.Fatal(err)
+		}
+		if !updated || points != 3 || alerts != 1 {
+			t.Fatalf("expected only a live change: updated=%t points=%d alerts=%d", updated, points, alerts)
+		}
+		if _, _, err := locSvc.IngestBatch(ctx, alicePair.User.ID, []locations.PointInput{
+			{Latitude: 14.605, Longitude: 120.9842, AccuracyM: 8, RecordedAt: at.Add(-time.Minute)},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		locationTime := func() time.Time {
+			t.Helper()
+			var recorded time.Time
+			if err := pool.QueryRow(ctx, `SELECT recorded_at FROM user_latest_locations WHERE user_id=$1`, alicePair.User.ID).Scan(&recorded); err != nil {
+				t.Fatal(err)
+			}
+			return recorded
+		}
+		if locationTime().Before(at.Truncate(time.Microsecond)) {
+			t.Fatal("delayed history upload replaced the requested fix")
+		}
+		exec(`UPDATE user_latest_locations SET recorded_at=NOW()-INTERVAL '30 seconds' WHERE user_id=$1`)
+		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '299 seconds' WHERE user_id=$1`)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, manual, http.StatusAccepted, nil)
+		if pending() != "" {
+			t.Fatal("cooldown ended early")
+		}
+		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '300 seconds' WHERE user_id=$1`)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, manual, http.StatusAccepted, nil)
+		if check["request_id"] = pending(); check["request_id"] == "" {
+			t.Fatal("cooldown did not end")
+		}
+		before := locationTime()
+		battery := map[string]any{"request_id": check["request_id"], "battery": map[string]any{
+			"battery_level": 68, "is_charging": false, "recorded_at": time.Now().UTC(),
+		}}
+		doJSON(t, ts.Client(), http.MethodPost, answer+"respond", credential, battery, http.StatusOK, nil)
+		expectEvent(viewer, "member.device", "user_id", alicePair.User.ID.String())
+		if !before.Equal(locationTime()) {
+			t.Fatal("battery-only update changed the location time")
+		}
+		exec(`UPDATE location_refresh_devices SET requested_at=NULL WHERE user_id=$1`)
+		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, member, http.StatusAccepted, nil)
+		check["request_id"] = pending()
+		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusOK, nil)
+		report["request_id"] = check["request_id"]
+		exec(`UPDATE group_members SET sharing_enabled=false WHERE user_id=$1`)
+		doJSON(t, ts.Client(), http.MethodPost, answer+"respond", credential, report, http.StatusForbidden, nil)
+		exec(`UPDATE group_members SET sharing_enabled=true WHERE user_id=$1`)
+		exec(`UPDATE users SET sharing_paused_until=NOW()+INTERVAL '10 minutes' WHERE id=$1`)
+		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusForbidden, nil)
+		exec(`UPDATE users SET sharing_paused_until=NULL WHERE id=$1`)
+		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '15 seconds' WHERE user_id=$1`)
+		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusForbidden, nil)
+
+		// A missing location and two simultaneous viewers in different shared groups
+		// must produce exactly one request for the reporting phone, not the tablet.
+		exec(`DELETE FROM user_latest_locations WHERE user_id=$1`)
+		exec(`UPDATE location_refresh_devices SET requested_at=NULL, request_id=NULL WHERE user_id=$1`)
+		exec(`INSERT INTO refresh_tokens (user_id,token_hash,device_id,expires_at) VALUES ($1,'tablet-test','tablet',NOW()+INTERVAL '1 day')`)
+		doJSON(t, ts.Client(), http.MethodPut, device, alicePair.AccessToken, map[string]string{
+			"device_id": "tablet", "credential": strings.Repeat("cd", 32),
+		}, http.StatusOK, nil)
+		var otherGroup uuid.UUID
+		if err := pool.QueryRow(ctx, `INSERT INTO groups (name,created_by) VALUES ('Second group',$1) RETURNING id`, alicePair.User.ID).Scan(&otherGroup); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO group_members (group_id,user_id,role) VALUES ($1,$2,'owner'),($1,$3,'member')`,
+			otherGroup, alicePair.User.ID, adminPair.User.ID); err != nil {
+			t.Fatal(err)
+		}
+		results := make(chan []locations.RefreshTarget, 2)
+		request := func(viewerID, groupID uuid.UUID) {
+			targets, err := locSvc.RequestRefresh(ctx, viewerID, groupID, nil, 2*time.Minute)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- targets
+		}
+		go request(bobPair.User.ID, privGroup.ID)
+		go request(adminPair.User.ID, otherGroup)
+		targets := append(<-results, (<-results)...)
+		if len(targets) != 1 || targets[0].DeviceID != "alice-ios" {
+			t.Fatal("concurrent viewers did not select exactly one reporting installation")
+		}
+		check["request_id"] = pending()
+		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusOK, nil)
+		doJSON(t, ts.Client(), http.MethodPost, answer+"respond", credential, map[string]any{
+			"request_id": check["request_id"], "point": map[string]any{
+				"longitude": 120.9842, "accuracy_m": 5, "activity_type": "walking", "recorded_at": time.Now().UTC(),
+			},
+		}, http.StatusBadRequest, nil)
+		doJSON(t, ts.Client(), http.MethodDelete, device, alicePair.AccessToken, registration, http.StatusOK, nil)
+		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusForbidden, nil)
+		if _, err := pool.Exec(ctx, `DELETE FROM groups WHERE id=$1`, otherGroup); err != nil {
+			t.Fatal(err)
+		}
+		exec(`DELETE FROM refresh_tokens WHERE user_id=$1 AND device_id='tablet'`)
+		if _, _, err := locSvc.IngestBatch(ctx, alicePair.User.ID, []locations.PointInput{
+			{Latitude: 14.6015, Longitude: 120.9842, AccuracyM: 8, ActivityType: "walking", RecordedAt: at},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	// 10. Per-group sharing pause immediately hides Alice's location & device info from Bob
 	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/my-settings", alicePair.AccessToken, map[string]any{

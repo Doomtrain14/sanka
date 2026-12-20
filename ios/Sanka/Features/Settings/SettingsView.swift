@@ -190,6 +190,20 @@ struct SettingsView: View {
                     .tint(SankaColors.brandPrimary)
                     .disabled(!vm.trackingEnabled)
 
+                    Toggle(isOn: Binding(
+                        get: { vm.allowLocationRequests },
+                        set: { vm.setLocationRequests($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Allow one-time location requests").font(.subheadline.weight(.medium))
+                            Text("People you share with can request your location, activity and battery when they open the map. Live only, not saved to journeys. Requires HTTPS, Live Background Updates, Always and Precise Location.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(SankaColors.brandPrimary)
+                    .disabled(!vm.canAnswerLocationRequests && !vm.allowLocationRequests)
+
                     if vm.locationAccessDenied || vm.needsAlwaysLocation {
                         VStack(alignment: .leading, spacing: 8) {
                             Label {

@@ -115,6 +115,11 @@ final class SankaViewModel: ObservableObject {
     @Published var trackingEnabled: Bool
     @Published var highPrecision: Bool
     @Published var liveBackground: Bool
+    @Published var allowLocationRequests = false
+    let locationPushManager = CLLocationManager()
+    var locationPushSession: AnyObject?
+    var registrationTask: Task<Void, Never>?
+    var responseTask: Task<Void, Never>?
     /// Location is allowed only approximately (iOS "Precise Location" off), so nothing can be shared.
     @Published var preciseLocationOff = false
     @Published var locationAuthStatus: CLAuthorizationStatus = .notDetermined
@@ -135,13 +140,31 @@ final class SankaViewModel: ObservableObject {
     @Published var groups: [GroupDto] = []
     @Published var managingGroupDetail: GroupDetailDto?
     @Published var incomingGroupInvites: [GroupInviteDto] = []
-    @Published var selectedGroupId: String?
+    @Published var selectedGroupId: String? {
+        didSet {
+            if selectedGroupId != oldValue {
+                appliedLiveRead = liveRead
+                checkingMembers = [:]
+                liveMembers = []
+                closeMemberHistory()
+            }
+        }
+    }
     @Published var liveMembers: [GroupMemberLiveDto] = []
+    @Published var checkingMembers: [String: MemberCheck] = [:]
+    private var liveRead = 0
+    private var appliedLiveRead = 0
     @Published var showBubblesOnMap: Bool = true
     @Published var showBubbleRadius: Bool
     @Published var cameraTarget: CameraTarget?
 
-    @Published var historyMember: GroupMemberLiveDto?
+    @Published var historyMember: GroupMemberLiveDto? {
+        didSet {
+            if let id = oldValue?.userId, id != historyMember?.userId, checkingMembers[id]?.memberOnly == true {
+                checkingMembers[id] = nil
+            }
+        }
+    }
     @Published var historyResponse: MemberHistoryResponse?
     /// Why the open member's history couldn't be loaded (paused sharing, offline), shown on their page.
     @Published var historyError: String?
@@ -279,6 +302,7 @@ final class SankaViewModel: ObservableObject {
         locationTracker.setLiveBackground(store.liveBackgroundUpdates)
 
         ws.tokenProvider = { [store] in store.accessToken }
+        ws.deviceID = store.deviceID
         ws.onEvent = { [weak self] ev in
             Task { @MainActor in
                 self?.handleRealtimeEvent(ev)
@@ -354,10 +378,12 @@ final class SankaViewModel: ObservableObject {
             }
         }
         syncLocationAuthState()
+        restoreLocationRequests()
         // Back online after a tunnel or a dead zone: send what piled up right away.
         deviceMonitor.onBackOnline = { [weak self] in
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
+                self?.unregisterLocationRequests()
                 await self?.flushLocations()
             }
         }
@@ -511,6 +537,10 @@ final class SankaViewModel: ObservableObject {
             endExpiredSession(reason: reason)
         case "member.location", "member.device", "member.profile":
             requestLiveRefresh()
+        case "location.request":
+            if let id = ev.payload["request_id"] as? String {
+                answerLocationRequest(id)
+            }
         case "bubbles.updated":
             Task { await loadBubbles() }
         case "bubble.triggered":
@@ -596,6 +626,10 @@ final class SankaViewModel: ObservableObject {
         errorMessage = nil
         do {
             let status: SystemStatusResponse = try await api.request("GET", path: "/api/v1/system/status", baseURLOverride: norm, authenticated: false)
+            if norm != store.serverURL {
+                clearLocationRequests()
+                store.pendingLocationOptOut = false
+            }
             store.serverURL = norm
             serverURL = norm
             serverChecked = true
@@ -746,6 +780,7 @@ final class SankaViewModel: ObservableObject {
     }
 
     private func completeLogin(_ pair: TokenPairResponse) {
+        if currentUser?.id != pair.user.id && allowLocationRequests { clearLocationRequests() }
         store.accessToken = pair.accessToken
         store.refreshToken = pair.refreshToken
         store.saveUser(pair.user)
@@ -779,6 +814,9 @@ final class SankaViewModel: ObservableObject {
         locationAuthStatus = locationTracker.authorizationStatus
         preciseLocationOff = locationTracker.isApproximateOnly
         canPromptForAlwaysInApp = locationTracker.canPromptForAlwaysInApp
+        if allowLocationRequests && !canAnswerLocationRequests {
+            setLocationRequests(false)
+        }
     }
 
     /// Asks iOS for "Always" location in-app if the one-time upgrade prompt is still available;
@@ -814,6 +852,11 @@ final class SankaViewModel: ObservableObject {
         inbox.isAppActive = true
         ws.setBackground(false)
         guard isAuthenticated, let token = store.accessToken, !token.isEmpty else { return }
+        if allowLocationRequests {
+            registerLocationRequests()
+        } else if store.pendingLocationOptOut {
+            unregisterLocationRequests()
+        }
         ws.connect(baseURL: store.serverURL)
         if needsInitialForegroundRefresh {
             needsInitialForegroundRefresh = false
@@ -835,6 +878,10 @@ final class SankaViewModel: ObservableObject {
 
     func logout() async {
         locationTracker.stop()
+        if allowLocationRequests {
+            setLocationRequests(false)
+            await registrationTask?.value
+        }
         if let refresh = store.refreshToken {
             try? await api.requestVoid("POST", path: "/api/v1/auth/logout", body: ["refresh_token": refresh], authenticated: false)
         }
@@ -922,6 +969,8 @@ final class SankaViewModel: ObservableObject {
     }
 
     private func clearLocalSession() {
+        clearLocationRequests()
+        selectedGroupId = nil
         ws.disconnect()
         historyCache.removeAll()
         if let dir = Self.historyDiskDir { try? FileManager.default.removeItem(at: dir) }
@@ -1165,27 +1214,54 @@ final class SankaViewModel: ObservableObject {
     func loadGroups() async {
         if let res: GroupsListResponse = try? await api.request("GET", path: "/api/v1/groups") {
             groups = res.groups
+            let previous = selectedGroupId
             if selectedGroupId == nil || !groups.contains(where: { $0.id == selectedGroupId }) {
                 selectedGroupId = groups.first?.id
             }
-            if let gid = selectedGroupId {
+            if let gid = selectedGroupId, previous == gid || activeTab != .map || showSetupWizard {
                 await loadGroupLive(gid)
             }
         }
     }
 
     func selectGroup(_ gid: String) {
+        let changed = selectedGroupId != gid
         selectedGroupId = gid
         closeMemberHistory()
-        Task { await loadGroupLive(gid) }
+        if !changed || activeTab != .map { Task { await loadGroupLive(gid) } }
     }
 
-    func loadGroupLive(_ gid: String) async {
-        if let res: GroupLiveResponse = try? await api.request("GET", path: "/api/v1/groups/\(gid)/live") {
-            liveMembers = res.members
-            if cameraTarget == nil, let loc = res.members.compactMap({ $0.location }).first {
-                cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 14.0)
+    func loadGroupLive(_ gid: String, trigger: MemberRefreshTrigger? = nil) async {
+        guard selectedGroupId == gid, let userID = currentUser?.id else { return }
+        liveRead += 1
+        let read = liveRead
+        do {
+            let res: GroupLiveResponse = try await api.request("GET", path: "/api/v1/groups/\(gid)/live")
+            guard !Task.isCancelled, selectedGroupId == gid, currentUser?.id == userID, res.groupId == gid else { return }
+            if read > appliedLiveRead {
+                appliedLiveRead = read
+                liveMembers = res.members
+                updateMemberChecks()
+                if let open = historyMember, open.sharingVisible, !res.members.contains(where: { $0.userId == open.userId && $0.sharingVisible }) {
+                    closeMemberHistory()
+                }
+                if cameraTarget == nil, let loc = res.members.compactMap({ $0.location }).first {
+                    cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 14.0)
+                }
             }
+            if let trigger, res.supportsLocationRefresh == true {
+                await checkMembers(in: gid, trigger: trigger, viewer: userID)
+            }
+        } catch {
+            guard !Task.isCancelled, selectedGroupId == gid, currentUser?.id == userID, read > appliedLiveRead else { return }
+            if case SankaAPIError.serverError(403, _) = error {
+                appliedLiveRead = read
+                liveMembers = []
+                closeMemberHistory()
+                checkingMembers = [:]
+            }
+            if trigger != nil { errorMessage = "Could not refresh the group map." }
+            NSLog("Group map refresh failed.")
         }
     }
 
@@ -1401,6 +1477,9 @@ final class SankaViewModel: ObservableObject {
     /// (or cached on disk from a prior session) shows right away and is refreshed behind it.
     func openMemberHistory(_ member: GroupMemberLiveDto) async {
         guard let gid = selectedGroupId else { return }
+        if member.sharingVisible, member.userId != currentUser?.id {
+            Task { await loadGroupLive(gid, trigger: .member(member.userId)) }
+        }
         placesRefreshTask?.cancel()
         journeyPlacesTask?.cancel()
         journeyPlaces = []

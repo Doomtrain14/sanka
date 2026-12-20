@@ -5,6 +5,12 @@ options:
     iOS: "17.0"
   xcodeVersion: "16.0"
 
+settings:
+  base:
+    SANKA_HOST_BUNDLE_ID: com.sanka.app
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 0
+
 packages:
   MapLibre:
     url: https://github.com/maplibre/maplibre-gl-native-distribution
@@ -22,10 +28,9 @@ targets:
         product: MapLibre
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.sanka.app
+        PRODUCT_BUNDLE_IDENTIFIER: $(SANKA_HOST_BUNDLE_ID)
+        PROVISIONING_PROFILE_SPECIFIER: $(SANKA_APP_PROFILE)
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: 0.1.0
-        CURRENT_PROJECT_VERSION: 0
         SWIFT_VERSION: "5.10"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES

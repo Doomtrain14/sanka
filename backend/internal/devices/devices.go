@@ -10,18 +10,19 @@ import (
 )
 
 type DeviceStatus struct {
-	UserID             uuid.UUID `json:"user_id,omitempty"`
-	DeviceID           string    `json:"device_id"`
-	DeviceModel        string    `json:"device_model"`
-	OSName             string    `json:"os_name"`
-	OSVersion          string    `json:"os_version"`
-	AppVersion         string    `json:"app_version"`
-	BatteryLevel       int       `json:"battery_level"`
-	IsCharging         bool      `json:"is_charging"`
-	LowPowerMode       bool      `json:"low_power_mode"`
-	NetworkType        string    `json:"network_type"`
-	LocationPermission string    `json:"location_permission"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	UserID             uuid.UUID  `json:"user_id,omitempty"`
+	DeviceID           string     `json:"device_id"`
+	DeviceModel        string     `json:"device_model"`
+	OSName             string     `json:"os_name"`
+	OSVersion          string     `json:"os_version"`
+	AppVersion         string     `json:"app_version"`
+	BatteryLevel       int        `json:"battery_level"`
+	IsCharging         bool       `json:"is_charging"`
+	LowPowerMode       bool       `json:"low_power_mode"`
+	NetworkType        string     `json:"network_type"`
+	LocationPermission string     `json:"location_permission"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	BatteryRecordedAt  *time.Time `json:"battery_recorded_at,omitempty"`
 }
 
 type PushToken struct {
@@ -87,6 +88,7 @@ func (s *Service) UpsertDeviceStatus(ctx context.Context, userID uuid.UUID, in D
 			app_version = EXCLUDED.app_version,
 			battery_level = EXCLUDED.battery_level,
 			is_charging = EXCLUDED.is_charging,
+			battery_recorded_at = NULL,
 			low_power_mode = EXCLUDED.low_power_mode,
 			network_type = EXCLUDED.network_type,
 			location_permission = EXCLUDED.location_permission,

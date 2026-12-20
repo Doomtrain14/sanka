@@ -121,6 +121,61 @@ final class SankaTests: XCTestCase {
         )
     }
 
+    func testRefreshTargetsOnlyStaleSharingPhones() throws {
+        let original = liveMember("other", 14.6)
+        let at = try XCTUnwrap(SankaFormatting.parseISO(original.location?.recordedAt))
+        let device = DeviceStatus(userId: "other", deviceId: "phone", deviceModel: "iPhone", osName: "iOS", osVersion: "17",
+                                  appVersion: "1", batteryLevel: 62, isCharging: false, lowPowerMode: false,
+                                  networkType: "wifi", locationPermission: "always", updatedAt: "2026-12-16T01:01:59Z")
+        func needs(_ trigger: MemberRefreshTrigger, _ age: TimeInterval, sharing: Bool = true, missing: Bool = false) -> Bool {
+            let member = GroupMemberLiveDto(userId: "other", username: "other", displayName: "Other", avatarColor: "#448AFF",
+                                            avatarURL: nil, role: "member", sharingVisible: sharing,
+                                            location: missing ? nil : original.location, device: device)
+            return trigger.needsReport(member, viewer: "self", now: at.addingTimeInterval(age))
+        }
+        XCTAssertFalse(needs(.map, 119))
+        XCTAssertTrue(needs(.map, 120))
+        XCTAssertTrue(needs(.map, 0, missing: true))
+        XCTAssertFalse(needs(.manual, 29))
+        XCTAssertTrue(needs(.manual, 30))
+        XCTAssertFalse(needs(.member("other"), 29))
+        XCTAssertTrue(needs(.member("other"), 30))
+        XCTAssertFalse(needs(.member("someone-else"), 120))
+        XCTAssertFalse(needs(.manual, 600, sharing: false))
+    }
+
+    func testRefreshTracksMemberAndBatteryClocksSeparately() throws {
+        let at = try XCTUnwrap(SankaFormatting.parseISO("2026-12-16T01:00:00Z"))
+        var device = DeviceStatus(userId: "other", deviceId: "phone", deviceModel: "iPhone", osName: "iOS", osVersion: "17",
+                                  appVersion: "1", batteryLevel: 62, isCharging: false, lowPowerMode: false,
+                                  networkType: "wifi", locationPermission: "always", updatedAt: "2026-12-16T01:00:00Z")
+        let now = at.addingTimeInterval(120)
+        XCTAssertTrue(device.batteryIsStale(at: now))
+        device.batteryRecordedAt = "2026-12-16T01:01:58Z"
+        XCTAssertFalse(device.batteryIsStale(at: now))
+        let check = MemberCheck(batch: UUID(), baseline: at, deviceID: "phone", memberOnly: false)
+        func pending(_ timestamp: String, visible: Bool = true) -> Bool {
+            let location = LiveLocationDto(latitude: 14.6, longitude: 121, accuracyM: 5, altitudeM: 0, speedMPS: 0, headingDeg: 0,
+                                           activityType: "stationary", activityConfidence: "medium", recordedAt: timestamp)
+            return check.isPending(for: GroupMemberLiveDto(userId: "other", username: "other", displayName: "Other", avatarColor: "#448AFF",
+                                                            avatarURL: nil, role: "member", sharingVisible: visible, location: location, device: device))
+        }
+        XCTAssertTrue(pending("2026-12-16T01:00:00Z"))
+        XCTAssertFalse(pending("2026-12-16T01:00:00Z", visible: false))
+        XCTAssertFalse(pending("2026-12-16T01:02:00Z"))
+    }
+
+    func testRequestedFixRejectsCachedCoordinatesAndUnknownSpeedIsNotAStop() {
+        let now = Date()
+        let cached = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 14.6, longitude: 121), altitude: 0,
+                                horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: now.addingTimeInterval(-1))
+        XCTAssertFalse(LocationRefresh.valid(cached, since: now, now: now))
+        XCTAssertTrue(LocationRefresh.valid(cached, since: now.addingTimeInterval(-2), now: now))
+        XCTAssertEqual(LocationRefresh.activityType(motion: nil, speed: -1, accuracy: -1), "unknown")
+        XCTAssertEqual(LocationRefresh.activityType(motion: nil, speed: 13, accuracy: 0.5), "driving")
+        XCTAssertNotEqual(SankaColors.activityLabel("unknown"), "Stopped")
+    }
+
     func testEveryMapLayerBuilds() {
         // A malformed style expression throws while the layer is built; the map builds these right
         // after its style loads, so this guards against crashing on launch.
@@ -162,6 +217,11 @@ final class SankaTests: XCTestCase {
         XCTAssertNil(PinClustering.movingSpeedKmh(loc("stationary", 12), now: now))
         XCTAssertNil(PinClustering.movingSpeedKmh(loc("walking", 0.2), now: now))
         XCTAssertNil(PinClustering.movingSpeedKmh(loc("walking", 1.4, "2026-12-16T00:30:00Z"), now: now))
+        var previous = loc("driving", 12)
+        previous.activityRecordedAt = "2026-12-16T00:30:00Z"
+        XCTAssertEqual(previous.displayActivity(at: now), "unknown")
+        XCTAssertNil(PinClustering.movingSpeedKmh(previous, now: now))
+        XCTAssertEqual(loc("walking", 1.4, "2026-12-16T01:03:00Z").displayActivity(at: now), "unknown")
 
         let moving = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Ana", avatarColorHex: "#448AFF", activityType: "driving", speedKmh: 120)
         let still = PhotoPinRenderer.renderPin(avatar: nil, displayName: "Ana", avatarColorHex: "#448AFF", activityType: "driving")
