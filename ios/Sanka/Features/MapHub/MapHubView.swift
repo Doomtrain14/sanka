@@ -13,6 +13,7 @@ struct MapHubView: View {
     @State private var dragIsVertical: Bool?
     /// A replay is playing: the sheet shrinks to a compact player so the map gets the screen.
     @State private var replayFocus = false
+    @State private var openingMessage = false
     /// The tool rail folds while the map is moved by hand.
     @State private var railFolded = false
     /// Screen frames of the floating buttons, so off-screen indicators stay clear of them.
@@ -186,6 +187,7 @@ struct MapHubView: View {
                     }
                 }
                 .padding(.horizontal, 12)
+                .zIndex(1)
 
                 peopleSheet(height: height, expanded: expanded, hts: hts)
             }
@@ -232,6 +234,8 @@ struct MapHubView: View {
         }
         .frame(height: height, alignment: .top)
         .frame(maxWidth: .infinity)
+        // Clipping alone doesn't keep the member page's hit area off the floating actions.
+        .contentShape(Rectangle())
         .clipped()
         .background(
             UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
@@ -650,15 +654,27 @@ struct MapHubView: View {
             if let member = messageMember {
                 Button {
                     SankaHaptics.tap()
-                    Task { await vm.openChatWith(userId: member.userId) }
+                    openingMessage = true
+                    Task {
+                        await vm.openChatWith(userId: member.userId)
+                        openingMessage = false
+                    }
                 } label: {
-                    Image(systemName: "bubble.left.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .frame(width: 48, height: 48)
-                        .sankaGlass(Circle(), interactive: true)
+                    Group {
+                        if openingMessage {
+                            ProgressView().tint(SankaColors.brandPrimary)
+                        } else {
+                            Image(systemName: "bubble.left.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(SankaColors.brandPrimary)
+                        }
+                    }
+                    .frame(width: 48, height: 48)
+                    .contentShape(Circle())
+                    .sankaGlass(Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
+                .disabled(openingMessage)
                 .accessibilityLabel("Message \(member.displayName)")
                 .transition(.scale.combined(with: .opacity))
             }
@@ -923,6 +939,11 @@ private struct MemberListRow: View {
                             .font(.sanka(11.5, weight: .medium))
                             .foregroundStyle(SankaColors.muted)
                             .lineLimit(1)
+                    }
+                    if let version = SankaFormatting.appVersionLabel(member.device?.appVersion) {
+                        Text(version)
+                            .font(.sanka(11.5, weight: .medium))
+                            .foregroundStyle(SankaColors.muted)
                     }
                 }
             }

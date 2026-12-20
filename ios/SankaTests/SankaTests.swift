@@ -518,6 +518,84 @@ final class SankaTests: XCTestCase {
         ChatMessageDto(id: id, threadId: "t", senderId: sender, body: id, clientId: nil, createdAt: at)
     }
 
+    func testChatPreviewsSupportLegacyDirectAndNamedGroupMessages() throws {
+        let data = Data("""
+        {"threads":[
+          {"id":"dm","peer":{"user_id":"a","username":"alex"},
+           "last_message":{"id":"1","thread_id":"dm","sender_id":"a","body":"Hi","created_at":"now"}},
+          {"id":"t","group_id":"g","muted":true,"peer":{"user_id":"g","display_name":"Family"},
+           "last_message":{"id":"2","thread_id":"t","sender_id":"a","sender_name":"Alex","body":"Hi","created_at":"now"}}
+        ]}
+        """.utf8)
+        let threads = try JSONDecoder().decode(ChatThreadsResponse.self, from: data).threads
+        let dm = try XCTUnwrap(threads.first)
+        XCTAssertFalse(dm.isGroup)
+        XCTAssertFalse(dm.muted)
+        XCTAssertEqual(ChatLogic.preview(dm, myId: "me"), "Hi")
+        let group = try XCTUnwrap(threads.last)
+        XCTAssertTrue(group.muted)
+        XCTAssertEqual(ChatLogic.preview(group, myId: "me"), "Alex: Hi")
+        XCTAssertEqual(ChatLogic.preview(group, myId: "a"), "You: Hi")
+    }
+
+    func testChatReactionsCountSelectSwitchAndRemove() throws {
+        let data = Data("""
+        {"id":"m","thread_id":"t","sender_id":"a","body":"Hi","created_at":"now",
+         "reactions":[{"user_id":"me","emoji":"❤️"},{"user_id":"a","emoji":"👍"},{"user_id":"b","emoji":"❤️"}]}
+        """.utf8)
+        let message = try JSONDecoder().decode(ChatMessageDto.self, from: data)
+        XCTAssertEqual(ChatLogic.reactionChips(message.reactions, myId: "me"), [
+            .init(emoji: "👍", count: 1, selected: false),
+            .init(emoji: "❤️", count: 2, selected: true)
+        ])
+        XCTAssertEqual(ChatLogic.reactionValue("❤️", on: message, myId: "me"), "")
+        XCTAssertEqual(ChatLogic.reactionValue("👍", on: message, myId: "me"), "👍")
+        XCTAssertEqual(ChatLogic.reactionValue("😂", on: message, myId: "other"), "😂")
+    }
+
+    @MainActor
+    func testMutedGroupEventsRetainUnreadAndClearOnlyPersonalHistory() async throws {
+        let store = SankaInboxStore(api: SankaAPIClient(store: SessionStore()), currentUserId: { "me" }, isSignedIn: { true })
+        store.connected = true
+        let group = try JSONDecoder().decode(ChatThreadDto.self, from: Data(
+            #"{"id":"t","group_id":"g","peer":{"user_id":"g","display_name":"Family"}}"#.utf8
+        ))
+        store.applyThreads([group])
+        XCTAssertEqual(store.visibleThreads.map(\.id), ["t"])
+        let delivery = SankaRealtimeEvent(type: "chat.message", payload: [
+            "thread_id": "t", "group_id": "g", "group_name": "Family", "muted": true,
+            "sender": ["user_id": "a", "display_name": "Alex"],
+            "message": ["id": "m", "thread_id": "t", "sender_id": "a", "body": "Hi", "created_at": "now"]
+        ])
+        store.handle(delivery)
+        XCTAssertEqual(store.thread("t")?.muted, true)
+        XCTAssertEqual(store.conversation("t").messages.first?.senderName, "Alex")
+        store.handle(SankaRealtimeEvent(type: "chat.read", payload: ["thread_id": "t", "user_id": "a", "read_at": "now"]))
+        XCTAssertNil(store.conversation("t").peerLastReadAt)
+        store.handle(SankaRealtimeEvent(type: "chat.reaction", payload: [
+            "thread_id": "t", "message_id": "m", "reactions": [["user_id": "a", "emoji": "👍"]]
+        ]))
+        XCTAssertEqual(store.conversation("t").messages.first?.reactions?.first?.emoji, "👍")
+        store.handle(SankaRealtimeEvent(type: "chat.muted", payload: ["thread_id": "t", "muted": false]))
+        XCTAssertEqual(store.thread("t")?.muted, false)
+        XCTAssertEqual(store.unreadChats, 1)
+        store.handle(SankaRealtimeEvent(type: "chat.cleared", payload: ["thread_id": "t"]))
+        XCTAssertEqual(store.unreadChats, 0)
+        XCTAssertTrue(store.conversation("t").messages.isEmpty)
+        XCTAssertEqual(store.visibleThreads.map(\.id), ["t"])
+        XCTAssertNil(store.thread("t")?.lastMessage)
+
+        var closed: String?
+        store.onThreadUnavailable = { id, _ in closed = id }
+        store.visibleThreadId = "t"
+        store.applyThreads([])
+        store.handle(delivery)
+        XCTAssertEqual(closed, "t")
+        XCTAssertNil(store.visibleThreadId)
+        XCTAssertNil(store.conversations["t"])
+        XCTAssertNil(store.thread("t"))
+    }
+
     func testChatMessagesMergeChronologicallyDespiteTrimmedFractions() {
         // Lexically "…05.1Z" sorts after "…05.12Z"; merge must compare real dates and drop duplicates.
         let existing = [chatMessage("m2", "2026-12-14T10:00:05.12Z")]

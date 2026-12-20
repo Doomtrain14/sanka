@@ -630,6 +630,11 @@ struct QrCodeView: View {
 }
 
 enum SankaFormatting {
+    static func appVersionLabel(_ version: String?) -> String? {
+        guard let version = version?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty else { return nil }
+        return "Sanka \(version)"
+    }
+
     private static let isoFractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

@@ -158,7 +158,7 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	// First point outside bubble sets baseline
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/locations/batch", alicePair.AccessToken, map[string]any{
 		"device": map[string]any{
-			"device_id": "alice-ios", "device_model": "iPhone 16 Pro", "os_name": "iOS", "os_version": "18.2",
+			"device_id": "alice-ios", "device_model": "iPhone 16 Pro", "os_name": "iOS", "os_version": "18.2", "app_version": "0.1.43",
 			"battery_level": 82, "is_charging": false, "network_type": "wifi", "location_permission": "always",
 		},
 		"points": []map[string]any{
@@ -230,7 +230,7 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 			if m.AvatarURL != updatedAlice.AvatarURL {
 				t.Fatalf("expected Bob to see Alice's avatar_url %q, got %q", updatedAlice.AvatarURL, m.AvatarURL)
 			}
-			if m.Device.BatteryLevel != 82 || m.Device.DeviceModel != "iPhone 16 Pro" {
+			if m.Device.BatteryLevel != 82 || m.Device.DeviceModel != "iPhone 16 Pro" || m.Device.AppVersion != "0.1.43" {
 				t.Fatalf("unexpected device telemetry: %+v", m.Device)
 			}
 		}
@@ -238,6 +238,18 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	if !foundAlice {
 		t.Fatalf("Alice missing from group live response")
 	}
+	checkMemberVersion := func(want string) {
+		t.Helper()
+		var detail groups.GroupDetail
+		doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+privGroup.ID.String(), bobPair.AccessToken, nil, http.StatusOK, &detail)
+		for _, member := range detail.Members {
+			if member.UserID == alicePair.User.ID && member.AppVersion == want {
+				return
+			}
+		}
+		t.Fatalf("expected Alice's visible app version to be %q, got %+v", want, detail.Members)
+	}
+	checkMemberVersion("0.1.43")
 
 	// Alice can also remove her profile picture cleanly
 	var clearedAlice auth.User
@@ -262,6 +274,17 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		}
 	}
 
+	connect := func(t *testing.T, pair auth.TokenPair, id string) *websocket.Conn {
+		t.Helper()
+		socket, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/api/v1/ws", &websocket.DialOptions{
+			HTTPHeader: http.Header{"Authorization": {"Bearer " + pair.AccessToken}, "X-Sanka-Device-Id": {id}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { socket.CloseNow() })
+		return socket
+	}
 	t.Run("OneTimeLocationRefresh", func(t *testing.T) {
 		refresh := ts.URL + "/api/v1/groups/" + privGroup.ID.String() + "/refresh"
 		device := ts.URL + "/api/v1/me/location-refresh"
@@ -270,17 +293,6 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		manual := map[string]string{"trigger": "manual"}
 		member := map[string]string{"trigger": "member", "member_id": alicePair.User.ID.String()}
 		registration := map[string]string{"device_id": "alice-ios", "credential": credential}
-		connect := func(pair auth.TokenPair, id string) *websocket.Conn {
-			t.Helper()
-			socket, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/api/v1/ws", &websocket.DialOptions{
-				HTTPHeader: http.Header{"Authorization": {"Bearer " + pair.AccessToken}, "X-Sanka-Device-Id": {id}},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { socket.CloseNow() })
-			return socket
-		}
 		expectEvent := func(socket *websocket.Conn, kind, key, value string) {
 			t.Helper()
 			readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -296,8 +308,8 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 				t.Fatalf("unexpected %s event", kind)
 			}
 		}
-		phone := connect(alicePair, "alice-ios")
-		viewer := connect(bobPair, "bob-android")
+		phone := connect(t, alicePair, "alice-ios")
+		viewer := connect(t, bobPair, "bob-android")
 		pending := func() string {
 			t.Helper()
 			var id string
@@ -474,6 +486,7 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		"sharing_enabled": false,
 	}, http.StatusOK, nil)
 	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+privGroup.ID.String()+"/members/"+alicePair.User.ID.String()+"/history", bobPair.AccessToken, nil, http.StatusForbidden, nil)
+	checkMemberVersion("")
 
 	// 11. Join codes: bare lowercase 8-char codes work and re-entering a code as an existing member never burns a use
 	var famGroup groups.Group
@@ -601,17 +614,29 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		Threads     []chat.Thread `json:"threads"`
 		UnreadTotal int           `json:"unread_total"`
 	}
-	var bobChats chatList
-	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", bobPair.AccessToken, nil, http.StatusOK, &bobChats)
-	if bobChats.UnreadTotal != 1 || len(bobChats.Threads) != 1 || bobChats.Threads[0].LastMessage == nil || bobChats.Threads[0].LastMessage.Body != "On my way!" {
+	listChats := func(token string) chatList {
+		t.Helper()
+		var chats chatList
+		doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", token, nil, http.StatusOK, &chats)
+		return chats
+	}
+	bobChats := listChats(bobPair.AccessToken)
+	if bobChats.UnreadTotal != 1 || len(bobChats.Threads) != 4 || bobChats.Threads[0].LastMessage == nil || bobChats.Threads[0].LastMessage.Body != "On my way!" {
 		t.Fatalf("expected Bob to have 1 unread message from Alice, got %+v", bobChats)
 	}
+	doJSON(t, ts.Client(), http.MethodPut, chatURL+"/mute", bobPair.AccessToken, map[string]bool{"muted": true}, http.StatusOK, nil)
+	if muted := listChats(bobPair.AccessToken); !muted.Threads[0].Muted || muted.UnreadTotal != 1 {
+		t.Fatalf("silent mode must preserve unread messages: %+v", muted)
+	}
+	doJSON(t, ts.Client(), http.MethodPut, chatURL+"/mute", bobPair.AccessToken, map[string]bool{"muted": false}, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodPut, chatURL+"/messages/"+m1.ID.String()+"/reaction", bobPair.AccessToken, map[string]string{"emoji": "👍"}, http.StatusOK, nil)
 	doJSON(t, ts.Client(), http.MethodPost, chatURL+"/messages", bobPair.AccessToken, map[string]any{"body": "See you there"}, http.StatusCreated, nil)
 	var page struct {
 		Messages []chat.Message `json:"messages"`
 	}
 	doJSON(t, ts.Client(), http.MethodGet, chatURL+"/messages", bobPair.AccessToken, nil, http.StatusOK, &page)
-	if len(page.Messages) != 2 || page.Messages[0].ID != m1.ID || page.Messages[1].Body != "See you there" {
+	if len(page.Messages) != 2 || page.Messages[0].ID != m1.ID || page.Messages[1].Body != "See you there" ||
+		len(page.Messages[0].Reactions) != 1 || page.Messages[0].Reactions[0].UserID != bobPair.User.ID {
 		t.Fatalf("expected chronological 2-message history, got %+v", page.Messages)
 	}
 	doJSON(t, ts.Client(), http.MethodGet, chatURL+"/messages?after="+url.QueryEscape(m1.CreatedAt.Format(time.RFC3339Nano)), bobPair.AccessToken, nil, http.StatusOK, &page)
@@ -619,13 +644,12 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		t.Fatalf("expected catch-up page with only the newer message, got %+v", page.Messages)
 	}
 	doJSON(t, ts.Client(), http.MethodPost, chatURL+"/read", bobPair.AccessToken, nil, http.StatusOK, nil)
-	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", bobPair.AccessToken, nil, http.StatusOK, &bobChats)
+	bobChats = listChats(bobPair.AccessToken)
 	if bobChats.UnreadTotal != 0 {
 		t.Fatalf("expected Bob unread=0 after reading, got %d", bobChats.UnreadTotal)
 	}
-	var aliceChats chatList
-	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", alicePair.AccessToken, nil, http.StatusOK, &aliceChats)
-	if aliceChats.UnreadTotal != 1 || aliceChats.Threads[0].PeerLastReadAt == nil {
+	aliceChats := listChats(alicePair.AccessToken)
+	if aliceChats.UnreadTotal != 1 || aliceChats.Threads[0].PeerLastReadAt == nil || aliceChats.Threads[0].Muted {
 		t.Fatalf("expected Alice unread=1 with Bob's read receipt, got %+v", aliceChats)
 	}
 	// Outsiders cannot read the thread; only the author can delete a message
@@ -635,25 +659,123 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 
 	// Bob removes the conversation from his own inbox; Alice keeps it, and a new message brings it back for Bob with only new messages
 	doJSON(t, ts.Client(), http.MethodDelete, chatURL, bobPair.AccessToken, nil, http.StatusOK, nil)
-	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", bobPair.AccessToken, nil, http.StatusOK, &bobChats)
-	if len(bobChats.Threads) != 0 {
-		t.Fatalf("expected Bob's cleared chat to disappear, got %+v", bobChats.Threads)
+	bobChats = listChats(bobPair.AccessToken)
+	for _, thread := range bobChats.Threads {
+		if thread.GroupID == nil {
+			t.Fatalf("expected Bob's cleared direct chat to disappear, got %+v", thread)
+		}
 	}
-	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", alicePair.AccessToken, nil, http.StatusOK, &aliceChats)
-	if len(aliceChats.Threads) != 1 {
+	aliceChats = listChats(alicePair.AccessToken)
+	if len(aliceChats.Threads) == 0 || aliceChats.Threads[0].ID != aliceThread.ID {
 		t.Fatalf("expected Alice to keep the conversation, got %+v", aliceChats.Threads)
 	}
 	doJSON(t, ts.Client(), http.MethodDelete, chatURL, adminPair.AccessToken, nil, http.StatusNotFound, nil)
 	time.Sleep(10 * time.Millisecond)
 	doJSON(t, ts.Client(), http.MethodPost, chatURL+"/messages", alicePair.AccessToken, map[string]any{"body": "Still there?"}, http.StatusCreated, nil)
-	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/chats", bobPair.AccessToken, nil, http.StatusOK, &bobChats)
-	if len(bobChats.Threads) != 1 || bobChats.UnreadTotal != 1 {
+	bobChats = listChats(bobPair.AccessToken)
+	if len(bobChats.Threads) != 4 || bobChats.Threads[0].ID != aliceThread.ID || bobChats.UnreadTotal != 1 {
 		t.Fatalf("expected the chat to return for Bob with 1 unread, got %+v", bobChats)
 	}
 	doJSON(t, ts.Client(), http.MethodGet, chatURL+"/messages", bobPair.AccessToken, nil, http.StatusOK, &page)
 	if len(page.Messages) != 1 || page.Messages[0].Body != "Still there?" {
 		t.Fatalf("expected Bob to see only messages after clearing, got %+v", page.Messages)
 	}
+
+	t.Run("GroupChat", func(t *testing.T) {
+		chats := ts.URL + "/api/v1/chats"
+		var room chat.Thread
+		doJSON(t, ts.Client(), http.MethodPost, chats, alicePair.AccessToken, map[string]any{"group_id": famGroup.ID}, http.StatusOK, &room)
+		if room.GroupID == nil || *room.GroupID != famGroup.ID || room.Peer.DisplayName != famGroup.Name || !room.CanSend {
+			t.Fatalf("wrong group chat: %+v", room)
+		}
+		for _, user := range []auth.TokenPair{bobPair, adminPair} {
+			found := false
+			for _, thread := range listChats(user.AccessToken).Threads {
+				if thread.ID == room.ID && thread.LastMessage == nil {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing empty family chat for %s", user.User.Username)
+			}
+		}
+		doJSON(t, ts.Client(), http.MethodPost, chats, adminPair.AccessToken, map[string]any{"group_id": privGroup.ID}, http.StatusNotFound, nil)
+		base := chats + "/" + room.ID.String()
+		doJSON(t, ts.Client(), http.MethodPut, base+"/mute", bobPair.AccessToken, map[string]bool{"muted": true}, http.StatusOK, nil)
+		silent := connect(t, bobPair, "bob-android")
+		audible := connect(t, adminPair, "adm-1")
+		var msg chat.Message
+		doJSON(t, ts.Client(), http.MethodPost, base+"/messages", alicePair.AccessToken, map[string]string{"body": "Everyone ready?"}, http.StatusCreated, &msg)
+		for socket, wantMuted := range map[*websocket.Conn]bool{silent: true, audible: false} {
+			var event struct {
+				Type    string `json:"type"`
+				Payload struct {
+					GroupID uuid.UUID    `json:"group_id"`
+					Muted   bool         `json:"muted"`
+					Message chat.Message `json:"message"`
+				} `json:"payload"`
+			}
+			readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			err := wsjson.Read(readCtx, socket, &event)
+			cancel()
+			if err != nil || event.Type != "chat.message" || event.Payload.GroupID != famGroup.ID ||
+				event.Payload.Muted != wantMuted || event.Payload.Message.ID != msg.ID {
+				t.Fatalf("incorrect group message delivery: %+v, %v", event, err)
+			}
+		}
+		recipients, err := chat.NewService(pool).Recipients(ctx, alicePair.User.ID, room.ID, &msg.CreatedAt)
+		if err != nil || len(recipients.Alerts) != 1 || recipients.Alerts[0] != adminPair.User.ID ||
+			len(recipients.Silent) != 1 || recipients.Silent[0] != bobPair.User.ID {
+			t.Fatalf("incorrect push and silent recipients: %+v, %v", recipients, err)
+		}
+		bobRoom := listChats(bobPair.AccessToken).Threads[0]
+		if bobRoom.ID != room.ID || !bobRoom.Muted || bobRoom.UnreadCount != 1 || bobRoom.LastMessage == nil || bobRoom.LastMessage.SenderName != "Alice" {
+			t.Fatalf("missing group sender or unread in silent chat: %+v", bobRoom)
+		}
+		reaction := base + "/messages/" + msg.ID.String() + "/reaction"
+		react := func(token, emoji string, count int) {
+			t.Helper()
+			var result struct {
+				Reactions []chat.Reaction `json:"reactions"`
+			}
+			doJSON(t, ts.Client(), http.MethodPut, reaction, token, map[string]string{"emoji": emoji}, http.StatusOK, &result)
+			if result.Reactions == nil || len(result.Reactions) != count || (count == 1 && emoji != "" && result.Reactions[0].Emoji != emoji) {
+				t.Fatalf("unexpected reactions after %q: %+v", emoji, result)
+			}
+		}
+		react(bobPair.AccessToken, "👍", 1)
+		react(bobPair.AccessToken, "❤️", 1)
+		react(adminPair.AccessToken, "😂", 2)
+		react(bobPair.AccessToken, "", 1)
+		react(adminPair.AccessToken, "", 0)
+		doJSON(t, ts.Client(), http.MethodPut, reaction, bobPair.AccessToken, map[string]string{"emoji": "invalid"}, http.StatusBadRequest, nil)
+		doJSON(t, ts.Client(), http.MethodPut, chatURL+"/messages/"+msg.ID.String()+"/reaction", bobPair.AccessToken, map[string]string{"emoji": "👍"}, http.StatusNotFound, nil)
+		doJSON(t, ts.Client(), http.MethodDelete, base, bobPair.AccessToken, nil, http.StatusOK, nil)
+		doJSON(t, ts.Client(), http.MethodPut, reaction, bobPair.AccessToken, map[string]string{"emoji": "👍"}, http.StatusNotFound, nil)
+		doJSON(t, ts.Client(), http.MethodGet, base+"/messages", bobPair.AccessToken, nil, http.StatusOK, &page)
+		if len(page.Messages) != 0 {
+			t.Fatal("cleared group messages reappeared")
+		}
+		doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/groups/"+famGroup.ID.String()+"/members/"+adminPair.User.ID.String(), alicePair.AccessToken, nil, http.StatusOK, nil)
+		doJSON(t, ts.Client(), http.MethodGet, base+"/messages", adminPair.AccessToken, nil, http.StatusNotFound, nil)
+		doJSON(t, ts.Client(), http.MethodPost, base+"/messages", adminPair.AccessToken, map[string]string{"body": "Not a member"}, http.StatusNotFound, nil)
+		doJSON(t, ts.Client(), http.MethodPut, reaction, adminPair.AccessToken, map[string]string{"emoji": "👍"}, http.StatusNotFound, nil)
+		doJSON(t, ts.Client(), http.MethodPut, base+"/mute", adminPair.AccessToken, map[string]bool{"muted": true}, http.StatusNotFound, nil)
+		var rejoin groups.GroupInvite
+		doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/"+famGroup.ID.String()+"/invites", alicePair.AccessToken,
+			map[string]any{"username": adminPair.User.Username}, http.StatusCreated, &rejoin)
+		doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/group-invites/"+rejoin.ID.String()+"/respond", adminPair.AccessToken,
+			map[string]bool{"accept": true}, http.StatusOK, nil)
+		var rejoined chat.Thread
+		doJSON(t, ts.Client(), http.MethodGet, base, adminPair.AccessToken, nil, http.StatusOK, &rejoined)
+		if rejoined.LastMessage != nil || rejoined.UnreadCount != 0 {
+			t.Fatal("messages before rejoining appeared in the group chat preview")
+		}
+		doJSON(t, ts.Client(), http.MethodGet, base+"/messages", adminPair.AccessToken, nil, http.StatusOK, &page)
+		if len(page.Messages) != 0 {
+			t.Fatal("messages before rejoining appeared in group history")
+		}
+	})
 	// 15. Admin user-creation invites: delete one, clear used/expired, clear all
 	var invCarol, invSpare, invDave auth.Invite
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/admin/invites", adminPair.AccessToken, map[string]any{

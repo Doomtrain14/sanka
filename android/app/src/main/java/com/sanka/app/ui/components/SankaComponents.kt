@@ -678,6 +678,12 @@ private fun CompactStatusPill(
     }
 }
 
+internal fun appVersionLabel(raw: String?, sharingVisible: Boolean): String? {
+    if (!sharingVisible) return null
+    val version = raw?.trim()?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: return null
+    return "Sanka v$version"
+}
+
 fun shortenDeviceModel(raw: String?): String {
     val cleaned = raw?.trim().orEmpty()
     if (cleaned.isEmpty()) return ""

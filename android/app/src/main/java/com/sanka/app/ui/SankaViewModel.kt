@@ -21,6 +21,7 @@ import com.sanka.app.ui.components.JOIN_CODE_MAX_USES
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.ui.theme.ThemeMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -135,8 +136,17 @@ data class SankaUiState(
     // Inbox & chat navigation (data lives in SankaInbox)
     val inboxSegment: InboxSegment = InboxSegment.CHATS,
     val activeChatThreadId: String? = null,
+    val openingChatUserId: String? = null,
     val showAdminConsole: Boolean = false
 ) {
+    internal fun showingChat(threadId: String) = copy(
+        activeTab = SankaTab.INBOX,
+        inboxSegment = InboxSegment.CHATS,
+        activeChatThreadId = threadId,
+        openingChatUserId = null,
+        showAdminConsole = false
+    )
+
     val selectedJourney: TimelineEntryDto?
         get() = selectedJourneyId?.let { id -> historyResponse?.timelineOrEmpty?.firstOrNull { it.isJourney && it.startedAt == id } }
 
@@ -462,6 +472,15 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     /** Bubble alerts and system notifications are raised app-wide by [SankaInbox]; the UI only reacts. */
     private fun observeInbox() {
         viewModelScope.launch {
+            inbox.unavailableChats.collect { threadId ->
+                _state.update {
+                    if (it.activeChatThreadId == threadId) {
+                        it.copy(activeChatThreadId = null, errorMessage = "This conversation is no longer available.")
+                    } else it
+                }
+            }
+        }
+        viewModelScope.launch {
             inbox.banners.collect { msg -> _state.update { it.copy(bannerMessage = msg) } }
         }
         viewModelScope.launch {
@@ -483,14 +502,18 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openChat(threadId: String) {
-        _state.update { it.copy(activeChatThreadId = threadId) }
+        openingChat?.cancel()
+        _state.update { it.showingChat(threadId) }
     }
 
-    /** Removes a conversation from this user's inbox (the other person keeps theirs). */
     fun removeChat(threadId: String) {
+        val group = inboxState.value.thread(threadId)?.isGroup == true
         if (_state.value.activeChatThreadId == threadId) _state.update { it.copy(activeChatThreadId = null) }
-        inbox.clearThread(threadId) { msg -> _state.update { it.copy(errorMessage = msg) } }
-        _state.update { it.copy(bannerMessage = "Conversation removed") }
+        inbox.clearThread(
+            threadId,
+            onSuccess = { _state.update { it.copy(bannerMessage = if (group) "Chat history cleared" else "Conversation removed") } },
+            onError = ::showError
+        )
     }
 
     fun closeChat() {
@@ -499,13 +522,28 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         inbox.refreshThreads()
     }
 
-    /** Opens the conversation with a group mate (creating it on first use). */
+    private var openingChat: Job? = null
+
     fun openChatWith(userId: String) {
         if (userId == _state.value.currentUser?.id) return
-        viewModelScope.launch {
-            inbox.openThreadWith(userId)
-                .onSuccess { t -> _state.update { it.copy(activeChatThreadId = t.id) } }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage("Couldn't open chat")) } }
+        if (userId.isBlank()) return showError("Couldn't identify this member.")
+        openChat(OpenChatRequest(userId = userId))
+    }
+
+    fun openGroupChat(groupId: String) = openChat(OpenChatRequest(groupId = groupId))
+
+    private fun openChat(request: OpenChatRequest) {
+        openingChat?.cancel()
+        _state.update { it.copy(openingChatUserId = request.userId) }
+        openingChat = viewModelScope.launch {
+            try {
+                val chat = inbox.openThread(request)
+                _state.update { it.showingChat(chat.id) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Exception) {
+                _state.update { it.copy(openingChatUserId = null, errorMessage = err.apiMessage("Couldn't open chat")) }
+            }
         }
     }
 
@@ -514,11 +552,12 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         if (!_state.value.isAuthenticated) return
         when {
             !openChatThreadId.isNullOrBlank() -> {
-                _state.update { it.copy(activeTab = SankaTab.INBOX, inboxSegment = InboxSegment.CHATS, activeChatThreadId = openChatThreadId) }
+                openChat(openChatThreadId)
                 inbox.refreshThreads()
             }
             openInbox -> {
-                _state.update { it.copy(activeTab = SankaTab.INBOX, inboxSegment = InboxSegment.ALERTS, activeChatThreadId = null) }
+                openingChat?.cancel()
+                _state.update { it.copy(activeTab = SankaTab.INBOX, inboxSegment = InboxSegment.ALERTS, activeChatThreadId = null, openingChatUserId = null) }
                 inbox.refreshNotifications()
             }
         }
@@ -583,11 +622,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: SankaTab) {
+        openingChat?.cancel()
         val closingChat = _state.value.activeChatThreadId.takeIf { tab != SankaTab.INBOX }
         closingChat?.let { inbox.closeConversation(it) }
         _state.update {
             it.copy(
                 activeTab = tab,
+                openingChatUserId = null,
                 showAdminConsole = false,
                 activeChatThreadId = if (closingChat != null) null else it.activeChatThreadId
             )
@@ -1021,7 +1062,19 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     currentSel != null && list.any { it.id == currentSel } -> currentSel
                     else -> list.firstOrNull()?.id
                 }
-                _state.update { it.copy(groups = list, selectedGroupId = nextSel) }
+                val previous = _state.value.groups
+                previous.filter { old -> list.none { it.id == old.id } }.forEach { inbox.dropGroupChat(it.id) }
+                if (previous != list) inbox.refreshThreads()
+                _state.update { cur ->
+                    cur.copy(
+                        groups = list,
+                        selectedGroupId = nextSel,
+                        managingGroupDetail = cur.managingGroupDetail?.takeIf { detail -> list.any { it.id == detail.id } },
+                        liveMembers = if (nextSel != currentSel) emptyList() else cur.liveMembers,
+                        historyMember = if (nextSel != currentSel) null else cur.historyMember,
+                        historyResponse = if (nextSel != currentSel) null else cur.historyResponse
+                    )
+                }
                 if (nextSel != null) loadGroupLive(nextSel)
             }
         }
@@ -1037,6 +1090,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { repo.apiFor().getGroupLive(groupId) }.onSuccess { resp ->
                 val firstLoc = resp.members.firstOrNull { it.location != null }?.location
                 _state.update { cur ->
+                    if (cur.selectedGroupId != groupId) return@update cur
                     cur.copy(
                         liveMembers = resp.members,
                         cameraTarget = if (cur.cameraTarget == null && firstLoc != null) {
@@ -1148,10 +1202,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { repo.apiFor().removeGroupMember(groupId, myId) }
                 .onSuccess {
+                    inbox.dropGroupChat(groupId)
                     _state.update { cur ->
                         cur.copy(
                             managingGroupDetail = null,
                             selectedGroupId = if (cur.selectedGroupId == groupId) null else cur.selectedGroupId,
+                            historyMember = if (cur.selectedGroupId == groupId) null else cur.historyMember,
+                            historyResponse = if (cur.selectedGroupId == groupId) null else cur.historyResponse,
                             liveMembers = if (cur.selectedGroupId == groupId) emptyList() else cur.liveMembers,
                             bannerMessage = "Left group"
                         )
@@ -1167,10 +1224,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { repo.apiFor().deleteGroup(groupId) }
                 .onSuccess {
+                    inbox.dropGroupChat(groupId)
                     _state.update { cur ->
                         cur.copy(
                             managingGroupDetail = null,
                             selectedGroupId = if (cur.selectedGroupId == groupId) null else cur.selectedGroupId,
+                            historyMember = if (cur.selectedGroupId == groupId) null else cur.historyMember,
+                            historyResponse = if (cur.selectedGroupId == groupId) null else cur.historyResponse,
                             liveMembers = if (cur.selectedGroupId == groupId) emptyList() else cur.liveMembers,
                             bannerMessage = "Group deleted"
                         )

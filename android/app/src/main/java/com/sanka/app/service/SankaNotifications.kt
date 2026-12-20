@@ -148,7 +148,8 @@ object SankaNotifications {
         senderName: String,
         body: String,
         sentAtMillis: Long,
-        senderAvatar: Bitmap?
+        senderAvatar: Bitmap?,
+        groupName: String? = null
     ) {
         if (!canPost(context)) return
         val senderIcon = senderAvatar?.let { IconCompat.createWithBitmap(circleCrop(it)) }
@@ -161,12 +162,13 @@ object SankaNotifications {
             q.toList()
         }
         val style = NotificationCompat.MessagingStyle(me)
+        if (groupName != null) style.setGroupConversation(true).setConversationTitle(groupName)
         lines.forEach { style.addMessage(it) }
 
         val notif = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat_sanka)
             .setStyle(style)
-            .setContentTitle(senderName)
+            .setContentTitle(groupName ?: senderName)
             .setContentText(body)
             .setLargeIcon(senderAvatar?.let { circleCrop(it) })
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)

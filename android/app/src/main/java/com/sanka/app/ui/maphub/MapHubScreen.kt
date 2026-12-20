@@ -35,6 +35,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sanka.app.data.local.AvatarImageCache
@@ -389,7 +391,12 @@ private fun PhoneMapHub(
             exit = fadeOut() + scaleOut(targetScale = 0.8f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .offset { IntOffset(0, -sheet.heightPx.roundToInt()) }
+                .zIndex(1f)
+                .layout { measurable, constraints ->
+                    val actions = measurable.measure(constraints)
+                    val height = constraints.constrainHeight(actions.height + sheet.heightPx.roundToInt())
+                    layout(actions.width, height) { actions.place(0, 0) }
+                }
                 .padding(end = 12.dp, bottom = 12.dp)
         ) {
             MapActions(
@@ -699,9 +706,14 @@ private fun MapActions(
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (messageMember != null) {
-            MapActionButton(darkTheme, onClick = { vm.openChatWith(messageMember.userId) }) {
-                Icon(Icons.Rounded.ChatBubble, contentDescription = "Message ${messageMember.displayName}",
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+            val opening = state.openingChatUserId == messageMember.userId
+            MapActionButton(darkTheme, onClick = { if (!opening) vm.openChatWith(messageMember.userId) }) {
+                if (opening) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.ChatBubble, contentDescription = "Message ${messageMember.displayName}",
+                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                }
             }
         }
         MapActionButton(darkTheme, onClick = {
@@ -1365,6 +1377,9 @@ private fun MemberListRow(
                             Spacer(Modifier.width(8.dp))
                             Text(updated, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp, maxLines = 1)
                         }
+                    }
+                    appVersionLabel(member.device?.appVersion, member.sharingVisible)?.let { version ->
+                        Text(version, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

@@ -6,6 +6,7 @@ struct InboxView: View {
     let isTablet: Bool
 
     @State private var showNewChat = false
+    @State private var messageUserId: String?
     @State private var confirmClearAll = false
     @State private var confirmClearRead = false
     @State private var deletingAlert: NotificationDto?
@@ -16,40 +17,27 @@ struct InboxView: View {
     var body: some View {
         Group {
             if isTablet {
-                HStack(spacing: 0) {
-                    listPane
-                        .frame(minWidth: 320, idealWidth: 380, maxWidth: 440)
-                    Rectangle().fill(SankaColors.borderSubtle).frame(width: 1)
-                    ZStack {
-                        if let id = vm.activeChatThreadId {
-                            ChatView(vm: vm, inbox: inbox, threadId: id, embedded: true)
-                                .id(id)
-                                .transition(.opacity)
-                        } else {
-                            InboxEmptyState(
-                                symbol: "bubble.left.and.bubble.right",
-                                title: "Pick a conversation",
-                                message: "Choose a chat on the left or start a new one with someone from your groups.",
-                                actionTitle: "New chat",
-                                action: openNewChat
-                            )
-                        }
+                GeometryReader { geo in
+                    if geo.size.width >= 660 {
+                        splitPane
+                    } else {
+                        singlePane
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.easeOut(duration: 0.2), value: vm.activeChatThreadId)
                 }
             } else {
-                listPane
-                    .navigationDestination(item: $vm.activeChatThreadId) { id in
-                        ChatView(vm: vm, inbox: inbox, threadId: id, embedded: false)
-                    }
+                singlePane
             }
         }
         .background(SankaColors.bgCanvas.ignoresSafeArea())
-        .sheet(isPresented: $showNewChat) {
+        .sheet(isPresented: $showNewChat, onDismiss: {
+            if let id = messageUserId {
+                messageUserId = nil
+                Task { await vm.openChatWith(userId: id) }
+            }
+        }) {
             NewChatSheet(vm: vm, inbox: inbox) { peer in
+                messageUserId = peer.userId
                 showNewChat = false
-                Task { await vm.openChatWith(userId: peer.userId) }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -97,6 +85,46 @@ struct InboxView: View {
         }
     }
 
+    private var singlePane: some View {
+        NavigationStack(path: Binding<[String]>(
+            get: { vm.activeChatThreadId.map { [$0] } ?? [] },
+            set: { vm.activeChatThreadId = $0.last }
+        )) {
+            listPane
+                .toolbar(isTablet ? .visible : .hidden, for: .navigationBar)
+                .toolbar(.visible, for: .tabBar)
+                .navigationDestination(for: String.self) { id in
+                    ChatView(vm: vm, inbox: inbox, threadId: id, embedded: false)
+                        .id(id)
+                }
+        }
+    }
+
+    private var splitPane: some View {
+        HStack(spacing: 0) {
+            listPane
+                .frame(minWidth: 320, idealWidth: 380, maxWidth: 440)
+            Rectangle().fill(SankaColors.borderSubtle).frame(width: 1)
+            ZStack {
+                if let id = vm.activeChatThreadId {
+                    ChatView(vm: vm, inbox: inbox, threadId: id, embedded: true)
+                        .id(id)
+                        .transition(.opacity)
+                } else {
+                    InboxEmptyState(
+                        symbol: "bubble.left.and.bubble.right",
+                        title: "Pick a conversation",
+                        message: "Choose a chat on the left or start a new one with someone from your groups.",
+                        actionTitle: "New chat",
+                        action: openNewChat
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeOut(duration: 0.2), value: vm.activeChatThreadId)
+        }
+    }
+
     private func openNewChat() {
         Task { await inbox.loadContacts() }
         showNewChat = true
@@ -107,7 +135,7 @@ struct InboxView: View {
             Section {
                 SankaRadarHeroCard(
                     title: "Inbox",
-                    subtitle: "Private chats with your group mates, plus invites and alerts you might have missed",
+                    subtitle: "Group chats, direct messages, invites and alerts",
                     symbol: "bubble.left.and.bubble.right.fill",
                     badge: inbox.badgeCount > 0 ? "\(inbox.badgeCount) new" : nil
                 )
@@ -186,7 +214,7 @@ struct InboxView: View {
                     Text(threads.isEmpty ? "Conversations" : "Conversations (\(threads.count))")
                         .font(.sanka(16, weight: .semibold))
                     if !threads.isEmpty {
-                        Text("Swipe a chat left to remove it")
+                        Text("Swipe left to clear a chat")
                             .font(.sanka(11.5))
                             .foregroundStyle(SankaColors.muted)
                     }
@@ -208,7 +236,7 @@ struct InboxView: View {
                 InboxEmptyState(
                     symbol: "bubble.left.and.bubble.right",
                     title: inbox.loadingThreads && !inbox.loadedThreads ? "Loading chats…" : "No conversations yet",
-                    message: "Message anyone who shares a group with you. Chats stay private between the two of you.",
+                    message: "Join a group to chat with everyone or send direct messages to individual members.",
                     actionTitle: "Start a chat",
                     action: openNewChat
                 )
@@ -233,7 +261,7 @@ struct InboxView: View {
                         Button {
                             removingThread = t
                         } label: {
-                            Label("Remove", systemImage: "trash")
+                            Label(t.isGroup ? "Clear" : "Remove", systemImage: "trash")
                         }
                         .tint(.red)
                     }
@@ -241,7 +269,7 @@ struct InboxView: View {
                         Button(role: .destructive) {
                             removingThread = t
                         } label: {
-                            Label("Remove conversation", systemImage: "trash")
+                            Label(t.isGroup ? "Clear history" : "Remove conversation", systemImage: "trash")
                         }
                     }
                     .cardRow(top: 4)
@@ -398,19 +426,22 @@ extension View {
     /// Confirms removing a conversation from this user's inbox only.
     func removeChatDialog(thread: Binding<ChatThreadDto?>, onConfirm: @escaping (ChatThreadDto) -> Void) -> some View {
         let name = thread.wrappedValue?.peer.nameOrUsername ?? "this person"
+        let group = thread.wrappedValue?.isGroup == true
         return confirmationDialog(
-            "Remove conversation?",
+            group ? "Clear your group chat history?" : "Remove conversation?",
             isPresented: Binding(get: { thread.wrappedValue != nil }, set: { if !$0 { thread.wrappedValue = nil } }),
             titleVisibility: .visible,
             presenting: thread.wrappedValue
         ) { t in
-            Button("Remove", role: .destructive) {
+            Button(group ? "Clear history" : "Remove", role: .destructive) {
                 SankaHaptics.tap()
                 onConfirm(t)
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("This removes your chat with \(name) from your inbox only. \(name) keeps their copy, and new messages will start a fresh conversation.")
+            Text(group
+                 ? "This clears the history in \(name) only for you. Other members keep their messages, and the group chat stays in your inbox."
+                 : "This removes your chat with \(name) from your inbox only. \(name) keeps their copy, and new messages will start a fresh conversation.")
         }
     }
 }
@@ -429,6 +460,30 @@ struct CountBadge: View {
     }
 }
 
+struct ChatAvatar: View {
+    let thread: ChatThreadDto
+    let serverURL: String
+    let size: CGFloat
+
+    var body: some View {
+        if thread.isGroup {
+            Image(systemName: "person.3.fill")
+                .font(.system(size: size * 0.45, weight: .semibold))
+                .foregroundStyle(SankaColors.brandPrimary)
+                .frame(width: size, height: size)
+                .background(SankaColors.brandPrimary.opacity(0.14), in: Circle())
+                .accessibilityLabel("Group chat")
+        } else {
+            MemberAvatarView(
+                displayName: thread.peer.nameOrUsername,
+                colorHex: thread.peer.avatarColor,
+                avatarURL: AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: thread.peer.avatarURL),
+                size: size
+            )
+        }
+    }
+}
+
 private struct ChatThreadRow: View {
     let thread: ChatThreadDto
     let serverURL: String
@@ -439,19 +494,10 @@ private struct ChatThreadRow: View {
     var body: some View {
         let unread = thread.unreadCount > 0
         let last = thread.lastMessage
-        let preview: String = {
-            if typing { return "typing…" }
-            guard let last else { return "Say hi 👋" }
-            return last.senderId == myId ? "You: \(last.body)" : last.body
-        }()
+        let preview = typing ? "typing…" : ChatLogic.preview(thread, myId: myId)
         HStack(spacing: 12) {
             ZStack(alignment: .topTrailing) {
-                MemberAvatarView(
-                    displayName: thread.peer.nameOrUsername,
-                    colorHex: thread.peer.avatarColor,
-                    avatarURL: AvatarImageCache.resolveFullURL(serverURL: serverURL, avatarURL: thread.peer.avatarURL),
-                    size: 46
-                )
+                ChatAvatar(thread: thread, serverURL: serverURL, size: 46)
                 if unread {
                     Circle()
                         .fill(SankaColors.photoPinRed)
@@ -466,6 +512,12 @@ private struct ChatThreadRow: View {
                         .font(.sanka(15.5, weight: unread ? .bold : .semibold))
                         .foregroundStyle(SankaColors.ink)
                         .lineLimit(1)
+                    if thread.muted {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(SankaColors.muted)
+                            .accessibilityLabel("Muted")
+                    }
                     Spacer(minLength: 6)
                     Text(ChatLogic.listTimestamp(last?.createdAt ?? thread.updatedAt))
                         .font(.sanka(11.5, weight: unread ? .semibold : .regular))

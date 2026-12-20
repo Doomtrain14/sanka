@@ -227,7 +227,7 @@ func writeChatErr(w http.ResponseWriter, err error, fallback string) {
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, chat.ErrNotConnected):
 		writeErr(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, chat.ErrSelf), errors.Is(err, chat.ErrEmpty), errors.Is(err, chat.ErrTooLong):
+	case errors.Is(err, chat.ErrSelf), errors.Is(err, chat.ErrEmpty), errors.Is(err, chat.ErrTooLong), errors.Is(err, chat.ErrReaction):
 		writeErr(w, http.StatusBadRequest, err.Error())
 	default:
 		writeErr(w, http.StatusInternalServerError, fallback)
@@ -270,18 +270,20 @@ func (s *Server) handleListChatContacts(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleOpenChat(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var body struct {
-		UserID string `json:"user_id"`
+		UserID  *uuid.UUID `json:"user_id"`
+		GroupID *uuid.UUID `json:"group_id"`
 	}
-	if err := decodeJSON(r, &body); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid request body")
+	if err := decodeJSON(r, &body); err != nil || (body.UserID == nil) == (body.GroupID == nil) {
+		writeErr(w, http.StatusBadRequest, "provide either a user id or a group id")
 		return
 	}
-	peer, err := uuid.Parse(body.UserID)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid user id")
-		return
+	var t *chat.Thread
+	var err error
+	if body.GroupID != nil {
+		t, err = s.chat.OpenGroup(r.Context(), claims.UserID, *body.GroupID)
+	} else {
+		t, err = s.chat.OpenThread(r.Context(), claims.UserID, *body.UserID)
 	}
-	t, err := s.chat.OpenThread(r.Context(), claims.UserID, peer)
 	if err != nil {
 		writeChatErr(w, err, "failed to open chat")
 		return
@@ -335,17 +337,19 @@ func (s *Server) handleListChatMessages(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "invalid after timestamp")
 		return
 	}
+	t, err := s.chat.GetThread(r.Context(), claims.UserID, tid)
+	if err != nil {
+		writeChatErr(w, err, "failed to load chat")
+		return
+	}
 	msgs, err := s.chat.Messages(r.Context(), claims.UserID, tid, limit, before, after)
 	if err != nil {
 		writeChatErr(w, err, "failed to load messages")
 		return
 	}
-	resp := map[string]any{"messages": msgs}
-	if t, err := s.chat.GetThread(r.Context(), claims.UserID, tid); err == nil {
-		resp["peer_last_read_at"] = t.PeerLastReadAt
-		resp["can_send"] = t.CanSend
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"messages": msgs, "peer_last_read_at": t.PeerLastReadAt, "can_send": t.CanSend,
+	})
 }
 
 func (s *Server) handleSendChatMessage(w http.ResponseWriter, r *http.Request) {
@@ -362,31 +366,118 @@ func (s *Server) handleSendChatMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	msg, peer, created, err := s.chat.Send(r.Context(), claims.UserID, tid, body.Body, body.ClientID)
+	sender, err := s.chat.SenderProfile(r.Context(), claims.UserID)
+	if err != nil {
+		writeChatErr(w, err, "failed to load sender")
+		return
+	}
+	msg, thread, created, err := s.chat.Send(r.Context(), claims.UserID, tid, body.Body, body.ClientID)
 	if err != nil {
 		writeChatErr(w, err, "failed to send message")
 		return
 	}
+	msg.SenderName = sender.DisplayName
 	if !created {
 		writeJSON(w, http.StatusOK, msg)
 		return
 	}
-	sender, _ := s.chat.SenderProfile(r.Context(), claims.UserID)
-	s.hub.Publish(r.Context(), []uuid.UUID{peer, claims.UserID}, "chat.message", map[string]any{
-		"thread_id": tid,
-		"message":   msg,
-		"sender":    sender,
-	})
-	s.notifier.SendToUsers(r.Context(), []uuid.UUID{peer}, notify.PushMessage{
-		Title: sender.DisplayName,
+	s.deliverChatMessage(r.Context(), thread, msg, sender)
+	writeJSON(w, http.StatusCreated, msg)
+}
+
+func (s *Server) deliverChatMessage(ctx context.Context, thread *chat.Thread, msg *chat.Message, sender chat.Peer) {
+	recipients, err := s.chat.Recipients(ctx, sender.UserID, thread.ID, &msg.CreatedAt)
+	if err != nil {
+		slog.Error("load chat delivery recipients", "error", err)
+		return
+	}
+	title := sender.DisplayName
+	publish := func(ids []uuid.UUID, muted bool) {
+		if thread.Muted == muted {
+			ids = append(ids, sender.UserID)
+		}
+		event := map[string]any{
+			"thread_id": thread.ID, "message": msg, "sender": sender, "muted": muted,
+		}
+		if thread.GroupID != nil {
+			event["group_id"] = *thread.GroupID
+			event["group_name"] = thread.Peer.DisplayName
+		}
+		s.hub.Publish(ctx, ids, "chat.message", event)
+	}
+	publish(recipients.Alerts, false)
+	publish(recipients.Silent, true)
+	if thread.GroupID != nil {
+		title = thread.Peer.DisplayName + " · " + title
+	}
+	s.notifier.SendToUsers(ctx, recipients.Alerts, notify.PushMessage{
+		Title: title,
 		Body:  inbox.Truncate(msg.Body, 160),
 		Data: map[string]string{
 			"type":      "chat.message",
-			"thread_id": tid.String(),
-			"sender_id": claims.UserID.String(),
+			"thread_id": thread.ID.String(),
+			"sender_id": sender.UserID.String(),
 		},
 	})
-	writeJSON(w, http.StatusCreated, msg)
+}
+
+func (s *Server) handleMuteChat(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	tid, ok := threadIDParam(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Muted *bool `json:"muted"`
+	}
+	if err := decodeJSON(r, &body); err != nil || body.Muted == nil {
+		writeErr(w, http.StatusBadRequest, "muted must be true or false")
+		return
+	}
+	if err := s.chat.SetMuted(r.Context(), claims.UserID, tid, *body.Muted); err != nil {
+		writeChatErr(w, err, "failed to update chat notifications")
+		return
+	}
+	event := map[string]any{"thread_id": tid, "muted": *body.Muted}
+	s.hub.Publish(r.Context(), []uuid.UUID{claims.UserID}, "chat.muted", event)
+	writeJSON(w, http.StatusOK, event)
+}
+
+func (s *Server) publishChatChange(ctx context.Context, actor, tid uuid.UUID, sentAt time.Time, kind string, event any) {
+	recipients, err := s.chat.Recipients(ctx, actor, tid, &sentAt)
+	if err != nil {
+		slog.Error("load chat change recipients", "type", kind, "error", err)
+		return
+	}
+	s.hub.Publish(ctx, append(recipients.All(), actor), kind, event)
+}
+
+func (s *Server) handleChatReaction(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	tid, ok := threadIDParam(w, r)
+	if !ok {
+		return
+	}
+	mid, err := uuid.Parse(chi.URLParam(r, "messageId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid message id")
+		return
+	}
+	var body struct {
+		Emoji *string `json:"emoji"`
+	}
+	if err := decodeJSON(r, &body); err != nil || body.Emoji == nil {
+		writeErr(w, http.StatusBadRequest, "provide an emoji or an empty string to remove it")
+		return
+	}
+	reactions, sentAt, err := s.chat.SetReaction(r.Context(), claims.UserID, tid, mid, *body.Emoji)
+	if err != nil {
+		writeChatErr(w, err, "failed to update reaction")
+		return
+	}
+	event := map[string]any{"thread_id": tid, "message_id": mid, "reactions": reactions}
+	s.publishChatChange(r.Context(), claims.UserID, tid, sentAt, "chat.reaction", event)
+	writeJSON(w, http.StatusOK, event)
 }
 
 func (s *Server) handleDeleteChatMessage(w http.ResponseWriter, r *http.Request) {
@@ -400,12 +491,12 @@ func (s *Server) handleDeleteChatMessage(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, "invalid message id")
 		return
 	}
-	peer, err := s.chat.DeleteMessage(r.Context(), claims.UserID, tid, mid)
+	sentAt, err := s.chat.DeleteMessage(r.Context(), claims.UserID, tid, mid)
 	if err != nil {
 		writeChatErr(w, err, "failed to delete message")
 		return
 	}
-	s.hub.Publish(r.Context(), []uuid.UUID{peer, claims.UserID}, "chat.deleted", map[string]any{
+	s.publishChatChange(r.Context(), claims.UserID, tid, sentAt, "chat.deleted", map[string]any{
 		"thread_id":  tid,
 		"message_id": mid,
 	})
@@ -423,7 +514,11 @@ func (s *Server) handleMarkChatRead(w http.ResponseWriter, r *http.Request) {
 		writeChatErr(w, err, "failed to mark chat read")
 		return
 	}
-	s.hub.Publish(r.Context(), []uuid.UUID{peer, claims.UserID}, "chat.read", map[string]any{
+	targets := []uuid.UUID{claims.UserID}
+	if peer != nil {
+		targets = append(targets, *peer)
+	}
+	s.hub.Publish(r.Context(), targets, "chat.read", map[string]any{
 		"thread_id": tid,
 		"user_id":   claims.UserID,
 		"read_at":   readAt,
@@ -442,12 +537,12 @@ func (s *Server) handleChatTyping(w http.ResponseWriter, r *http.Request) {
 	}{}
 	_ = decodeJSON(r, &body)
 	typing := body.Typing == nil || *body.Typing
-	peer, err := s.chat.PeerOf(r.Context(), claims.UserID, tid)
+	recipients, err := s.chat.TypingRecipients(r.Context(), claims.UserID, tid)
 	if err != nil {
 		writeChatErr(w, err, "failed to update typing state")
 		return
 	}
-	s.hub.Publish(r.Context(), []uuid.UUID{peer}, "chat.typing", map[string]any{
+	s.hub.Publish(r.Context(), recipients, "chat.typing", map[string]any{
 		"thread_id": tid,
 		"user_id":   claims.UserID,
 		"typing":    typing,

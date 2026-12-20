@@ -198,7 +198,7 @@ interface SankaApi {
     @DELETE("api/v1/notifications")
     suspend fun clearNotifications(@Query("scope") scope: String): UnreadCountResponse
 
-    // Member-to-member chat
+    // Direct and group chats
     @GET("api/v1/chats")
     suspend fun listChats(): ChatThreadsResponse
 
@@ -211,7 +211,10 @@ interface SankaApi {
     @GET("api/v1/chats/{threadId}")
     suspend fun getChat(@Path("threadId") threadId: String): ChatThreadDto
 
-    /** Removes the conversation from this user's inbox only. */
+    @PUT("api/v1/chats/{threadId}/mute")
+    suspend fun muteChat(@Path("threadId") threadId: String, @Body body: ChatMuteRequest): ChatMutedEvent
+
+    /** Clears personal history. Group chats remain listed. */
     @DELETE("api/v1/chats/{threadId}")
     suspend fun clearChat(@Path("threadId") threadId: String): StatusResponse
 
@@ -228,6 +231,13 @@ interface SankaApi {
 
     @DELETE("api/v1/chats/{threadId}/messages/{messageId}")
     suspend fun deleteChatMessage(@Path("threadId") threadId: String, @Path("messageId") messageId: String): StatusResponse
+
+    @PUT("api/v1/chats/{threadId}/messages/{messageId}/reaction")
+    suspend fun reactToChatMessage(
+        @Path("threadId") threadId: String,
+        @Path("messageId") messageId: String,
+        @Body body: ChatReactionRequest
+    ): ChatReactionEvent
 
     @POST("api/v1/chats/{threadId}/read")
     suspend fun markChatRead(@Path("threadId") threadId: String): ChatReadResponse

@@ -318,6 +318,11 @@ final class SankaViewModel: ObservableObject {
             await self?.refreshMe()
         }
         inbox.onGroupsChanged = { [weak self] in Task { await self?.loadGroups() } }
+        inbox.onThreadUnavailable = { [weak self] id, reason in
+            guard let self, self.activeChatThreadId == id else { return }
+            self.activeChatThreadId = nil
+            if let reason { self.errorMessage = reason }
+        }
         inbox.onGroupInvitesChanged = { [weak self] in Task { await self?.loadIncomingGroupInvites() } }
         inbox.onBubbleEventsChanged = { [weak self] in Task { await self?.loadBubbleEvents() } }
         SankaNotificationManager.shared.setRouteHandler { [weak self] route in
@@ -1213,7 +1218,12 @@ final class SankaViewModel: ObservableObject {
 
     func loadGroups() async {
         if let res: GroupsListResponse = try? await api.request("GET", path: "/api/v1/groups") {
+            let groupIds = Set(res.groups.map(\.id))
+            let changed = Set(groups.map(\.id)) != groupIds
             groups = res.groups
+            for id in inbox.threads.compactMap(\.groupId) where !groupIds.contains(id) { inbox.removeGroup(id) }
+            if let detail = managingGroupDetail, !groupIds.contains(detail.id) { managingGroupDetail = nil }
+            if changed && inbox.loadedThreads { Task { await inbox.refreshThreads(quiet: true) } }
             let previous = selectedGroupId
             if selectedGroupId == nil || !groups.contains(where: { $0.id == selectedGroupId }) {
                 selectedGroupId = groups.first?.id
@@ -1408,6 +1418,7 @@ final class SankaViewModel: ObservableObject {
         guard let myId = currentUser?.id else { return false }
         do {
             try await api.requestVoid("DELETE", path: "/api/v1/groups/\(groupId)/members/\(myId)")
+            inbox.removeGroup(groupId)
             managingGroupDetail = nil
             if selectedGroupId == groupId {
                 selectedGroupId = nil
@@ -1425,6 +1436,7 @@ final class SankaViewModel: ObservableObject {
     func deleteGroup(_ groupId: String) async -> Bool {
         do {
             try await api.requestVoid("DELETE", path: "/api/v1/groups/\(groupId)")
+            inbox.removeGroup(groupId)
             managingGroupDetail = nil
             if selectedGroupId == groupId {
                 selectedGroupId = nil
@@ -2022,35 +2034,45 @@ final class SankaViewModel: ObservableObject {
     // MARK: - Inbox & Chat
 
     func openChat(_ threadId: String) {
+        if activeTab == .map {
+            closeMemberHistory()
+            mapImmersive = false
+        }
+        inboxSegment = .chats
         activeChatThreadId = threadId
+        activeTab = .inbox
     }
 
-    /// Removes a conversation from this user's inbox (the other person keeps theirs).
     func removeChat(_ threadId: String) async {
-        if activeChatThreadId == threadId { activeChatThreadId = nil }
+        let isGroup = inbox.thread(threadId)?.isGroup == true
         if let err = await inbox.clearThread(threadId) {
             errorMessage = err
         } else {
-            bannerMessage = "Conversation removed"
+            bannerMessage = isGroup ? "Chat history cleared" : "Conversation removed"
         }
     }
 
-    func closeChat() {
-        if let id = activeChatThreadId { inbox.closeConversation(id) }
-        activeChatThreadId = nil
-        Task { await inbox.refreshThreads(quiet: true) }
-    }
-
-    /// Opens the conversation with a group mate (creating it on first use) in the Inbox tab.
     func openChatWith(userId: String) async {
         guard userId != currentUser?.id else { return }
         do {
             let t = try await inbox.openThread(with: userId)
-            inboxSegment = .chats
-            activeTab = .inbox
-            activeChatThreadId = t.id
+            openChat(t.id)
+        } catch is CancellationError {
+            return
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = "Couldn’t open chat: \(error.localizedDescription)"
+        }
+    }
+
+    func openGroupChat(groupId: String) async {
+        do {
+            let t = try await inbox.openGroupThread(groupId)
+            openChat(t.id)
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = "Couldn’t open group chat: \(error.localizedDescription)"
+            await inbox.refreshThreads(quiet: true)
         }
     }
 
@@ -2058,9 +2080,7 @@ final class SankaViewModel: ObservableObject {
         guard isAuthenticated else { return }
         switch route {
         case .chat(let threadId):
-            inboxSegment = .chats
-            activeTab = .inbox
-            activeChatThreadId = threadId
+            openChat(threadId)
             Task { await inbox.refreshThreads(quiet: true) }
         case .inbox:
             inboxSegment = .alerts

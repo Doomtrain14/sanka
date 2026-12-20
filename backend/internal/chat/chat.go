@@ -1,5 +1,4 @@
-// Package chat implements private one-to-one messaging between members who
-// share at least one group.
+// Package chat implements direct messages and private group conversations.
 package chat
 
 import (
@@ -23,6 +22,7 @@ var (
 	ErrSelf         = errors.New("you cannot start a chat with yourself")
 	ErrEmpty        = errors.New("message cannot be empty")
 	ErrTooLong      = errors.New("message is too long (2000 characters max)")
+	ErrReaction     = errors.New("unsupported chat reaction")
 )
 
 type Peer struct {
@@ -34,16 +34,25 @@ type Peer struct {
 }
 
 type Message struct {
-	ID        uuid.UUID `json:"id"`
-	ThreadID  uuid.UUID `json:"thread_id"`
-	SenderID  uuid.UUID `json:"sender_id"`
-	Body      string    `json:"body"`
-	ClientID  string    `json:"client_id,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         uuid.UUID  `json:"id"`
+	ThreadID   uuid.UUID  `json:"thread_id"`
+	SenderID   uuid.UUID  `json:"sender_id"`
+	Body       string     `json:"body"`
+	ClientID   string     `json:"client_id,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	SenderName string     `json:"sender_name,omitempty"`
+	Reactions  []Reaction `json:"reactions,omitempty"`
+}
+
+type Reaction struct {
+	UserID uuid.UUID `json:"user_id"`
+	Emoji  string    `json:"emoji"`
 }
 
 type Thread struct {
 	ID             uuid.UUID  `json:"id"`
+	GroupID        *uuid.UUID `json:"group_id,omitempty"`
+	Muted          bool       `json:"muted"`
 	Peer           Peer       `json:"peer"`
 	LastMessage    *Message   `json:"last_message,omitempty"`
 	UnreadCount    int        `json:"unread_count"`
@@ -78,62 +87,69 @@ const sharesGroupSQL = `EXISTS (
 	WHERE g1.user_id = $1 AND g2.user_id = p.id
 )`
 
+const canSendSQL = `(c.group_id IS NOT NULL OR (p.is_active AND ` + sharesGroupSQL + `))`
+
+const reactionsSQL = `COALESCE((
+	SELECT json_agg(json_build_object('user_id', r.user_id, 'emoji', r.emoji) ORDER BY r.user_id)
+	FROM chat_reactions r WHERE r.message_id = m.id
+), '[]'::json)`
+
 const threadSelect = `
-	SELECT t.id, COALESCE(t.last_message_at, t.created_at),
-	       p.id, p.username, p.display_name, p.avatar_color, p.avatar_updated_at,
-	       lm.id::text, lm.sender_id::text, lm.body, lm.created_at,
+	SELECT t.id, COALESCE(lm.created_at, t.created_at), c.group_id, c.muted,
+	       COALESCE(p.id, g.id), COALESCE(p.username, ''), COALESCE(p.display_name, g.name),
+	       COALESCE(p.avatar_color, g.accent_color), p.avatar_updated_at,
+	       lm.id, lm.sender_id, lm.body, lm.created_at, lm.sender_name, lm.reactions,
 	       (SELECT COUNT(*) FROM chat_messages m
 	        WHERE m.thread_id = t.id AND m.sender_id <> $1
-	          AND m.created_at > GREATEST(COALESCE(myr.last_read_at, 'epoch'::timestamptz), COALESCE(myr.cleared_at, 'epoch'::timestamptz))),
-	       pr.last_read_at,
-	       p.is_active AND ` + sharesGroupSQL + `
-	FROM chat_threads t
-	JOIN users p ON p.id = CASE WHEN t.user_a = $1 THEN t.user_b ELSE t.user_a END
-	LEFT JOIN chat_reads myr ON myr.thread_id = t.id AND myr.user_id = $1
+	          AND m.created_at > GREATEST(c.last_read_at, c.visible_after)),
+	       pr.last_read_at, ` + canSendSQL + `
+	FROM chat_participants c
+	JOIN chat_threads t ON t.id = c.thread_id
+	LEFT JOIN users p ON p.id = c.peer_id
+	LEFT JOIN groups g ON g.id = c.group_id
 	LEFT JOIN LATERAL (
-		SELECT id, sender_id, body, created_at FROM chat_messages
-		WHERE thread_id = t.id AND created_at > COALESCE(myr.cleared_at, 'epoch'::timestamptz)
-		ORDER BY created_at DESC LIMIT 1
+		SELECT m.id, m.sender_id, m.body, m.created_at, u.display_name AS sender_name, ` + reactionsSQL + ` AS reactions
+		FROM chat_messages m JOIN users u ON u.id = m.sender_id
+		WHERE m.thread_id = t.id AND m.created_at > c.visible_after
+		ORDER BY m.created_at DESC LIMIT 1
 	) lm ON TRUE
 	LEFT JOIN chat_reads pr ON pr.thread_id = t.id AND pr.user_id = p.id
-	WHERE (t.user_a = $1 OR t.user_b = $1)`
+	WHERE c.user_id = $1`
 
 func scanThread(row pgx.Row) (*Thread, error) {
 	var (
-		t          Thread
-		avatarAt   *time.Time
-		lmID       *string
-		lmSender   *string
-		lmBody     *string
-		lmCreated  *time.Time
-		unread     int64
-		peerReadAt *time.Time
+		t         Thread
+		avatarAt  *time.Time
+		lmID      *uuid.UUID
+		lmSender  *uuid.UUID
+		lmBody    *string
+		lmCreated *time.Time
+		lmName    *string
+		reactions []Reaction
 	)
-	if err := row.Scan(&t.ID, &t.UpdatedAt,
+	if err := row.Scan(&t.ID, &t.UpdatedAt, &t.GroupID, &t.Muted,
 		&t.Peer.UserID, &t.Peer.Username, &t.Peer.DisplayName, &t.Peer.AvatarColor, &avatarAt,
-		&lmID, &lmSender, &lmBody, &lmCreated, &unread, &peerReadAt, &t.CanSend); err != nil {
+		&lmID, &lmSender, &lmBody, &lmCreated, &lmName, &reactions, &t.UnreadCount, &t.PeerLastReadAt, &t.CanSend); err != nil {
 		return nil, err
 	}
 	t.Peer.AvatarURL = auth.FormatAvatarURL(t.Peer.UserID, avatarAt)
-	t.UnreadCount = int(unread)
-	t.PeerLastReadAt = peerReadAt
-	if lmID != nil && lmSender != nil && lmBody != nil && lmCreated != nil {
-		id, err1 := uuid.Parse(*lmID)
-		sender, err2 := uuid.Parse(*lmSender)
-		if err1 == nil && err2 == nil {
-			t.LastMessage = &Message{ID: id, ThreadID: t.ID, SenderID: sender, Body: *lmBody, CreatedAt: *lmCreated}
-		}
+	if lmID != nil {
+		t.LastMessage = &Message{ID: *lmID, ThreadID: t.ID, SenderID: *lmSender, Body: *lmBody,
+			CreatedAt: *lmCreated, SenderName: *lmName, Reactions: reactions}
 	}
 	return &t, nil
 }
 
-// ListThreads returns the user's conversations that contain messages, newest first.
+// ListThreads includes empty group chats so any member can start the conversation.
 func (s *Service) ListThreads(ctx context.Context, me uuid.UUID) ([]Thread, error) {
 	rows, err := s.pool.Query(ctx, threadSelect+`
-		AND t.last_message_at IS NOT NULL
-		AND (myr.cleared_at IS NULL OR t.last_message_at > myr.cleared_at)
-		ORDER BY t.last_message_at DESC
-		LIMIT 200
+		AND (c.group_id IS NOT NULL OR t.id IN (
+			SELECT d.thread_id FROM chat_participants d
+			JOIN chat_threads dt ON dt.id = d.thread_id
+			WHERE d.user_id = $1 AND d.group_id IS NULL AND dt.last_message_at > d.visible_after
+			ORDER BY dt.last_message_at DESC LIMIT 200
+		))
+		ORDER BY lm.created_at DESC NULLS LAST, t.created_at DESC
 	`, me)
 	if err != nil {
 		return nil, err
@@ -148,6 +164,14 @@ func (s *Service) ListThreads(ctx context.Context, me uuid.UUID) ([]Thread, erro
 		list = append(list, *t)
 	}
 	return list, rows.Err()
+}
+
+func (s *Service) OpenGroup(ctx context.Context, me, groupID uuid.UUID) (*Thread, error) {
+	t, err := scanThread(s.pool.QueryRow(ctx, threadSelect+` AND c.group_id = $2`, me, groupID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return t, err
 }
 
 func (s *Service) GetThread(ctx context.Context, me, threadID uuid.UUID) (*Thread, error) {
@@ -187,60 +211,26 @@ func (s *Service) OpenThread(ctx context.Context, me, peer uuid.UUID) (*Thread, 
 	return s.GetThread(ctx, me, id)
 }
 
-// PeerOf returns the other participant of a thread the user belongs to.
-func (s *Service) PeerOf(ctx context.Context, me, threadID uuid.UUID) (uuid.UUID, error) {
-	var peer uuid.UUID
-	err := s.pool.QueryRow(ctx, `
-		SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END
-		FROM chat_threads WHERE id = $2 AND (user_a = $1 OR user_b = $1)
-	`, me, threadID).Scan(&peer)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, ErrNotFound
-	}
-	return peer, err
-}
-
 // Messages returns a chronological page. With after set it returns newer
 // messages (catch-up); otherwise the newest messages older than before.
-// Messages from before the user cleared the conversation are never returned.
 func (s *Service) Messages(ctx context.Context, me, threadID uuid.UUID, limit int, before, after *time.Time) ([]Message, error) {
-	if _, err := s.PeerOf(ctx, me, threadID); err != nil {
-		return nil, err
-	}
-	floor := time.Unix(0, 0).UTC()
-	var clearedAt *time.Time
-	_ = s.pool.QueryRow(ctx, `SELECT cleared_at FROM chat_reads WHERE thread_id = $1 AND user_id = $2`, threadID, me).Scan(&clearedAt)
-	if clearedAt != nil {
-		floor = *clearedAt
-	}
-	if after != nil && after.Before(floor) {
-		after = &floor
-	}
 	if limit <= 0 || limit > 200 {
 		limit = 60
 	}
-	var (
-		rows pgx.Rows
-		err  error
-	)
+	const pageSQL = `
+		SELECT m.id, m.thread_id, m.sender_id, m.body, COALESCE(m.client_id, ''), m.created_at,
+		       u.display_name, ` + reactionsSQL + `
+		FROM chat_messages m
+		JOIN users u ON u.id = m.sender_id
+		JOIN chat_participants c ON c.thread_id = m.thread_id AND c.user_id = $1
+		WHERE m.thread_id = $2 AND m.created_at > c.visible_after`
+	query := pageSQL + ` AND ($3::timestamptz IS NULL OR m.created_at < $3) ORDER BY m.created_at DESC LIMIT $4`
+	cursor := before
 	if after != nil {
-		rows, err = s.pool.Query(ctx, `
-			SELECT id, thread_id, sender_id, body, COALESCE(client_id, ''), created_at
-			FROM chat_messages
-			WHERE thread_id = $1 AND created_at > $2::timestamptz
-			ORDER BY created_at ASC
-			LIMIT $3
-		`, threadID, *after, limit)
-	} else {
-		rows, err = s.pool.Query(ctx, `
-			SELECT id, thread_id, sender_id, body, COALESCE(client_id, ''), created_at
-			FROM chat_messages
-			WHERE thread_id = $1 AND ($2::timestamptz IS NULL OR created_at < $2::timestamptz)
-			  AND created_at > $4::timestamptz
-			ORDER BY created_at DESC
-			LIMIT $3
-		`, threadID, before, limit, floor)
+		query = pageSQL + ` AND m.created_at > $3 ORDER BY m.created_at ASC LIMIT $4`
+		cursor = after
 	}
+	rows, err := s.pool.Query(ctx, query, me, threadID, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +238,7 @@ func (s *Service) Messages(ctx context.Context, me, threadID uuid.UUID, limit in
 	list := make([]Message, 0)
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.SenderID, &m.Body, &m.ClientID, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.SenderID, &m.Body, &m.ClientID, &m.CreatedAt, &m.SenderName, &m.Reactions); err != nil {
 			return nil, err
 		}
 		list = append(list, m)
@@ -266,32 +256,26 @@ func (s *Service) Messages(ctx context.Context, me, threadID uuid.UUID, limit in
 
 // Send stores a message. created is false when clientID matched an earlier
 // send (a retry), in which case the original message is returned.
-func (s *Service) Send(ctx context.Context, me, threadID uuid.UUID, body, clientID string) (msg *Message, peer uuid.UUID, created bool, err error) {
+func (s *Service) Send(ctx context.Context, me, threadID uuid.UUID, body, clientID string) (msg *Message, thread *Thread, created bool, err error) {
 	body, err = NormalizeBody(body)
 	if err != nil {
-		return nil, uuid.Nil, false, err
+		return nil, nil, false, err
 	}
 	clientID = strings.TrimSpace(clientID)
 	if len(clientID) > 64 {
 		clientID = clientID[:64]
 	}
-	peer, err = s.PeerOf(ctx, me, threadID)
+	thread, err = s.GetThread(ctx, me, threadID)
 	if err != nil {
-		return nil, uuid.Nil, false, err
+		return nil, nil, false, err
 	}
-	var allowed bool
-	if err := s.pool.QueryRow(ctx, `
-		SELECT p.is_active AND `+sharesGroupSQL+` FROM users p WHERE p.id = $2
-	`, me, peer).Scan(&allowed); err != nil {
-		return nil, uuid.Nil, false, err
-	}
-	if !allowed {
-		return nil, uuid.Nil, false, ErrNotConnected
+	if !thread.CanSend {
+		return nil, nil, false, ErrNotConnected
 	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, uuid.Nil, false, err
+		return nil, nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -302,85 +286,219 @@ func (s *Service) Send(ctx context.Context, me, threadID uuid.UUID, body, client
 	var m Message
 	err = tx.QueryRow(ctx, `
 		INSERT INTO chat_messages (thread_id, sender_id, body, client_id)
-		VALUES ($1, $2, $3, $4)
+		SELECT thread_id, user_id, $3, $4 FROM chat_participants WHERE thread_id = $1 AND user_id = $2
 		ON CONFLICT (thread_id, sender_id, client_id) WHERE client_id IS NOT NULL DO NOTHING
 		RETURNING id, thread_id, sender_id, body, COALESCE(client_id, ''), created_at
 	`, threadID, me, body, clientParam).Scan(&m.ID, &m.ThreadID, &m.SenderID, &m.Body, &m.ClientID, &m.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		_ = tx.Rollback(ctx)
 		err = s.pool.QueryRow(ctx, `
-			SELECT id, thread_id, sender_id, body, COALESCE(client_id, ''), created_at
-			FROM chat_messages WHERE thread_id = $1 AND sender_id = $2 AND client_id = $3
-		`, threadID, me, clientID).Scan(&m.ID, &m.ThreadID, &m.SenderID, &m.Body, &m.ClientID, &m.CreatedAt)
-		if err != nil {
-			return nil, uuid.Nil, false, err
+			SELECT m.id, m.thread_id, m.sender_id, m.body, m.client_id, m.created_at, `+reactionsSQL+`
+			FROM chat_messages m JOIN chat_participants c ON c.thread_id = m.thread_id AND c.user_id = $2
+			WHERE m.thread_id = $1 AND m.sender_id = $2 AND m.client_id = $3 AND m.created_at > c.visible_after
+		`, threadID, me, clientID).Scan(&m.ID, &m.ThreadID, &m.SenderID, &m.Body, &m.ClientID, &m.CreatedAt, &m.Reactions)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, false, ErrNotFound
 		}
-		return &m, peer, false, nil
+		if err != nil {
+			return nil, nil, false, err
+		}
+		return &m, thread, false, nil
 	}
 	if err != nil {
-		return nil, uuid.Nil, false, err
+		return nil, nil, false, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE chat_threads SET last_message_at = $2 WHERE id = $1`, threadID, m.CreatedAt); err != nil {
-		return nil, uuid.Nil, false, err
+	if _, err := tx.Exec(ctx, `UPDATE chat_threads SET last_message_at = GREATEST(last_message_at, $2) WHERE id = $1`, threadID, m.CreatedAt); err != nil {
+		return nil, nil, false, err
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO chat_reads (thread_id, user_id, last_read_at) VALUES ($1, $2, $3)
 		ON CONFLICT (thread_id, user_id) DO UPDATE SET last_read_at = GREATEST(chat_reads.last_read_at, EXCLUDED.last_read_at)
 	`, threadID, me, m.CreatedAt); err != nil {
-		return nil, uuid.Nil, false, err
+		return nil, nil, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, uuid.Nil, false, err
+		return nil, nil, false, err
 	}
-	return &m, peer, true, nil
+	return &m, thread, true, nil
 }
 
-// MarkRead advances the user's read watermark to now.
-func (s *Service) MarkRead(ctx context.Context, me, threadID uuid.UUID) (peer uuid.UUID, readAt time.Time, err error) {
-	peer, err = s.PeerOf(ctx, me, threadID)
+// Recipients excludes the actor. Changes to an old message must not be sent to
+// members who joined later or cleared it, even when they are online.
+type Recipients struct {
+	Alerts []uuid.UUID
+	Silent []uuid.UUID
+}
+
+func (r Recipients) All() []uuid.UUID {
+	return append(r.Alerts, r.Silent...)
+}
+
+func (s *Service) Recipients(ctx context.Context, me, threadID uuid.UUID, sentAt *time.Time) (Recipients, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT c.user_id, c.muted
+		FROM chat_participants c JOIN users u ON u.id = c.user_id
+		WHERE c.thread_id = $1 AND c.user_id <> $2 AND u.is_active
+		  AND ($3::timestamptz IS NULL OR $3 > c.visible_after)
+	`, threadID, me, sentAt)
 	if err != nil {
-		return uuid.Nil, time.Time{}, err
+		return Recipients{}, err
 	}
+	defer rows.Close()
+	var recipients Recipients
+	for rows.Next() {
+		var id uuid.UUID
+		var muted bool
+		if err := rows.Scan(&id, &muted); err != nil {
+			return Recipients{}, err
+		}
+		if muted {
+			recipients.Silent = append(recipients.Silent, id)
+		} else {
+			recipients.Alerts = append(recipients.Alerts, id)
+		}
+	}
+	return recipients, rows.Err()
+}
+
+func (s *Service) TypingRecipients(ctx context.Context, me, threadID uuid.UUID) ([]uuid.UUID, error) {
+	var allowed bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT `+canSendSQL+` FROM chat_participants c LEFT JOIN users p ON p.id = c.peer_id
+		WHERE c.user_id = $1 AND c.thread_id = $2
+	`, me, threadID).Scan(&allowed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, ErrNotConnected
+	}
+	recipients, err := s.Recipients(ctx, me, threadID, nil)
+	return recipients.All(), err
+}
+
+// MarkRead advances the user's read watermark. Only direct chats have a peer receipt.
+func (s *Service) MarkRead(ctx context.Context, me, threadID uuid.UUID) (peer *uuid.UUID, readAt time.Time, err error) {
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO chat_reads (thread_id, user_id, last_read_at) VALUES ($1, $2, NOW())
+		INSERT INTO chat_reads (thread_id, user_id, last_read_at)
+		SELECT thread_id, user_id, NOW() FROM chat_participants WHERE thread_id = $1 AND user_id = $2
 		ON CONFLICT (thread_id, user_id) DO UPDATE SET last_read_at = GREATEST(chat_reads.last_read_at, EXCLUDED.last_read_at)
-		RETURNING last_read_at
-	`, threadID, me).Scan(&readAt)
+		RETURNING last_read_at, (SELECT peer_id FROM chat_participants WHERE thread_id = $1 AND user_id = $2)
+	`, threadID, me).Scan(&readAt, &peer)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, time.Time{}, ErrNotFound
+	}
 	return peer, readAt, err
 }
 
-// DeleteMessage removes one of the user's own messages.
-func (s *Service) DeleteMessage(ctx context.Context, me, threadID, messageID uuid.UUID) (peer uuid.UUID, err error) {
-	peer, err = s.PeerOf(ctx, me, threadID)
-	if err != nil {
-		return uuid.Nil, err
+// Muting a conversation must not mark any unread messages as read.
+func (s *Service) SetMuted(ctx context.Context, me, threadID uuid.UUID, muted bool) error {
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO chat_reads (thread_id, user_id, last_read_at, muted)
+		SELECT thread_id, user_id, 'epoch'::timestamptz, $3 FROM chat_participants
+		WHERE thread_id = $1 AND user_id = $2
+		ON CONFLICT (thread_id, user_id) DO UPDATE SET muted = EXCLUDED.muted
+	`, threadID, me, muted)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM chat_messages WHERE id = $1 AND thread_id = $2 AND sender_id = $3`, messageID, threadID, me)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	if tag.RowsAffected() == 0 {
-		return uuid.Nil, ErrNotFound
-	}
-	_, _ = s.pool.Exec(ctx, `
-		UPDATE chat_threads SET last_message_at = (SELECT MAX(created_at) FROM chat_messages WHERE thread_id = $1)
-		WHERE id = $1
-	`, threadID)
-	return peer, nil
+	return err
 }
 
-// ClearThread removes the conversation from the user's own inbox. The other
-// participant keeps their copy; a new message brings the thread back with
-// only the messages sent after the clear.
-func (s *Service) ClearThread(ctx context.Context, me, threadID uuid.UUID) error {
-	if _, err := s.PeerOf(ctx, me, threadID); err != nil {
-		return err
+// SetReaction replaces this user's reaction, or removes it for an empty emoji.
+func (s *Service) SetReaction(ctx context.Context, me, threadID, messageID uuid.UUID, emoji string) ([]Reaction, time.Time, error) {
+	switch emoji {
+	case "", "👍", "❤️", "😂", "😮", "😢", "🙏":
+	default:
+		return nil, time.Time{}, ErrReaction
 	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO chat_reads (thread_id, user_id, last_read_at, cleared_at) VALUES ($1, $2, NOW(), NOW())
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var sentAt time.Time
+	var allowed bool
+	err = tx.QueryRow(ctx, `
+		SELECT m.created_at, `+canSendSQL+`
+		FROM chat_messages m
+		JOIN chat_participants c ON c.thread_id = m.thread_id AND c.user_id = $1
+		LEFT JOIN users p ON p.id = c.peer_id
+		WHERE m.thread_id = $2 AND m.id = $3 AND m.created_at > c.visible_after
+		FOR UPDATE OF m
+	`, me, threadID, messageID).Scan(&sentAt, &allowed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if !allowed {
+		return nil, time.Time{}, ErrNotConnected
+	}
+	if emoji == "" {
+		_, err = tx.Exec(ctx, `DELETE FROM chat_reactions WHERE message_id = $1 AND user_id = $2`, messageID, me)
+	} else {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO chat_reactions (message_id, user_id, emoji) VALUES ($1, $2, $3)
+			ON CONFLICT (message_id, user_id) DO UPDATE SET emoji = EXCLUDED.emoji
+		`, messageID, me, emoji)
+	}
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	var reactions []Reaction
+	err = tx.QueryRow(ctx, `SELECT `+reactionsSQL+` FROM chat_messages m WHERE m.id = $1`, messageID).Scan(&reactions)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return reactions, sentAt, tx.Commit(ctx)
+}
+
+// DeleteMessage removes one of the user's own messages.
+func (s *Service) DeleteMessage(ctx context.Context, me, threadID, messageID uuid.UUID) (time.Time, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var sentAt time.Time
+	err = tx.QueryRow(ctx, `
+		DELETE FROM chat_messages m USING chat_participants c
+		WHERE m.id = $1 AND m.thread_id = $2 AND m.sender_id = $3
+		  AND c.thread_id = m.thread_id AND c.user_id = $3 AND m.created_at > c.visible_after
+		RETURNING m.created_at
+	`, messageID, threadID, me).Scan(&sentAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE chat_threads SET last_message_at = (SELECT MAX(created_at) FROM chat_messages WHERE thread_id = $1)
+		WHERE id = $1 AND last_message_at = $2
+	`, threadID, sentAt); err != nil {
+		return time.Time{}, err
+	}
+	return sentAt, tx.Commit(ctx)
+}
+
+// ClearThread hides earlier messages only for this user. Empty group chats stay listed.
+func (s *Service) ClearThread(ctx context.Context, me, threadID uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO chat_reads (thread_id, user_id, last_read_at, cleared_at)
+		SELECT thread_id, user_id, NOW(), NOW() FROM chat_participants WHERE thread_id = $1 AND user_id = $2
 		ON CONFLICT (thread_id, user_id) DO UPDATE
 		SET cleared_at = NOW(), last_read_at = GREATEST(chat_reads.last_read_at, NOW())
 	`, threadID, me)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
 	return err
 }
 
@@ -390,11 +508,10 @@ func (s *Service) UnreadTotal(ctx context.Context, me uuid.UUID) (int, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM chat_messages m
-		JOIN chat_threads t ON t.id = m.thread_id
-		LEFT JOIN chat_reads r ON r.thread_id = t.id AND r.user_id = $1
-		WHERE (t.user_a = $1 OR t.user_b = $1)
+		JOIN chat_participants c ON c.thread_id = m.thread_id
+		WHERE c.user_id = $1
 		  AND m.sender_id <> $1
-		  AND m.created_at > GREATEST(COALESCE(r.last_read_at, 'epoch'::timestamptz), COALESCE(r.cleared_at, 'epoch'::timestamptz))
+		  AND m.created_at > GREATEST(c.last_read_at, c.visible_after)
 	`, me).Scan(&n)
 	return int(n), err
 }

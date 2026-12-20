@@ -1,18 +1,13 @@
 package com.sanka.app
 
 import com.sanka.app.data.local.AvatarImageCache
-import com.sanka.app.data.model.ChatMessageDto
-import com.sanka.app.data.repo.apiMessage
-import com.sanka.app.data.repo.chatDayLabel
-import com.sanka.app.data.repo.isSameChatCluster
-import com.sanka.app.data.repo.isSeenByPeer
-import com.sanka.app.data.repo.mergeChatMessages
-import com.sanka.app.data.repo.needsDaySeparator
-import com.sanka.app.data.repo.parseServerInstant
+import com.sanka.app.data.model.*
+import com.sanka.app.data.repo.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.ui.components.CodeHyphenTransformation
+import com.sanka.app.ui.components.appVersionLabel
 import com.sanka.app.ui.components.extractGroupJoinCode
 import com.sanka.app.ui.components.extractInviteToken
 import com.sanka.app.ui.components.formatAutoHyphenCode
@@ -26,15 +21,18 @@ import com.sanka.app.ui.maphub.bubbleContaining
 import com.sanka.app.ui.maphub.geodesicCirclePolygon
 import com.sanka.app.ui.maphub.shortPlaceName
 import com.sanka.app.service.CellularGeneration
-import com.sanka.app.data.model.BubbleDto
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 import com.sanka.app.ui.SankaUiState
+import com.sanka.app.ui.SankaTab
+import com.sanka.app.ui.InboxSegment
 import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.theme.ThemeMode
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -182,6 +180,103 @@ class SankaLogicTest {
 
     private fun msg(id: String, at: String, sender: String = "a") =
         ChatMessageDto(id = id, threadId = "t", senderId = sender, body = id, createdAt = at)
+
+    @Test
+    fun versionsAreOptionalAndHiddenWhenSharingIsPaused() {
+        val member = Json.decodeFromString<GroupMemberDto>(
+            """{"user_id":"a","username":"alex","display_name":"Alex","app_version":" v1.2.3 ","sharing_enabled":false}"""
+        )
+        assertNull(appVersionLabel(member.appVersion, member.sharingEnabled))
+        assertEquals("Sanka v1.2.3", appVersionLabel(member.appVersion, true))
+        assertNull(appVersionLabel("", true))
+        assertNull(appVersionLabel(null, true))
+    }
+
+    @Test
+    fun chatTargetsAreUnambiguousAndOpenTheInboxFromTheMap() {
+        val json = Json { explicitNulls = false; encodeDefaults = true }
+        assertEquals("""{"user_id":"p"}""", json.encodeToString(OpenChatRequest(userId = "p")))
+        assertEquals("""{"group_id":"g"}""", json.encodeToString(OpenChatRequest(groupId = "g")))
+        val old = json.decodeFromString<ChatThreadDto>("""{"id":"t","peer":{"user_id":"p"}}""")
+        assertTrue(!old.isGroup && !old.muted)
+        val showing = SankaUiState(
+            activeTab = SankaTab.MAP, inboxSegment = InboxSegment.ALERTS, showAdminConsole = true, openingChatUserId = "p"
+        ).showingChat(old.id)
+        assertEquals(SankaTab.INBOX, showing.activeTab)
+        assertEquals(InboxSegment.CHATS, showing.inboxSegment)
+        assertEquals("t", showing.activeChatThreadId)
+        assertTrue(!showing.showAdminConsole)
+        assertNull(showing.openingChatUserId)
+    }
+
+    @Test
+    fun liveGroupMessagesPreserveTheGroupPeerAndDeliverSilentlyWhileMuted() {
+        val event = Json.decodeFromString<ChatMessageEvent>(
+            """{"thread_id":"t","group_id":"g","group_name":"Family","muted":true,
+                "sender":{"user_id":"a","display_name":"Alex"},
+                "message":{"id":"m","thread_id":"t","body":"Hi","sender_id":"a"}}"""
+        )
+        val inbox = InboxState().withMessage(event, mine = false, viewing = false)
+        val thread = inbox.threads.single()
+        assertEquals("Family", thread.peer.displayName)
+        assertEquals("g", thread.peer.userId)
+        assertEquals("Alex: Hi", thread.preview("me"))
+        assertEquals("Hi", inbox.conversation("t").messages.single().body)
+        assertEquals(1, inbox.unreadChats)
+        assertTrue(!thread.shouldAlert(null))
+        val legacy = event.copy(message = event.message.copy(id = "next"), muted = null, groupId = null, groupName = null)
+        val next = inbox.withMessage(legacy, mine = false, viewing = false)
+        assertTrue(next.threads.single().muted && next.threads.single().isGroup)
+        assertEquals(2, next.unreadChats)
+        val unmuted = next.withMute(ChatMutedEvent("t", false)).threads.single()
+        assertTrue(unmuted.shouldAlert(null))
+        assertTrue(!unmuted.shouldAlert("t"))
+        val dm = InboxState().withMessage(legacy, mine = false, viewing = false).withMute(ChatMutedEvent("t", true))
+        assertTrue(!dm.threads.single().shouldAlert(null))
+        assertEquals("Hi", dm.threads.single().preview("me"))
+        assertEquals(1, dm.unreadChats)
+    }
+
+    @Test
+    fun reactionsReplaceTheSnapshotAndTappingTheSameEmojiRemovesIt() {
+        val message = msg("m", "2026-12-14T10:00:00Z")
+        val thread = ChatThreadDto("t", ChatPeerDto("a"), lastMessage = message)
+        val initial = InboxState(threads = listOf(thread), conversations = mapOf("t" to ChatConversationState(messages = listOf(message))))
+        val event = Json.decodeFromString<ChatReactionEvent>(
+            """{"thread_id":"t","message_id":"m","reactions":[{"user_id":"a","emoji":"👍"},{"user_id":"me","emoji":"👍"}]}"""
+        )
+        val reacted = initial.withReaction(event).withReaction(event)
+        val shown = reacted.conversation("t").messages.single()
+        assertEquals(2, shown.reactions?.size)
+        assertEquals(shown, reacted.thread("t")?.lastMessage)
+        assertEquals("", shown.toggleReaction("me", "👍"))
+        assertEquals("❤️", shown.toggleReaction("me", "❤️"))
+        assertEquals("👍", shown.toggleReaction("other", "👍"))
+        val removed = reacted.withReaction(event.copy(reactions = emptyList()))
+        assertTrue(removed.conversation("t").messages.single().reactions.orEmpty().isEmpty())
+    }
+
+    @Test
+    fun clearingGroupHistoryKeepsTheGroupButMembershipLossDropsIt() {
+        val message = msg("m", "2026-12-14T10:00:00Z")
+        val group = ChatThreadDto("t", ChatPeerDto("g"), groupId = "g", lastMessage = message, unreadCount = 2, muted = true)
+        val dm = ChatThreadDto("dm", ChatPeerDto("a"))
+        val initial = InboxState(
+            threads = listOf(group, dm),
+            conversations = mapOf("t" to ChatConversationState(messages = listOf(message))),
+            typingUntil = mapOf("t" to 10L)
+        )
+        val cleared = initial.withoutHistory("t", keepGroup = true)
+        assertTrue(cleared.thread("t")?.muted == true)
+        assertNull(cleared.thread("t")?.lastMessage)
+        assertEquals(0, cleared.unreadChats)
+        assertTrue(cleared.conversations.isEmpty())
+        assertEquals(listOf(dm), cleared.withThreads(emptyList()).threads)
+        val removed = initial.withThreads(emptyList())
+        assertEquals(listOf(dm), removed.threads)
+        assertTrue(removed.conversations.isEmpty() && removed.typingUntil.isEmpty())
+        assertNull(removed.withoutHistory("dm", keepGroup = true).thread("dm"))
+    }
 
     @Test
     fun chatMessagesMergeChronologicallyDespiteTrimmedFractions() {

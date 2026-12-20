@@ -212,7 +212,7 @@ func (s *Server) Router() http.Handler {
 			r.Delete("/notifications", s.handleClearNotifications)
 			r.Delete("/notifications/{notificationId}", s.handleDeleteNotification)
 
-			// Member-to-member direct chat
+			// Direct and private group chat
 			r.Get("/chats", s.handleListChats)
 			r.Post("/chats", s.handleOpenChat)
 			r.Get("/chats/contacts", s.handleListChatContacts)
@@ -220,7 +220,9 @@ func (s *Server) Router() http.Handler {
 			r.Delete("/chats/{threadId}", s.handleClearChat)
 			r.Get("/chats/{threadId}/messages", s.handleListChatMessages)
 			r.Post("/chats/{threadId}/messages", s.handleSendChatMessage)
+			r.Put("/chats/{threadId}/messages/{messageId}/reaction", s.handleChatReaction)
 			r.Delete("/chats/{threadId}/messages/{messageId}", s.handleDeleteChatMessage)
+			r.Put("/chats/{threadId}/mute", s.handleMuteChat)
 			r.Post("/chats/{threadId}/read", s.handleMarkChatRead)
 			r.Post("/chats/{threadId}/typing", s.handleChatTyping)
 

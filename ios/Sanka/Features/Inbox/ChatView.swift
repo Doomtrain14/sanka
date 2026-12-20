@@ -17,7 +17,7 @@ private enum ChatRowItem: Identifiable {
     }
 }
 
-/// Conversation with a group mate. `embedded` is the iPad two-pane layout (own header, no nav bar).
+/// `embedded` is the iPad two-pane layout (own header, no nav bar).
 struct ChatView: View {
     @ObservedObject var vm: SankaViewModel
     @ObservedObject var inbox: SankaInboxStore
@@ -35,14 +35,16 @@ struct ChatView: View {
         let thread = inbox.thread(threadId)
         let conv = inbox.conversation(threadId)
         let peer = thread?.peer
+        let isGroup = thread?.isGroup == true
         let typing = inbox.isPeerTyping(threadId)
-        let rows = buildRows(conv: conv, peerLastReadAt: conv.peerLastReadAt ?? thread?.peerLastReadAt, typing: typing)
-        let canSend = conv.canSend && (thread?.canSend ?? true)
+        let readAt = isGroup ? nil : (conv.peerLastReadAt ?? thread?.peerLastReadAt)
+        let rows = buildRows(conv: conv, peerLastReadAt: readAt, typing: typing)
+        let canSend = conv.canSend && thread?.canSend == true
 
         VStack(spacing: 0) {
             if embedded {
                 HStack(spacing: 10) {
-                    headerTitle(peer: peer, typing: typing)
+                    headerTitle(thread: thread, typing: typing)
                     Spacer()
                     Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(SankaColors.muted)
                     optionsMenu(thread)
@@ -72,27 +74,28 @@ struct ChatView: View {
 
             ZStack {
                 if conv.messages.isEmpty && conv.pending.isEmpty {
-                    if conv.loading && !conv.loadedOnce {
+                    if thread == nil || (conv.loading && !conv.loadedOnce) {
                         ProgressView()
                     } else {
                         InboxEmptyState(
                             symbol: "hand.wave",
                             title: "Say hi to \(peer?.nameOrUsername ?? "your group mate")",
-                            message: "Messages are private between the two of you."
+                            message: isGroup ? "Everyone in this group can read messages here." : "Messages are private between the two of you."
                         )
                     }
                 } else {
-                    messagesList(rows: rows, peer: peer, loadingOlder: conv.loadingOlder)
+                    messagesList(rows: rows, thread: thread, loadingOlder: conv.loadingOlder)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if canSend {
                 composer
-            } else {
+            } else if thread != nil {
                 HStack(spacing: 10) {
                     Image(systemName: "lock.fill").foregroundStyle(SankaColors.muted)
-                    Text("You can't reply because you no longer share a group with \(peer?.nameOrUsername ?? "this person").")
+                    Text(isGroup ? "You can no longer send messages to this group."
+                         : "You can't reply because you no longer share a group with \(peer?.nameOrUsername ?? "this person").")
                         .font(.sanka(13.5))
                         .foregroundStyle(SankaColors.muted)
                 }
@@ -104,7 +107,7 @@ struct ChatView: View {
         }
         .background(SankaColors.bgCanvas.ignoresSafeArea())
         .animation(.spring(response: 0.3, dampingFraction: 0.88), value: conv.error)
-        .modifier(ChatChrome(embedded: embedded, title: { headerTitle(peer: peer, typing: typing) }, trailing: { optionsMenu(thread) }))
+        .modifier(ChatChrome(embedded: embedded, title: { headerTitle(thread: thread, typing: typing) }, trailing: { optionsMenu(thread) }))
         .removeChatDialog(thread: $removingThread) { t in
             Task { await vm.removeChat(t.id) }
         }
@@ -122,10 +125,10 @@ struct ChatView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("It will be removed for both of you.")
+            Text(isGroup ? "It will be removed for everyone in this group." : "It will be removed for both of you.")
         }
-        .onAppear {
-            Task { await inbox.openConversation(threadId) }
+        .task(id: threadId) {
+            await inbox.openConversation(threadId)
         }
         .onDisappear {
             inbox.closeConversation(threadId)
@@ -135,21 +138,24 @@ struct ChatView: View {
     // MARK: Header
 
     @ViewBuilder
-    private func headerTitle(peer: ChatPeerDto?, typing: Bool) -> some View {
+    private func headerTitle(thread: ChatThreadDto?, typing: Bool) -> some View {
         HStack(spacing: 6) {
-            if let peer {
-                MemberAvatarView(
-                    displayName: peer.nameOrUsername,
-                    colorHex: peer.avatarColor,
-                    avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: peer.avatarURL),
-                    size: 30
-                )
+            if let thread {
+                ChatAvatar(thread: thread, serverURL: vm.serverURL, size: 30)
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(peer?.nameOrUsername ?? "Chat")
-                    .font(.sanka(15.5, weight: .semibold))
-                    .foregroundStyle(SankaColors.ink)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(thread?.peer.nameOrUsername ?? "Chat")
+                        .font(.sanka(15.5, weight: .semibold))
+                        .foregroundStyle(SankaColors.ink)
+                        .lineLimit(1)
+                    if thread?.muted == true {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SankaColors.muted)
+                            .accessibilityLabel("Muted")
+                    }
+                }
                 Group {
                     if typing {
                         HStack(spacing: 5) {
@@ -158,8 +164,8 @@ struct ChatView: View {
                         }
                     } else if !inbox.connected {
                         Text("Connecting…").foregroundStyle(SankaColors.muted)
-                    } else {
-                        Text(peer.map { "@\($0.username)" } ?? "").foregroundStyle(SankaColors.muted)
+                    } else if let thread {
+                        Text(thread.isGroup ? "Group chat" : "@\(thread.peer.username)").foregroundStyle(SankaColors.muted)
                     }
                 }
                 .font(.sanka(11.5))
@@ -200,7 +206,7 @@ struct ChatView: View {
         return rows
     }
 
-    private func messagesList(rows: [ChatRowItem], peer: ChatPeerDto?, loadingOlder: Bool) -> some View {
+    private func messagesList(rows: [ChatRowItem], thread: ChatThreadDto?, loadingOlder: Bool) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -208,7 +214,7 @@ struct ChatView: View {
                         ProgressView().padding(8)
                     }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        rowView(row, peer: peer)
+                        rowView(row, thread: thread)
                             .id(row.id)
                             .onAppear {
                                 if index == 0, rows.count > 12 { loadOlder(anchor: row.id, proxy: proxy) }
@@ -247,7 +253,7 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func rowView(_ row: ChatRowItem, peer: ChatPeerDto?) -> some View {
+    private func rowView(_ row: ChatRowItem, thread: ChatThreadDto?) -> some View {
         switch row {
         case .day(let label, _):
             Text(label)
@@ -266,8 +272,14 @@ struct ChatView: View {
                 clusterTop: clusterTop,
                 clusterBottom: clusterBottom,
                 receipt: receipt,
-                peer: peer,
+                peer: thread?.peer,
+                isGroup: thread?.isGroup == true,
+                myId: myId,
                 serverURL: vm.serverURL,
+                onReact: { emoji in
+                    SankaHaptics.tap()
+                    Task { await inbox.react(threadId, messageId: msg.id, emoji: emoji) }
+                },
                 onDelete: { deletingMessage = msg }
             )
             .transition(.asymmetric(
@@ -284,13 +296,8 @@ struct ChatView: View {
             .transition(.scale(scale: 0.86, anchor: .bottomTrailing).combined(with: .opacity))
         case .typing:
             HStack(alignment: .bottom, spacing: 4) {
-                if let peer {
-                    MemberAvatarView(
-                        displayName: peer.nameOrUsername,
-                        colorHex: peer.avatarColor,
-                        avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: peer.avatarURL),
-                        size: 24
-                    )
+                if let thread {
+                    ChatAvatar(thread: thread, serverURL: vm.serverURL, size: 24)
                 }
                 TypingDots(color: SankaColors.muted)
                     .padding(.horizontal, 14)
@@ -310,10 +317,15 @@ struct ChatView: View {
     private func optionsMenu(_ thread: ChatThreadDto?) -> some View {
         if let thread {
             Menu {
+                Button {
+                    Task { await inbox.setMuted(threadId, muted: !thread.muted) }
+                } label: {
+                    Label(thread.muted ? "Unmute chat" : "Mute chat", systemImage: thread.muted ? "bell" : "bell.slash")
+                }
                 Button(role: .destructive) {
                     removingThread = thread
                 } label: {
-                    Label("Remove conversation", systemImage: "trash")
+                    Label(thread.isGroup ? "Clear history" : "Remove conversation", systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -322,6 +334,7 @@ struct ChatView: View {
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("Chat options")
         }
     }
 
@@ -407,16 +420,29 @@ private struct MessageBubbleRow: View {
     let clusterBottom: Bool
     let receipt: String?
     let peer: ChatPeerDto?
+    let isGroup: Bool
+    let myId: String?
     let serverURL: String
+    let onReact: (String) -> Void
     let onDelete: () -> Void
 
     var body: some View {
         let shape = bubbleShape(mine: mine, top: clusterTop, bottom: clusterBottom)
+        let chips = ChatLogic.reactionChips(message.reactions, myId: myId)
         VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+            if !mine && isGroup && clusterTop {
+                Text(ChatLogic.senderLabel(message))
+                    .font(.sanka(12, weight: .semibold))
+                    .foregroundStyle(SankaColors.brandPrimary)
+                    .lineLimit(1)
+                    .padding(.leading, 32)
+            }
             HStack(alignment: .bottom, spacing: 4) {
                 if mine { Spacer(minLength: 48) }
                 if !mine {
-                    if clusterBottom, let peer {
+                    if clusterBottom && isGroup {
+                        MemberAvatarView(displayName: ChatLogic.senderLabel(message), colorHex: "#448AFF", size: 24)
+                    } else if clusterBottom, let peer {
                         MemberAvatarView(
                             displayName: peer.nameOrUsername,
                             colorHex: peer.avatarColor,
@@ -424,7 +450,7 @@ private struct MessageBubbleRow: View {
                             size: 24
                         )
                     } else {
-                        Color.clear.frame(width: 32, height: 1)
+                        Color.clear.frame(width: 24, height: 1)
                     }
                 }
                 Text(message.body)
@@ -436,6 +462,12 @@ private struct MessageBubbleRow: View {
                     .overlay(shape.stroke(mine ? .clear : SankaColors.borderSubtle, lineWidth: 1))
                     .contentShape(.contextMenuPreview, shape)
                     .contextMenu {
+                        Section("React") {
+                            ForEach(ChatLogic.reactionChoices, id: \.self) { emoji in
+                                let selected = chips.contains { $0.emoji == emoji && $0.selected }
+                                Button(selected ? "Remove \(emoji)" : emoji) { onReact(emoji) }
+                            }
+                        }
                         Button {
                             UIPasteboard.general.string = message.body
                         } label: {
@@ -448,6 +480,16 @@ private struct MessageBubbleRow: View {
                         }
                     }
                 if !mine { Spacer(minLength: 48) }
+            }
+            if !chips.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    reactionRow(chips)
+                    VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                        reactionRow(Array(chips.prefix(3)))
+                        reactionRow(Array(chips.dropFirst(3)))
+                    }
+                }
+                .padding(.leading, mine ? 0 : 28)
             }
             if clusterBottom {
                 HStack(spacing: 3) {
@@ -468,6 +510,30 @@ private struct MessageBubbleRow: View {
         }
         .padding(.top, clusterTop ? 8 : 2)
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+    }
+
+    private func reactionRow(_ chips: [ChatLogic.ReactionChip]) -> some View {
+        HStack(spacing: 4) {
+            ForEach(chips) { chip in
+                Button {
+                    onReact(chip.emoji)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(chip.emoji)
+                        Text("\(chip.count)").font(.sanka(12, weight: .semibold))
+                    }
+                    .foregroundStyle(chip.selected ? SankaColors.brandPrimary : SankaColors.ink)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 30)
+                    .background(chip.selected ? SankaColors.brandPrimary.opacity(0.14) : SankaColors.bgSurface, in: Capsule())
+                    .overlay(Capsule().stroke(chip.selected ? SankaColors.brandPrimary : SankaColors.borderSubtle, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(chip.selected ? .isSelected : [])
+                .accessibilityHint(chip.selected ? "Remove your reaction" : "React with \(chip.emoji)")
+            }
+        }
+        .fixedSize()
     }
 }
 

@@ -2,6 +2,39 @@ import Foundation
 
 /// Pure helpers for ordering, grouping and labelling chat messages.
 enum ChatLogic {
+    static let reactionChoices = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+
+    struct ReactionChip: Identifiable, Equatable {
+        let emoji: String
+        let count: Int
+        let selected: Bool
+        var id: String { emoji }
+    }
+
+    static func reactionChips(_ reactions: [ChatReactionDto]?, myId: String?) -> [ReactionChip] {
+        guard let reactions, !reactions.isEmpty else { return [] }
+        let grouped = Dictionary(grouping: reactions, by: \.emoji)
+        return reactionChoices.compactMap { emoji in
+            guard let people = grouped[emoji] else { return nil }
+            return ReactionChip(emoji: emoji, count: people.count, selected: people.contains { $0.userId == myId })
+        }
+    }
+
+    static func reactionValue(_ emoji: String, on message: ChatMessageDto, myId: String) -> String {
+        message.reactions?.first { $0.userId == myId }?.emoji == emoji ? "" : emoji
+    }
+
+    static func senderLabel(_ message: ChatMessageDto) -> String {
+        let name = message.senderName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "Member" : name
+    }
+
+    static func preview(_ thread: ChatThreadDto, myId: String?) -> String {
+        guard let last = thread.lastMessage else { return thread.isGroup ? "Start the group chat" : "Say hi 👋" }
+        if last.senderId == myId { return "You: \(last.body)" }
+        return thread.isGroup ? "\(senderLabel(last)): \(last.body)" : last.body
+    }
+
     static func date(_ iso: String?) -> Date? {
         SankaFormatting.parseISO(iso)
     }

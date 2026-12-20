@@ -78,6 +78,7 @@ type Member struct {
 	Role           string    `json:"role"`
 	SharingEnabled bool      `json:"sharing_enabled"`
 	JoinedAt       time.Time `json:"joined_at"`
+	AppVersion     string    `json:"app_version,omitempty"`
 }
 
 type GroupDetail struct {
@@ -158,6 +159,10 @@ func (s *Service) Create(ctx context.Context, creatorID uuid.UUID, name, icon, a
 		return nil, err
 	}
 
+	if _, err := tx.Exec(ctx, `INSERT INTO chat_threads (group_id) VALUES ($1)`, g.ID); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -211,12 +216,17 @@ func (s *Service) GetForMember(ctx context.Context, userID, groupID uuid.UUID) (
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_updated_at, gm.role, gm.sharing_enabled, gm.joined_at
+		SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_updated_at, gm.role, gm.sharing_enabled, gm.joined_at,
+		       COALESCE(d.app_version, '')
 		FROM group_members gm
 		JOIN users u ON u.id = gm.user_id
+		LEFT JOIN device_status d ON d.user_id = u.id AND (
+			u.id = $2 OR (gm.sharing_enabled AND u.global_sharing_enabled
+				AND (u.sharing_paused_until IS NULL OR u.sharing_paused_until <= NOW()))
+		)
 		WHERE gm.group_id = $1 AND u.is_active = TRUE
 		ORDER BY CASE gm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.display_name ASC
-	`, groupID)
+	`, groupID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +236,7 @@ func (s *Service) GetForMember(ctx context.Context, userID, groupID uuid.UUID) (
 	for rows.Next() {
 		var m Member
 		var avatarUpdatedAt *time.Time
-		if err := rows.Scan(&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &avatarUpdatedAt, &m.Role, &m.SharingEnabled, &m.JoinedAt); err != nil {
+		if err := rows.Scan(&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &avatarUpdatedAt, &m.Role, &m.SharingEnabled, &m.JoinedAt, &m.AppVersion); err != nil {
 			return nil, err
 		}
 		if avatarUpdatedAt != nil {

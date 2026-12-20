@@ -17,6 +17,7 @@ struct GroupsView: View {
     @State private var inviteGroup: GroupDto?
     @State private var inviteUsername = ""
     @State private var manageGroup: GroupDto?
+    @State private var messageUserId: String?
     @State private var editGroupName = ""
     @State private var editGroupIcon = "people"
     @State private var editGroupColor = "#0D9488"
@@ -152,6 +153,14 @@ struct GroupsView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
 
+                                Button {
+                                    SankaHaptics.tap()
+                                    Task { await vm.openGroupChat(groupId: grp.id) }
+                                } label: {
+                                    Label("Group Chat", systemImage: "bubble.left.and.bubble.right.fill")
+                                }
+                                .buttonStyle(SankaSecondaryButtonStyle(tint: accent))
+
                                 HStack(spacing: 8) {
                                     Button {
                                         SankaHaptics.tap()
@@ -195,6 +204,10 @@ struct GroupsView: View {
         }
         .padding(16)
         .background(SankaColors.bgCanvas.ignoresSafeArea())
+        .onChange(of: vm.groups.map(\.id)) { _, ids in
+            if let group = manageGroup, !ids.contains(group.id) { manageGroup = nil }
+            if let group = inviteGroup, !ids.contains(group.id) { inviteGroup = nil }
+        }
         .sheet(isPresented: $showCreateSheet) {
             NavigationStack {
                 VStack(spacing: 16) {
@@ -383,7 +396,12 @@ struct GroupsView: View {
             }
             .presentationDetents([.large])
         }
-        .sheet(item: $manageGroup) { grp in
+        .sheet(item: $manageGroup, onDismiss: {
+            if let target = messageUserId {
+                messageUserId = nil
+                Task { await vm.openChatWith(userId: target) }
+            }
+        }) { grp in
             let canEdit = grp.myRole == "owner" || grp.myRole == "admin"
             let isOwner = grp.myRole == "owner"
             NavigationStack {
@@ -436,11 +454,11 @@ struct GroupsView: View {
                             HStack {
                                 Text("Members").font(.sanka(14, weight: .semibold))
                                 Spacer()
-                                if let detail = vm.managingGroupDetail {
+                                if let detail = vm.managingGroupDetail, detail.id == grp.id {
                                     Text("\(detail.members.count)").font(.caption.weight(.semibold)).foregroundStyle(SankaColors.muted)
                                 }
                             }
-                            if let detail = vm.managingGroupDetail {
+                            if let detail = vm.managingGroupDetail, detail.id == grp.id {
                                 ForEach(detail.members) { member in
                                     let isSelf = member.userId == vm.currentUser?.id
                                     let avatarURL = AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: member.avatarURL)
@@ -466,17 +484,18 @@ struct GroupsView: View {
                                             Text("@\(member.username) • \(member.sharingEnabled ? "Sharing on" : "Sharing paused")")
                                                 .font(.caption)
                                                 .foregroundStyle(SankaColors.muted)
+                                            if isSelf || member.sharingEnabled, let version = SankaFormatting.appVersionLabel(member.appVersion) {
+                                                Text(version)
+                                                    .font(.caption)
+                                                    .foregroundStyle(SankaColors.muted)
+                                            }
                                         }
                                         Spacer()
                                         if !isSelf {
                                             Button {
                                                 SankaHaptics.tap()
-                                                let target = member.userId
+                                                messageUserId = member.userId
                                                 manageGroup = nil
-                                                Task {
-                                                    try? await Task.sleep(nanoseconds: 350_000_000)
-                                                    await vm.openChatWith(userId: target)
-                                                }
                                             } label: {
                                                 Image(systemName: "bubble.left.fill")
                                                     .font(.system(size: 13, weight: .semibold))

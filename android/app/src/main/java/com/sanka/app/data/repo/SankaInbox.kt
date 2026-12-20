@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -23,8 +24,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import retrofit2.HttpException
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 /** An outgoing message shown immediately while the server confirms it. */
 data class PendingChatMessage(
@@ -92,6 +95,9 @@ class SankaInbox(
     private val _signals = MutableSharedFlow<InboxSignal>(extraBufferCapacity = 16)
     val signals: SharedFlow<InboxSignal> = _signals
 
+    private val _unavailableChats = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val unavailableChats: SharedFlow<String> = _unavailableChats
+
     /** Bubble alert text for in-app banners while a screen is visible. */
     private val _banners = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val banners: SharedFlow<String> = _banners
@@ -110,6 +116,7 @@ class SankaInbox(
     private val typingSentAt = HashMap<String, Long>()
     private val typingStopJobs = HashMap<String, Job>()
     private var catchUpJob: Job? = null
+    private val threadRevision = AtomicLong()
     @Volatile private var lastBackgroundPollMs = 0L
 
     private val me: String? get() = repo.store.loadUser()?.id
@@ -172,6 +179,7 @@ class SankaInbox(
     /** Clears all inbox state and alerts (sign-out). */
     fun reset() {
         catchUpJob?.cancel()
+        threadRevision.incrementAndGet()
         visibleThreadId = null
         _state.value = InboxState()
         SankaNotifications.cancelInboxAlerts(appContext)
@@ -203,6 +211,10 @@ class SankaInbox(
             }
             "chat.message" -> runCatching { json.decodeFromString<ChatMessageEvent>(ev.rawPayload) }
                 .getOrNull()?.let { onChatMessage(it) }
+            "chat.reaction" -> runCatching { json.decodeFromString<ChatReactionEvent>(ev.rawPayload) }
+                .getOrNull()?.let { event -> _state.update { it.withReaction(event) } }
+            "chat.muted" -> runCatching { json.decodeFromString<ChatMutedEvent>(ev.rawPayload) }
+                .getOrNull()?.let { onChatMuted(it) }
             "chat.read" -> runCatching { json.decodeFromString<ChatReadEvent>(ev.rawPayload) }
                 .getOrNull()?.let { onChatRead(it) }
             "chat.typing" -> runCatching { json.decodeFromString<ChatTypingEvent>(ev.rawPayload) }
@@ -216,12 +228,12 @@ class SankaInbox(
                 }
             "chat.deleted" -> runCatching { json.decodeFromString<ChatDeletedEvent>(ev.rawPayload) }
                 .getOrNull()?.let { d ->
-                    updateConversation(d.threadId) { c -> c.copy(messages = c.messages.filterNot { it.id == d.messageId }) }
+                    updateLoadedConversation(d.threadId) { c -> c.copy(messages = c.messages.filterNot { it.id == d.messageId }) }
                     refreshThreadsQuietly()
                 }
             "chat.cleared" -> runCatching {
                 json.parseToJsonElement(ev.rawPayload).jsonObject["thread_id"]?.jsonPrimitive?.content
-            }.getOrNull()?.let { removeThreadLocally(it) }
+            }.getOrNull()?.let { clearHistoryLocally(it) }
             "bubble.triggered" -> onBubbleTriggered(ev.rawPayload)
         }
     }
@@ -236,7 +248,11 @@ class SankaInbox(
         }
         when (n.type) {
             "group_invite" -> _signals.tryEmit(InboxSignal.GROUP_INVITES_CHANGED)
-            "member_joined", "removed_from_group" -> _signals.tryEmit(InboxSignal.GROUPS_CHANGED)
+            "member_joined", "removed_from_group" -> {
+                if (n.type == "removed_from_group") n.data["group_id"]?.let { dropGroupChat(it) }
+                refreshThreadsQuietly()
+                _signals.tryEmit(InboxSignal.GROUPS_CHANGED)
+            }
             "bubble_alert" -> _signals.tryEmit(InboxSignal.BUBBLE_EVENTS_CHANGED)
         }
         // Bubble alerts already raise their own system notification from bubble.triggered.
@@ -263,17 +279,7 @@ class SankaInbox(
         val viewing = !mine && visibleThreadId == ev.threadId && appInForeground
         val known = _state.value.threads.any { it.id == ev.threadId }
 
-        updateConversation(ev.threadId) { c ->
-            c.copy(
-                messages = mergeChatMessages(c.messages, listOf(msg)),
-                pending = if (mine && msg.clientId != null) c.pending.filterNot { it.clientId == msg.clientId } else c.pending
-            )
-        }
-        _state.update { s ->
-            val map = s.typingUntil.toMutableMap()
-            if (!mine) map.remove(ev.threadId)
-            s.copy(threads = bumpThread(s.threads, ev, mine, viewing), typingUntil = map)
-        }
+        _state.update { it.withMessage(ev, mine, viewing) }
         if (!known) refreshThreadsQuietly()
 
         if (mine) return
@@ -282,27 +288,24 @@ class SankaInbox(
             seenMessages.add(msg.id)
             return
         }
-        postChatAlert(ev.threadId, ev.sender, msg)
+        postChatAlert(ev.threadId, ev.sender, msg, ev.muted == true)
     }
 
-    private fun bumpThread(threads: List<ChatThreadDto>, ev: ChatMessageEvent, mine: Boolean, viewing: Boolean): List<ChatThreadDto> {
-        val existing = threads.firstOrNull { it.id == ev.threadId }
-        val updated = (existing ?: ChatThreadDto(id = ev.threadId, peer = ev.sender)).copy(
-            lastMessage = ev.message,
-            updatedAt = ev.message.createdAt,
-            unreadCount = when {
-                mine || viewing -> 0
-                else -> (existing?.unreadCount ?: 0) + 1
-            }
-        )
-        return listOf(updated) + threads.filterNot { it.id == ev.threadId }
+    private fun onChatMuted(event: ChatMutedEvent) {
+        threadRevision.incrementAndGet()
+        _state.update { it.withMute(event) }
+        if (event.muted) {
+            _state.value.thread(event.threadId)?.lastMessage?.let { seenMessages.add(it.id) }
+            SankaNotifications.cancelChat(appContext, event.threadId)
+        }
+        if (_state.value.thread(event.threadId) == null) refreshThreadsQuietly()
     }
 
     private fun onChatRead(ev: ChatReadEvent) {
         if (ev.userId == me) {
             _state.update { s -> s.copy(threads = s.threads.map { if (it.id == ev.threadId) it.copy(unreadCount = 0) else it }) }
             SankaNotifications.cancelChat(appContext, ev.threadId)
-        } else {
+        } else if (_state.value.thread(ev.threadId)?.isGroup == false) {
             _state.update { s -> s.copy(threads = s.threads.map { if (it.id == ev.threadId) it.copy(peerLastReadAt = ev.readAt) else it }) }
             updateConversation(ev.threadId) { it.copy(peerLastReadAt = ev.readAt) }
         }
@@ -312,13 +315,18 @@ class SankaInbox(
 
     private fun avatarFor(url: String?) = AvatarImageCache.resolveFullUrl(repo.store.serverUrl, url)
 
-    private fun postChatAlert(threadId: String, sender: ChatPeerDto, msg: ChatMessageDto) {
-        if (!seenMessages.add(msg.id)) return
+    private fun postChatAlert(threadId: String, sender: ChatPeerDto, msg: ChatMessageDto, muted: Boolean) {
+        // Record even suppressed messages so unmuting doesn't replay them at the next catch-up.
+        if (!seenMessages.add(msg.id) || muted || _state.value.thread(threadId)?.muted != false) return
         scope.launch {
-            val avatar = AvatarImageCache.load(avatarFor(sender.avatarUrl))
+            val avatar = AvatarImageCache.load(avatarFor(sender.avatarUrl.takeIf { sender.userId == msg.senderId }))
+            val thread = _state.value.thread(threadId) ?: return@launch
+            if (!thread.shouldAlert(visibleThreadId)) return@launch
+            val senderName = if (sender.userId == msg.senderId) sender.displayName.ifBlank { sender.username } else msg.groupSender()
             val sentAt = parseServerInstant(msg.createdAt)?.toEpochMilli() ?: System.currentTimeMillis()
             SankaNotifications.showChatMessage(
-                appContext, threadId, sender.userId, sender.displayName.ifBlank { sender.username }, msg.body, sentAt, avatar
+                appContext, threadId, msg.senderId, senderName, msg.body, sentAt, avatar,
+                groupName = thread.peer.displayName.takeIf { thread.isGroup }
             )
         }
     }
@@ -343,11 +351,11 @@ class SankaInbox(
             val primedKey = "primed_$userId"
             val primed = prefs.getBoolean(primedKey, false)
             val notes = runCatching { api().listNotifications() }.getOrNull()
-            val chats = runCatching { api().listChats() }.getOrNull()
+            val chats = fetchThreads()
+            ensureActive()
             if (notes != null) {
                 _state.update { it.copy(notifications = notes.notifications, unreadNotifications = notes.unreadCount, loadedNotifications = true) }
             }
-            if (chats != null) applyThreads(chats.threads)
             val recentCutoff = Instant.now().minusSeconds(3 * 24 * 3600)
             if (!primed || !postAlerts) {
                 // Already visible in the app (or first sync): remember them without alerting.
@@ -364,11 +372,11 @@ class SankaInbox(
                     ?.forEach { t ->
                         val last = t.lastMessage ?: return@forEach
                         if (last.senderId != userId && (parseServerInstant(last.createdAt) ?: Instant.EPOCH).isAfter(recentCutoff)) {
-                            postChatAlert(t.id, t.peer, last)
+                            postChatAlert(t.id, t.peer, last, t.muted)
                         }
                     }
             }
-            visibleThreadId?.let { loadNewer(it) }
+            visibleThreadId?.let { loadNewer(it, refreshRecent = true) }
         }
     }
 
@@ -469,26 +477,31 @@ class SankaInbox(
 
     // ---------------------------------------------------------------- chat API
 
-    private fun applyThreads(threads: List<ChatThreadDto>) {
-        _state.update { s ->
-            // Keep freshly opened conversations that have no messages yet.
-            val extras = s.threads.filter { t -> t.lastMessage == null && threads.none { it.id == t.id } }
-            s.copy(threads = threads + extras, loadingThreads = false, loadedThreads = true)
+    private suspend fun fetchThreads(): ChatThreadsResponse? {
+        // A late refresh must not resurrect a departed group or undo a newer mute.
+        val revision = threadRevision.incrementAndGet()
+        val chats = runCatching { api().listChats() }.getOrNull() ?: return null
+        if (revision != threadRevision.get()) return null
+        val before = _state.value
+        _state.update { if (revision == threadRevision.get()) it.withThreads(chats.threads) else it }
+        if (revision != threadRevision.get()) return null
+        before.threads.filter { it.isGroup && _state.value.thread(it.id) == null }.forEach { unavailable(it.id) }
+        chats.threads.filter { it.muted && before.thread(it.id)?.muted != true }.forEach {
+            SankaNotifications.cancelChat(appContext, it.id)
         }
+        return chats
     }
 
     fun refreshThreads() {
         if (!signedIn()) return
         scope.launch {
             _state.update { it.copy(loadingThreads = true) }
-            runCatching { api().listChats() }
-                .onSuccess { applyThreads(it.threads) }
-                .onFailure { _state.update { it.copy(loadingThreads = false) } }
+            if (fetchThreads() == null) _state.update { it.copy(loadingThreads = false) }
         }
     }
 
     private fun refreshThreadsQuietly() {
-        scope.launch { runCatching { api().listChats() }.getOrNull()?.let { applyThreads(it.threads) } }
+        scope.launch { fetchThreads() }
     }
 
     fun loadContacts() {
@@ -498,12 +511,17 @@ class SankaInbox(
         }
     }
 
-    /** Opens (or creates) the conversation with [userId] and returns its thread id. */
-    suspend fun openThreadWith(userId: String): Result<ChatThreadDto> = runCatching {
-        val existing = _state.value.threads.firstOrNull { it.peer.userId == userId }
-        existing ?: api().openChat(OpenChatRequest(userId)).also { t ->
-            _state.update { s -> if (s.threads.any { it.id == t.id }) s else s.copy(threads = s.threads + t) }
+    suspend fun openThread(request: OpenChatRequest): ChatThreadDto {
+        val direct = request.userId
+        if (direct != null) {
+            _state.value.threads.firstOrNull { !it.isGroup && it.peer.userId == direct }?.let { return it }
         }
+        val t = api().openChat(request)
+        check(if (direct != null) !t.isGroup && t.peer.userId == direct else t.isGroup && t.groupId == request.groupId) {
+            "The server didn't return the requested conversation."
+        }
+        _state.update { s -> s.copy(threads = s.threads.filterNot { it.id == t.id } + t) }
+        return t
     }
 
     private fun updateConversation(threadId: String, transform: (ChatConversationState) -> ChatConversationState) {
@@ -518,21 +536,31 @@ class SankaInbox(
         visibleThreadId = threadId
         SankaNotifications.cancelChat(appContext, threadId)
         if (_state.value.thread(threadId) == null) {
+            updateConversation(threadId) { it.copy(loading = true, error = null) }
             scope.launch {
-                runCatching { api().getChat(threadId) }.getOrNull()?.let { t ->
-                    _state.update { s -> if (s.threads.any { it.id == t.id }) s else s.copy(threads = s.threads + t) }
-                }
+                runCatching { api().getChat(threadId) }
+                    .onSuccess { t ->
+                        if (visibleThreadId != threadId) return@onSuccess
+                        _state.update { s -> if (s.threads.any { it.id == t.id }) s else s.copy(threads = s.threads + t) }
+                        loadConversation(threadId)
+                    }
+                    .onFailure { onLoadError(threadId, it) }
             }
+            return
         }
+        loadConversation(threadId)
+    }
+
+    private fun loadConversation(threadId: String) {
         val conv = _state.value.conversation(threadId)
         if (conv.loadedOnce) {
-            loadNewer(threadId)
+            loadNewer(threadId, refreshRecent = true)
         } else {
             updateConversation(threadId) { it.copy(loading = true, error = null) }
             scope.launch {
                 runCatching { api().listChatMessages(threadId, limit = 60) }
                     .onSuccess { page ->
-                        updateConversation(threadId) { c ->
+                        updateLoadedConversation(threadId) { c ->
                             c.copy(
                                 messages = mergeChatMessages(c.messages, page.messages),
                                 loading = false,
@@ -543,9 +571,7 @@ class SankaInbox(
                             )
                         }
                     }
-                    .onFailure { err ->
-                        updateConversation(threadId) { it.copy(loading = false, error = err.apiMessage("Couldn't load messages")) }
-                    }
+                    .onFailure { onLoadError(threadId, it) }
             }
         }
         markThreadRead(threadId)
@@ -556,22 +582,43 @@ class SankaInbox(
         setTyping(threadId, false)
     }
 
-    private fun loadNewer(threadId: String) {
+    private fun updateLoadedConversation(threadId: String, transform: (ChatConversationState) -> ChatConversationState) {
+        _state.update { s ->
+            val cur = s.conversations[threadId] ?: return@update s
+            s.copy(conversations = s.conversations + (threadId to transform(cur)))
+        }
+    }
+
+    private fun onLoadError(threadId: String, err: Throwable) {
+        if (err is HttpException && (err.code() == 403 || err.code() == 404)) {
+            dropThread(threadId)
+        } else {
+            updateLoadedConversation(threadId) { it.copy(loading = false, error = err.apiMessage("Couldn't load messages")) }
+        }
+    }
+
+    private fun loadNewer(threadId: String, refreshRecent: Boolean = false) {
         scope.launch {
-            val last = _state.value.conversation(threadId).messages.lastOrNull()?.createdAt
+            // Re-fetch a small overlap when reopening/reconnecting to pick up reactions missed offline.
+            val messages = _state.value.conversations[threadId]?.messages ?: return@launch
+            val last = messages.getOrNull(messages.lastIndex - if (refreshRecent) 60 else 0)?.createdAt
             runCatching { api().listChatMessages(threadId, limit = 200, after = last) }
-                .getOrNull()?.let { page ->
-                    updateConversation(threadId) { c ->
+                .onSuccess { page ->
+                    updateLoadedConversation(threadId) { c ->
                         c.copy(
                             messages = mergeChatMessages(c.messages, page.messages),
                             peerLastReadAt = page.peerLastReadAt ?: c.peerLastReadAt,
                             canSend = page.canSend,
                             loadedOnce = true,
-                            loading = false
+                            loading = false,
+                            error = null
                         )
                     }
-                    if (page.messages.any { it.senderId != me } && visibleThreadId == threadId) markThreadRead(threadId)
+                    if (page.messages.lastOrNull()?.id != messages.lastOrNull()?.id &&
+                        page.messages.any { it.senderId != me } && visibleThreadId == threadId
+                    ) markThreadRead(threadId)
                 }
+                .onFailure { if (it is HttpException) onLoadError(threadId, it) }
         }
     }
 
@@ -583,11 +630,11 @@ class SankaInbox(
             val oldest = conv.messages.first().createdAt
             runCatching { api().listChatMessages(threadId, limit = 60, before = oldest) }
                 .onSuccess { page ->
-                    updateConversation(threadId) { c ->
+                    updateLoadedConversation(threadId) { c ->
                         c.copy(messages = mergeChatMessages(c.messages, page.messages), loadingOlder = false, hasMoreOlder = page.messages.size >= 60)
                     }
                 }
-                .onFailure { updateConversation(threadId) { it.copy(loadingOlder = false) } }
+                .onFailure { updateLoadedConversation(threadId) { it.copy(loadingOlder = false) } }
         }
     }
 
@@ -599,7 +646,7 @@ class SankaInbox(
 
     fun send(threadId: String, rawBody: String) {
         val body = rawBody.trim()
-        if (body.isEmpty()) return
+        if (body.isEmpty() || _state.value.thread(threadId)?.canSend != true) return
         val pending = PendingChatMessage(
             clientId = UUID.randomUUID().toString(),
             body = body,
@@ -624,22 +671,20 @@ class SankaInbox(
         scope.launch {
             runCatching { api().sendChatMessage(threadId, SendChatMessageRequest(pending.body, pending.clientId)) }
                 .onSuccess { msg ->
-                    updateConversation(threadId) { c ->
-                        c.copy(
-                            messages = mergeChatMessages(c.messages, listOf(msg)),
-                            pending = c.pending.filterNot { it.clientId == pending.clientId }
-                        )
-                    }
-                    val peer = _state.value.thread(threadId)?.peer
-                    if (peer != null) {
-                        _state.update { s ->
-                            s.copy(threads = bumpThread(s.threads, ChatMessageEvent(threadId, msg, peer), mine = true, viewing = true))
-                        }
+                    _state.update { s ->
+                        val thread = s.thread(threadId) ?: return@update s
+                        if (s.conversation(threadId).pending.none { it.clientId == pending.clientId }) return@update s
+                        val event = ChatMessageEvent(threadId, msg.copy(clientId = pending.clientId), thread.peer)
+                        s.withMessage(event, mine = true, viewing = true)
                     }
                 }
                 .onFailure { err ->
+                    if (err is HttpException && (err.code() == 403 || err.code() == 404) && _state.value.thread(threadId)?.isGroup == true) {
+                        dropThread(threadId)
+                        return@onFailure
+                    }
                     val message = err.apiMessage("Message not sent")
-                    updateConversation(threadId) { c ->
+                    updateLoadedConversation(threadId) { c ->
                         c.copy(
                             pending = c.pending.map { if (it.clientId == pending.clientId) it.copy(failed = true) else it },
                             error = message,
@@ -652,28 +697,53 @@ class SankaInbox(
 
     fun clearConversationError(threadId: String) = updateConversation(threadId) { it.copy(error = null) }
 
-    private fun removeThreadLocally(threadId: String) {
+    private fun unavailable(threadId: String) {
+        if (visibleThreadId == threadId) visibleThreadId = null
         SankaNotifications.cancelChat(appContext, threadId)
-        _state.update { s ->
-            s.copy(
-                threads = s.threads.filterNot { it.id == threadId },
-                conversations = s.conversations - threadId,
-                typingUntil = s.typingUntil - threadId
-            )
+        _unavailableChats.tryEmit(threadId)
+    }
+
+    private fun dropThread(threadId: String) {
+        threadRevision.incrementAndGet()
+        _state.update { it.withoutHistory(threadId, keepGroup = false) }
+        unavailable(threadId)
+    }
+
+    fun dropGroupChat(groupId: String) {
+        _state.value.threads.firstOrNull { it.groupId == groupId }?.let { dropThread(it.id) }
+    }
+
+    private fun clearHistoryLocally(threadId: String) {
+        threadRevision.incrementAndGet()
+        _state.update { it.withoutHistory(threadId, keepGroup = true) }
+        SankaNotifications.cancelChat(appContext, threadId)
+        if (_state.value.thread(threadId) == null) unavailable(threadId)
+    }
+
+    fun clearThread(threadId: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        scope.launch {
+            runCatching { api().clearChat(threadId) }
+                .onSuccess {
+                    clearHistoryLocally(threadId)
+                    onSuccess()
+                }
+                .onFailure { onError(it.apiMessage("Couldn't clear conversation")) }
         }
     }
 
-    /** Removes a conversation from this user's inbox only; the other person keeps their copy. */
-    fun clearThread(threadId: String, onError: (String) -> Unit = {}) {
-        val before = _state.value
-        if (visibleThreadId == threadId) visibleThreadId = null
-        removeThreadLocally(threadId)
+    fun setReaction(threadId: String, messageId: String, emoji: String, onError: (String) -> Unit) {
         scope.launch {
-            runCatching { api().clearChat(threadId) }
-                .onFailure { err ->
-                    _state.update { it.copy(threads = before.threads, conversations = before.conversations) }
-                    onError(err.apiMessage("Couldn't remove conversation"))
-                }
+            runCatching { api().reactToChatMessage(threadId, messageId, ChatReactionRequest(emoji)) }
+                .onSuccess { event -> _state.update { it.withReaction(event) } }
+                .onFailure { onError(it.apiMessage("Couldn't update reaction")) }
+        }
+    }
+
+    fun setMuted(threadId: String, muted: Boolean, onError: (String) -> Unit) {
+        scope.launch {
+            runCatching { api().muteChat(threadId, ChatMuteRequest(muted)) }
+                .onSuccess { onChatMuted(it) }
+                .onFailure { onError(it.apiMessage("Couldn't change chat notifications")) }
         }
     }
 
@@ -684,7 +754,7 @@ class SankaInbox(
             runCatching { api().deleteChatMessage(threadId, messageId) }
                 .onSuccess { refreshThreadsQuietly() }
                 .onFailure { err ->
-                    updateConversation(threadId) { it.copy(messages = before) }
+                    updateLoadedConversation(threadId) { it.copy(messages = before) }
                     onError(err.apiMessage("Couldn't delete message"))
                 }
         }

@@ -257,7 +257,9 @@ private fun MemberPageHeader(
                 )
             } else {
                 com.sanka.app.ui.maphub.MemberActivityPlace(member, bubbles)
-                // Third line: how fast they are going, or how long they have been where they are.
+                appVersionLabel(member.device?.appVersion, member.sharingVisible)?.let { version ->
+                    Text(version, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (member.sharingVisible && loc != null) {
                     val since = if (moving) null else stillSince(history, System.currentTimeMillis())
                     val line = when {

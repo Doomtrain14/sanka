@@ -60,6 +60,7 @@ import com.sanka.app.data.repo.chatClockTime
 import com.sanka.app.data.repo.chatDayLabel
 import com.sanka.app.data.repo.chatListTimestamp
 import com.sanka.app.data.repo.parseServerInstant
+import com.sanka.app.data.repo.preview
 import com.sanka.app.ui.InboxSegment
 import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.SankaUiState
@@ -95,7 +96,7 @@ fun InboxScreen(
         ) {
             SankaRadarHeroCard(
                 title = "Inbox",
-                subtitle = "Private chats with your group mates, plus invites and alerts you might have missed",
+                subtitle = "Group chats, direct messages, invitations and alerts",
                 icon = Icons.Rounded.Forum,
                 badgeText = if (inbox.badgeCount > 0) "${inbox.badgeCount} new" else null,
                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -272,7 +273,7 @@ private fun ChatsList(
     onNewChat: () -> Unit,
     onRemove: (String) -> Unit
 ) {
-    val threads = inbox.threads.filter { it.lastMessage != null }
+    val threads = inbox.threads.filter { it.isGroup || it.lastMessage != null }
     var confirmRemove by remember { mutableStateOf<ChatThreadDto?>(null) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -286,7 +287,7 @@ private fun ChatsList(
                 )
                 if (threads.isNotEmpty()) {
                     Text(
-                        "Swipe a chat left to remove it",
+                        "Swipe left to clear your history",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -298,7 +299,7 @@ private fun ChatsList(
             InboxEmptyState(
                 icon = Icons.Rounded.Forum,
                 title = if (inbox.loadingThreads && !inbox.loadedThreads) "Loading chats…" else "No conversations yet",
-                message = "Message anyone who shares a group with you. Chats stay private between the two of you.",
+                message = "Join a group to chat with everyone or message a member directly.",
                 actionLabel = "Start a chat",
                 onAction = onNewChat,
                 modifier = Modifier.fillMaxWidth().weight(1f)
@@ -330,7 +331,7 @@ private fun ChatsList(
                                     .padding(horizontal = 20.dp),
                                 contentAlignment = Alignment.CenterEnd
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = MaterialTheme.colorScheme.error)
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = if (t.isGroup) "Clear history" else "Remove", tint = MaterialTheme.colorScheme.error)
                             }
                         }
                     ) {
@@ -351,6 +352,7 @@ private fun ChatsList(
     confirmRemove?.let { t ->
         RemoveChatDialog(
             peerName = t.peer.displayName.ifBlank { t.peer.username },
+            isGroup = t.isGroup,
             onConfirm = {
                 confirmRemove = null
                 onRemove(t.id)
@@ -361,15 +363,40 @@ private fun ChatsList(
 }
 
 @Composable
-fun RemoveChatDialog(peerName: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun RemoveChatDialog(peerName: String, isGroup: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-        title = { Text("Remove conversation?") },
-        text = { Text("This removes your chat with $peerName from your inbox only. $peerName keeps their copy, and new messages will start a fresh conversation.") },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
+        title = { Text(if (isGroup) "Clear group chat history?" else "Remove conversation?") },
+        text = {
+            Text(
+                if (isGroup) "Only your message history in $peerName will be cleared. The group chat stays in your inbox."
+                else "This removes your chat with $peerName from your inbox only. $peerName keeps their copy, and new messages will start a fresh conversation."
+            )
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(if (isGroup) "Clear" else "Remove", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+@Composable
+internal fun ChatAvatar(thread: ChatThreadDto, serverUrl: String, size: Dp) {
+    if (thread.isGroup) {
+        val primary = MaterialTheme.colorScheme.primary
+        Box(
+            Modifier.size(size).background(primary.copy(alpha = 0.14f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Groups, contentDescription = "Group chat", tint = primary, modifier = Modifier.size(size * 0.64f))
+        }
+    } else {
+        MemberAvatar(
+            displayName = thread.peer.displayName,
+            colorHex = thread.peer.avatarColor,
+            avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, thread.peer.avatarUrl),
+            size = size
+        )
+    }
 }
 
 @Composable
@@ -384,12 +411,9 @@ private fun ChatThreadRow(
 ) {
     val unread = thread.unreadCount > 0
     val last = thread.lastMessage
-    val preview = when {
-        typing -> "typing…"
-        last == null -> "Say hi 👋"
-        last.senderId == myId -> "You: ${last.body}"
-        else -> last.body
-    }
+    val preview = if (typing) {
+        if (thread.isGroup) "Someone is typing…" else "typing…"
+    } else thread.preview(myId)
     val primary = MaterialTheme.colorScheme.primary
     Surface(
         onClick = onClick,
@@ -405,12 +429,7 @@ private fun ChatThreadRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box {
-                MemberAvatar(
-                    displayName = thread.peer.displayName,
-                    colorHex = thread.peer.avatarColor,
-                    avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, thread.peer.avatarUrl),
-                    size = 46.dp
-                )
+                ChatAvatar(thread, serverUrl, 46.dp)
                 if (unread) {
                     Box(
                         Modifier
@@ -435,11 +454,17 @@ private fun ChatThreadRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        chatListTimestamp(last?.createdAt ?: thread.updatedAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (unread) primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (thread.muted) {
+                        Icon(Icons.Rounded.NotificationsOff, contentDescription = "Muted", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (last != null) {
+                        Text(
+                            chatListTimestamp(last.createdAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (unread) primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(

@@ -274,6 +274,7 @@ struct GroupMemberDto: Codable, Identifiable, Hashable {
     let role: String
     let sharingEnabled: Bool
     let joinedAt: String
+    let appVersion: String?
 
     var id: String { userId }
 
@@ -285,6 +286,7 @@ struct GroupMemberDto: Codable, Identifiable, Hashable {
         case avatarURL = "avatar_url"
         case sharingEnabled = "sharing_enabled"
         case joinedAt = "joined_at"
+        case appVersion = "app_version"
     }
 }
 
@@ -911,13 +913,48 @@ struct ChatMessageDto: Codable, Hashable, Identifiable {
     let body: String
     let clientId: String?
     let createdAt: String
+    var senderName: String? = nil
+    var reactions: [ChatReactionDto]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, body
+        case id, body, reactions
         case threadId = "thread_id"
         case senderId = "sender_id"
+        case senderName = "sender_name"
         case clientId = "client_id"
         case createdAt = "created_at"
+    }
+}
+
+struct ChatReactionDto: Codable, Hashable {
+    let userId: String
+    let emoji: String
+
+    enum CodingKeys: String, CodingKey {
+        case userId = "user_id"
+        case emoji
+    }
+}
+
+struct ChatReactionEvent: Decodable {
+    let threadId: String
+    let messageId: String
+    let reactions: [ChatReactionDto]?
+
+    enum CodingKeys: String, CodingKey {
+        case threadId = "thread_id"
+        case messageId = "message_id"
+        case reactions
+    }
+}
+
+struct ChatMuteEvent: Decodable {
+    let threadId: String
+    let muted: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case threadId = "thread_id"
+        case muted
     }
 }
 
@@ -929,9 +966,14 @@ struct ChatThreadDto: Codable, Hashable, Identifiable {
     var peerLastReadAt: String?
     var canSend: Bool
     var updatedAt: String
+    var groupId: String? = nil
+    var muted = false
+
+    var isGroup: Bool { groupId != nil }
 
     enum CodingKeys: String, CodingKey {
-        case id, peer
+        case id, peer, muted
+        case groupId = "group_id"
         case lastMessage = "last_message"
         case unreadCount = "unread_count"
         case peerLastReadAt = "peer_last_read_at"
@@ -950,6 +992,8 @@ extension ChatThreadDto {
         peerLastReadAt = try c.decodeIfPresent(String.self, forKey: .peerLastReadAt)
         canSend = try c.decodeIfPresent(Bool.self, forKey: .canSend) ?? true
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+        groupId = try c.decodeIfPresent(String.self, forKey: .groupId)
+        muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
     }
 }
 
@@ -978,9 +1022,14 @@ struct ChatMessageEvent: Codable {
     let threadId: String
     let message: ChatMessageDto
     let sender: ChatPeerDto
+    let groupId: String?
+    let groupName: String?
+    let muted: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case message, sender
+        case message, sender, muted
         case threadId = "thread_id"
+        case groupId = "group_id"
+        case groupName = "group_name"
     }
 }

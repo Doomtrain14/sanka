@@ -260,7 +260,8 @@ data class GroupMemberDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     val role: String = "member",
     @SerialName("sharing_enabled") val sharingEnabled: Boolean = true,
-    @SerialName("joined_at") val joinedAt: String = ""
+    @SerialName("joined_at") val joinedAt: String = "",
+    @SerialName("app_version") val appVersion: String? = null
 )
 
 @Serializable
@@ -677,7 +678,7 @@ data class UnreadCountResponse(
     val deleted: Int = 0
 )
 
-// Member-to-member chat
+// Direct and group chats
 @Serializable
 data class ChatPeerDto(
     @SerialName("user_id") val userId: String,
@@ -694,8 +695,13 @@ data class ChatMessageDto(
     @SerialName("sender_id") val senderId: String,
     val body: String,
     @SerialName("client_id") val clientId: String? = null,
-    @SerialName("created_at") val createdAt: String = ""
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("sender_name") val senderName: String? = null,
+    val reactions: List<ChatReactionDto>? = null
 )
+
+@Serializable
+data class ChatReactionDto(@SerialName("user_id") val userId: String, val emoji: String)
 
 @Serializable
 data class ChatThreadDto(
@@ -705,8 +711,12 @@ data class ChatThreadDto(
     @SerialName("unread_count") val unreadCount: Int = 0,
     @SerialName("peer_last_read_at") val peerLastReadAt: String? = null,
     @SerialName("can_send") val canSend: Boolean = true,
-    @SerialName("updated_at") val updatedAt: String = ""
-)
+    @SerialName("updated_at") val updatedAt: String = "",
+    @SerialName("group_id") val groupId: String? = null,
+    val muted: Boolean = false
+) {
+    val isGroup: Boolean get() = !groupId.isNullOrBlank()
+}
 
 @Serializable
 data class ChatThreadsResponse(
@@ -725,7 +735,26 @@ data class ChatMessagesResponse(
 )
 
 @Serializable
-data class OpenChatRequest(@SerialName("user_id") val userId: String)
+data class OpenChatRequest(
+    @SerialName("user_id") val userId: String? = null,
+    @SerialName("group_id") val groupId: String? = null
+)
+
+@Serializable
+data class ChatReactionRequest(val emoji: String)
+
+@Serializable
+data class ChatReactionEvent(
+    @SerialName("thread_id") val threadId: String,
+    @SerialName("message_id") val messageId: String,
+    val reactions: List<ChatReactionDto>? = null
+)
+
+@Serializable
+data class ChatMuteRequest(val muted: Boolean)
+
+@Serializable
+data class ChatMutedEvent(@SerialName("thread_id") val threadId: String, val muted: Boolean)
 
 @Serializable
 data class SendChatMessageRequest(
@@ -743,7 +772,10 @@ data class ChatReadResponse(@SerialName("read_at") val readAt: String = "")
 data class ChatMessageEvent(
     @SerialName("thread_id") val threadId: String,
     val message: ChatMessageDto,
-    val sender: ChatPeerDto
+    val sender: ChatPeerDto,
+    val muted: Boolean? = null,
+    @SerialName("group_id") val groupId: String? = null,
+    @SerialName("group_name") val groupName: String? = null
 )
 
 @Serializable

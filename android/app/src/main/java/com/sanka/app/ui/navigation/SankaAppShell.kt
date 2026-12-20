@@ -25,6 +25,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -195,8 +196,10 @@ fun SankaAppShell(
             exit = slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180))
         ) {
             lastChatOverlayId?.let { id ->
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-                    ChatConversation(threadId = id, state = state, inbox = inboxState, vm = vm, onBack = { vm.closeChat() })
+                key(id) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        ChatConversation(threadId = id, state = state, inbox = inboxState, vm = vm, onBack = { vm.closeChat() })
+                    }
                 }
             }
         }

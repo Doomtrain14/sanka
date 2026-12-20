@@ -202,6 +202,13 @@ fun GroupsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(12.dp))
+                        SankaSecondaryButton(
+                            text = "Group Chat",
+                            icon = Icons.Rounded.Forum,
+                            onClick = { vm.openGroupChat(grp.id) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SankaSecondaryButton(
                                 text = "Map",
@@ -470,14 +477,14 @@ fun GroupsScreen(
         )
     }
 
-    val mGrp = manageTargetGroup
+    val mGrp = manageTargetGroup?.takeIf { group -> state.groups.any { it.id == group.id } }
     if (mGrp != null) {
         val canEdit = mGrp.myRole == "owner" || mGrp.myRole == "admin"
         val isOwner = mGrp.myRole == "owner"
         var editName by remember(mGrp.id) { mutableStateOf(mGrp.name) }
         var editIcon by remember(mGrp.id) { mutableStateOf(mGrp.icon) }
         var editColor by remember(mGrp.id) { mutableStateOf(mGrp.accentColor) }
-        val detail = state.managingGroupDetail
+        val detail = state.managingGroupDetail?.takeIf { it.id == mGrp.id }
 
         AlertDialog(
             onDismissRequest = {
@@ -588,6 +595,9 @@ fun GroupsScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    appVersionLabel(member.appVersion, member.sharingEnabled || isSelf)?.let { version ->
+                                        Text(version, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                                 if (!isSelf) {
                                     IconButton(

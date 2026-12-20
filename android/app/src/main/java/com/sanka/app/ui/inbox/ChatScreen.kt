@@ -22,7 +22,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -54,20 +56,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.ChatMessageDto
 import com.sanka.app.data.model.ChatPeerDto
+import com.sanka.app.data.model.ChatThreadDto
 import com.sanka.app.data.repo.InboxState
 import com.sanka.app.data.repo.PendingChatMessage
 import com.sanka.app.data.repo.chatClockTime
 import com.sanka.app.data.repo.chatDayLabel
+import com.sanka.app.data.repo.chatReactionChoices
+import com.sanka.app.data.repo.groupSender
 import com.sanka.app.data.repo.isSameChatCluster
 import com.sanka.app.data.repo.isSeenByPeer
+import com.sanka.app.data.repo.myReaction
 import com.sanka.app.data.repo.needsDaySeparator
 import com.sanka.app.data.repo.parseServerInstant
+import com.sanka.app.data.repo.toggleReaction
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.MemberAvatar
@@ -101,7 +109,8 @@ private fun buildChatRows(
     pending: List<PendingChatMessage>,
     myId: String?,
     peerLastReadAt: String?,
-    peerTyping: Boolean
+    peerTyping: Boolean,
+    isGroup: Boolean
 ): List<ChatRow> {
     val rows = ArrayList<ChatRow>(messages.size + pending.size + 8)
     val myNewest = messages.lastOrNull { it.senderId == myId }
@@ -116,7 +125,7 @@ private fun buildChatRows(
         val mine = cur.senderId == myId
         val clusterTop = daySep || !isSameChatCluster(prev, cur)
         val clusterBottom = next == null || needsDaySeparator(cur, next) || !isSameChatCluster(cur, next)
-        val receipt = if (mine && cur.id == myNewest?.id && pending.isEmpty()) {
+        val receipt = if (!isGroup && mine && cur.id == myNewest?.id && pending.isEmpty()) {
             if (isSeenByPeer(cur, peerLastReadAt)) "Seen" else "Sent"
         } else null
         rows += ChatRow.Message(cur, mine, clusterTop, clusterBottom || receipt != null, receipt)
@@ -129,7 +138,7 @@ private fun buildChatRows(
     return rows
 }
 
-/** Full conversation with a group mate. [onBack] is null in the tablet two-pane layout. */
+/** [onBack] is null in the tablet two-pane layout. */
 @Composable
 fun ChatConversation(
     threadId: String,
@@ -141,6 +150,8 @@ fun ChatConversation(
     val thread = inbox.thread(threadId)
     val conv = inbox.conversation(threadId)
     val peer = thread?.peer
+    val isGroup = thread?.isGroup == true
+    val canSend = conv.canSend && thread?.canSend == true
     val myId = state.currentUser?.id
     val peerTyping = inbox.isPeerTyping(threadId)
 
@@ -161,8 +172,9 @@ fun ChatConversation(
     }
     if (onBack != null) BackHandler(onBack = onBack)
 
-    val rows = remember(conv.messages, conv.pending, myId, conv.peerLastReadAt, peerTyping) {
-        buildChatRows(conv.messages, conv.pending, myId, conv.peerLastReadAt ?: thread?.peerLastReadAt, peerTyping)
+    val readAt = conv.peerLastReadAt ?: thread?.peerLastReadAt
+    val rows = remember(conv.messages, conv.pending, myId, readAt, peerTyping, isGroup) {
+        buildChatRows(conv.messages, conv.pending, myId, readAt, peerTyping, isGroup)
     }
     val displayRows = remember(rows) { rows.asReversed() }
     // Only messages that arrive after the first load animate in.
@@ -177,7 +189,7 @@ fun ChatConversation(
             onDismissRequest = { confirmDeleteMessage = null },
             icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("Delete message?") },
-            text = { Text("It will be removed for both of you.") },
+            text = { Text(if (isGroup) "It will be removed for everyone in the group." else "It will be removed for both of you.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDeleteMessage = null
@@ -190,6 +202,7 @@ fun ChatConversation(
     if (confirmRemove) {
         RemoveChatDialog(
             peerName = peer?.displayName?.ifBlank { peer.username } ?: "this person",
+            isGroup = isGroup,
             onConfirm = {
                 confirmRemove = false
                 vm.removeChat(threadId)
@@ -215,14 +228,32 @@ fun ChatConversation(
             .background(MaterialTheme.colorScheme.background)
     ) {
         ChatHeader(
-            peer = peer,
+            thread = thread,
             serverUrl = state.serverUrl,
             typing = peerTyping,
             connected = inbox.connected,
             onBack = onBack,
             standalone = onBack != null,
+            onMute = { muted -> vm.inbox.setMuted(threadId, muted, vm::showError) },
             onRemove = { confirmRemove = true }
         )
+        if (thread == null) {
+            if (conv.error != null) {
+                InboxEmptyState(
+                    icon = Icons.Rounded.ErrorOutline,
+                    title = "Couldn't open chat",
+                    message = conv.error,
+                    actionLabel = "Retry",
+                    onAction = { vm.inbox.openConversation(threadId) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                }
+            }
+            return@Column
+        }
 
         AnimatedVisibility(
             visible = conv.error != null,
@@ -257,8 +288,8 @@ fun ChatConversation(
                     } else {
                         InboxEmptyState(
                             icon = Icons.Rounded.WavingHand,
-                            title = "Say hi to ${peer?.displayName?.ifBlank { null } ?: "your group mate"}",
-                            message = "Messages are private between the two of you.",
+                            title = if (isGroup) "Start the group chat" else "Say hi to ${peer?.displayName?.ifBlank { null } ?: "your group mate"}",
+                            message = if (isGroup) "Everyone in ${thread.peer.displayName} can see messages here." else "Messages are private between the two of you.",
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -277,11 +308,16 @@ fun ChatConversation(
                                 is ChatRow.Day -> DaySeparator(row.label, Modifier.animateItem())
                                 is ChatRow.Message -> MessageBubbleRow(
                                     row = row,
-                                    peer = peer,
+                                    thread = thread,
+                                    myId = myId,
+                                    canReact = canSend,
                                     serverUrl = state.serverUrl,
                                     maxBubble = maxBubble,
                                     animateIn = row.msg.id !in initialIds,
                                     onDelete = { confirmDeleteMessage = row.msg.id },
+                                    onReact = { emoji ->
+                                        vm.inbox.setReaction(threadId, row.msg.id, row.msg.toggleReaction(myId, emoji), vm::showError)
+                                    },
                                     modifier = Modifier.animateItem()
                                 )
                                 is ChatRow.Pending -> PendingBubbleRow(
@@ -292,7 +328,7 @@ fun ChatConversation(
                                     onDiscard = { vm.inbox.discardPending(threadId, row.pending.clientId) },
                                     modifier = Modifier.animateItem()
                                 )
-                                ChatRow.Typing -> TypingBubble(peer, state.serverUrl, Modifier.animateItem())
+                                ChatRow.Typing -> TypingBubble(peer.takeUnless { isGroup }, state.serverUrl, Modifier.animateItem())
                             }
                         }
                         if (conv.loadingOlder) {
@@ -307,7 +343,7 @@ fun ChatConversation(
             }
         }
 
-        if (conv.canSend && (thread?.canSend != false)) {
+        if (canSend) {
             ChatComposer(
                 onTyping = { typing -> vm.inbox.setTyping(threadId, typing) },
                 onSend = { text ->
@@ -330,7 +366,8 @@ fun ChatConversation(
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "You can't reply because you no longer share a group with ${peer?.displayName ?: "this person"}.",
+                        if (isGroup) "You can't send messages to this group."
+                        else "You can't reply because you no longer share a group with ${peer?.displayName ?: "this person"}.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -342,14 +379,18 @@ fun ChatConversation(
 
 @Composable
 private fun ChatHeader(
-    peer: ChatPeerDto?,
+    thread: ChatThreadDto?,
     serverUrl: String,
     typing: Boolean,
     connected: Boolean,
     onBack: (() -> Unit)?,
     standalone: Boolean,
+    onMute: (Boolean) -> Unit,
     onRemove: () -> Unit
 ) {
+    val peer = thread?.peer
+    val isGroup = thread?.isGroup == true
+    val muted = thread?.muted == true
     var menuOpen by remember { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -368,13 +409,8 @@ private fun ChatHeader(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
             }
-            if (peer != null) {
-                MemberAvatar(
-                    displayName = peer.displayName,
-                    colorHex = peer.avatarColor,
-                    avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, peer.avatarUrl),
-                    size = 38.dp
-                )
+            if (thread != null) {
+                ChatAvatar(thread, serverUrl, 38.dp)
                 Spacer(Modifier.width(8.dp))
             }
             Column(Modifier.weight(1f)) {
@@ -396,30 +432,43 @@ private fun ChatHeader(
                         0 -> Row(verticalAlignment = Alignment.CenterVertically) {
                             TypingDots(color = MaterialTheme.colorScheme.primary, dotSize = 5.dp)
                             Spacer(Modifier.width(6.dp))
-                            Text("typing…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(if (isGroup) "Someone is typing…" else "typing…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
                         1 -> Text("Connecting…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else -> Text(
-                            peer?.username?.let { "@$it" } ?: "",
+                            if (isGroup) "Group chat" else peer?.username?.takeIf { it.isNotBlank() }?.let { "Direct · @$it" } ?: "Direct message",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
-            Icon(
-                Icons.Rounded.Lock,
-                contentDescription = "Private conversation",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-            )
+            if (thread == null) return@Row
+            if (muted || !isGroup) {
+                Icon(
+                    if (muted) Icons.Rounded.NotificationsOff else Icons.Rounded.Lock,
+                    contentDescription = if (muted) "Muted" else "Private conversation",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = "More")
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("Remove conversation", color = MaterialTheme.colorScheme.error) },
+                        text = { Text(if (muted) "Unmute notifications" else "Mute notifications") },
+                        leadingIcon = { Icon(if (muted) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onMute(!muted)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (isGroup) "Clear history" else "Remove conversation", color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                         onClick = {
                             menuOpen = false
@@ -469,11 +518,14 @@ private fun bubbleShape(mine: Boolean, clusterTop: Boolean, clusterBottom: Boole
 @Composable
 private fun MessageBubbleRow(
     row: ChatRow.Message,
-    peer: ChatPeerDto?,
+    thread: ChatThreadDto,
+    myId: String?,
+    canReact: Boolean,
     serverUrl: String,
     maxBubble: androidx.compose.ui.unit.Dp,
     animateIn: Boolean,
     onDelete: () -> Unit,
+    onReact: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -481,6 +533,8 @@ private fun MessageBubbleRow(
     var menuOpen by remember { mutableStateOf(false) }
     val visibleState = remember(row.msg.id) { MutableTransitionState(!animateIn).apply { targetState = true } }
     val primary = MaterialTheme.colorScheme.primary
+    val selectedReaction = row.msg.myReaction(myId)
+    val indent = if (row.mine || thread.isGroup) 0.dp else 34.dp
 
     Column(
         modifier = modifier
@@ -488,6 +542,17 @@ private fun MessageBubbleRow(
             .padding(top = if (row.clusterTop) 8.dp else 2.dp),
         horizontalAlignment = if (row.mine) Alignment.End else Alignment.Start
     ) {
+        if (thread.isGroup && !row.mine && row.clusterTop) {
+            Text(
+                row.msg.groupSender(),
+                color = primary,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = maxBubble).padding(start = 5.dp, bottom = 3.dp)
+            )
+        }
         AnimatedVisibility(
             visibleState = visibleState,
             enter = fadeIn(tween(180)) + scaleIn(
@@ -496,18 +561,13 @@ private fun MessageBubbleRow(
             ) + slideInVertically(tween(220)) { it / 3 }
         ) {
             Row(verticalAlignment = Alignment.Bottom) {
-                if (!row.mine) {
-                    if (row.clusterBottom && peer != null) {
-                        MemberAvatar(
-                            displayName = peer.displayName,
-                            colorHex = peer.avatarColor,
-                            avatarFullUrl = AvatarImageCache.resolveFullUrl(serverUrl, peer.avatarUrl),
-                            size = 26.dp
-                        )
+                if (!row.mine && !thread.isGroup) {
+                    if (row.clusterBottom) {
+                        ChatAvatar(thread, serverUrl, 26.dp)
                     } else {
-                        Spacer(Modifier.width(34.dp))
+                        Spacer(Modifier.width(26.dp))
                     }
-                    Spacer(Modifier.width(2.dp))
+                    Spacer(Modifier.width(8.dp))
                 }
                 Box {
                     Surface(
@@ -533,6 +593,27 @@ private fun MessageBubbleRow(
                         )
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (canReact) {
+                            Row(Modifier.width(272.dp).padding(horizontal = 4.dp)) {
+                                chatReactionChoices.forEach { emoji ->
+                                    val selected = selectedReaction == emoji
+                                    Box(
+                                        Modifier.weight(1f)
+                                            .height(44.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) primary.copy(alpha = 0.20f) else Color.Transparent)
+                                            .selectable(selected) {
+                                                menuOpen = false
+                                                onReact(emoji)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(emoji, fontSize = 23.sp)
+                                    }
+                                }
+                            }
+                            HorizontalDivider(Modifier.padding(top = 6.dp))
+                        }
                         DropdownMenuItem(
                             text = { Text("Copy") },
                             leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
@@ -555,10 +636,19 @@ private fun MessageBubbleRow(
                 }
             }
         }
+        if (!row.msg.reactions.isNullOrEmpty()) {
+            ReactionChips(
+                message = row.msg,
+                selectedReaction = selectedReaction,
+                enabled = canReact,
+                onReact = onReact,
+                modifier = Modifier.padding(start = indent, top = 3.dp).widthIn(max = maxBubble)
+            )
+        }
         if (row.clusterBottom) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 3.dp, start = if (row.mine) 0.dp else 40.dp, end = 4.dp)
+                modifier = Modifier.padding(top = 3.dp, start = indent, end = 4.dp)
             ) {
                 Text(
                     chatClockTime(row.msg.createdAt),
@@ -579,6 +669,40 @@ private fun MessageBubbleRow(
                     Text(row.receipt, style = MaterialTheme.typography.labelSmall, color = tint)
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReactionChips(
+    message: ChatMessageDto,
+    selectedReaction: String?,
+    enabled: Boolean,
+    onReact: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val counts = remember(message.reactions) { message.reactions.orEmpty().groupingBy { it.emoji }.eachCount() }
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        counts.forEach { (emoji, count) ->
+            val selected = emoji == selectedReaction
+            val shape = RoundedCornerShape(20.dp)
+            Text(
+                "$emoji $count",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .clip(shape)
+                    .background(if (selected) primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface)
+                    .border(1.dp, if (selected) primary else MaterialTheme.colorScheme.outline, shape)
+                    .selectable(selected, enabled = enabled && emoji in chatReactionChoices) { onReact(emoji) }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            )
         }
     }
 }

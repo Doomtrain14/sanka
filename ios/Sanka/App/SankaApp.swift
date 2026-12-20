@@ -150,19 +150,12 @@ struct SankaRootShell: View {
                     set: { selectTab($0) }
                 )) {
                     ForEach(visibleTabs) { tab in
-                        NavigationStack {
-                            TabTransitionContainer(isActive: vm.activeTab == tab) {
-                                tabView(for: tab, isTablet: false)
+                        phoneTab(for: tab)
+                            .tabItem {
+                                Label(tab.rawValue, systemImage: vm.activeTab == tab ? tab.symbol : tab.outlinedSymbol)
                             }
-                            .toolbar(.hidden, for: .navigationBar)
-                            .toolbar(tab == .map && vm.mapImmersive ? .hidden : .visible, for: .tabBar)
-                            .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.mapImmersive)
-                        }
-                        .tabItem {
-                            Label(tab.rawValue, systemImage: vm.activeTab == tab ? tab.symbol : tab.outlinedSymbol)
-                        }
-                        .badge(badgeCount(for: tab))
-                        .tag(tab)
+                            .badge(badgeCount(for: tab))
+                            .tag(tab)
                     }
                 }
                 .tint(accent)
@@ -188,6 +181,7 @@ struct SankaRootShell: View {
                 }
                 .task(id: msg) {
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    guard !Task.isCancelled else { return }
                     await MainActor.run {
                         vm.errorMessage = nil
                         vm.bannerMessage = nil
@@ -269,8 +263,20 @@ struct SankaRootShell: View {
     }
 
     @ViewBuilder
-    private func tabContent(isTablet: Bool) -> some View {
-        tabView(for: vm.activeTab, isTablet: isTablet)
+    private func phoneTab(for tab: SankaTab) -> some View {
+        if tab == .inbox {
+            // Inbox owns a data-driven stack so a route survives its tab's first appearance.
+            InboxView(vm: vm, inbox: inbox, isTablet: false)
+        } else {
+            NavigationStack {
+                TabTransitionContainer(isActive: vm.activeTab == tab) {
+                    tabView(for: tab, isTablet: false)
+                }
+                .toolbar(.hidden, for: .navigationBar)
+                .toolbar(tab == .map && vm.mapImmersive ? .hidden : .visible, for: .tabBar)
+                .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.mapImmersive)
+            }
+        }
     }
 
     @ViewBuilder

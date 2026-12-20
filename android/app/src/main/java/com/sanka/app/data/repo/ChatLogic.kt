@@ -1,6 +1,6 @@
 package com.sanka.app.data.repo
 
-import com.sanka.app.data.model.ChatMessageDto
+import com.sanka.app.data.model.*
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -8,6 +8,106 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+
+internal val chatReactionChoices = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+
+internal fun ChatMessageDto.myReaction(userId: String?): String? =
+    reactions?.firstOrNull { it.userId == userId }?.emoji
+
+internal fun ChatMessageDto.toggleReaction(userId: String?, emoji: String): String =
+    if (myReaction(userId) == emoji) "" else emoji
+
+internal fun ChatMessageDto.groupSender(): String = senderName?.takeIf { it.isNotBlank() } ?: "Member"
+
+internal fun ChatThreadDto.preview(myId: String?): String {
+    val last = lastMessage ?: return if (isGroup) "Start the group chat" else "Say hi 👋"
+    return when {
+        last.senderId == myId -> "You: ${last.body}"
+        isGroup -> "${last.groupSender()}: ${last.body}"
+        else -> last.body
+    }
+}
+
+internal fun InboxState.withReaction(event: ChatReactionEvent): InboxState {
+    fun ChatMessageDto.updated() = if (id == event.messageId) copy(reactions = event.reactions) else this
+    val conversation = conversations[event.threadId]
+    return copy(
+        threads = threads.map {
+            if (it.id == event.threadId) it.copy(lastMessage = it.lastMessage?.updated()) else it
+        },
+        conversations = if (conversation == null) conversations else conversations + (
+            event.threadId to conversation.copy(messages = conversation.messages.map { it.updated() })
+        )
+    )
+}
+
+internal fun InboxState.withMute(event: ChatMutedEvent): InboxState =
+    copy(threads = threads.map { if (it.id == event.threadId) it.copy(muted = event.muted) else it })
+
+internal fun ChatThreadDto.shouldAlert(visibleThreadId: String?): Boolean =
+    !muted && unreadCount > 0 && id != visibleThreadId
+
+internal fun InboxState.withMessage(event: ChatMessageEvent, mine: Boolean, viewing: Boolean): InboxState {
+    val id = event.threadId
+    val existing = thread(id)
+    val groupId = event.groupId?.takeIf { it.isNotBlank() } ?: existing?.groupId
+    val peer = if (groupId != null) {
+        val group = existing?.peer?.takeIf { existing.isGroup } ?: ChatPeerDto(groupId, displayName = "Group chat")
+        group.copy(displayName = event.groupName?.takeIf { it.isNotBlank() } ?: group.displayName)
+    } else existing?.peer ?: event.sender
+    val message = if (groupId != null && event.message.senderName.isNullOrBlank() && event.sender.userId == event.message.senderId) {
+        event.message.copy(senderName = event.sender.displayName.ifBlank { event.sender.username })
+    } else event.message
+    val updated = (existing ?: ChatThreadDto(id = id, peer = peer)).copy(
+        peer = peer,
+        groupId = groupId,
+        muted = event.muted ?: existing?.muted ?: false,
+        lastMessage = message,
+        updatedAt = message.createdAt,
+        unreadCount = when {
+            mine || viewing -> 0
+            existing?.lastMessage?.id == message.id -> existing.unreadCount
+            else -> (existing?.unreadCount ?: 0) + 1
+        }
+    )
+    val conversation = conversation(id)
+    return copy(
+        threads = listOf(updated) + threads.filterNot { it.id == id },
+        conversations = conversations + (id to conversation.copy(
+            messages = mergeChatMessages(conversation.messages, listOf(message)),
+            pending = if (mine && message.clientId != null) {
+                conversation.pending.filterNot { it.clientId == message.clientId }
+            } else conversation.pending
+        )),
+        typingUntil = if (mine) typingUntil else typingUntil - id
+    )
+}
+
+/** Server lists omit unused DMs but always include active groups, even those with no history. */
+internal fun InboxState.withThreads(fetched: List<ChatThreadDto>): InboxState {
+    val fetchedIds = fetched.mapTo(mutableSetOf()) { it.id }
+    val extras = threads.filter { !it.isGroup && it.lastMessage == null && it.id !in fetchedIds }
+    val removed = threads.filter { it.isGroup && it.id !in fetchedIds }.map { it.id }
+    return copy(
+        threads = fetched + extras,
+        conversations = conversations - removed,
+        typingUntil = typingUntil - removed,
+        loadingThreads = false,
+        loadedThreads = true
+    )
+}
+
+internal fun InboxState.withoutHistory(threadId: String, keepGroup: Boolean): InboxState = copy(
+    threads = threads.mapNotNull {
+        when {
+            it.id != threadId -> it
+            it.isGroup && keepGroup -> it.copy(lastMessage = null, unreadCount = 0)
+            else -> null
+        }
+    },
+    conversations = conversations - threadId,
+    typingUntil = typingUntil - threadId
+)
 
 /** Parses server RFC 3339 timestamps (variable fraction digits, `Z` or numeric offsets). */
 fun parseServerInstant(iso: String?): Instant? {

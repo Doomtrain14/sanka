@@ -10,53 +10,69 @@ struct SettingsView: View {
     @State private var showChangeUsername = false
     @State private var newUsername = ""
     @State private var pickedPhotoItem: PhotosPickerItem?
+    @State private var showTrackingOptions = false
 
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
     }
 
+    private func trackingSwitch(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityHint(detail)
+        }
+    }
+
     private var trackingOptions: some View {
-        DisclosureGroup {
-            VStack(alignment: .leading, spacing: 12) {
-                Toggle(isOn: Binding(get: { vm.highPrecision }, set: vm.setHighPrecision)) {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation { showTrackingOptions.toggle() }
+            } label: {
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("High precision GPS")
-                        Text("More detailed routes, higher battery use.").font(.caption).foregroundStyle(.secondary)
+                        Text("Tracking options").fontWeight(.medium)
+                        if vm.trackingEnabled {
+                            Text("\(vm.highPrecision ? "High precision" : "Standard") · Live updates \(vm.liveBackground ? "on" : "off") · Requests \(vm.allowLocationRequests ? "on" : "off")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: showTrackingOptions ? "chevron.up" : "chevron.down")
+                        .foregroundStyle(SankaColors.brandPrimary)
                 }
-                Toggle(isOn: Binding(get: { vm.liveBackground }, set: vm.setLiveBackground)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Live background updates")
-                        Text("Update as you move with Sanka closed. Rest while stationary.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(!vm.trackingEnabled)
-                Toggle(isOn: Binding(get: { vm.allowLocationRequests }, set: vm.setLocationRequests)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Allow one-time location requests")
-                        Text("People you share with can refresh your location, activity and battery. Not saved to journeys.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(!vm.canAnswerLocationRequests && !vm.allowLocationRequests)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showTrackingOptions ? "Expanded" : "Collapsed")
+            if showTrackingOptions {
+                trackingSwitch("High precision GPS", detail: "More detailed routes, higher battery use.",
+                               isOn: Binding(get: { vm.highPrecision }, set: vm.setHighPrecision))
+                trackingSwitch("Live background updates", detail: "Update as you move with Sanka closed. Rest while stationary.",
+                               isOn: Binding(get: { vm.liveBackground }, set: vm.setLiveBackground))
+                    .disabled(!vm.trackingEnabled)
+                trackingSwitch("Allow one-time location requests",
+                               detail: "People you share with can refresh your location, activity and battery. Not saved to journeys.",
+                               isOn: Binding(get: { vm.allowLocationRequests }, set: vm.setLocationRequests))
+                    .disabled(!vm.canAnswerLocationRequests && !vm.allowLocationRequests)
                 if !vm.canAnswerLocationRequests {
                     Text("Requests need HTTPS, background tracking, live updates, and Always and Precise Location access.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.top, 8)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Tracking options").fontWeight(.medium)
-                if vm.trackingEnabled {
-                    Text("\(vm.highPrecision ? "High precision" : "Standard") · Live updates \(vm.liveBackground ? "on" : "off") · Requests \(vm.allowLocationRequests ? "on" : "off")")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(minHeight: 44)
         }
         .font(.subheadline)
         .tint(SankaColors.brandPrimary)
