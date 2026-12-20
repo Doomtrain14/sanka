@@ -63,6 +63,12 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 - **People List Rows**: soft filled rows like iOS, outlined only when focused; you are always listed first.
 - **Cards & Sheets**: `20pt` corner radius, `16pt` internal padding, `1pt` subtle border for visual sharpness in both light and dark modes.
 
+## Web appearance
+
+The admin console, invitation form, privacy policy, terms and support pages share `backend/internal/web/static/web.css` and `appearance.js`. They default to **System**, including on the first visit after the redesign. The previous toggle saved Light automatically, so its value is not imported. An explicit System, Light or Dark choice applies across pages on the same server. Only System follows device appearance changes.
+
+Use backdrop blur on navigation, panels and dialogs, not on each row or field. Keep text legible over the landscape in both palettes. Provide opaque surfaces when blur is unavailable or transparency is reduced. Keep primary buttons 48 CSS pixels tall, touch targets at least 44 pixels and form text at least 16 pixels. Label important actions directly and separate destructive actions from routine ones.
+
 ## Motion & Animations
 
 - **Launch**: the system splash is just the canvas color; the logo then builds itself from the icon's shapes over 1.3 s (radar rings spring out, the S-pin drops in with a bounce and its shadow spreads, the friend dots orbit into place, the blue eye pops, a sonar pulse goes out) and zooms away (1.25x, fading) to reveal the map. Once per app start; skipped with Reduce Motion (iOS) or animations off (Android).

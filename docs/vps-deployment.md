@@ -84,10 +84,11 @@ curl -s https://sanka.yourdomain.com/api/v1/system/status
 
 ### Option A — In Your Browser (Recommended)
 1. Open **`https://sanka.yourdomain.com/`** (or **`https://sanka.yourdomain.com/admin`**) in any browser.
-2. Because the server is fresh (`initialized: false`), Sanka automatically shows **Create First Admin Account**.
+2. Because the server is fresh (`initialized: false`), Sanka automatically shows **Set up Sanka**.
 3. Submit your Admin username, display name, and password — you are **automatically signed in and redirected to `/admin`**.
-4. From the **`/admin`** dashboard (Light or Dark mode), you can:
-   - Directly **Create Users** or generate expiring **Invite Links** (`https://sanka.yourdomain.com/invite/...` + `SNK-XXXX-XXXX` short codes).
+4. From the **`/admin`** dashboard, you can:
+   - Choose **Create user** to add an account directly, or **New invite** to generate an expiring link (`https://sanka.yourdomain.com/invite/...`) and a short code (`SNK-XXXX-XXXX`).
+   - Open the account menu at the top right to sign out, enable automatic refresh or choose **System** (default), **Light** or **Dark**. Appearance is shared with the other web pages on this server.
    - View signup graphs, live WebSocket connections, and **Activity Logs** (with manual clear and auto-clear after N days).
    - Manage accounts (suspend/reactivate, reset passwords, assign roles) — while Sanka strictly enforces **Zero-Trust Admin Privacy** (admins have zero visibility into user locations, paths, or device telemetry).
 

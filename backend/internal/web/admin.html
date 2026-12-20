@@ -1,1516 +1,88 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Sanka Admin Console</title>
   <link rel="icon" type="image/png" href="/static/favicon-64.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <style>
-    @font-face {
-      font-family: "Outfit";
-      src: url("/static/outfit_variable.ttf") format("truetype");
-      font-weight: 100 900;
-      font-style: normal;
-      font-display: swap;
-    }
-
-    :root, html[data-theme="light"] {
-      color-scheme: light;
-      --brand: #0D9488;
-      --brand-pressed: #0F766E;
-      --brand-fg: #FFFFFF;
-      --indigo: #4F46E5;
-      --emerald: #10B981;
-      --amber: #F59E0B;
-      --rose: #F43F5E;
-      --sky: #0284C7;
-      --violet: #8B5CF6;
-
-      --canvas: #EBF2F8;
-      --surface: #FFFFFF;
-      --elevated: rgba(241, 245, 249, 0.72);
-      --input-bg: rgba(248, 250, 252, 0.78);
-      --hover-surface: rgba(255, 255, 255, 0.92);
-      --btn-sec-hover: rgba(226, 232, 240, 0.85);
-      --border: rgba(203, 213, 225, 0.75);
-      --text: #0F172A;
-      --text-secondary: #475569;
-      --text-muted: #94A3B8;
-      --glass-sidebar: rgba(255, 255, 255, 0.68);
-      --glass-topbar: rgba(248, 250, 252, 0.66);
-      --glass-pill: rgba(255, 255, 255, 0.78);
-      --map-stroke: rgba(13, 148, 136, 0.16);
-      --map-road: rgba(79, 70, 229, 0.13);
-      --map-grid: rgba(15, 23, 42, 0.045);
-      --privacy-bg: rgba(13, 148, 136, 0.09);
-      --privacy-border: rgba(13, 148, 136, 0.22);
-      --privacy-text: #115E59;
-
-      --radius-card: 20px;
-      --radius-btn: 14px;
-      --radius-pill: 999px;
-      --shadow-card: 0 8px 30px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
-      --shadow-float: 0 18px 44px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
-    }
-
-    html[data-theme="dark"] {
-      color-scheme: dark;
-      --brand: #2DD4BF;
-      --brand-pressed: #14B8A6;
-      --brand-fg: #0B1120;
-      --indigo: #818CF8;
-      --emerald: #34D399;
-      --amber: #FBBF24;
-      --rose: #FB7185;
-      --sky: #38BDF8;
-      --violet: #A78BFA;
-
-      --canvas: #060C1A;
-      --surface: #131C31;
-      --elevated: rgba(30, 41, 59, 0.68);
-      --input-bg: rgba(15, 23, 42, 0.72);
-      --hover-surface: rgba(30, 41, 59, 0.90);
-      --btn-sec-hover: rgba(51, 65, 85, 0.85);
-      --border: rgba(148, 163, 184, 0.20);
-      --text: #F8FAFC;
-      --text-secondary: #94A3B8;
-      --text-muted: #64748B;
-      --glass-sidebar: rgba(15, 23, 42, 0.68);
-      --glass-topbar: rgba(11, 17, 32, 0.66);
-      --glass-pill: rgba(19, 28, 49, 0.78);
-      --map-stroke: rgba(45, 212, 191, 0.16);
-      --map-road: rgba(129, 140, 248, 0.14);
-      --map-grid: rgba(148, 163, 184, 0.055);
-      --privacy-bg: rgba(45, 212, 191, 0.10);
-      --privacy-border: rgba(45, 212, 191, 0.24);
-      --privacy-text: #99F6E4;
-
-      --shadow-card: 0 12px 34px rgba(0, 0, 0, 0.36);
-      --shadow-float: 0 22px 54px rgba(0, 0, 0, 0.56);
-    }
-
-    html[data-theme="dark"] .btn-primary { color: #0B1120; }
-    html[data-theme="dark"] .nav-btn.active { color: var(--brand); }
-    html[data-theme="dark"] .nav-btn.active .nav-badge { color: var(--brand); }
-    html[data-theme="dark"] .bottom-nav { background: rgba(19, 28, 49, 0.92); }
-    html[data-theme="dark"] .bottom-nav button.active { color: var(--brand); }
-    html[data-theme="dark"] .tint-teal .stat-label { color: #2DD4BF; }
-    html[data-theme="dark"] .tint-emerald .stat-label { color: #34D399; }
-    html[data-theme="dark"] .tint-indigo .stat-label { color: #818CF8; }
-    html[data-theme="dark"] .tint-amber .stat-label { color: #FBBF24; }
-    html[data-theme="dark"] .tint-violet .stat-label { color: #A78BFA; }
-    html[data-theme="dark"] .pill-ok { color: #34D399; }
-    html[data-theme="dark"] .pill-warn { color: #FBBF24; }
-    html[data-theme="dark"] .pill-danger { color: #FB7185; }
-    html[data-theme="dark"] .pill-teal { color: #2DD4BF; }
-    html[data-theme="dark"] .pill-indigo { color: #A5B4FC; }
-    html[data-theme="dark"] .pill-violet { color: #C4B5FD; }
-    html[data-theme="dark"] .pill-muted { background: #27354D; color: #CBD5E1; }
-    html[data-theme="dark"] .toast { background: #1E293B; border: 1px solid #334155; }
-    html[data-theme="dark"] .error-banner { color: #FDA4AF; }
-    html[data-theme="dark"] .btn-danger { color: #FB7185; }
-    html[data-theme="dark"] .avatar { border-color: #1E293B; }
-
-    /* ---- Ambient iOS Map & Luminous Terrain Backdrop for Glass Blur ---- */
-    .ambient-mesh {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      pointer-events: none;
-      overflow: hidden;
-      background:
-        radial-gradient(circle at 12% 16%, rgba(13, 148, 136, 0.26), transparent 44%),
-        radial-gradient(circle at 86% 18%, rgba(79, 70, 229, 0.22), transparent 46%),
-        radial-gradient(circle at 72% 84%, rgba(234, 67, 53, 0.14), transparent 42%),
-        radial-gradient(circle at 22% 82%, rgba(56, 189, 248, 0.22), transparent 46%),
-        var(--canvas);
-    }
-    .ambient-map-svg {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      opacity: 0.9;
-    }
-    .mesh-orb {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(78px);
-      opacity: 0.52;
-      animation: orbDrift 18s ease-in-out infinite alternate;
-    }
-    .mesh-orb.o1 { width: 460px; height: 460px; top: -120px; left: -80px; background: rgba(13, 148, 136, 0.32); }
-    .mesh-orb.o2 { width: 440px; height: 440px; top: 14%; right: -100px; background: rgba(79, 70, 229, 0.26); animation-delay: -5s; }
-    .mesh-orb.o3 { width: 400px; height: 400px; bottom: -110px; left: 30%; background: rgba(14, 165, 233, 0.24); animation-delay: -11s; }
-    html[data-theme="dark"] .mesh-orb { opacity: 0.42; }
-    html[data-theme="dark"] .mesh-orb.o1 { background: rgba(45, 212, 191, 0.26); }
-    html[data-theme="dark"] .mesh-orb.o2 { background: rgba(129, 140, 248, 0.28); }
-    html[data-theme="dark"] .mesh-orb.o3 { background: rgba(56, 189, 248, 0.22); }
-
-    /* ---- Fully Themed Form Controls, Custom Dropdowns, Scrollbars & Glass Popover Menus ---- */
-    .input, .select {
-      background: var(--input-bg) !important;
-      color: var(--text) !important;
-      border-color: var(--border) !important;
-    }
-    .select {
-      appearance: none;
-      -webkit-appearance: none;
-      padding-right: 38px !important;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important;
-      background-repeat: no-repeat !important;
-      background-position: right 12px center !important;
-      cursor: pointer;
-    }
-    .select option {
-      background-color: var(--surface);
-      color: var(--text);
-    }
-    ::-webkit-scrollbar { width: 8px; height: 8px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
-
-    /* Icon-only glass action buttons + hover tooltips */
-    .icon-btn {
-      position: relative;
-      width: 36px;
-      height: 36px;
-      border-radius: 11px;
-      border: 1px solid var(--border);
-      background: var(--glass-pill);
-      color: var(--text-secondary);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      transition: transform 0.14s ease, background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
-    }
-    .icon-btn:hover {
-      background: var(--hover-surface);
-      color: var(--text);
-      border-color: var(--brand);
-      transform: translateY(-1px);
-    }
-    .icon-btn.accent { color: var(--indigo); }
-    .icon-btn.danger:hover { color: #E11D48; border-color: rgba(244, 63, 94, 0.45); background: rgba(244, 63, 94, 0.10); }
-    .icon-btn[data-tip]::after {
-      content: attr(data-tip);
-      position: absolute;
-      bottom: calc(100% + 8px);
-      left: 50%;
-      transform: translateX(-50%) translateY(4px);
-      padding: 5px 9px;
-      border-radius: 8px;
-      background: #0F172A;
-      color: #F8FAFC;
-      font-size: 11.5px;
-      font-weight: 600;
-      white-space: nowrap;
-      opacity: 0;
-      pointer-events: none;
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
-      transition: opacity 0.16s ease, transform 0.16s ease;
-      z-index: 40;
-    }
-    html[data-theme="dark"] .icon-btn[data-tip]::after {
-      background: #F8FAFC;
-      color: #0F172A;
-    }
-    .icon-btn[data-tip]:hover::after, .icon-btn[data-tip]:focus-visible::after {
-      opacity: 1;
-      transform: translateX(-50%) translateY(0);
-    }
-
-    /* Floating iOS Frosted Glass Overflow Action Menu */
-    .action-menu {
-      position: fixed;
-      z-index: 70;
-      min-width: 204px;
-      padding: 6px;
-      border-radius: 16px;
-      background: rgba(255, 255, 255, 0.86);
-      backdrop-filter: blur(26px) saturate(190%);
-      -webkit-backdrop-filter: blur(26px) saturate(190%);
-      border: 1px solid rgba(255, 255, 255, 0.9);
-      box-shadow: var(--shadow-float);
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      animation: modalSpring 0.18s cubic-bezier(0.34, 1.4, 0.64, 1);
-    }
-    html[data-theme="dark"] .action-menu {
-      background: rgba(19, 28, 49, 0.90);
-      border-color: rgba(148, 163, 184, 0.22);
-    }
-    .action-menu button {
-      width: 100%;
-      border: none;
-      background: transparent;
-      color: var(--text);
-      padding: 9px 11px;
-      border-radius: 11px;
-      font-size: 13.5px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      cursor: pointer;
-      text-align: left;
-      transition: background 0.14s ease;
-    }
-    .action-menu button:hover { background: var(--elevated); }
-    .action-menu button.danger { color: #E11D48; }
-    html[data-theme="dark"] .action-menu button.danger { color: #FB7185; }
-    .action-menu button.danger:hover { background: rgba(244, 63, 94, 0.12); }
-    .action-menu .menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
-
-    /* Subtle Decorative Header Banner for Non-Overview Tabs */
-    .section-banner {
-      position: relative;
-      overflow: hidden;
-      border-radius: 20px;
-      padding: 18px 22px;
-      margin-bottom: 16px;
-      background: linear-gradient(135deg, rgba(13, 148, 136, 0.11), rgba(79, 70, 229, 0.08) 58%, rgba(255, 255, 255, 0.66));
-      backdrop-filter: blur(22px) saturate(185%);
-      -webkit-backdrop-filter: blur(22px) saturate(185%);
-      border: 1px solid rgba(255, 255, 255, 0.8);
-      box-shadow: var(--shadow-card);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    html[data-theme="dark"] .section-banner {
-      background: linear-gradient(135deg, rgba(45, 212, 191, 0.12), rgba(129, 140, 248, 0.10) 58%, rgba(19, 28, 49, 0.72));
-      border-color: rgba(148, 163, 184, 0.18);
-    }
-    .section-banner-art {
-      position: absolute;
-      right: -12px;
-      top: -16px;
-      width: 220px;
-      height: 120px;
-      opacity: 0.16;
-      pointer-events: none;
-    }
-    @keyframes orbDrift {
-      0% { transform: translate3d(0, 0, 0) scale(1); }
-      100% { transform: translate3d(38px, 26px, 0) scale(1.08); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .mesh-orb, .stat-cell, .card, .tab-panel { animation: none !important; transition: none !important; }
-    }
-
-    /* ---- Animated Vector Sun / Moon Capsule Switch ---- */
-    .theme-switch {
-      position: relative;
-      width: 64px;
-      height: 34px;
-      padding: 4px 5px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: linear-gradient(135deg, rgba(255, 255, 255, 0.85), rgba(241, 245, 249, 0.78));
-      backdrop-filter: blur(20px) saturate(180%);
-      -webkit-backdrop-filter: blur(20px) saturate(180%);
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: space-between;
-      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-      transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-      flex-shrink: 0;
-    }
-    html[data-theme="dark"] .theme-switch {
-      background: linear-gradient(135deg, rgba(30, 41, 59, 0.88), rgba(15, 23, 42, 0.88));
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    }
-    .theme-switch .ts-thumb {
-      position: absolute;
-      top: 3px;
-      left: 3px;
-      width: 26px;
-      height: 26px;
-      border-radius: 50%;
-      background: linear-gradient(145deg, #FFFFFF, #F1F5F9);
-      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16);
-      transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.3s ease;
-    }
-    html[data-theme="dark"] .theme-switch .ts-thumb {
-      transform: translateX(30px);
-      background: linear-gradient(145deg, #334155, #1E293B);
-      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.48);
-    }
-    .theme-switch .ts-icon {
-      width: 22px;
-      height: 22px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 1;
-      transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.25s ease, color 0.25s ease;
-    }
-    .theme-switch .ts-sun { color: #F59E0B; transform: scale(1) rotate(0deg); opacity: 1; }
-    .theme-switch .ts-moon { color: #6366F1; transform: scale(0.8) rotate(-25deg); opacity: 0.42; }
-    html[data-theme="dark"] .theme-switch .ts-sun { opacity: 0.38; transform: scale(0.8) rotate(45deg); color: #FBBF24; }
-    html[data-theme="dark"] .theme-switch .ts-moon { opacity: 1; transform: scale(1) rotate(0deg); color: #A5B4FC; }
-
-    .floating-theme-toggle {
-      position: fixed;
-      top: 18px;
-      right: 18px;
-      z-index: 20;
-    }
-
-    /* ---- iOS Frosted Glass Surfaces & Micro-Animations ---- */
-    .app-shell { position: relative; z-index: 1; }
-    .card {
-      background: rgba(255, 255, 255, 0.74) !important;
-      backdrop-filter: blur(26px) saturate(185%);
-      -webkit-backdrop-filter: blur(26px) saturate(185%);
-      border: 1px solid rgba(255, 255, 255, 0.85) !important;
-      box-shadow: 0 10px 32px rgba(15, 23, 42, 0.055), 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
-      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
-    }
-    html[data-theme="dark"] .card {
-      background: rgba(19, 28, 49, 0.72) !important;
-      border: 1px solid rgba(148, 163, 184, 0.16) !important;
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.07) !important;
-    }
-    .sidebar {
-      background: rgba(255, 255, 255, 0.72) !important;
-      backdrop-filter: blur(28px) saturate(190%) !important;
-      -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
-    }
-    html[data-theme="dark"] .sidebar {
-      background: rgba(19, 28, 49, 0.74) !important;
-    }
-    .topbar {
-      background: rgba(248, 250, 252, 0.70) !important;
-      backdrop-filter: blur(24px) saturate(185%) !important;
-      -webkit-backdrop-filter: blur(24px) saturate(185%) !important;
-    }
-    html[data-theme="dark"] .topbar {
-      background: rgba(11, 17, 32, 0.72) !important;
-    }
-    .modal-card {
-      background: rgba(255, 255, 255, 0.86) !important;
-      backdrop-filter: blur(28px) saturate(190%) !important;
-      -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
-      animation: modalSpring 0.26s cubic-bezier(0.34, 1.4, 0.64, 1) !important;
-    }
-    html[data-theme="dark"] .modal-card {
-      background: rgba(19, 28, 49, 0.88) !important;
-    }
-    @keyframes modalSpring {
-      from { opacity: 0; transform: translateY(10px) scale(0.95); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
-    }
-
-    .tab-panel {
-      animation: tabReveal 0.34s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    @keyframes tabReveal {
-      from { opacity: 0; transform: translateY(10px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    /* ---- Hero Overview Glass Banner with Subtle Contour Graphic ---- */
-    .hero-banner {
-      position: relative;
-      overflow: hidden;
-      border-radius: 22px;
-      padding: 22px 24px;
-      margin-bottom: 18px;
-      background: linear-gradient(135deg, rgba(13, 148, 136, 0.13), rgba(79, 70, 229, 0.09) 60%, rgba(255, 255, 255, 0.72));
-      backdrop-filter: blur(24px) saturate(180%);
-      -webkit-backdrop-filter: blur(24px) saturate(180%);
-      border: 1px solid rgba(13, 148, 136, 0.22);
-      box-shadow: 0 12px 32px rgba(13, 148, 136, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.75);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-    }
-    html[data-theme="dark"] .hero-banner {
-      background: linear-gradient(135deg, rgba(45, 212, 191, 0.14), rgba(129, 140, 248, 0.12) 60%, rgba(19, 28, 49, 0.76));
-      border-color: rgba(45, 212, 191, 0.24);
-      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    }
-    .hero-banner-bg {
-      position: absolute;
-      right: -18px;
-      top: -20px;
-      width: 340px;
-      height: 180px;
-      opacity: 0.18;
-      pointer-events: none;
-    }
-    .hero-banner-content {
-      position: relative;
-      z-index: 1;
-      display: flex;
-      align-items: center;
-      gap: 14px;
-    }
-    .hero-banner-content img {
-      width: 48px;
-      height: 48px;
-      border-radius: 14px;
-      box-shadow: 0 10px 22px rgba(13, 148, 136, 0.24);
-    }
-    .live-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 4px 11px;
-      border-radius: 999px;
-      background: rgba(16, 185, 129, 0.14);
-      color: #047857;
-      font-size: 12px;
-      font-weight: 700;
-    }
-    html[data-theme="dark"] .live-badge { color: #34D399; }
-    .live-dot-pulse {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #10B981;
-      animation: livePulse 2s ease-out infinite;
-    }
-    @keyframes livePulse {
-      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
-      70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
-    }
-
-    /* ---- Stat Cards with Subtle Decorative Graphics & Stagger Animation ---- */
-    .stat-cell {
-      position: relative;
-      overflow: hidden;
-      backdrop-filter: blur(18px) saturate(170%);
-      -webkit-backdrop-filter: blur(18px) saturate(170%);
-      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
-      animation: cardPop 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-    }
-    .stat-cell:nth-child(1) { animation-delay: 0.02s; }
-    .stat-cell:nth-child(2) { animation-delay: 0.06s; }
-    .stat-cell:nth-child(3) { animation-delay: 0.10s; }
-    .stat-cell:nth-child(4) { animation-delay: 0.14s; }
-    .stat-cell:nth-child(5) { animation-delay: 0.18s; }
-    .stat-cell:hover {
-      transform: translateY(-3px);
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
-    }
-    @keyframes cardPop {
-      from { opacity: 0; transform: translateY(12px) scale(0.98); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
-    }
-    .stat-icon-chip {
-      width: 28px;
-      height: 28px;
-      border-radius: 9px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      background: rgba(255, 255, 255, 0.65);
-      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
-    }
-    html[data-theme="dark"] .stat-icon-chip {
-      background: rgba(15, 23, 42, 0.45);
-    }
-    .stat-watermark {
-      position: absolute;
-      right: -8px;
-      bottom: -10px;
-      width: 82px;
-      height: 82px;
-      opacity: 0.13;
-      pointer-events: none;
-    }
-
-    /* ---- Chart Animations ---- */
-    .chart-line-anim {
-      stroke-dasharray: 1200;
-      stroke-dashoffset: 1200;
-      animation: drawLine 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
-    @keyframes drawLine {
-      to { stroke-dashoffset: 0; }
-    }
-    .chart-bar-anim {
-      transform-origin: bottom;
-      animation: growBar 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-    }
-    @keyframes growBar {
-      from { transform: scaleY(0); opacity: 0; }
-      to { transform: scaleY(1); opacity: 0.24; }
-    }
-
-    /* ---- iOS Toggle Switches for Server Config Controls ---- */
-    .config-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
-    }
-    .config-toggle-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      padding: 14px 16px;
-      border-radius: 16px;
-      background: var(--elevated);
-      margin-bottom: 10px;
-    }
-    .ios-switch {
-      position: relative;
-      display: inline-block;
-      width: 50px;
-      height: 30px;
-      flex-shrink: 0;
-    }
-    .ios-switch input { opacity: 0; width: 0; height: 0; }
-    .ios-slider {
-      position: absolute;
-      inset: 0;
-      cursor: pointer;
-      background: #CBD5E1;
-      border-radius: 999px;
-      transition: background 0.24s ease;
-    }
-    html[data-theme="dark"] .ios-slider { background: #334155; }
-    .ios-slider:before {
-      content: "";
-      position: absolute;
-      height: 24px;
-      width: 24px;
-      left: 3px;
-      bottom: 3px;
-      background: #FFFFFF;
-      border-radius: 50%;
-      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
-      transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
-    }
-    .ios-switch input:checked + .ios-slider { background: var(--brand); }
-    .ios-switch input:checked + .ios-slider:before { transform: translateX(20px); }
-    @media (max-width: 820px) {
-      .config-grid { grid-template-columns: 1fr; }
-    }
-
-    .quick-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 18px;
-    }
-
-    .chart-box {
-      width: 100%;
-      overflow-x: auto;
-    }
-    .chart-svg {
-      width: 100%;
-      height: 190px;
-      display: block;
-    }
-    .donut-wrap {
-      display: flex;
-      align-items: center;
-      gap: 22px;
-      flex-wrap: wrap;
-    }
-    .donut-legend {
-      flex: 1;
-      min-width: 180px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .legend-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      font-size: 13.5px;
-    }
-    .legend-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      display: inline-block;
-      margin-right: 8px;
-    }
-    .seg-bar {
-      height: 10px;
-      border-radius: 999px;
-      background: var(--elevated);
-      overflow: hidden;
-      display: flex;
-      margin-top: 12px;
-    }
-    .seg-bar > div { height: 100%; transition: width 0.3s ease; }
-
-    .retention-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 16px;
-      border-radius: 16px;
-      background: var(--elevated);
-      margin-bottom: 16px;
-    }
-    .retention-controls {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-    }
-    .log-row {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 15px;
-      border-radius: 14px;
-      background: var(--elevated);
-      font-size: 13.5px;
-    }
-    .log-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-    .log-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-    .log-detail { font-size: 12.5px; color: var(--text-secondary); }
-    .log-time { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--canvas);
-      color: var(--text);
-      min-height: 100vh;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    button, input, select {
-      font-family: inherit;
-    }
-
-    .hidden { display: none !important; }
-
-    /* ---- Ambient Sanka Radar Backdrop (Login) ---- */
-    .login-shell {
-      position: relative;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      overflow: hidden;
-      background: radial-gradient(circle at 50% 24%, rgba(13, 148, 136, 0.09), transparent 58%),
-                  radial-gradient(circle at 80% 75%, rgba(79, 70, 229, 0.06), transparent 48%),
-                  var(--canvas);
-    }
-
-    .radar-backdrop {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-    .radar-ring {
-      position: absolute;
-      border-radius: 50%;
-      border: 1.5px solid rgba(13, 148, 136, 0.14);
-      transform: translateY(-90px);
-    }
-    .radar-ring.r1 { width: 260px; height: 260px; }
-    .radar-ring.r2 { width: 440px; height: 440px; border-style: dashed; border-color: rgba(13, 148, 136, 0.12); }
-    .radar-ring.r3 { width: 640px; height: 640px; border-color: rgba(79, 70, 229, 0.09); }
-    .radar-ring.r4 { width: 860px; height: 860px; border-color: rgba(13, 148, 136, 0.06); }
-    .radar-pulse {
-      position: absolute;
-      width: 180px;
-      height: 180px;
-      border-radius: 50%;
-      border: 2px solid rgba(13, 148, 136, 0.25);
-      transform: translateY(-90px);
-      animation: sonar 4.5s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
-    }
-    .radar-pulse.delay { animation-delay: 2.25s; }
-    @keyframes sonar {
-      0% { transform: translateY(-90px) scale(0.7); opacity: 0.55; }
-      100% { transform: translateY(-90px) scale(4.2); opacity: 0; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .radar-pulse { animation: none; opacity: 0; }
-    }
-
-    .login-stack {
-      position: relative;
-      z-index: 2;
-      width: 100%;
-      max-width: 430px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 18px;
-      animation: fadeUp 0.38s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(14px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .hero-icon {
-      width: 84px;
-      height: 84px;
-      border-radius: 22px;
-      box-shadow: 0 16px 34px rgba(13, 148, 136, 0.22), 0 4px 10px rgba(15, 23, 42, 0.08);
-    }
-    .hero-title {
-      text-align: center;
-    }
-    .hero-title h1 {
-      font-size: 30px;
-      font-weight: 700;
-      letter-spacing: -0.025em;
-      color: var(--text);
-    }
-    .hero-title p {
-      font-size: 14px;
-      color: var(--text-secondary);
-      margin-top: 4px;
-    }
-    .server-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 7px 14px;
-      border-radius: var(--radius-pill);
-      background: var(--glass-pill);
-      backdrop-filter: blur(12px);
-      border: 1px solid var(--border);
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text);
-      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
-    }
-    .dot-live {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--emerald);
-      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
-    }
-
-    .card {
-      width: 100%;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-card);
-      padding: 22px;
-      box-shadow: var(--shadow-card);
-    }
-    .login-card {
-      padding: 26px;
-      border-radius: 24px;
-      box-shadow: var(--shadow-float);
-    }
-
-    .field { margin-bottom: 14px; }
-    .field label {
-      display: block;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-secondary);
-      margin-bottom: 6px;
-    }
-    .input, .select {
-      width: 100%;
-      height: 48px;
-      border-radius: var(--radius-btn);
-      border: 1px solid var(--border);
-      background: var(--canvas);
-      color: var(--text);
-      padding: 0 14px;
-      font-size: 15px;
-      outline: none;
-      transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
-    }
-    .input:focus, .select:focus {
-      background: var(--surface);
-      border-color: var(--brand);
-      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.16);
-    }
-    .input-sm {
-      height: 40px;
-      font-size: 14px;
-      border-radius: 12px;
-    }
-
-    .btn {
-      height: 48px;
-      padding: 0 18px;
-      border-radius: var(--radius-btn);
-      border: none;
-      font-size: 15px;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      transition: transform 0.12s ease, background 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
-      text-decoration: none;
-      white-space: nowrap;
-    }
-    .btn:active { transform: scale(0.985); }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
-    .btn-block { width: 100%; }
-    .btn-sm { height: 36px; padding: 0 12px; border-radius: 10px; font-size: 13px; }
-    .btn-primary { background: var(--brand); color: #FFFFFF; }
-    .btn-primary:hover:not(:disabled) { background: var(--brand-pressed); }
-    .btn-secondary {
-      background: var(--elevated);
-      color: var(--text);
-      border: 1px solid var(--border);
-    }
-    .btn-secondary:hover:not(:disabled) { background: var(--btn-sec-hover); }
-    .btn-indigo {
-      background: rgba(79, 70, 229, 0.11);
-      color: var(--indigo);
-      border: 1px solid rgba(79, 70, 229, 0.22);
-    }
-    .btn-indigo:hover:not(:disabled) { background: rgba(79, 70, 229, 0.17); }
-    .btn-danger {
-      background: rgba(244, 63, 94, 0.10);
-      color: #E11D48;
-      border: 1px solid rgba(244, 63, 94, 0.22);
-    }
-    .btn-danger:hover:not(:disabled) { background: rgba(244, 63, 94, 0.18); }
-    .btn-danger-solid { background: #E11D48; color: #FFFFFF; }
-    .btn-danger-solid:hover:not(:disabled) { background: #BE123C; }
-
-    .error-banner {
-      margin-top: 12px;
-      padding: 11px 14px;
-      border-radius: 12px;
-      background: rgba(244, 63, 94, 0.10);
-      border: 1px solid rgba(244, 63, 94, 0.24);
-      color: #BE123C;
-      font-size: 13.5px;
-      font-weight: 500;
-    }
-
-    .privacy-pill-box {
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      padding: 14px 16px;
-      border-radius: 16px;
-      background: var(--privacy-bg);
-      border: 1px solid var(--privacy-border);
-      color: var(--privacy-text);
-      font-size: 13px;
-      line-height: 1.5;
-    }
-
-    /* ---- Authenticated Adaptive Dashboard Layout ---- */
-    .app-shell {
-      display: flex;
-      min-height: 100vh;
-    }
-
-    .sidebar {
-      width: 256px;
-      flex-shrink: 0;
-      background: var(--glass-sidebar);
-      backdrop-filter: blur(16px);
-      border-right: 1px solid var(--border);
-      padding: 20px 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-      position: sticky;
-      top: 0;
-      height: 100vh;
-    }
-
-    .brand-row {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 4px 6px;
-    }
-    .brand-row img {
-      width: 44px;
-      height: 44px;
-      border-radius: 12px;
-      box-shadow: 0 6px 16px rgba(13, 148, 136, 0.18);
-    }
-    .brand-row .title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
-    .brand-row .sub { font-size: 12px; color: var(--text-secondary); font-weight: 500; }
-
-    .nav-list {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      flex: 1;
-    }
-    .nav-btn {
-      width: 100%;
-      height: 46px;
-      border: none;
-      background: transparent;
-      border-radius: 14px;
-      padding: 0 14px;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text-secondary);
-      cursor: pointer;
-      transition: background 0.16s ease, color 0.16s ease;
-    }
-    .nav-btn:hover { background: var(--elevated); color: var(--text); }
-    .nav-btn.active {
-      background: rgba(13, 148, 136, 0.12);
-      color: var(--brand-pressed);
-    }
-    .nav-btn svg { width: 20px; height: 20px; flex-shrink: 0; }
-    .nav-badge {
-      margin-left: auto;
-      padding: 2px 8px;
-      border-radius: var(--radius-pill);
-      font-size: 12px;
-      font-weight: 700;
-      background: var(--elevated);
-      color: var(--text-secondary);
-    }
-    .nav-btn.active .nav-badge {
-      background: rgba(13, 148, 136, 0.16);
-      color: var(--brand-pressed);
-    }
-
-    .sidebar-footer {
-      border-top: 1px solid var(--border);
-      padding-top: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .admin-me {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 10px;
-      border-radius: 14px;
-      background: var(--elevated);
-    }
-    .avatar {
-      width: 38px;
-      height: 38px;
-      border-radius: 50%;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 15px;
-      font-weight: 700;
-      color: #FFFFFF;
-      flex-shrink: 0;
-      overflow: hidden;
-      border: 2px solid #FFFFFF;
-      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.10);
-    }
-    .avatar img { width: 100%; height: 100%; object-fit: cover; }
-    .admin-me .name { font-size: 14px; font-weight: 600; line-height: 1.2; }
-    .admin-me .handle { font-size: 12px; color: var(--text-secondary); }
-
-    .main-area {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-    }
-
-    .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      background: var(--glass-topbar);
-      backdrop-filter: blur(14px);
-      border-bottom: 1px solid var(--border);
-      padding: 14px 28px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .topbar h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
-    .topbar-sub { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
-    .topbar-actions { display: flex; align-items: center; gap: 10px; }
-
-    .content {
-      padding: 24px 28px 96px;
-      max-width: 1240px;
-      width: 100%;
-      margin: 0 auto;
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-
-    /* ---- Sanka 5-Cell Tinted Stat Row (matches Member Page stat cells) ---- */
-    .stat-row {
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 12px;
-    }
-    .stat-cell {
-      border-radius: 16px;
-      padding: 16px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      border: 1px solid transparent;
-    }
-    .stat-cell .stat-label {
-      font-size: 12.5px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .stat-cell .stat-val {
-      font-size: 28px;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.05;
-      color: var(--text);
-    }
-    .stat-cell .stat-sub {
-      font-size: 12px;
-      color: var(--text-secondary);
-      font-weight: 500;
-    }
-    .tint-teal   { background: rgba(13, 148, 136, 0.10); border-color: rgba(13, 148, 136, 0.22); }
-    .tint-teal .stat-label { color: #0F766E; }
-    .tint-emerald { background: rgba(16, 185, 129, 0.11); border-color: rgba(16, 185, 129, 0.22); }
-    .tint-emerald .stat-label { color: #047857; }
-    .tint-indigo { background: rgba(79, 70, 229, 0.10); border-color: rgba(79, 70, 229, 0.22); }
-    .tint-indigo .stat-label { color: #4338CA; }
-    .tint-amber  { background: rgba(245, 158, 11, 0.11); border-color: rgba(245, 158, 11, 0.24); }
-    .tint-amber .stat-label { color: #B45309; }
-    .tint-violet { background: rgba(139, 92, 246, 0.10); border-color: rgba(139, 92, 246, 0.22); }
-    .tint-violet .stat-label { color: #6D28D9; }
-
-    .grid-2 {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 18px;
-    }
-
-    .card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-    .card-header h3 { font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
-    .card-header p { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
-
-    /* ---- Service Status Chips ---- */
-    .health-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .health-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 12px 14px;
-      border-radius: 14px;
-      background: var(--elevated);
-    }
-    .health-item .h-name { font-size: 13.5px; font-weight: 600; color: var(--text); }
-    .health-item .h-desc { font-size: 11.5px; color: var(--text-secondary); }
-
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 4px 10px;
-      border-radius: var(--radius-pill);
-      font-size: 12px;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .pill-ok     { background: rgba(16, 185, 129, 0.14); color: #047857; }
-    .pill-warn   { background: rgba(245, 158, 11, 0.15); color: #B45309; }
-    .pill-danger { background: rgba(244, 63, 94, 0.13); color: #BE123C; }
-    .pill-teal   { background: rgba(13, 148, 136, 0.13); color: #0F766E; }
-    .pill-indigo { background: rgba(79, 70, 229, 0.13); color: #4338CA; }
-    .pill-violet { background: rgba(139, 92, 246, 0.13); color: #6D28D9; }
-    .pill-muted  { background: #E2E8F0; color: var(--text-secondary); }
-
-    /* ---- Users / Invites Soft Rows (matches Sanka People list) ---- */
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 14px;
-    }
-    .search-wrap { flex: 1; min-width: 210px; }
-    .chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
-    .filter-chip {
-      height: 36px;
-      padding: 0 13px;
-      border-radius: var(--radius-pill);
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text-secondary);
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    .filter-chip.active {
-      background: var(--brand);
-      border-color: var(--brand);
-      color: #FFFFFF;
-    }
-
-    .list-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .row-card {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      padding: 13px 16px;
-      border-radius: 16px;
-      background: var(--elevated);
-      border: 1px solid transparent;
-      transition: border-color 0.15s ease, background 0.15s ease;
-    }
-    .row-card:hover {
-      background: var(--hover-surface);
-      border-color: var(--border);
-    }
-    .row-left {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      min-width: 0;
-    }
-    .row-info { min-width: 0; }
-    .row-title {
-      font-size: 15px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .row-meta {
-      font-size: 12.5px;
-      color: var(--text-secondary);
-      margin-top: 3px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-    }
-    .row-actions {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-
-    .invite-form {
-      display: grid;
-      grid-template-columns: 2fr 1fr 1fr auto;
-      gap: 10px;
-      align-items: end;
-    }
-    .invite-result {
-      margin-top: 14px;
-      padding: 14px 16px;
-      border-radius: 16px;
-      background: rgba(16, 185, 129, 0.10);
-      border: 1px solid rgba(16, 185, 129, 0.24);
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .code-mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 13px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      padding: 8px 12px;
-      border-radius: 10px;
-      word-break: break-all;
-    }
-
-    .kv-table {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .kv-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 10px 14px;
-      border-radius: 12px;
-      background: var(--elevated);
-      font-size: 13.5px;
-    }
-    .kv-row .k { color: var(--text-secondary); font-weight: 500; }
-    .kv-row .v { font-weight: 600; text-align: right; word-break: break-all; }
-
-    /* ---- Modal ---- */
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 50;
-      background: rgba(15, 23, 42, 0.36);
-      backdrop-filter: blur(6px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-    .modal-card {
-      width: 100%;
-      max-width: 440px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 24px;
-      box-shadow: var(--shadow-float);
-      animation: fadeUp 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .modal-card h3 { font-size: 19px; font-weight: 700; margin-bottom: 6px; }
-    .modal-card .modal-sub { font-size: 13.5px; color: var(--text-secondary); margin-bottom: 18px; }
-    .modal-actions {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-top: 18px;
-    }
-
-    /* ---- Toast ---- */
-    .toast {
-      position: fixed;
-      bottom: 24px;
-      right: 24px;
-      z-index: 60;
-      padding: 12px 18px;
-      border-radius: 14px;
-      background: var(--text);
-      color: #FFFFFF;
-      font-size: 14px;
-      font-weight: 600;
-      box-shadow: var(--shadow-float);
-      animation: fadeUp 0.2s ease;
-    }
-    .toast.err { background: #BE123C; }
-
-    /* ---- Mobile Bottom Floating Nav Bar ---- */
-    .bottom-nav {
-      display: none;
-      position: fixed;
-      left: 14px;
-      right: 14px;
-      bottom: 14px;
-      z-index: 30;
-      background: rgba(255, 255, 255, 0.90);
-      backdrop-filter: blur(18px);
-      border: 1px solid var(--border);
-      border-radius: 22px;
-      padding: 6px;
-      box-shadow: var(--shadow-float);
-      justify-content: space-around;
-    }
-    .bottom-nav button {
-      flex: 1;
-      border: none;
-      background: transparent;
-      padding: 8px 4px;
-      border-radius: 16px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 3px;
-      font-size: 11px;
-      font-weight: 600;
-      color: var(--text-secondary);
-      cursor: pointer;
-    }
-    .bottom-nav button.active {
-      background: rgba(13, 148, 136, 0.12);
-      color: var(--brand-pressed);
-    }
-    .bottom-nav svg { width: 20px; height: 20px; }
-
-    @media (max-width: 1080px) {
-      .stat-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .grid-2 { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 820px) {
-      .sidebar { display: none; }
-      .bottom-nav { display: flex; }
-      .topbar { padding: 14px 16px; }
-      .content { padding: 16px 16px 96px; }
-      .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .health-grid { grid-template-columns: 1fr; }
-      .invite-form { grid-template-columns: 1fr; }
-      .row-card { flex-direction: column; align-items: stretch; }
-      .row-actions { justify-content: flex-start; }
-    }
-  </style>
+  <script src="/static/appearance.js"></script>
+  <link rel="stylesheet" href="/static/web.css" />
+  <link rel="stylesheet" href="/static/admin.css" />
 </head>
 <body>
-  <!-- AMBIENT TOPOGRAPHIC MAP + MESH BACKDROP FOR IOS GLASS BLUR -->
-  <div class="ambient-mesh" aria-hidden="true">
-    <div class="mesh-orb o1"></div>
-    <div class="mesh-orb o2"></div>
-    <div class="mesh-orb o3"></div>
-    <svg class="ambient-map-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" fill="none">
-      <defs>
-        <pattern id="sankaGrid" width="72" height="72" patternUnits="userSpaceOnUse">
-          <path d="M 72 0 L 0 0 0 72" fill="none" stroke="var(--map-grid)" stroke-width="1"/>
-        </pattern>
-      </defs>
-      <rect width="1440" height="900" fill="url(#sankaGrid)"/>
-      <!-- Stylized arterial routes & contour lines -->
-      <path d="M-80 180 C 190 110, 420 270, 760 190 S 1220 80, 1520 170" stroke="var(--map-stroke)" stroke-width="2"/>
-      <path d="M-60 430 C 270 340, 540 500, 910 390 S 1260 300, 1520 420" stroke="var(--map-road)" stroke-width="2.2" stroke-dasharray="8 8"/>
-      <path d="M-40 700 C 310 610, 640 780, 980 670 S 1300 590, 1520 690" stroke="var(--map-stroke)" stroke-width="1.8"/>
-      <path d="M290 -40 C 340 240, 230 530, 360 940" stroke="var(--map-road)" stroke-width="1.6"/>
-      <path d="M840 -40 C 790 260, 920 560, 810 940" stroke="var(--map-stroke)" stroke-width="1.4" stroke-dasharray="5 7"/>
-      <path d="M1180 -40 C 1120 250, 1240 540, 1110 940" stroke="var(--map-road)" stroke-width="1.6"/>
-      <!-- Geofence radar bubbles on the background map -->
-      <circle cx="315" cy="400" r="88" stroke="var(--map-stroke)" stroke-width="1.6" stroke-dasharray="6 6"/>
-      <circle cx="315" cy="400" r="44" fill="var(--brand)" opacity="0.06"/>
-      <circle cx="315" cy="400" r="6" fill="var(--brand)" opacity="0.45"/>
-      <circle cx="1150" cy="245" r="120" stroke="var(--map-road)" stroke-width="1.6"/>
-      <circle cx="1150" cy="245" r="62" fill="var(--indigo)" opacity="0.06"/>
-      <circle cx="1150" cy="245" r="6" fill="var(--indigo)" opacity="0.42"/>
-      <circle cx="835" cy="680" r="78" stroke="var(--map-stroke)" stroke-width="1.4" stroke-dasharray="4 6"/>
-      <circle cx="835" cy="680" r="5" fill="#EA4335" opacity="0.40"/>
-    </svg>
-  </div>
-
-  <!-- LOGIN / FIRST-RUN ADMIN BOOTSTRAP VIEW -->
-  <section id="loginView" class="login-shell">
-    <button class="theme-switch floating-theme-toggle" id="loginThemeToggle" type="button" aria-label="Toggle color theme" title="Toggle light / dark theme">
-      <span class="ts-thumb" aria-hidden="true"></span>
-      <span class="ts-icon ts-sun" aria-hidden="true">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-      </span>
-      <span class="ts-icon ts-moon" aria-hidden="true">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-      </span>
-    </button>
-
-    <div class="radar-backdrop" aria-hidden="true">
-      <div class="radar-ring r1"></div>
-      <div class="radar-ring r2"></div>
-      <div class="radar-ring r3"></div>
-      <div class="radar-ring r4"></div>
-      <div class="radar-pulse"></div>
-      <div class="radar-pulse delay"></div>
-    </div>
-
-    <div class="login-stack">
-      <img class="hero-icon" src="/static/sanka-icon.svg?v=2" alt="Sanka" />
-      <div class="hero-title">
-        <h1 id="authHeroHeading">Sanka Admin</h1>
-        <p id="authHeroSub">Cloud dashboard &amp; account controls</p>
-      </div>
-      <div class="server-pill" id="loginServerPill">
-        <span class="dot-live"></span>
-        <span id="loginServerText">Connecting to Sanka...</span>
-      </div>
-
+  <section id="loginView" class="public-page">
+    <header class="public-header">
+      <div class="wordmark"><img src="/static/sanka-icon.svg?v=2" alt="" />Sanka</div>
+      <label class="appearance-wrap glass">
+        <select class="appearance" aria-label="Appearance">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </header>
+    <main class="card auth-card">
+      <header>
+        <div class="auth-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2c2.7 1.9 5.6 3 9 3.5V11c0 5-4.2 9-9 11-4.8-2-9-6-9-11V5.5C6.4 5 9.3 3.9 12 2Z"/><path d="m8.5 12 2.5 2.5 5-5"/>
+          </svg>
+        </div>
+        <h1 id="authHeroHeading">Admin sign in</h1>
+        <p id="loginServerText" class="muted" role="status">Connecting to Sanka...</p>
+      </header>
+      <button class="btn btn-secondary" type="button" id="retryStatus" hidden>Try again</button>
       <!-- Standard Admin Login -->
-      <form class="card login-card" id="loginForm">
+      <form class="stack hidden" id="loginForm">
         <div class="field">
-          <label for="loginUsername">Admin Username</label>
-          <input class="input" id="loginUsername" type="text" autocomplete="username" placeholder="admin" required />
+          <label for="loginUsername">Username</label>
+          <input class="input" id="loginUsername" type="text" autocapitalize="none" spellcheck="false" autocomplete="username" placeholder="Admin username" required />
         </div>
         <div class="field">
           <label for="loginPassword">Password</label>
           <input class="input" id="loginPassword" type="password" autocomplete="current-password" placeholder="Enter password" required />
         </div>
-        <button class="btn btn-primary btn-block" type="submit" id="loginBtn">Sign In to Admin Console</button>
-        <div class="error-banner hidden" id="loginError"></div>
+        <button class="btn btn-primary" type="submit" id="loginBtn">Sign in
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>
+        </button>
+        <div role="alert" class="error-banner hidden" id="loginError"></div>
       </form>
 
       <!-- First-Run Self-Hosted / Fresh Server Admin Bootstrap (redirects directly to /admin) -->
-      <form class="card login-card hidden" id="bootstrapForm">
-        <div style="margin-bottom:14px">
-          <div style="font-size:16px;font-weight:700">Create First Admin Account</div>
-          <div style="font-size:13px;color:var(--text-secondary);margin-top:3px">Fresh server detected. Create your Admin account to unlock the <code>/admin</code> dashboard.</div>
+      <form class="stack hidden" id="bootstrapForm">
+        <div class="field">
+          <label for="bootUsername">Admin username</label>
+          <input class="input" id="bootUsername" autocomplete="username" type="text" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" placeholder="admin" />
         </div>
         <div class="field">
-          <label for="bootUsername">Admin Username</label>
-          <input class="input" id="bootUsername" type="text" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" placeholder="admin" />
+          <label for="bootDisplayName">Display name</label>
+          <input class="input" id="bootDisplayName" autocomplete="name" type="text" required minlength="1" maxlength="64" placeholder="Server Admin" />
         </div>
         <div class="field">
-          <label for="bootDisplayName">Display Name</label>
-          <input class="input" id="bootDisplayName" type="text" required minlength="1" maxlength="64" placeholder="Server Admin" />
+          <label for="bootPassword">Password (8 characters minimum)</label>
+          <input class="input" id="bootPassword" autocomplete="new-password" type="password" required minlength="8" maxlength="128" placeholder="At least 8 characters" />
         </div>
-        <div class="field">
-          <label for="bootPassword">Password (min 8 chars)</label>
-          <input class="input" id="bootPassword" type="password" required minlength="8" maxlength="128" placeholder="At least 8 characters" />
-        </div>
-        <button class="btn btn-primary btn-block" type="submit" id="bootstrapBtn">Create Admin &amp; Open Dashboard</button>
-        <div class="error-banner hidden" id="bootstrapError"></div>
+        <button class="btn btn-primary" type="submit" id="bootstrapBtn">Create admin account</button>
+        <div role="alert" class="error-banner hidden" id="bootstrapError"></div>
       </form>
 
-      <div class="privacy-pill-box">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <div><strong>Zero-Trust Privacy:</strong> Admin accounts manage users, plans, invites, and activity logs only — zero GPS locations, path history, or device telemetry are accessible here.</div>
-      </div>
-    </div>
+      <p class="auth-note">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v3"/></svg>
+        Admins can manage accounts and invites, but can't see locations, travel history or device data here.
+      </p>
+    </main>
+    <nav class="public-nav glass" aria-label="Information">
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/support">Support</a>
+    </nav>
   </section>
-
-  <!-- DASHBOARD SHELL -->
   <div id="appView" class="app-shell hidden">
-    <aside class="sidebar">
-      <div class="brand-row">
-        <img src="/static/sanka-icon.svg?v=2" alt="Sanka" />
-        <div>
-          <div class="title">Sanka</div>
-          <div class="sub" id="sidebarVersion">Admin Console</div>
-        </div>
-      </div>
-
-      <nav class="nav-list" id="sideNav">
-        <button class="nav-btn active" data-tab="overview">
+    <aside class="sidebar glass">
+      <div class="wordmark"><img src="/static/sanka-icon.svg?v=2" alt="" />Sanka</div>
+      <nav class="nav-list" aria-label="Admin" id="sideNav">
+        <button class="nav-btn active" data-tab="overview" aria-current="page">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>
           Overview
         </button>
@@ -1526,7 +98,7 @@
         </button>
         <button class="nav-btn" data-tab="logs">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-          Activity Logs
+          Activity
           <span class="nav-badge" id="badgeLogs">0</span>
         </button>
         <button class="nav-btn" data-tab="system">
@@ -1534,110 +106,103 @@
           System
         </button>
       </nav>
-
-      <div class="sidebar-footer">
-        <div class="admin-me">
-          <div class="avatar" id="adminAvatar">A</div>
-          <div style="min-width:0">
-            <div class="name" id="adminName">Admin</div>
-            <div class="handle" id="adminHandle">@admin</div>
-          </div>
-        </div>
-        <button class="btn btn-secondary btn-sm btn-block" id="logoutBtn">Sign Out</button>
+      <div class="server-info">
+        <strong id="heroModeTitle">Sanka Admin</strong>
+        <span class="muted" id="sidebarVersion"></span>
       </div>
     </aside>
-
     <div class="main-area">
-      <header class="topbar">
-        <div>
-          <h2 id="pageTitle">Overview</h2>
-          <div class="topbar-sub" id="pageSubtitle">Live server health &amp; SaaS summary</div>
-        </div>
-        <div class="topbar-actions">
-          <button class="btn btn-secondary btn-sm" id="autoRefreshBtn" title="Toggle 30s auto-refresh">Auto: Off</button>
-          <button class="theme-switch" id="appThemeToggle" type="button" aria-label="Toggle color theme" title="Toggle light / dark theme">
-            <span class="ts-thumb" aria-hidden="true"></span>
-            <span class="ts-icon ts-sun" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-            </span>
-            <span class="ts-icon ts-moon" aria-hidden="true">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-            </span>
-          </button>
-          <button class="btn btn-primary btn-sm" id="refreshBtn">Refresh</button>
-        </div>
+      <header class="topbar glass">
+        <h1 id="pageTitle" tabindex="-1">Overview</h1>
+        <button type="button" class="btn btn-sm btn-secondary" id="refreshBtn" aria-label="Refresh">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>
+          <span>Refresh</span>
+        </button>
+        <button class="account-btn" aria-label="Account and appearance" id="accountBtn" aria-haspopup="dialog">
+          <span class="avatar" id="adminAvatar"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
       </header>
-
-      <main class="content">
-        <!-- OVERVIEW TAB -->
+      <dialog id="accountModal" aria-labelledby="adminName">
+        <div class="modal-card">
+          <div>
+            <h2 id="adminName"></h2>
+            <p id="adminHandle" class="muted"></p>
+            <p id="accountServer" class="muted"></p>
+          </div>
+          <div class="split">
+            Appearance
+            <label class="appearance-wrap">
+              <select class="appearance" aria-label="Appearance">
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+          </div>
+          <label class="split">Refresh every 30 seconds<input type="checkbox" role="switch" id="autoRefreshBtn" /></label>
+          <div class="modal-actions">
+            <button class="btn btn-secondary" data-close>Done</button>
+            <button class="btn btn-danger" id="logoutBtn">Sign out</button>
+          </div>
+        </div>
+      </dialog>
+      <p id="loadStatus" class="card" role="status">Loading dashboard...</p>
+      <main class="content" hidden>
         <section id="tab-overview" class="tab-panel">
-          <div class="hero-banner">
-            <svg class="hero-banner-bg" viewBox="0 0 340 180" fill="none" aria-hidden="true">
-              <circle cx="240" cy="90" r="36" stroke="currentColor" stroke-width="1.4" />
-              <circle cx="240" cy="90" r="68" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 5" />
-              <circle cx="240" cy="90" r="106" stroke="currentColor" stroke-width="1" />
-              <circle cx="240" cy="90" r="144" stroke="currentColor" stroke-width="0.9" />
-              <path d="M18 140 C 80 110, 130 155, 200 105 S 290 60, 336 82" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 4" />
-              <circle cx="240" cy="90" r="6" fill="currentColor" />
-            </svg>
-            <div class="hero-banner-content">
-              <img src="/static/sanka-icon.svg?v=2" alt="Sanka" />
-              <div>
-                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                  <span style="font-size:19px;font-weight:700;letter-spacing:-0.02em" id="heroModeTitle">Sanka Cloud Control Center</span>
-                  <span class="live-badge"><span class="live-dot-pulse"></span> Operational</span>
-                </div>
-                <div style="font-size:13px;color:var(--text-secondary);margin-top:3px" id="heroBannerSub">Zero-trust administration • real-time status &amp; SaaS controls</div>
-              </div>
+          <div class="split">
+            <div>
+              <h2 id="heroBannerSub">Server summary</h2>
+              <p id="lastUpdated" class="muted"></p>
             </div>
-            <div class="quick-bar" style="margin-bottom:0;position:relative;z-index:1">
-              <button class="btn btn-primary btn-sm" type="button" id="quickCreateUserBtn">+ Create User</button>
-              <button class="btn btn-secondary btn-sm" type="button" id="quickInviteBtn">New Invite</button>
-              <button class="btn btn-secondary btn-sm" type="button" id="quickLogsBtn">Activity Logs</button>
-              <button class="btn btn-secondary btn-sm" type="button" onclick="setTab('system')">Server Config</button>
+            <div class="actions">
+              <button class="btn btn-secondary" id="quickCreateUserBtn" aria-haspopup="dialog">Create user</button>
+              <button class="btn btn-primary" id="quickInviteBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                New invite
+              </button>
             </div>
           </div>
-
-          <div class="stat-row" style="margin-bottom:20px">
-            <div class="stat-cell tint-teal">
-              <svg class="stat-watermark" viewBox="0 0 80 80" fill="none" aria-hidden="true"><circle cx="44" cy="30" r="14" stroke="currentColor" stroke-width="3"/><path d="M18 68c4-14 14-20 26-20s22 6 26 20" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+          <div class="stat-row card">
+            <div class="stat-cell">
               <div class="stat-label"><span class="stat-icon-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg></span> Users</div>
               <div class="stat-val" id="statTotalUsers">–</div>
               <div class="stat-sub" id="statUsersSub">–</div>
             </div>
-            <div class="stat-cell tint-emerald">
-              <svg class="stat-watermark" viewBox="0 0 80 80" fill="none" aria-hidden="true"><circle cx="48" cy="48" r="10" stroke="currentColor" stroke-width="3"/><circle cx="48" cy="48" r="22" stroke="currentColor" stroke-width="2.5" stroke-dasharray="5 5"/><circle cx="48" cy="48" r="34" stroke="currentColor" stroke-width="2"/></svg>
+            <div class="stat-cell">
               <div class="stat-label"><span class="stat-icon-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49"/></svg></span> Online Now</div>
               <div class="stat-val" id="statOnlineWS">–</div>
-              <div class="stat-sub">Live WebSocket clients</div>
+              <div class="stat-sub">Live connections</div>
             </div>
-            <div class="stat-cell tint-indigo">
-              <svg class="stat-watermark" viewBox="0 0 80 80" fill="none" aria-hidden="true"><path d="M40 12l8 18 20 3-14 14 3 20-17-9-17 9 3-20-14-14 20-3z" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/></svg>
+            <div class="stat-cell">
               <div class="stat-label"><span class="stat-icon-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span> Pro &amp; Circle</div>
               <div class="stat-val" id="statSubs">–</div>
               <div class="stat-sub" id="statSubsSub">–</div>
             </div>
-            <div class="stat-cell tint-amber">
-              <svg class="stat-watermark" viewBox="0 0 80 80" fill="none" aria-hidden="true"><circle cx="28" cy="36" r="11" stroke="currentColor" stroke-width="2.8"/><circle cx="56" cy="32" r="9" stroke="currentColor" stroke-width="2.6"/><circle cx="48" cy="58" r="10" stroke="currentColor" stroke-width="2.6"/><path d="M38 35l9-2M35 45l8 8" stroke="currentColor" stroke-width="2.2"/></svg>
+            <div class="stat-cell">
               <div class="stat-label"><span class="stat-icon-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></span> Groups</div>
               <div class="stat-val" id="statGroups">–</div>
               <div class="stat-sub">Private circles</div>
             </div>
-            <div class="stat-cell tint-violet">
-              <svg class="stat-watermark" viewBox="0 0 80 80" fill="none" aria-hidden="true"><circle cx="44" cy="44" r="26" stroke="currentColor" stroke-width="2.5" stroke-dasharray="6 4"/><path d="M44 26c-8 0-14 6-14 14 0 11 14 22 14 22s14-11 14-22c0-8-6-14-14-14z" stroke="currentColor" stroke-width="2.8"/><circle cx="44" cy="40" r="4" fill="currentColor"/></svg>
+            <div class="stat-cell">
               <div class="stat-label"><span class="stat-icon-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg></span> Bubbles</div>
               <div class="stat-val" id="statBubbles">–</div>
-              <div class="stat-sub" id="statInvitesSub">–</div>
+              <div class="stat-sub">Saved places</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-label"><span class="stat-icon-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m3 7 9 6 9-6"/></svg></span> Invites</div>
+              <div class="stat-val" id="statInvites">&ndash;</div>
+              <div class="stat-sub">Active links</div>
             </div>
           </div>
 
           <!-- GRAPHS ROW -->
-          <div class="grid-2" style="margin-bottom:18px">
+          <div class="grid-2">
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>New Signups (Last 14 Days)</h3>
-                  <p>Daily account registrations (UTC)</p>
+                  <h3>New signups</h3>
+                  <p>Last 14 days, UTC</p>
                 </div>
                 <span class="pill pill-teal" id="chart14dTotal">0 total</span>
               </div>
@@ -1647,24 +212,24 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>Plans &amp; Sign-In Distribution</h3>
+                  <h3>Plans &amp; sign-in</h3>
                   <p>Subscription mix &amp; linked identity providers</p>
                 </div>
               </div>
               <div class="donut-wrap" id="plansDonutWrap"></div>
               <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
-                <div style="font-size:12.5px;font-weight:600;color:var(--text-secondary);margin-bottom:8px">Identity Providers</div>
+                <div style="font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:8px">Identity Providers</div>
                 <div id="authMixLegend" style="display:flex;flex-wrap:wrap;gap:8px"></div>
                 <div class="seg-bar" id="authMixBar"></div>
               </div>
             </div>
           </div>
 
-          <div class="grid-2" style="margin-bottom:18px">
+          <div class="grid-2">
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>Service &amp; Real-Time Status</h3>
+                  <h3>Service status</h3>
                   <p>Live notification gateways, OAuth &amp; pub/sub health</p>
                 </div>
               </div>
@@ -1674,46 +239,32 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>Recent Activity</h3>
+                  <h3>Recent activity</h3>
                   <p>Latest administrative &amp; account events</p>
                 </div>
-                <button class="btn btn-secondary btn-sm" type="button" onclick="setTab('logs')">All Logs</button>
+                <button class="btn btn-secondary btn-sm" type="button" id="quickLogsBtn">All Logs</button>
               </div>
               <div class="list-stack" id="recentLogsList"></div>
             </div>
           </div>
 
-          <div class="card" style="margin-bottom:18px">
+          <div class="card">
             <div class="card-header">
               <div>
-                <h3>Cloud Tier Limits &amp; Retention</h3>
+                <h3>Limits &amp; retention</h3>
                 <p>Active configuration enforced by this server</p>
               </div>
             </div>
             <div class="kv-table" id="limitsTable"></div>
           </div>
 
-          <div class="privacy-pill-box">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            <div><strong>Admin Privacy Isolation Active:</strong> Even as server Admin, Sanka strictly blocks access to any user's GPS coordinates, path history, chats, or device battery/network telemetry unless they explicitly invite you to a private group.</div>
-          </div>
         </section>
-
-        <!-- USERS TAB -->
         <section id="tab-users" class="tab-panel hidden">
-          <div class="section-banner">
-            <svg class="section-banner-art" viewBox="0 0 220 120" fill="none" aria-hidden="true"><circle cx="150" cy="52" r="24" stroke="currentColor" stroke-width="2"/><path d="M108 112c6-24 22-34 42-34s36 10 42 34" stroke="currentColor" stroke-width="2"/><circle cx="94" cy="42" r="14" stroke="currentColor" stroke-width="1.6" stroke-dasharray="4 4"/></svg>
-            <div style="position:relative;z-index:1">
-              <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em">Cloud Accounts &amp; Entitlements</div>
-              <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">Manage Pro &amp; Circle Pass plans, roles, passwords, and instant session revocation</div>
-            </div>
-            <button class="btn btn-primary btn-sm" type="button" id="openCreateUserBtn" style="position:relative;z-index:1">+ Create User</button>
-          </div>
-
           <div class="card">
             <div class="toolbar">
-              <div class="search-wrap">
-                <input class="input input-sm" id="userSearch" type="search" placeholder="Search by name or @username..." />
+              <div class="split">
+                <input id="userSearch" type="search" aria-label="Search users" placeholder="Search name or @username" />
+                <button class="btn btn-primary" id="openCreateUserBtn" aria-haspopup="dialog">Create user</button>
               </div>
               <div class="chip-group" id="userFilters">
                 <button class="filter-chip active" data-filter="all">All</button>
@@ -1728,92 +279,64 @@
           </div>
         </section>
 
-        <!-- INVITES TAB -->
         <section id="tab-invites" class="tab-panel hidden">
-          <div class="section-banner">
-            <svg class="section-banner-art" viewBox="0 0 220 120" fill="none" aria-hidden="true"><circle cx="155" cy="60" r="36" stroke="currentColor" stroke-width="1.6" stroke-dasharray="5 5"/><path d="M126 60h58M155 31v58" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            <div style="position:relative;z-index:1">
-              <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em">Invite Links &amp; Onboarding Codes</div>
-              <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">Generate expiring single- or multi-use links and SNK-XXXX-XXXX short codes</div>
-            </div>
-          </div>
-          <div class="card" style="margin-bottom:18px">
-            <div class="card-header">
-              <div>
-                <h3>Create Invite Link</h3>
-                <p>Generate expiring onboarding links and short codes (SNK-XXXX-XXXX)</p>
-              </div>
-            </div>
+          <div class="card stack">
+            <h2>New invite</h2>
             <form class="invite-form" id="inviteForm">
-              <div>
-                <label style="display:block;font-size:12.5px;font-weight:600;color:var(--text-secondary);margin-bottom:6px">Label</label>
-                <input class="input input-sm" id="invLabel" placeholder="e.g. Beta tester, Family" />
+              <div class="field">
+                <label for="invLabel">Label (optional)</label>
+                <input id="invLabel" placeholder="Family" />
               </div>
-              <div>
-                <label style="display:block;font-size:12.5px;font-weight:600;color:var(--text-secondary);margin-bottom:6px">Max Uses</label>
-                <input class="input input-sm" id="invUses" type="number" min="1" max="50" value="1" />
+              <div class="field">
+                <label for="invUses">Max uses</label>
+                <input id="invUses" type="number" min="1" max="50" value="1" required />
               </div>
-              <div>
-                <label style="display:block;font-size:12.5px;font-weight:600;color:var(--text-secondary);margin-bottom:6px">Expires (hrs)</label>
-                <input class="input input-sm" id="invTTL" type="number" min="1" max="720" value="72" />
+              <div class="field">
+                <label for="invTTL">Expires in (hours)</label>
+                <input id="invTTL" type="number" min="1" max="720" value="72" required />
               </div>
-              <button class="btn btn-primary btn-sm" style="height:40px;padding:0 18px" type="submit">Generate Link</button>
+              <button class="btn btn-primary" type="submit" id="generateBtn">Generate link</button>
             </form>
-
-            <div class="invite-result hidden" id="inviteCreatedBox">
-              <div style="font-size:13.5px;font-weight:700;color:#047857">Invite link ready to share</div>
-              <div class="code-mono" id="inviteCreatedURL"></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn btn-primary btn-sm" type="button" id="copyInvURLBtn">Copy Invite URL</button>
-                <button class="btn btn-secondary btn-sm" type="button" id="copyInvCodeBtn">Copy Short Code</button>
+            <div class="invite-result stack" id="inviteCreatedBox" hidden>
+              <h3>Ready to share</h3>
+              <div class="split">
+                <code id="inviteCreatedURL"></code>
+                <button class="btn btn-sm btn-secondary" id="copyInvURLBtn">Copy link</button>
+              </div>
+              <div class="split">
+                <code id="inviteCreatedCode"></code>
+                <button class="btn btn-sm btn-secondary" id="copyInvCodeBtn">Copy code</button>
               </div>
             </div>
           </div>
-
           <div class="card">
             <div class="card-header">
-              <div>
-                <h3>Existing Invites</h3>
-                <p>Revoke or clean up used and expired links</p>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn btn-secondary btn-sm" id="clearInactiveBtn">Clear Inactive</button>
-                <button class="btn btn-danger btn-sm" id="clearAllInvBtn">Clear All</button>
-              </div>
+              <h2>Existing invites</h2>
+              <button class="btn btn-sm btn-secondary" id="clearInactiveBtn" aria-haspopup="dialog">Clear inactive</button>
             </div>
-            <div class="list-stack" id="invitesList"></div>
+            <div id="invitesList"></div>
+            <div class="danger-zone">
+              <button class="btn btn-sm btn-danger" id="clearAllInvBtn" aria-haspopup="dialog">Delete all invites</button>
+            </div>
           </div>
         </section>
-
-        <!-- ACTIVITY LOGS TAB -->
         <section id="tab-logs" class="tab-panel hidden">
-          <div class="section-banner">
-            <svg class="section-banner-art" viewBox="0 0 220 120" fill="none" aria-hidden="true"><path d="M80 90 L115 58 L145 72 L195 28" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="195" cy="28" r="6" fill="currentColor"/></svg>
-            <div style="position:relative;z-index:1">
-              <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em">Activity &amp; Audit Logs</div>
-              <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">Account lifecycle, plan grants, invite events &amp; server changes (zero location data)</div>
+          <form class="card stack" id="retentionForm">
+            <div>
+              <h2>Log retention</h2>
+              <p id="retentionDesc" class="muted"></p>
             </div>
-            <button class="btn btn-danger btn-sm" type="button" id="clearAllLogsBtn" style="position:relative;z-index:1">Clear All Logs</button>
-          </div>
-
+            <div class="actions">
+              <label for="retentionDaysInput">Days</label>
+              <input type="number" id="retentionDaysInput" min="0" max="3650" required aria-describedby="retentionDesc" />
+              <button class="btn btn-sm btn-secondary" type="button" data-days="7">7d</button>
+              <button class="btn btn-sm btn-secondary" type="button" data-days="30">30d</button>
+              <button class="btn btn-sm btn-secondary" type="button" data-days="90">90d</button>
+              <button class="btn btn-sm btn-secondary" type="button" data-days="0">Never</button>
+              <button class="btn btn-primary" type="submit" id="saveRetentionBtn">Save retention</button>
+            </div>
+          </form>
           <div class="card">
-
-            <div class="retention-bar">
-              <div>
-                <div style="font-size:14px;font-weight:700">Auto-Clear Activity Logs</div>
-                <div style="font-size:12.5px;color:var(--text-secondary)" id="retentionDesc">Automatically purge logs older than N days (set 0 to keep forever).</div>
-              </div>
-              <div class="retention-controls">
-                <input class="input input-sm" id="retentionDaysInput" type="number" min="0" max="3650" value="30" style="width:92px" />
-                <span style="font-size:13px;color:var(--text-secondary);font-weight:600">days</span>
-                <button class="btn btn-secondary btn-sm" type="button" onclick="setRetentionPreset(7)">7d</button>
-                <button class="btn btn-secondary btn-sm" type="button" onclick="setRetentionPreset(30)">30d</button>
-                <button class="btn btn-secondary btn-sm" type="button" onclick="setRetentionPreset(90)">90d</button>
-                <button class="btn btn-secondary btn-sm" type="button" onclick="setRetentionPreset(0)">Never</button>
-                <button class="btn btn-primary btn-sm" type="button" id="saveRetentionBtn">Save</button>
-              </div>
-            </div>
-
             <div class="toolbar">
               <div class="chip-group" id="logFilters">
                 <button class="filter-chip active" data-logfilter="">All</button>
@@ -1825,131 +348,80 @@
             </div>
 
             <div class="list-stack" id="logsList"></div>
+            <div class="danger-zone">
+              <button class="btn btn-sm btn-danger" id="clearAllLogsBtn" aria-haspopup="dialog">Clear all logs</button>
+            </div>
           </div>
         </section>
 
-        <!-- SYSTEM & SERVER CONFIG TAB -->
         <section id="tab-system" class="tab-panel hidden">
-          <div class="section-banner">
-            <svg class="section-banner-art" viewBox="0 0 220 120" fill="none" aria-hidden="true"><circle cx="160" cy="60" r="22" stroke="currentColor" stroke-width="2"/><circle cx="160" cy="60" r="42" stroke="currentColor" stroke-width="1.5" stroke-dasharray="6 5"/></svg>
-            <div style="position:relative;z-index:1">
-              <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em">Server Configuration &amp; Endpoints</div>
-              <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">Live policy toggles, Free/Pro tier limits, and webhook URLs</div>
-            </div>
-            <button class="btn btn-primary btn-sm" type="button" id="saveServerConfigBtn" style="position:relative;z-index:1">Save Configuration</button>
-          </div>
-
-          <div class="card" style="margin-bottom:18px">
-            <div class="card-header">
-              <div>
-                <h3>Live Runtime Policy &amp; Limits</h3>
-                <p>Persists to PostgreSQL and takes effect immediately across connected apps</p>
-              </div>
-            </div>
-
-            <div class="config-toggle-row">
-              <div>
-                <div style="font-size:14.5px;font-weight:600">Allow Username / Password Sign-Up</div>
-                <div style="font-size:12.5px;color:var(--text-secondary)">Disabled by default on Sanka Cloud so users create accounts via Apple ID or Google.</div>
-              </div>
-              <label class="ios-switch">
-                <input type="checkbox" id="cfgAllowPwSignup" />
-                <span class="ios-slider"></span>
-              </label>
-            </div>
-
-            <div class="config-toggle-row">
-              <div>
-                <div style="font-size:14.5px;font-weight:600">Allow One-Time Username Change</div>
-                <div style="font-size:12.5px;color:var(--text-secondary)">Lets users rename their @username once from app Settings.</div>
-              </div>
-              <label class="ios-switch">
-                <input type="checkbox" id="cfgAllowUsernameChange" />
-                <span class="ios-slider"></span>
-              </label>
-            </div>
-
-            <div class="config-grid" style="margin-top:14px">
-              <div class="field" style="margin-bottom:0">
+          <form class="card stack" id="settingsForm">
+            <h2>Account settings</h2>
+            <label class="split">Allow username and password sign-up
+              <input type="checkbox" role="switch" id="cfgAllowPwSignup" />
+            </label>
+            <label class="split">Allow one username change
+              <input type="checkbox" role="switch" id="cfgAllowUsernameChange" />
+            </label>
+            <div class="config-grid">
+              <div class="field">
                 <label for="cfgRegMode">Registration Mode</label>
                 <select class="select" id="cfgRegMode">
                   <option value="open">Open (Sanka Cloud SaaS)</option>
                   <option value="invite_only">Invite Only (Private Self-Hosted)</option>
                 </select>
               </div>
-              <div class="field" style="margin-bottom:0">
+              <div class="field">
                 <label for="cfgSupportEmail">Support Email</label>
                 <input class="input" id="cfgSupportEmail" type="email" placeholder="support@yourdomain.com" />
               </div>
-              <div class="field" style="margin-bottom:0">
+            </div>
+            <h2>Plan limits and retention</h2>
+            <div class="config-grid">
+              <div class="field">
                 <label for="cfgFreeHistory">Free History Retention (days)</label>
-                <input class="input" id="cfgFreeHistory" type="number" min="1" max="365" />
+                <input class="input" id="cfgFreeHistory" type="number" required min="1" max="365" />
               </div>
-              <div class="field" style="margin-bottom:0">
+              <div class="field">
                 <label for="cfgProHistory">Pro / Circle History Retention (days)</label>
-                <input class="input" id="cfgProHistory" type="number" min="1" max="365" />
+                <input class="input" id="cfgProHistory" type="number" required min="1" max="365" />
               </div>
-              <div class="field" style="margin-bottom:0">
+              <div class="field">
                 <label for="cfgFreeGroups">Free Plan Max Groups</label>
-                <input class="input" id="cfgFreeGroups" type="number" min="1" max="100" />
+                <input class="input" id="cfgFreeGroups" type="number" required min="1" max="100" />
               </div>
-              <div class="field" style="margin-bottom:0">
+              <div class="field">
                 <label for="cfgFreeBubbles">Free Plan Max Bubbles</label>
-                <input class="input" id="cfgFreeBubbles" type="number" min="1" max="100" />
+                <input class="input" id="cfgFreeBubbles" type="number" required min="1" max="100" />
               </div>
-              <div class="field" style="margin-bottom:0">
+              <div class="field">
                 <label for="cfgCircleMembers">Circle Pass Max Group Members</label>
-                <input class="input" id="cfgCircleMembers" type="number" min="2" max="50" />
+                <input class="input" id="cfgCircleMembers" type="number" required min="2" max="50" />
               </div>
-              <div class="field" style="margin-bottom:0">
+              <div class="field">
                 <label for="cfgAuditRetention">Audit Log Auto-Clear (days, 0 = Never)</label>
-                <input class="input" id="cfgAuditRetention" type="number" min="0" max="3650" />
+                <input class="input" id="cfgAuditRetention" type="number" required min="0" max="3650" />
               </div>
             </div>
-          </div>
-
+            <div class="split">
+              <p class="muted" id="settingsHint">Changes apply immediately when saved.</p>
+              <button class="btn btn-primary" type="submit" id="saveServerConfigBtn">Save settings</button>
+            </div>
+          </form>
           <div class="card">
-            <div class="card-header">
-              <div>
-                <h3>Cloud Endpoints &amp; Webhooks</h3>
-                <p>Quick links for App Store Connect, NetBird health checks, and legal pages</p>
-              </div>
-            </div>
-            <div class="kv-table" id="endpointsTable"></div>
+            <h2>Endpoints and webhooks</h2>
+            <div id="endpointsTable"></div>
           </div>
         </section>
       </main>
     </div>
-
-    <nav class="bottom-nav" id="bottomNav">
-      <button class="active" data-tab="overview">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>
-        Overview
-      </button>
-      <button data-tab="users">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
-        Users
-      </button>
-      <button data-tab="invites">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-        Invites
-      </button>
-      <button data-tab="logs">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-        Logs
-      </button>
-      <button data-tab="system">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33"/></svg>
-        System
-      </button>
-    </nav>
   </div>
 
   <!-- CREATE USER MODAL -->
-  <div id="createUserModal" class="modal-backdrop hidden">
+  <dialog id="createUserModal" aria-labelledby="createUserModalTitle">
     <form class="modal-card" id="createUserForm">
-      <h3>Create New User</h3>
-      <div class="modal-sub">Directly provision an account on this server.</div>
+      <h3 id="createUserModalTitle">Create New User</h3>
+      <div class="modal-sub">Create an account without an invite.</div>
       <div class="field">
         <label for="newUsername">Username</label>
         <input class="input" id="newUsername" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" placeholder="e.g. alex_m" />
@@ -1960,7 +432,7 @@
       </div>
       <div class="field">
         <label for="newPassword">Password (min 8 chars)</label>
-        <input class="input" id="newPassword" type="password" required minlength="8" maxlength="128" placeholder="At least 8 characters" />
+        <input class="input" id="newPassword" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="At least 8 characters" />
       </div>
       <div class="field">
         <label for="newRole">Role</label>
@@ -1970,48 +442,48 @@
         </select>
       </div>
       <div class="modal-actions">
-        <button class="btn btn-secondary" type="button" id="createUserCancelBtn">Cancel</button>
+        <button class="btn btn-secondary" type="button" data-close id="createUserCancelBtn">Cancel</button>
         <button class="btn btn-primary" type="submit" id="createUserSubmitBtn">Create User</button>
       </div>
     </form>
-  </div>
+  </dialog>
 
   <!-- EDIT DISPLAY NAME MODAL -->
-  <div id="editNameModal" class="modal-backdrop hidden">
+  <dialog id="editNameModal" aria-labelledby="editNameModalTitle">
     <form class="modal-card" id="editNameForm">
-      <h3>Change Display Name</h3>
+      <h3 id="editNameModalTitle">Change Display Name</h3>
       <div class="modal-sub" id="editNameUser">User</div>
       <div class="field">
         <label for="editNameInput">New Display Name (1–64 chars)</label>
         <input class="input" id="editNameInput" required minlength="1" maxlength="64" placeholder="Display Name" />
       </div>
       <div class="modal-actions">
-        <button class="btn btn-secondary" type="button" id="editNameCancelBtn">Cancel</button>
+        <button class="btn btn-secondary" type="button" data-close id="editNameCancelBtn">Cancel</button>
         <button class="btn btn-primary" type="submit" id="editNameSaveBtn">Save Name</button>
       </div>
     </form>
-  </div>
+  </dialog>
 
   <!-- RESET PASSWORD MODAL -->
-  <div id="resetPwModal" class="modal-backdrop hidden">
+  <dialog id="resetPwModal" aria-labelledby="resetPwModalTitle">
     <form class="modal-card" id="resetPwForm">
-      <h3>Reset User Password</h3>
+      <h3 id="resetPwModalTitle">Reset User Password</h3>
       <div class="modal-sub" id="resetPwUser">User</div>
       <div class="field">
         <label for="resetPwInput">New Password (min 8 chars)</label>
-        <input class="input" id="resetPwInput" type="password" required minlength="8" maxlength="128" placeholder="Enter new password" />
+        <input class="input" id="resetPwInput" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="Enter new password" />
       </div>
       <div class="modal-actions">
-        <button class="btn btn-secondary" type="button" id="resetPwCancelBtn">Cancel</button>
+        <button class="btn btn-secondary" type="button" data-close id="resetPwCancelBtn">Cancel</button>
         <button class="btn btn-primary" type="submit" id="resetPwSaveBtn">Reset Password</button>
       </div>
     </form>
-  </div>
+  </dialog>
 
   <!-- PLAN MODAL -->
-  <div id="planModal" class="modal-backdrop hidden">
+  <dialog id="planModal" aria-labelledby="planModalTitle">
     <div class="modal-card">
-      <h3>Manage Subscription Plan</h3>
+      <h3 id="planModalTitle">Manage Subscription Plan</h3>
       <div class="modal-sub" id="planModalUser">User</div>
       <div class="field">
         <label for="planTier">Plan Tier</label>
@@ -2031,36 +503,51 @@
         </select>
       </div>
       <div class="modal-actions">
-        <button class="btn btn-secondary" type="button" id="planCancelBtn">Cancel</button>
+        <button class="btn btn-secondary" type="button" data-close id="planCancelBtn">Cancel</button>
         <button class="btn btn-primary" type="button" id="planSaveBtn">Save Plan</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- DELETE USER MODAL -->
-  <div id="deleteModal" class="modal-backdrop hidden">
+  <dialog id="deleteModal" aria-labelledby="deleteModalTitle">
     <div class="modal-card">
-      <h3>Delete User Account?</h3>
+      <h3 id="deleteModalTitle">Delete User Account?</h3>
       <div class="modal-sub" id="deleteModalDesc">This permanently removes the user, their history, and transfers any groups they own.</div>
       <div class="field">
         <label for="deleteConfirmInput">Type the username to confirm</label>
         <input class="input" id="deleteConfirmInput" placeholder="username" autocomplete="off" />
       </div>
       <div class="modal-actions">
-        <button class="btn btn-secondary" type="button" id="deleteCancelBtn">Cancel</button>
+        <button class="btn btn-secondary" type="button" data-close id="deleteCancelBtn">Cancel</button>
         <button class="btn btn-danger-solid" type="button" id="deleteConfirmBtn" disabled>Delete Account</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
-  <div id="actionMenu" class="action-menu hidden" role="menu"></div>
-  <div id="toast" class="toast hidden"></div>
+  <dialog id="actionMenu" aria-labelledby="actionTitle">
+    <div class="modal-card">
+      <h2 id="actionTitle"></h2>
+      <div id="actionItems"></div>
+      <button class="btn btn-secondary" data-close>Cancel</button>
+    </div>
+  </dialog>
+  <dialog id="confirmModal" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <div class="modal-card">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmText"></p>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" data-close autofocus>Cancel</button>
+        <button class="btn btn-danger-solid" id="confirmBtn"></button>
+      </div>
+    </div>
+  </dialog>
+  <div id="toast" class="toast hidden" role="status"></div>
 
   <script>
     const TOKEN_KEY = "sanka_admin_access";
     const REFRESH_KEY = "sanka_admin_refresh";
     const USER_KEY = "sanka_admin_user";
-    const THEME_KEY = "sanka_web_theme";
 
     let state = {
       accessToken: sessionStorage.getItem(TOKEN_KEY) || "",
@@ -2079,27 +566,29 @@
       planTarget: null,
       resetPwTarget: null,
       deleteTarget: null,
-      autoRefresh: false,
+      settingsDirty: false,
+      retentionDirty: false,
       autoRefreshTimer: null
     };
 
     const $ = (id) => document.getElementById(id);
+    const content = document.querySelector(".content");
+    const tabs = { overview: "Overview", users: "Users", invites: "Invites", logs: "Activity logs", system: "System" };
+    let refreshId = 0;
 
-    function applyTheme(t) {
-      const mode = t === "dark" ? "dark" : "light";
-      document.documentElement.setAttribute("data-theme", mode);
-      document.querySelectorAll(".theme-switch").forEach((el) => {
-        el.setAttribute("aria-pressed", mode === "dark" ? "true" : "false");
-      });
-      try { localStorage.setItem(THEME_KEY, mode); } catch {}
-    }
-    function toggleTheme() {
-      const cur = document.documentElement.getAttribute("data-theme");
-      applyTheme(cur === "dark" ? "light" : "dark");
-    }
-    applyTheme((() => { try { return localStorage.getItem(THEME_KEY) || "light"; } catch { return "light"; } })());
-    $("loginThemeToggle").addEventListener("click", toggleTheme);
-    $("appThemeToggle").addEventListener("click", toggleTheme);
+    // WebKit doesn't focus clicked buttons, so the dialog otherwise has no return target.
+    document.addEventListener("click", event => {
+      event.target.closest('button[aria-haspopup="dialog"]')?.focus({ preventScroll: true });
+    }, true);
+
+    document.querySelectorAll("dialog").forEach(dialog => {
+      const error = document.createElement("p");
+      error.className = "error-banner";
+      error.setAttribute("role", "alert");
+      dialog.querySelector(".modal-card").append(error);
+      dialog.addEventListener("close", () => error.textContent = "");
+      dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+    });
 
     function esc(str) {
       return String(str ?? "")
@@ -2112,6 +601,11 @@
 
     let toastTimer = null;
     function showToast(msg, isErr = false) {
+      const inlineError = document.querySelector("dialog[open] .error-banner");
+      if (isErr && inlineError) {
+        inlineError.textContent = msg;
+        return;
+      }
       const el = $("toast");
       el.textContent = msg;
       el.className = "toast" + (isErr ? " err" : "");
@@ -2129,6 +623,15 @@
     }
 
     function clearSession() {
+      refreshId++;
+      clearInterval(state.autoRefreshTimer);
+      $("autoRefreshBtn").checked = false;
+      state.overview = null;
+      state.lastInvite = null;
+      state.retentionDirty = state.settingsDirty = false;
+      $("inviteCreatedBox").hidden = true;
+      $("inviteForm").reset();
+      $("toast").classList.add("hidden");
       state.accessToken = "";
       state.refreshToken = "";
       state.me = null;
@@ -2173,40 +676,63 @@
     }
 
     async function loadPublicStatus() {
+      $("retryStatus").hidden = true;
+      $("loginServerText").textContent = "Connecting to Sanka...";
       try {
-        const st = await fetch("/api/v1/system/status").then((r) => r.json());
-        const mode = st.registration_mode === "open" ? "Sanka Cloud" : "Self-Hosted";
-        $("loginServerText").textContent = `${mode} • v${st.version || "?"}`;
-        const needsBootstrap = st.initialized === false;
-        if (!state.accessToken) {
-          $("loginForm").classList.toggle("hidden", needsBootstrap);
-          $("bootstrapForm").classList.toggle("hidden", !needsBootstrap);
-          $("authHeroHeading").textContent = needsBootstrap ? "Set Up Sanka Server" : "Sanka Admin";
-          $("authHeroSub").textContent = needsBootstrap
-            ? "Create the first Admin account to finish setup"
-            : "Cloud dashboard & account controls";
-        }
+        const res = await fetch("/api/v1/system/status");
+        if (!res.ok) throw new Error("Server unavailable");
+        const st = await res.json();
+        if (typeof st.initialized !== "boolean") throw new Error("Missing server status");
+        const mode = st.registration_mode === "open" ? "Sanka Cloud" : "Self-hosted";
+        $("loginServerText").textContent = st.initialized
+          ? `${mode} · v${st.version}` : "Create the first admin for this server.";
+        $("loginForm").classList.toggle("hidden", !st.initialized);
+        $("bootstrapForm").classList.toggle("hidden", st.initialized);
+        $("authHeroHeading").textContent = st.initialized ? "Admin sign in" : "Set up Sanka";
       } catch {
-        $("loginServerText").textContent = "Server reachable";
+        $("loginServerText").textContent = "Unable to check server status. Check your connection.";
+        $("retryStatus").hidden = false;
       }
     }
 
     function showLogin(errMsg = "") {
+      document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
       $("appView").classList.add("hidden");
       $("loginView").classList.remove("hidden");
-      if (errMsg) {
-        $("loginError").textContent = errMsg;
-        $("loginError").classList.remove("hidden");
-      } else {
-        $("loginError").classList.add("hidden");
-      }
+      $("loginError").textContent = errMsg;
+      $("loginError").classList.toggle("hidden", !errMsg);
+      loadPublicStatus();
     }
 
     function showApp() {
       $("loginView").classList.add("hidden");
       $("appView").classList.remove("hidden");
+      content.hidden = true;
+      $("loadStatus").hidden = false;
+      $("loadStatus").textContent = "Loading dashboard...";
       renderAdminIdentity();
+      setTab("overview");
     }
+
+    function setTab(tab) {
+      state.tab = tab;
+      document.querySelectorAll(".tab-panel").forEach(panel => panel.classList.toggle("hidden", panel.id !== `tab-${tab}`));
+      document.querySelectorAll(".nav-btn").forEach(button => {
+        const selected = button.dataset.tab === tab;
+        button.classList.toggle("active", selected);
+        if (selected) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+      });
+      $("pageTitle").textContent = tabs[tab];
+      $("pageTitle").focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+
+    $("retryStatus").addEventListener("click", loadPublicStatus);
+    $("accountBtn").addEventListener("click", () => $("accountModal").showModal());
+    document.querySelectorAll(".nav-btn").forEach(button => {
+      button.addEventListener("click", () => setTab(button.dataset.tab));
+    });
 
     function renderAdminIdentity() {
       if (!state.me) return;
@@ -2221,27 +747,8 @@
       }
     }
 
-    const TAB_META = {
-      overview: ["Overview", "Live server health, growth graphs & SaaS summary"],
-      users: ["Users", "Create accounts, reset passwords, manage plans & roles"],
-      invites: ["Invites", "Create & revoke onboarding invite links"],
-      logs: ["Activity Logs", "Administrative & account audit history with auto-clear retention"],
-      system: ["System", "Endpoints, webhooks & diagnostics"]
-    };
-
-    window.setTab = function setTab(tab) {
-      state.tab = tab;
-      document.querySelectorAll(".tab-panel").forEach((el) => el.classList.add("hidden"));
-      $("tab-" + tab).classList.remove("hidden");
-      document.querySelectorAll("#sideNav button, #bottomNav button").forEach((b) => {
-        b.classList.toggle("active", b.dataset.tab === tab);
-      });
-      const [title, sub] = TAB_META[tab] || ["Admin", ""];
-      $("pageTitle").textContent = title;
-      $("pageSubtitle").textContent = sub;
-    };
-
     async function refreshAll() {
+      const id = ++refreshId;
       $("refreshBtn").disabled = true;
       try {
         const logPath = state.logFilter
@@ -2253,6 +760,7 @@
           api("GET", "/api/v1/admin/invites"),
           api("GET", logPath)
         ]);
+        if (id !== refreshId) return;
         state.overview = ov;
         state.users = usersRes.users || [];
         state.invites = invRes.invites || [];
@@ -2263,10 +771,15 @@
         renderInvites();
         renderLogs();
         renderSystem();
+        $("loadStatus").hidden = true;
+        content.hidden = false;
+        $("lastUpdated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
       } catch (err) {
-        if (err.message !== "Session expired") showToast(err.message, true);
+        if (id !== refreshId) return;
+        $("loadStatus").textContent = `Could not refresh dashboard: ${err.message}. Select Refresh to retry.`;
+        $("loadStatus").hidden = false;
       } finally {
-        $("refreshBtn").disabled = false;
+        if (id === refreshId) $("refreshBtn").disabled = false;
       }
     }
 
@@ -2275,10 +788,10 @@
       const total = data.reduce((acc, d) => acc + (d.count || 0), 0);
       $("chart14dTotal").textContent = `${total} total`;
       if (!data.length) {
-        $("signupsChart").innerHTML = `<div style="padding:36px;text-align:center;color:var(--text-secondary);font-size:13.5px">No signup data yet.</div>`;
+        $("signupsChart").innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);font-size:13.5px">No signup data yet.</div>`;
         return;
       }
-      const W = 540, H = 186, padL = 28, padR = 12, padT = 18, padB = 30;
+      const W = 540, H = 206, padL = 36, padR = 30, padT = 18, padB = 36;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
       const maxVal = Math.max(4, ...data.map((d) => d.count || 0));
@@ -2298,29 +811,29 @@
         const val = Math.round(frac * maxVal);
         return `
           <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4 4" stroke-width="1" />
-          <text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10.5">${val}</text>
+          <text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="10.5">${val}</text>
         `;
       }).join("");
 
       const bars = pts.map((p, i) => {
         const h = Math.max(2, (padT + plotH) - p.y);
         const label = p.date ? p.date.slice(5) : "";
-        const showLabel = i === 0 || i === pts.length - 1 || i % 3 === 0;
+        const showLabel = i === 0 || i === pts.length - 1 || (i % 3 === 0 && i < pts.length - 2);
         return `
           <g>
-            <rect class="chart-bar-anim" style="animation-delay:${(i * 0.03).toFixed(2)}s" x="${(p.x - barW / 2).toFixed(1)}" y="${p.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="5" fill="var(--brand)" opacity="0.22">
+            <rect x="${(p.x - barW / 2).toFixed(1)}" y="${p.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="5" fill="var(--brand)" opacity="0.22">
               <title>${esc(p.date)}: ${p.count} signup(s)</title>
             </rect>
             <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.6" fill="var(--brand)">
               <title>${esc(p.date)}: ${p.count} signup(s)</title>
             </circle>
-            ${showLabel ? `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">${esc(label)}</text>` : ""}
+            ${showLabel ? `<text class="${i % 6 && i !== pts.length - 1 ? "minor-label" : ""}" x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--muted)">${esc(label)}</text>` : ""}
           </g>
         `;
       }).join("");
 
       $("signupsChart").innerHTML = `
-        <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+        <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(pts.map(p => `${p.date}: ${p.count}`).join(", "))}">
           <defs>
             <linearGradient id="sankaAreaGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stop-color="var(--brand)" stop-opacity="0.28" />
@@ -2362,12 +875,12 @@
           <circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--elevated)" stroke-width="14" />
           ${arcs}
           <text x="60" y="57" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="700">${total}</text>
-          <text x="60" y="72" text-anchor="middle" fill="var(--text-muted)" font-size="10.5" font-weight="600">USERS</text>
+          <text x="60" y="72" text-anchor="middle" fill="var(--muted)" font-size="10.5" font-weight="600">USERS</text>
         </svg>
         <div class="donut-legend">
           ${segs.map((seg) => {
             const pct = total > 0 ? Math.round((seg.count / total) * 100) : 0;
-            return `<div class="legend-row"><span><span class="legend-dot" style="background:${seg.color}"></span>${seg.label}</span><strong>${seg.count} <span style="color:var(--text-muted);font-weight:500">(${pct}%)</span></strong></div>`;
+            return `<div class="legend-row"><span><span class="legend-dot" style="background:${seg.color}"></span>${seg.label}</span><strong>${seg.count} <span style="color:var(--muted);font-weight:500">(${pct}%)</span></strong></div>`;
           }).join("")}
         </div>
       `;
@@ -2410,7 +923,7 @@
             <div class="log-head">
               <span class="pill ${actionPillClass(l.action)}">${esc(l.action)}</span>
               <strong>@${esc(l.actor_username || "system")}</strong>
-              ${l.target_label ? `<span style="color:var(--text-secondary)">→ ${esc(l.target_label)}</span>` : ""}
+              ${l.target_label ? `<span style="color:var(--muted)">→ ${esc(l.target_label)}</span>` : ""}
             </div>
             ${l.details ? `<div class="log-detail">${esc(l.details)}</div>` : ""}
           </div>
@@ -2421,58 +934,40 @@
 
     function renderLogs() {
       $("badgeLogs").textContent = state.logs.length;
-      $("retentionDaysInput").value = state.retentionDays;
+      if (!state.retentionDirty) $("retentionDaysInput").value = state.retentionDays;
       $("retentionDesc").textContent = state.retentionDays > 0
-        ? `Auto-clearing activity logs older than ${state.retentionDays} day(s) automatically.`
+        ? `Logs older than ${state.retentionDays} days are removed. Set 0 to keep them indefinitely.`
         : "Auto-clear is disabled (logs are kept until manually cleared).";
 
       if (state.logs.length === 0) {
-        $("logsList").innerHTML = `<div style="padding:28px;text-align:center;color:var(--text-secondary);font-size:14px">No activity logs recorded yet.</div>`;
-        $("recentLogsList").innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:13.5px">No recent events yet.</div>`;
+        $("logsList").innerHTML = `<p class="empty">${state.logFilter ? "No matching activity." : "No activity recorded yet."}</p>`;
+        $("recentLogsList").innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:13.5px">No recent events yet.</div>`;
         return;
       }
       $("logsList").innerHTML = state.logs.map(renderLogRow).join("");
       $("recentLogsList").innerHTML = state.logs.slice(0, 5).map(renderLogRow).join("");
     }
 
-    function animateNum(elId, target) {
-      const el = $(elId);
-      const end = Number(target) || 0;
-      const start = Number(el.dataset.val || 0);
-      el.dataset.val = end;
-      if (start === end || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        el.textContent = end;
-        return;
-      }
-      const dur = 420;
-      const t0 = performance.now();
-      function step(now) {
-        const p = Math.min(1, (now - t0) / dur);
-        const eased = 1 - Math.pow(1 - p, 3);
-        el.textContent = Math.round(start + (end - start) * eased);
-        if (p < 1) requestAnimationFrame(step);
-      }
-      requestAnimationFrame(step);
-    }
-
     function renderOverview() {
       const ov = state.overview;
       if (!ov) return;
       const s = ov.stats || {};
-      $("sidebarVersion").textContent = `Admin • v${ov.version || "?"}`;
-      $("heroModeTitle").textContent = ov.registration_mode === "open" ? "Sanka Cloud Control Center" : "Sanka Self-Hosted Console";
-      $("heroBannerSub").textContent = `Server v${ov.version || "?"} • ${ov.allow_password_signup ? "Username + OAuth sign-up enabled" : "OAuth-only cloud sign-up (Apple / Google)"}`;
+      const mode = ov.registration_mode === "open" ? "Sanka Cloud" : "Self-hosted";
+      $("sidebarVersion").textContent = `Admin · v${ov.version}`;
+      $("heroModeTitle").textContent = mode;
+      $("accountServer").textContent = `${mode} · v${ov.version}`;
+      $("heroBannerSub").textContent = `${mode} server`;
       $("badgeUsers").textContent = s.total_users ?? 0;
       $("badgeInvites").textContent = s.active_invites ?? 0;
 
-      animateNum("statTotalUsers", s.total_users ?? 0);
+      $("statTotalUsers").textContent = s.total_users ?? 0;
       $("statUsersSub").textContent = `${s.active_users ?? 0} active • +${s.new_users_7d ?? 0} last 7d`;
-      animateNum("statOnlineWS", ov.online_ws_users ?? 0);
-      animateNum("statSubs", s.total_active_subs ?? 0);
+      $("statOnlineWS").textContent = ov.online_ws_users ?? 0;
+      $("statSubs").textContent = s.total_active_subs ?? 0;
       $("statSubsSub").textContent = `${s.pro_individual_subs ?? 0} Pro • ${s.pro_circle_subs ?? 0} Circle`;
-      animateNum("statGroups", s.total_groups ?? 0);
-      animateNum("statBubbles", s.total_bubbles ?? 0);
-      $("statInvitesSub").textContent = `${s.active_invites ?? 0} active invites`;
+      $("statGroups").textContent = s.total_groups ?? 0;
+      $("statBubbles").textContent = s.total_bubbles ?? 0;
+      $("statInvites").textContent = s.active_invites ?? 0;
 
       renderSignupsChart(s.signups_14d);
       renderPlansAndAuth(s);
@@ -2541,7 +1036,7 @@
     }
 
     function renderUsers() {
-      const q = state.userQuery.trim().toLowerCase();
+      const q = state.userQuery.trim().replace(/^@/, "").toLowerCase();
       const filtered = state.users.filter((u) => {
         if (state.userFilter === "active" && !u.is_active) return false;
         if (state.userFilter === "disabled" && u.is_active) return false;
@@ -2552,11 +1047,12 @@
       });
 
       if (filtered.length === 0) {
-        $("usersList").innerHTML = `<div style="padding:28px;text-align:center;color:var(--text-secondary);font-size:14px">No matching users found.</div>`;
+        $("usersList").innerHTML = `<p class="empty">${state.users.length ? "No matching users. Try another search or filter." : "No users yet."}</p>`;
         return;
       }
 
       const myID = state.me ? state.me.id : "";
+      const focused = document.activeElement.dataset;
       $("usersList").innerHTML = filtered.map((u) => {
         const isSelf = u.id === myID;
         const avatarInner = u.avatar_url
@@ -2572,7 +1068,7 @@
               <div class="row-info">
                 <div class="row-title">
                   <span>${esc(u.display_name || u.username)}</span>
-                  <span style="color:var(--text-secondary);font-weight:500;font-size:13.5px">@${esc(u.username)}</span>
+                  <span style="color:var(--muted);font-weight:500;font-size:13.5px">@${esc(u.username)}</span>
                   ${rolePill}
                   ${statusPill}
                   ${subBadge(u)}
@@ -2583,81 +1079,91 @@
                 </div>
               </div>
             </div>
-            <div class="row-actions">
-              <button class="icon-btn accent" data-tip="Manage Plan" aria-label="Manage Plan" onclick="openPlanModal('${esc(u.id)}')">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-              </button>
-              <button class="icon-btn" data-tip="More Actions" aria-label="More Actions" onclick="openUserMenu(event, '${esc(u.id)}')">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
+            <div class="actions">
+              <button class="btn btn-sm btn-secondary" data-plan="${esc(u.id)}" aria-haspopup="dialog" aria-label="Manage plan for @${esc(u.username)}">Manage plan</button>
+              <button class="btn btn-sm btn-secondary" data-actions="${esc(u.id)}" aria-haspopup="dialog" aria-label="${isSelf ? "My actions" : "Actions"} for @${esc(u.username)}">
+                ${isSelf ? "My actions" : "Actions"}
               </button>
             </div>
           </div>
         `;
       }).join("");
+      if (focused.plan || focused.actions) {
+        const attr = focused.plan ? "plan" : "actions";
+        const target = $("usersList").querySelector(`[data-${attr}="${CSS.escape(focused[attr])}"]`);
+        (target || $("userSearch")).focus({ preventScroll: true });
+      }
     }
 
-    window.closeActionMenu = function closeActionMenu() {
-      $("actionMenu").classList.add("hidden");
-    };
-    document.addEventListener("click", (e) => {
-      const menu = $("actionMenu");
-      if (!menu.classList.contains("hidden") && !menu.contains(e.target) && !e.target.closest(".icon-btn")) {
-        window.closeActionMenu();
-      }
-    });
-    window.addEventListener("scroll", window.closeActionMenu, true);
+    function confirmAction(title, description, label, action) {
+      $("confirmTitle").textContent = title;
+      $("confirmText").textContent = description;
+      $("confirmBtn").textContent = label;
+      $("confirmBtn").onclick = async () => {
+        $("confirmBtn").disabled = true;
+        try {
+          const message = await action();
+          $("confirmModal").close();
+          showToast(message);
+          await refreshAll();
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          $("confirmBtn").disabled = false;
+        }
+      };
+      $("confirmModal").showModal();
+    }
 
-    window.openUserMenu = (event, userId) => {
-      event.stopPropagation();
-      const u = state.users.find((x) => x.id === userId);
-      if (!u) return;
-      const isSelf = state.me && u.id === state.me.id;
-      const menu = $("actionMenu");
-      const items = [
-        `<button type="button" onclick="closeActionMenu();openEditNameModal('${esc(u.id)}')">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-          Change Display Name
-        </button>`,
-        `<button type="button" onclick="closeActionMenu();openPlanModal('${esc(u.id)}')">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-          Manage Plan
-        </button>`,
-        `<button type="button" onclick="closeActionMenu();openResetPwModal('${esc(u.id)}')">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          Reset Password
-        </button>`
-      ];
-      if (!isSelf) {
-        items.push(
-          `<button type="button" onclick="closeActionMenu();toggleRole('${esc(u.id)}', '${u.role === "admin" ? "member" : "admin"}')">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            ${u.role === "admin" ? "Remove Admin Role" : "Promote to Admin"}
-          </button>`,
-          `<button type="button" onclick="closeActionMenu();toggleActive('${esc(u.id)}', ${!u.is_active})">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/>${u.is_active ? '<line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>' : '<polyline points="9 12 11 14 15 10"/>'}</svg>
-            ${u.is_active ? "Suspend Account" : "Reactivate Account"}
-          </button>`,
-          `<div class="menu-sep"></div>`,
-          `<button type="button" class="danger" onclick="closeActionMenu();openDeleteModal('${esc(u.id)}')">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
-            Delete Account
-          </button>`
-        );
+    $("usersList").addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (button.dataset.plan) return openPlanModal(button.dataset.plan);
+      const user = state.users.find(u => u.id === button.dataset.actions);
+      const target = `@${user.username}`;
+      const path = `/api/v1/admin/users/${encodeURIComponent(user.id)}`;
+      $("actionTitle").textContent = target;
+      $("actionItems").replaceChildren();
+      function addAction(label, run, danger = false) {
+        const item = document.createElement("button");
+        item.textContent = label;
+        if (danger) item.className = "err";
+        item.addEventListener("click", () => {
+          $("actionMenu").close();
+          run();
+        });
+        $("actionItems").append(item);
       }
-      menu.innerHTML = items.join("");
-      menu.classList.remove("hidden");
-      const rect = event.currentTarget.getBoundingClientRect();
-      const mw = menu.offsetWidth || 210;
-      const mh = menu.offsetHeight || 200;
-      const left = Math.max(12, Math.min(window.innerWidth - mw - 12, rect.right - mw));
-      const top = (rect.bottom + mh + 12 > window.innerHeight) ? Math.max(12, rect.top - mh - 6) : rect.bottom + 6;
-      menu.style.left = left + "px";
-      menu.style.top = top + "px";
-    };
+      addAction("Change display name", () => openEditNameModal(user.id));
+      addAction("Reset password", () => openResetPwModal(user.id));
+      if (user.id !== state.me.id) {
+        const admin = user.role === "admin";
+        const roleLabel = admin ? "Remove admin role" : "Promote to admin";
+        addAction(roleLabel, () => confirmAction(`${roleLabel}?`,
+          `${target} will ${admin ? "lose" : "gain"} access to the admin console.`, roleLabel, async () => {
+            await api("PATCH", path, { role: admin ? "member" : "admin" });
+            return `Role updated for ${target}`;
+          }));
+        const activeLabel = user.is_active ? "Suspend account" : "Reactivate account";
+        addAction(activeLabel, () => confirmAction(`${activeLabel}?`,
+          `${target} will ${user.is_active ? "lose access to Sanka" : "be able to sign in again"}.`, activeLabel, async () => {
+            await api("PATCH", path, { is_active: !user.is_active });
+            return user.is_active ? "Account suspended" : "Account reactivated";
+          }), user.is_active);
+        addAction("Delete account", () => openDeleteModal(user.id), true);
+      }
+      $("actionMenu").showModal();
+    });
 
     function renderInvites() {
+      $("clearAllInvBtn").disabled = !state.invites.length;
+      $("clearInactiveBtn").disabled = !state.invites.some(inv => !isActiveInvite(inv));
+      if (state.lastInvite && !state.invites.some(inv => inv.id === state.lastInvite.id && isActiveInvite(inv))) {
+        $("inviteCreatedBox").hidden = true;
+        state.lastInvite = null;
+      }
       if (state.invites.length === 0) {
-        $("invitesList").innerHTML = `<div style="padding:28px;text-align:center;color:var(--text-secondary);font-size:14px">No invite links yet.</div>`;
+        $("invitesList").innerHTML = `<p class="empty">No invite links yet. Generate one above to get started.</p>`;
         return;
       }
       const now = Date.now();
@@ -2669,13 +1175,13 @@
         else if (usedUp) badge = `<span class="pill pill-muted">Redeemed</span>`;
         else if (expired) badge = `<span class="pill pill-warn">Expired</span>`;
 
-        const canRevoke = !inv.revoked_at && !usedUp && !expired;
+        const canRevoke = isActiveInvite(inv);
         return `
           <div class="row-card">
             <div class="row-info">
               <div class="row-title">
                 <span style="font-family:ui-monospace,monospace">${esc(inv.short_code)}</span>
-                ${inv.label ? `<span style="color:var(--text-secondary);font-weight:500">• ${esc(inv.label)}</span>` : ""}
+                ${inv.label ? `<span class="muted">${esc(inv.label)}</span>` : ""}
                 ${badge}
               </div>
               <div class="row-meta">
@@ -2683,25 +1189,56 @@
                 <span>Expires ${esc(fmtDate(inv.expires_at))}</span>
               </div>
             </div>
-            <div class="row-actions">
-              <button class="icon-btn" data-tip="Copy Code" aria-label="Copy Short Code" onclick="copyText('${esc(inv.short_code)}', 'Short code copied')">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              </button>
-              ${canRevoke ? `<button class="icon-btn" data-tip="Revoke Invite" aria-label="Revoke Invite" onclick="revokeInvite('${esc(inv.id)}')">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
-              </button>` : ""}
-              <button class="icon-btn danger" data-tip="Delete Invite" aria-label="Delete Invite" onclick="deleteInvite('${esc(inv.id)}')">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-              </button>
+            <div class="actions" data-invite="${esc(inv.id)}">
+              <button class="btn btn-secondary btn-sm" data-action="copy">Copy code</button>
+              ${canRevoke ? '<button class="btn btn-secondary btn-sm" data-action="revoke" aria-haspopup="dialog">Revoke</button>' : ""}
+              <button class="btn btn-sm err" data-action="delete" aria-haspopup="dialog">Delete</button>
             </div>
           </div>
         `;
       }).join("");
     }
 
+    function isActiveInvite(invite) {
+      return !invite.revoked_at && invite.use_count < invite.max_uses && Date.parse(invite.expires_at) > Date.now();
+    }
+
+    $("invitesList").addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      const invite = state.invites.find(inv => inv.id === button.parentElement.dataset.invite);
+      if (button.dataset.action === "copy") return copyText(invite.short_code, "Short code copied");
+      const revoke = button.dataset.action === "revoke";
+      const label = revoke ? "Revoke invite" : "Delete invite";
+      const path = `/api/v1/admin/invites/${encodeURIComponent(invite.id)}`;
+      confirmAction(`${label}?`, revoke
+        ? `The link and code ${invite.short_code} will stop working.`
+        : `The link and code ${invite.short_code} will be permanently removed.`, label, async () => {
+        if (revoke) await api("POST", `${path}/revoke`);
+        else await api("DELETE", path);
+        return revoke ? "Invite revoked" : "Invite deleted";
+      });
+    });
+
+    $("clearInactiveBtn").addEventListener("click", () => confirmAction("Clear inactive invites?",
+      "Permanently delete all expired, redeemed and revoked invites. Active links will keep working.", "Clear inactive", async () => {
+        const res = await api("DELETE", "/api/v1/admin/invites?scope=inactive");
+        return `Removed ${res.deleted} inactive invites`;
+      }));
+    $("clearAllInvBtn").addEventListener("click", () => confirmAction("Delete all invites?",
+      "All invite links and codes will be permanently deleted, including active ones.", "Delete all", async () => {
+        const res = await api("DELETE", "/api/v1/admin/invites?scope=all");
+        return `Deleted ${res.deleted} invites`;
+      }));
+    $("clearAllLogsBtn").addEventListener("click", () => confirmAction("Clear all activity logs?",
+      "Permanently delete every log entry, including those outside the current filter.", "Clear all logs", async () => {
+        const res = await api("DELETE", "/api/v1/admin/logs");
+        return `Cleared ${res.deleted} log entries`;
+      }));
+
     function renderSystem() {
       const ov = state.overview;
-      if (ov) {
+      if (!state.settingsDirty) {
         const lim = ov.limits || {};
         $("cfgAllowPwSignup").checked = Boolean(ov.allow_password_signup);
         $("cfgAllowUsernameChange").checked = ov.allow_username_change !== false;
@@ -2712,8 +1249,9 @@
         $("cfgFreeGroups").value = lim.free_max_groups ?? 2;
         $("cfgFreeBubbles").value = lim.free_max_bubbles ?? 2;
         $("cfgCircleMembers").value = lim.circle_max_members ?? 6;
-        $("cfgAuditRetention").value = ov.audit_log_retention_days ?? 30;
+        $("settingsHint").textContent = "Changes apply immediately when saved.";
       }
+      if (!state.retentionDirty) $("cfgAuditRetention").value = state.retentionDays;
 
       const origin = window.location.origin;
       const rows = [
@@ -2731,53 +1269,43 @@
           <span class="k">${esc(k)}</span>
           <span class="v" style="display:flex;align-items:center;gap:8px">
             <span style="font-family:ui-monospace,monospace;font-size:12.5px">${esc(v)}</span>
-            <button class="icon-btn" style="width:30px;height:30px;border-radius:9px" data-tip="Copy" aria-label="Copy ${esc(k)}" onclick="copyText('${esc(v)}', 'Copied')">
-              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            </button>
+            <button class="btn btn-sm btn-secondary" data-copy="${esc(v)}" aria-label="Copy ${esc(k)}">Copy</button>
           </span>
         </div>
       `).join("");
     }
 
-    window.copyText = async (text, label) => {
+    $("endpointsTable").addEventListener("click", event => {
+      if (event.target.dataset.copy) copyText(event.target.dataset.copy, "Copied");
+    });
+
+    async function copyText(text, label) {
       try {
         await navigator.clipboard.writeText(text);
-        showToast(label || "Copied to clipboard");
+        showToast(label);
       } catch {
-        showToast("Clipboard unavailable", true);
+        showToast("Clipboard unavailable. Select the text and copy it manually.", true);
       }
-    };
+    }
 
-    window.toggleActive = async (userId, isActive) => {
-      try {
-        await api("PATCH", `/api/v1/admin/users/${encodeURIComponent(userId)}`, { is_active: isActive });
-        showToast(isActive ? "Account reactivated" : "Account suspended");
-        await refreshAll();
-      } catch (err) { showToast(err.message, true); }
-    };
-
-    window.toggleRole = async (userId, role) => {
-      try {
-        await api("PATCH", `/api/v1/admin/users/${encodeURIComponent(userId)}`, { role });
-        showToast(role === "admin" ? "Promoted to Admin" : "Changed to Member");
-        await refreshAll();
-      } catch (err) { showToast(err.message, true); }
-    };
-
-    window.openPlanModal = (userId) => {
+    function openPlanModal(userId) {
       const u = state.users.find((x) => x.id === userId);
       if (!u) return;
       state.planTarget = u;
       $("planModalUser").textContent = `${u.display_name || u.username} (@${u.username})`;
       $("planTier").value = u.subscription_tier === "pro_circle" ? "pro_circle" : "pro_individual";
-      $("planDurationWrap").classList.toggle("hidden", $("planTier").value === "free");
-      $("planModal").classList.remove("hidden");
-    };
+      $("planDuration").value = "30";
+      updatePlanControls();
+      $("planModal").showModal();
+    }
 
-    $("planTier").addEventListener("change", () => {
-      $("planDurationWrap").classList.toggle("hidden", $("planTier").value === "free");
-    });
-    $("planCancelBtn").addEventListener("click", () => $("planModal").classList.add("hidden"));
+    function updatePlanControls() {
+      const revoke = $("planTier").value === "free";
+      $("planDurationWrap").classList.toggle("hidden", revoke);
+      $("planSaveBtn").textContent = revoke ? "Revoke manual plan" : "Save plan";
+      $("planSaveBtn").classList.toggle("btn-danger-solid", revoke);
+    }
+    $("planTier").addEventListener("change", updatePlanControls);
     $("planSaveBtn").addEventListener("click", async () => {
       if (!state.planTarget) return;
       $("planSaveBtn").disabled = true;
@@ -2785,7 +1313,7 @@
         const tier = $("planTier").value;
         const duration_days = tier === "free" ? 0 : parseInt($("planDuration").value, 10) || 0;
         await api("POST", `/api/v1/admin/users/${encodeURIComponent(state.planTarget.id)}/subscription`, { tier, duration_days });
-        $("planModal").classList.add("hidden");
+        $("planModal").close();
         showToast(tier === "free" ? "Manual plan revoked" : "Subscription updated");
         await refreshAll();
       } catch (err) {
@@ -2795,7 +1323,7 @@
       }
     });
 
-    window.openDeleteModal = (userId) => {
+    function openDeleteModal(userId) {
       const u = state.users.find((x) => x.id === userId);
       if (!u) return;
       state.deleteTarget = u;
@@ -2803,76 +1331,56 @@
       $("deleteConfirmInput").value = "";
       $("deleteConfirmInput").placeholder = u.username;
       $("deleteConfirmBtn").disabled = true;
-      $("deleteModal").classList.remove("hidden");
-    };
-    $("deleteConfirmInput").addEventListener("input", (e) => {
-      $("deleteConfirmBtn").disabled = !state.deleteTarget || e.target.value.trim().toLowerCase() !== state.deleteTarget.username.toLowerCase();
-    });
-    $("deleteCancelBtn").addEventListener("click", () => $("deleteModal").classList.add("hidden"));
+      $("deleteModal").showModal();
+    }
+    function deleteConfirmed() {
+      return state.deleteTarget && $("deleteConfirmInput").value.trim().toLowerCase() === state.deleteTarget.username.toLowerCase();
+    }
+    $("deleteConfirmInput").addEventListener("input", () => $("deleteConfirmBtn").disabled = !deleteConfirmed());
     $("deleteConfirmBtn").addEventListener("click", async () => {
-      if (!state.deleteTarget) return;
+      if (!deleteConfirmed()) return;
       $("deleteConfirmBtn").disabled = true;
+      $("deleteConfirmInput").disabled = true;
       try {
         await api("DELETE", `/api/v1/admin/users/${encodeURIComponent(state.deleteTarget.id)}`);
-        $("deleteModal").classList.add("hidden");
+        $("deleteModal").close();
         showToast(`Deleted @${state.deleteTarget.username}`);
         await refreshAll();
       } catch (err) {
         showToast(err.message, true);
+      } finally {
+        $("deleteConfirmInput").disabled = false;
+        $("deleteConfirmBtn").disabled = !deleteConfirmed();
       }
     });
 
-    window.revokeInvite = async (id) => {
-      try {
-        await api("POST", `/api/v1/admin/invites/${encodeURIComponent(id)}/revoke`);
-        showToast("Invite revoked");
-        await refreshAll();
-      } catch (err) { showToast(err.message, true); }
-    };
-
-    window.deleteInvite = async (id) => {
-      try {
-        await api("DELETE", `/api/v1/admin/invites/${encodeURIComponent(id)}`);
-        showToast("Invite deleted");
-        await refreshAll();
-      } catch (err) { showToast(err.message, true); }
-    };
-
     $("inviteForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if ($("generateBtn").disabled) return;
+      $("generateBtn").disabled = true;
       try {
         const inv = await api("POST", "/api/v1/admin/invites", {
           label: $("invLabel").value.trim(),
-          max_uses: parseInt($("invUses").value, 10) || 1,
-          ttl_hours: parseInt($("invTTL").value, 10) || 72
+          max_uses: $("invUses").valueAsNumber,
+          ttl_hours: $("invTTL").valueAsNumber
         });
         state.lastInvite = inv;
-        $("inviteCreatedURL").textContent = `${inv.invite_url}   •   Code: ${inv.short_code}`;
-        $("inviteCreatedBox").classList.remove("hidden");
+        $("inviteCreatedURL").textContent = inv.invite_url;
+        $("inviteCreatedCode").textContent = inv.short_code;
+        $("inviteCreatedBox").hidden = false;
+        $("copyInvURLBtn").focus();
         $("invLabel").value = "";
         showToast("Invite link created");
         await refreshAll();
-      } catch (err) { showToast(err.message, true); }
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("generateBtn").disabled = false;
+      }
     });
 
     $("copyInvURLBtn").addEventListener("click", () => state.lastInvite && copyText(state.lastInvite.invite_url, "Invite URL copied"));
     $("copyInvCodeBtn").addEventListener("click", () => state.lastInvite && copyText(state.lastInvite.short_code, "Short code copied"));
-
-    $("clearInactiveBtn").addEventListener("click", async () => {
-      try {
-        const res = await api("DELETE", "/api/v1/admin/invites?scope=inactive");
-        showToast(`Cleared ${res.deleted || 0} inactive invite(s)`);
-        await refreshAll();
-      } catch (err) { showToast(err.message, true); }
-    });
-    $("clearAllInvBtn").addEventListener("click", async () => {
-      if (!confirm("Delete ALL invite links, including active ones?")) return;
-      try {
-        const res = await api("DELETE", "/api/v1/admin/invites?scope=all");
-        showToast(`Cleared ${res.deleted || 0} invite(s)`);
-        await refreshAll();
-      } catch (err) { showToast(err.message, true); }
-    });
 
     $("userSearch").addEventListener("input", (e) => {
       state.userQuery = e.target.value;
@@ -2882,13 +1390,10 @@
       const btn = e.target.closest("button[data-filter]");
       if (!btn) return;
       state.userFilter = btn.dataset.filter;
-      $("userFilters").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+      selectFilter(btn);
       renderUsers();
     });
 
-    document.querySelectorAll("#sideNav button, #bottomNav button").forEach((btn) => {
-      btn.addEventListener("click", () => setTab(btn.dataset.tab));
-    });
     $("refreshBtn").addEventListener("click", refreshAll);
 
     $("logoutBtn").addEventListener("click", async () => {
@@ -2940,13 +1445,15 @@
       $("newDisplayName").value = "";
       $("newPassword").value = "";
       $("newRole").value = "member";
-      $("createUserModal").classList.remove("hidden");
+      $("createUserModal").showModal();
     }
     $("openCreateUserBtn").addEventListener("click", openCreateUserModal);
     $("quickCreateUserBtn").addEventListener("click", openCreateUserModal);
-    $("quickInviteBtn").addEventListener("click", () => setTab("invites"));
+    $("quickInviteBtn").addEventListener("click", () => {
+      setTab("invites");
+      $("invLabel").focus();
+    });
     $("quickLogsBtn").addEventListener("click", () => setTab("logs"));
-    $("createUserCancelBtn").addEventListener("click", () => $("createUserModal").classList.add("hidden"));
     $("createUserForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       $("createUserSubmitBtn").disabled = true;
@@ -2957,7 +1464,7 @@
           password: $("newPassword").value,
           role: $("newRole").value
         });
-        $("createUserModal").classList.add("hidden");
+        $("createUserModal").close();
         showToast("User account created");
         await refreshAll();
       } catch (err) {
@@ -2968,15 +1475,14 @@
     });
 
     // Edit Display Name modal
-    window.openEditNameModal = (userId) => {
+    function openEditNameModal(userId) {
       const u = state.users.find((x) => x.id === userId);
       if (!u) return;
       state.editNameTarget = u;
       $("editNameUser").textContent = `@${u.username}`;
       $("editNameInput").value = u.display_name || "";
-      $("editNameModal").classList.remove("hidden");
-    };
-    $("editNameCancelBtn").addEventListener("click", () => $("editNameModal").classList.add("hidden"));
+      $("editNameModal").showModal();
+    }
     $("editNameForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!state.editNameTarget) return;
@@ -2985,7 +1491,7 @@
         await api("PATCH", `/api/v1/admin/users/${encodeURIComponent(state.editNameTarget.id)}`, {
           display_name: $("editNameInput").value.trim()
         });
-        $("editNameModal").classList.add("hidden");
+        $("editNameModal").close();
         showToast(`Display name updated for @${state.editNameTarget.username}`);
         await refreshAll();
       } catch (err) {
@@ -2996,15 +1502,14 @@
     });
 
     // Reset Password modal
-    window.openResetPwModal = (userId) => {
+    function openResetPwModal(userId) {
       const u = state.users.find((x) => x.id === userId);
       if (!u) return;
       state.resetPwTarget = u;
       $("resetPwUser").textContent = `${u.display_name || u.username} (@${u.username})`;
       $("resetPwInput").value = "";
-      $("resetPwModal").classList.remove("hidden");
-    };
-    $("resetPwCancelBtn").addEventListener("click", () => $("resetPwModal").classList.add("hidden"));
+      $("resetPwModal").showModal();
+    }
     $("resetPwForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!state.resetPwTarget) return;
@@ -3013,7 +1518,7 @@
         await api("POST", `/api/v1/admin/users/${encodeURIComponent(state.resetPwTarget.id)}/password`, {
           password: $("resetPwInput").value
         });
-        $("resetPwModal").classList.add("hidden");
+        $("resetPwModal").close();
         showToast(`Password reset for @${state.resetPwTarget.username}`);
         await refreshAll();
       } catch (err) {
@@ -3024,18 +1529,22 @@
     });
 
     // Activity Logs & Auto-Clear Retention controls
-    window.setRetentionPreset = (days) => {
-      $("retentionDaysInput").value = days;
-    };
-    $("saveRetentionBtn").addEventListener("click", async () => {
-      const days = parseInt($("retentionDaysInput").value, 10);
-      if (isNaN(days) || days < 0 || days > 3650) {
-        showToast("Enter a number of days between 0 and 3650", true);
-        return;
-      }
+    function changeRetention(value) {
+      state.retentionDirty = true;
+      $("retentionDaysInput").value = value;
+      $("cfgAuditRetention").value = value;
+    }
+    $("retentionDaysInput").addEventListener("input", e => changeRetention(e.target.value));
+    document.querySelectorAll("[data-days]").forEach(button => {
+      button.addEventListener("click", () => changeRetention(button.dataset.days));
+    });
+    $("retentionForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const days = $("retentionDaysInput").valueAsNumber;
       $("saveRetentionBtn").disabled = true;
       try {
         const res = await api("PATCH", "/api/v1/admin/settings", { audit_log_retention_days: days });
+        state.retentionDirty = false;
         state.retentionDays = res.audit_log_retention_days;
         showToast(days === 0 ? "Auto-clear disabled" : `Auto-clear saved (${days} days)`);
         await refreshAll();
@@ -3045,26 +1554,29 @@
         $("saveRetentionBtn").disabled = false;
       }
     });
-    $("clearAllLogsBtn").addEventListener("click", async () => {
-      if (!confirm("Clear ALL admin activity logs permanently?")) return;
-      try {
-        const res = await api("DELETE", "/api/v1/admin/logs");
-        showToast(`Cleared ${res.deleted || 0} log entry(s)`);
-        await refreshAll();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    });
+    function selectFilter(button) {
+      button.parentElement.querySelectorAll("button").forEach(item => {
+        item.classList.toggle("active", item === button);
+        item.setAttribute("aria-pressed", item === button);
+      });
+    }
+    document.querySelectorAll(".chip-group .active").forEach(selectFilter);
     $("logFilters").addEventListener("click", async (e) => {
       const btn = e.target.closest("button[data-logfilter]");
       if (!btn) return;
       state.logFilter = btn.dataset.logfilter;
-      $("logFilters").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+      selectFilter(btn);
       await refreshAll();
     });
 
     // Save full live server configuration
-    $("saveServerConfigBtn").addEventListener("click", async () => {
+    $("settingsForm").addEventListener("input", event => {
+      if (event.target === $("cfgAuditRetention")) changeRetention(event.target.value);
+      else state.settingsDirty = true;
+      $("settingsHint").textContent = "Unsaved changes";
+    });
+    $("settingsForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
       $("saveServerConfigBtn").disabled = true;
       try {
         await api("PATCH", "/api/v1/admin/settings", {
@@ -3072,13 +1584,14 @@
           allow_password_signup: $("cfgAllowPwSignup").checked,
           allow_username_change: $("cfgAllowUsernameChange").checked,
           support_email: $("cfgSupportEmail").value.trim(),
-          free_history_days: parseInt($("cfgFreeHistory").value, 10) || 3,
-          pro_history_days: parseInt($("cfgProHistory").value, 10) || 30,
-          free_max_groups: parseInt($("cfgFreeGroups").value, 10) || 2,
-          free_max_bubbles: parseInt($("cfgFreeBubbles").value, 10) || 2,
-          circle_max_members: parseInt($("cfgCircleMembers").value, 10) || 6,
-          audit_log_retention_days: Math.max(0, parseInt($("cfgAuditRetention").value, 10) || 0)
+          free_history_days: $("cfgFreeHistory").valueAsNumber,
+          pro_history_days: $("cfgProHistory").valueAsNumber,
+          free_max_groups: $("cfgFreeGroups").valueAsNumber,
+          free_max_bubbles: $("cfgFreeBubbles").valueAsNumber,
+          circle_max_members: $("cfgCircleMembers").valueAsNumber,
+          audit_log_retention_days: $("cfgAuditRetention").valueAsNumber
         });
+        state.settingsDirty = state.retentionDirty = false;
         showToast("Server configuration saved & applied");
         await refreshAll();
       } catch (err) {
@@ -3089,15 +1602,12 @@
     });
 
     // Auto-refresh toggle (30s)
-    $("autoRefreshBtn").addEventListener("click", () => {
-      state.autoRefresh = !state.autoRefresh;
-      $("autoRefreshBtn").textContent = state.autoRefresh ? "Auto: 30s" : "Auto: Off";
+    $("autoRefreshBtn").addEventListener("change", () => {
       clearInterval(state.autoRefreshTimer);
-      if (state.autoRefresh) {
+      if ($("autoRefreshBtn").checked) {
         state.autoRefreshTimer = setInterval(() => {
-          if (state.accessToken && !document.hidden) refreshAll();
+          if (state.accessToken && !document.hidden && !$("refreshBtn").disabled && !document.querySelector("dialog[open]")) refreshAll();
         }, 30000);
-        showToast("Auto-refresh enabled (every 30s)");
       }
     });
 
@@ -3129,9 +1639,7 @@
       }
     });
 
-    // Boot
-    loadPublicStatus();
-    if (state.accessToken && state.me && state.me.role === "admin") {
+    if (state.accessToken && state.me?.role === "admin") {
       showApp();
       refreshAll();
     } else {

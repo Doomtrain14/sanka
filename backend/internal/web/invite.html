@@ -1,462 +1,159 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Join Sanka — Create Your Account</title>
   <link rel="icon" type="image/png" href="/static/favicon-64.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <style>
-    @font-face {
-      font-family: "Outfit";
-      src: url("/static/outfit_variable.ttf") format("truetype");
-      font-weight: 100 900;
-      font-style: normal;
-      font-display: swap;
-    }
-
-    :root, html[data-theme="light"] {
-      color-scheme: light;
-      --brand: #0D9488;
-      --brand-pressed: #0F766E;
-      --indigo: #4F46E5;
-      --emerald: #10B981;
-      --danger: #E11D48;
-      --canvas: #ECF3F9;
-      --surface: #FFFFFF;
-      --elevated: rgba(241, 245, 249, 0.85);
-      --border: rgba(226, 232, 240, 0.9);
-      --text: #0F172A;
-      --muted: #475569;
-      --pill-bg: rgba(255, 255, 255, 0.72);
-      --map-stroke: rgba(13, 148, 136, 0.16);
-      --map-road: rgba(79, 70, 229, 0.13);
-      --privacy-bg: rgba(13, 148, 136, 0.10);
-      --privacy-border: rgba(13, 148, 136, 0.24);
-      --privacy-text: #115E59;
-      --shadow: 0 22px 54px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92);
-      --radar-1: rgba(13, 148, 136, 0.16);
-      --radar-2: rgba(79, 70, 229, 0.12);
-      --radar-pulse: rgba(13, 148, 136, 0.28);
-    }
-
-    html[data-theme="dark"] {
-      color-scheme: dark;
-      --brand: #2DD4BF;
-      --brand-pressed: #14B8A6;
-      --indigo: #818CF8;
-      --emerald: #34D399;
-      --danger: #FB7185;
-      --canvas: #070D1B;
-      --surface: #131C31;
-      --elevated: rgba(30, 41, 59, 0.85);
-      --border: rgba(148, 163, 184, 0.18);
-      --text: #F8FAFC;
-      --muted: #94A3B8;
-      --pill-bg: rgba(19, 28, 49, 0.72);
-      --map-stroke: rgba(45, 212, 191, 0.16);
-      --map-road: rgba(129, 140, 248, 0.14);
-      --privacy-bg: rgba(45, 212, 191, 0.11);
-      --privacy-border: rgba(45, 212, 191, 0.24);
-      --privacy-text: #99F6E4;
-      --shadow: 0 26px 60px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-      --radar-1: rgba(45, 212, 191, 0.16);
-      --radar-2: rgba(129, 140, 248, 0.14);
-      --radar-pulse: rgba(45, 212, 191, 0.28);
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background:
-        radial-gradient(circle at 18% 18%, rgba(13, 148, 136, 0.26), transparent 45%),
-        radial-gradient(circle at 84% 24%, rgba(79, 70, 229, 0.22), transparent 46%),
-        radial-gradient(circle at 50% 88%, rgba(56, 189, 248, 0.20), transparent 50%),
-        var(--canvas);
-      color: var(--text);
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      position: relative;
-      overflow-x: hidden;
-      -webkit-font-smoothing: antialiased;
-      transition: background 0.2s ease, color 0.2s ease;
-    }
-    button, input { font-family: inherit; }
-
-    .radar-backdrop {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-    .radar-ring {
-      position: absolute;
-      border-radius: 50%;
-      border: 1.5px solid var(--radar-1);
-      transform: translateY(-100px);
-    }
-    .radar-ring.r1 { width: 250px; height: 250px; }
-    .radar-ring.r2 { width: 430px; height: 430px; border-style: dashed; }
-    .radar-ring.r3 { width: 630px; height: 630px; border-color: var(--radar-2); }
-    .radar-pulse {
-      position: absolute;
-      width: 180px;
-      height: 180px;
-      border-radius: 50%;
-      border: 2px solid var(--radar-pulse);
-      transform: translateY(-100px);
-      animation: sonar 4.6s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
-    }
-    .radar-pulse.delay { animation-delay: 2.3s; }
-    @keyframes sonar {
-      0% { transform: translateY(-100px) scale(0.7); opacity: 0.55; }
-      100% { transform: translateY(-100px) scale(4.1); opacity: 0; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .radar-pulse { animation: none; opacity: 0; }
-    }
-
-    .theme-toggle {
-      position: fixed;
-      top: 18px;
-      right: 18px;
-      z-index: 10;
-      width: 64px;
-      height: 34px;
-      padding: 4px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--pill-bg);
-      backdrop-filter: blur(20px) saturate(180%);
-      -webkit-backdrop-filter: blur(20px) saturate(180%);
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: space-between;
-      box-shadow: 0 8px 22px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.55);
-      transition: background 0.3s ease, border-color 0.3s ease;
-    }
-    .theme-toggle .track-icon {
-      width: 22px;
-      height: 22px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 1;
-      transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
-    }
-    .theme-toggle .icon-sun { color: #F59E0B; }
-    .theme-toggle .icon-moon { color: #818CF8; opacity: 0.45; transform: scale(0.84) rotate(-20deg); }
-    html[data-theme="dark"] .theme-toggle .icon-sun { opacity: 0.4; transform: scale(0.84) rotate(35deg); }
-    html[data-theme="dark"] .theme-toggle .icon-moon { opacity: 1; transform: scale(1) rotate(0deg); color: #A5B4FC; }
-    .theme-toggle .thumb {
-      position: absolute;
-      top: 3px;
-      left: 3px;
-      width: 26px;
-      height: 26px;
-      border-radius: 50%;
-      background: linear-gradient(145deg, #FFFFFF, #F1F5F9);
-      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.18);
-      transition: transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.3s ease;
-    }
-    html[data-theme="dark"] .theme-toggle .thumb {
-      transform: translateX(30px);
-      background: linear-gradient(145deg, #1E293B, #0F172A);
-      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
-    }
-
-    .stack {
-      position: relative;
-      z-index: 2;
-      width: 100%;
-      max-width: 440px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 16px;
-      animation: fadeUp 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(14px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .hero-icon {
-      width: 82px;
-      height: 82px;
-      border-radius: 22px;
-      box-shadow: 0 16px 34px rgba(13, 148, 136, 0.22), 0 4px 10px rgba(15, 23, 42, 0.10);
-    }
-    .hero-title { text-align: center; }
-    .hero-title h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.025em; }
-    .hero-title p { font-size: 14.5px; color: var(--muted); margin-top: 4px; }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 7px 14px;
-      border-radius: 999px;
-      font-size: 13px;
-      font-weight: 600;
-      background: var(--pill-bg);
-      backdrop-filter: blur(12px);
-      border: 1px solid var(--border);
-      color: var(--muted);
-    }
-    .badge.ok { color: var(--emerald); }
-    .badge.err { color: var(--danger); }
-
-    .card {
-      width: 100%;
-      background: var(--pill-bg);
-      backdrop-filter: blur(24px) saturate(180%);
-      -webkit-backdrop-filter: blur(24px) saturate(180%);
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 26px;
-      box-shadow: var(--shadow);
-    }
-
-    .field { margin-bottom: 14px; }
-    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--muted); }
-    input {
-      width: 100%;
-      height: 48px;
-      border-radius: 14px;
-      border: 1px solid var(--border);
-      background: var(--canvas);
-      color: var(--text);
-      padding: 0 14px;
-      font-size: 15px;
-      outline: none;
-      transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
-    }
-    input:focus {
-      background: var(--surface);
-      border-color: var(--brand);
-      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.18);
-    }
-    .actions {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      margin-top: 18px;
-    }
-    .btn {
-      width: 100%;
-      height: 48px;
-      border-radius: 14px;
-      border: none;
-      font-size: 15px;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      text-decoration: none;
-      transition: transform 0.12s ease, background 0.18s ease;
-    }
-    .btn:active { transform: scale(0.985); }
-    .btn-primary { background: var(--brand); color: #FFFFFF; }
-    html[data-theme="dark"] .btn-primary { color: #0B1120; }
-    .btn-primary:hover:not(:disabled) { background: var(--brand-pressed); }
-    .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
-    .btn-secondary {
-      background: var(--elevated);
-      color: var(--text);
-      border: 1px solid var(--border);
-    }
-    .privacy-note {
-      width: 100%;
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      font-size: 12.8px;
-      line-height: 1.5;
-      color: var(--privacy-text);
-      background: var(--privacy-bg);
-      border: 1px solid var(--privacy-border);
-      padding: 13px 15px;
-      border-radius: 16px;
-    }
-    .msg { margin-top: 12px; font-size: 14px; font-weight: 500; }
-    .msg.error { color: var(--danger); }
-    .msg.success { color: var(--emerald); }
-    .hidden { display: none; }
-  </style>
+  <script src="/static/appearance.js"></script>
+  <link rel="stylesheet" href="/static/web.css" />
 </head>
-<body>
-  <svg style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
-    <path d="M-80 210 C 200 130, 440 310, 760 220 S 1220 90, 1520 190" stroke="var(--map-stroke)" stroke-width="1.8"/>
-    <path d="M-60 480 C 260 390, 520 550, 880 450 S 1260 350, 1520 460" stroke="var(--map-road)" stroke-width="2" stroke-dasharray="8 8"/>
-    <path d="M-40 720 C 310 640, 620 790, 960 690 S 1290 610, 1520 710" stroke="var(--map-stroke)" stroke-width="1.6"/>
-    <path d="M310 -40 C 360 240, 250 520, 370 940" stroke="var(--map-road)" stroke-width="1.5"/>
-    <path d="M1110 -40 C 1040 260, 1170 540, 1030 940" stroke="var(--map-stroke)" stroke-width="1.5"/>
-  </svg>
-  <div class="radar-backdrop" aria-hidden="true">
-    <div class="radar-ring r1"></div>
-    <div class="radar-ring r2"></div>
-    <div class="radar-ring r3"></div>
-    <div class="radar-pulse"></div>
-    <div class="radar-pulse delay"></div>
-  </div>
-
-  <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle light / dark theme">
-    <span class="thumb" aria-hidden="true"></span>
-    <span class="track-icon icon-sun" aria-hidden="true">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-    </span>
-    <span class="track-icon icon-moon" aria-hidden="true">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-    </span>
-  </button>
-
-  <main class="stack">
-    <img class="hero-icon" src="/static/sanka-icon.svg?v=2" alt="Sanka" />
-    <div class="hero-title">
-      <h1>Join Sanka</h1>
-      <p>You've been invited to create a private account</p>
-    </div>
-
-    <div id="statusBadge" class="badge">Validating invite link…</div>
-
-    <div class="card">
-      <form id="signupForm" class="hidden">
-        <div class="field">
-          <label for="username">Username</label>
-          <input id="username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="username" placeholder="e.g. alex_m" />
-        </div>
-        <div class="field">
-          <label for="displayName">Display Name</label>
-          <input id="displayName" name="display_name" required minlength="1" maxlength="64" autocomplete="name" placeholder="Alex" />
-        </div>
-        <div class="field">
-          <label for="password">Password</label>
-          <input id="password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" />
-        </div>
-        <div class="actions">
-          <button id="submitBtn" class="btn btn-primary" type="submit">Create Sanka Account</button>
-          <a class="btn btn-secondary" href="{{.DeepLink}}">Open Invite in Sanka App</a>
-        </div>
-        <div id="formMsg" class="msg"></div>
-      </form>
-
-      <div id="invalidBox" class="hidden" style="text-align:center;color:var(--muted);font-size:14px;line-height:1.6;">
-        Ask the server admin for a fresh invite link or short code (<span style="font-family:monospace">SNK-XXXX-XXXX</span>).
+<body class="public-page">
+  <header class="public-header">
+    <div class="wordmark"><img src="/static/sanka-icon.svg?v=2" alt="" />Sanka</div>
+    <label class="appearance-wrap glass">
+      <select class="appearance" aria-label="Appearance">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </header>
+  <main class="card auth-card">
+    <header>
+      <div class="auth-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="4" width="20" height="16" rx="4"/><path d="m3 7 7 5a3.5 3.5 0 0 0 4 0l7-5"/>
+        </svg>
       </div>
-
-      <div id="successBox" class="hidden">
-        <p class="msg success" style="margin-top:0; font-size:15px;">Your Sanka account is ready! Open the Sanka iOS or Android app and sign in with this server URL:</p>
-        <p id="serverHint" style="margin-top:10px; font-family:ui-monospace,monospace; font-size:13px; background:var(--elevated); border:1px solid var(--border); padding:10px 12px; border-radius:12px; word-break:break-all;"></p>
-        <div class="actions">
-          <a class="btn btn-primary" href="sanka://open">Open Sanka App</a>
-          <button id="copyServerBtn" class="btn btn-secondary" type="button">Copy Server URL</button>
-        </div>
+      <h1 id="title">Join Sanka</h1>
+      <p id="statusBadge" class="muted" role="status">Checking your invitation...</p>
+    </header>
+    <button type="button" class="btn btn-secondary" id="retry" hidden>Try again</button>
+    <form id="signupForm" class="stack" hidden>
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="usernameHint" placeholder="alex_m" />
+        <span class="hint" id="usernameHint">3-32 letters, numbers, dots, dashes or underscores.</span>
       </div>
+      <div class="field">
+        <label for="displayName">Display name</label>
+        <input id="displayName" name="display_name" required minlength="1" maxlength="64" autocomplete="name" placeholder="Alex" />
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="passwordHint" />
+        <span class="hint" id="passwordHint">At least 8 characters.</span>
+      </div>
+      <p id="formMsg" class="error-banner" role="alert" hidden></p>
+      <button class="btn btn-primary" id="submitBtn" type="submit">Create account</button>
+      <a class="btn btn-secondary" href="{{.DeepLink}}">Open invite in Sanka</a>
+    </form>
+    <div class="stack" id="successBox" hidden>
+      <code class="server-url" id="serverHint"></code>
+      <a class="btn btn-primary" href="sanka://open">Open Sanka</a>
+      <button class="btn btn-secondary" id="copyServerBtn" type="button">Copy server URL</button>
+      <p id="copyStatus" role="status" hidden></p>
     </div>
-
-    <div class="privacy-note">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-      <div><strong>Privacy guarantee:</strong> Your location and device status are never visible to the server admin or anyone else unless you join a private group and enable sharing for that group.</div>
-    </div>
+    <p class="auth-note">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v3"/></svg>
+      Only members of groups you choose to share with can see your location and device status. Server admins have no special access.
+    </p>
   </main>
-
+  <nav class="public-nav glass" aria-label="Information">
+    <a href="/privacy">Privacy</a>
+    <a href="/terms">Terms</a>
+    <a href="/support">Support</a>
+  </nav>
   <script>
-    // Theme toggle — defaults to Light like the Sanka app
-    const THEME_KEY = "sanka_web_theme";
-    function applyTheme(t) {
-      const mode = t === "dark" ? "dark" : "light";
-      document.documentElement.setAttribute("data-theme", mode);
-      document.getElementById("themeToggle").setAttribute("aria-pressed", mode === "dark" ? "true" : "false");
-      try { localStorage.setItem(THEME_KEY, mode); } catch {}
-    }
-    applyTheme((() => { try { return localStorage.getItem(THEME_KEY) || "light"; } catch { return "light"; } })());
-    document.getElementById("themeToggle").addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme");
-      applyTheme(cur === "dark" ? "light" : "dark");
-    });
-
     const inviteToken = "{{.Token}}";
+    const heading = document.getElementById("title");
     const statusBadge = document.getElementById("statusBadge");
+    const retry = document.getElementById("retry");
     const signupForm = document.getElementById("signupForm");
-    const invalidBox = document.getElementById("invalidBox");
     const submitBtn = document.getElementById("submitBtn");
     const formMsg = document.getElementById("formMsg");
-    const successBox = document.getElementById("successBox");
-    const serverHint = document.getElementById("serverHint");
 
-    document.getElementById("copyServerBtn").addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(window.location.origin);
-        document.getElementById("copyServerBtn").textContent = "Server URL Copied!";
-      } catch {}
-    });
-
-    async function checkInvite() {
-      try {
-        const res = await fetch(`/api/v1/invites/${encodeURIComponent(inviteToken)}/preview`);
-        const data = await res.json();
-        if (data.valid) {
-          statusBadge.className = "badge ok";
-          statusBadge.textContent = data.label ? `Valid invite • ${data.label}` : "Valid invite link";
-          signupForm.classList.remove("hidden");
-        } else {
-          statusBadge.className = "badge err";
-          statusBadge.textContent = "This invite link is invalid, expired, or already used.";
-          invalidBox.classList.remove("hidden");
-        }
-      } catch {
-        statusBadge.className = "badge err";
-        statusBadge.textContent = "Unable to reach server. Please try again.";
-        invalidBox.classList.remove("hidden");
-      }
+    function unavailable() {
+      signupForm.hidden = true;
+      heading.textContent = "Invite unavailable";
+      statusBadge.textContent = "This link is invalid, expired or already used. Ask the server admin for a new link or short code.";
     }
 
-    signupForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      formMsg.textContent = "";
+    async function checkInvite() {
+      retry.hidden = true;
+      statusBadge.textContent = "Checking your invitation...";
+      try {
+        const res = await fetch(`/api/v1/invites/${encodeURIComponent(inviteToken)}/preview`);
+        if (!res.ok) throw new Error("Could not check this invitation.");
+        const data = await res.json();
+        if (data.valid === false) return unavailable();
+        if (data.valid !== true) throw new Error("Missing invitation status.");
+        statusBadge.textContent = data.label ? `Invitation: ${data.label}` : "Create your private account.";
+        signupForm.hidden = false;
+      } catch {
+        statusBadge.textContent = "We couldn't check your invitation. Check your connection and try again.";
+        retry.hidden = false;
+      }
+    }
+    retry.addEventListener("click", checkInvite);
+    checkInvite();
+
+    signupForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (submitBtn.disabled) return;
+      formMsg.hidden = true;
       submitBtn.disabled = true;
+      submitBtn.textContent = "Creating account...";
+      const fields = new FormData(signupForm);
       try {
         const res = await fetch("/api/v1/auth/register-invite", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             token: inviteToken,
-            username: document.getElementById("username").value.trim(),
-            display_name: document.getElementById("displayName").value.trim(),
-            password: document.getElementById("password").value,
+            username: fields.get("username").trim(),
+            display_name: fields.get("display_name").trim(),
+            password: fields.get("password"),
             device_id: "web-signup"
           })
         });
+        if (res.status === 403) return unavailable();
         const data = await res.json();
-        if (!res.ok) {
-          formMsg.className = "msg error";
-          formMsg.textContent = data.error || "Could not create account.";
-          submitBtn.disabled = false;
+        if (!res.ok || !data.user) {
+          formMsg.textContent = data.error || "Could not create account. Check your details and try again.";
+          formMsg.hidden = false;
           return;
         }
-        signupForm.classList.add("hidden");
-        statusBadge.className = "badge ok";
-        statusBadge.textContent = "Account created";
-        serverHint.textContent = window.location.origin;
-        successBox.classList.remove("hidden");
+        signupForm.reset();
+        signupForm.hidden = true;
+        heading.textContent = "Account created";
+        statusBadge.textContent = "Sign in to the Sanka app using this server URL.";
+        document.getElementById("serverHint").textContent = location.origin;
+        document.getElementById("successBox").hidden = false;
+        document.querySelector("#successBox a").focus();
       } catch {
-        formMsg.className = "msg error";
-        formMsg.textContent = "Network error while creating account.";
+        formMsg.textContent = "Could not confirm account creation. Check your connection and try again.";
+        formMsg.hidden = false;
+      } finally {
         submitBtn.disabled = false;
+        submitBtn.textContent = "Create account";
       }
     });
 
-    checkInvite();
+    document.getElementById("copyServerBtn").addEventListener("click", async () => {
+      const notice = document.getElementById("copyStatus");
+      notice.hidden = false;
+      try {
+        await navigator.clipboard.writeText(location.origin);
+        notice.className = "success";
+        notice.textContent = "Server URL copied.";
+      } catch {
+        notice.className = "error-banner";
+        notice.textContent = "Clipboard unavailable. Select the URL above and copy it manually.";
+      }
+    });
   </script>
 </body>
 </html>
