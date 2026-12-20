@@ -7,6 +7,8 @@ struct SettingsView: View {
     @State private var confirmWipe = false
     @State private var showDeleteAccount = false
     @State private var deletePassword = ""
+    @State private var showChangeUsername = false
+    @State private var newUsername = ""
     @State private var pickedPhotoItem: PhotosPickerItem?
 
     private var appVersion: String {
@@ -66,6 +68,20 @@ struct SettingsView: View {
                                 .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
                                 .frame(maxWidth: 130)
                             }
+                        }
+
+                        if !(user.usernameChanged ?? false) {
+                            Button {
+                                newUsername = user.username
+                                showChangeUsername = true
+                            } label: {
+                                Label("Change Username (One-Time)", systemImage: "at")
+                            }
+                            .buttonStyle(SankaSecondaryButtonStyle())
+                        } else {
+                            Text("Username already changed once (locked)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .onChange(of: pickedPhotoItem) { _, newItem in
@@ -388,6 +404,19 @@ struct SettingsView: View {
             }
         } message: {
             Text("This permanently deletes all of your recorded walking and driving paths from the server.")
+        }
+        .alert("Change Username (One-Time)", isPresented: $showChangeUsername) {
+            TextField("New username", text: $newUsername)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Cancel", role: .cancel) { newUsername = "" }
+            Button("Change Username") {
+                let candidate = newUsername
+                newUsername = ""
+                Task { _ = await vm.changeUsernameOnce(candidate) }
+            }
+        } message: {
+            Text("You can only change your @username once. Use 3–32 letters, numbers, _, ., or -.")
         }
         .alert("Permanently Delete Account?", isPresented: $showDeleteAccount) {
             if vm.currentUser?.hasPassword ?? true {

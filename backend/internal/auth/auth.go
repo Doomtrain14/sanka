@@ -53,6 +53,7 @@ type User struct {
 	Role                 string     `json:"role"`
 	IsActive             bool       `json:"is_active"`
 	HasPassword          bool       `json:"has_password"`
+	UsernameChanged      bool       `json:"username_changed"`
 	GlobalSharingEnabled bool       `json:"global_sharing_enabled"`
 	SharingPausedUntil   *time.Time `json:"sharing_paused_until,omitempty"`
 	CreatedAt            time.Time  `json:"created_at"`
@@ -78,19 +79,21 @@ type AdminUserView struct {
 
 // AdminOverviewStats contains aggregate account/SaaS counts — zero location or device telemetry.
 type AdminOverviewStats struct {
-	TotalUsers        int `json:"total_users"`
-	ActiveUsers       int `json:"active_users"`
-	DisabledUsers     int `json:"disabled_users"`
-	AdminUsers        int `json:"admin_users"`
-	NewUsers7d        int `json:"new_users_7d"`
-	ProIndividualSubs int `json:"pro_individual_subs"`
-	ProCircleSubs     int `json:"pro_circle_subs"`
-	TotalActiveSubs   int `json:"total_active_subs"`
-	TotalGroups       int `json:"total_groups"`
-	TotalBubbles      int `json:"total_bubbles"`
-	ActiveInvites     int `json:"active_invites"`
-	OAuthAppleUsers   int `json:"oauth_apple_users"`
-	OAuthGoogleUsers  int `json:"oauth_google_users"`
+	TotalUsers        int          `json:"total_users"`
+	ActiveUsers       int          `json:"active_users"`
+	DisabledUsers     int          `json:"disabled_users"`
+	AdminUsers        int          `json:"admin_users"`
+	NewUsers7d        int          `json:"new_users_7d"`
+	ProIndividualSubs int          `json:"pro_individual_subs"`
+	ProCircleSubs     int          `json:"pro_circle_subs"`
+	TotalActiveSubs   int          `json:"total_active_subs"`
+	TotalGroups       int          `json:"total_groups"`
+	TotalBubbles      int          `json:"total_bubbles"`
+	ActiveInvites     int          `json:"active_invites"`
+	OAuthAppleUsers   int          `json:"oauth_apple_users"`
+	OAuthGoogleUsers  int          `json:"oauth_google_users"`
+	PasswordUsers     int          `json:"password_users"`
+	Signups14d        []DailyCount `json:"signups_14d"`
 }
 
 type AvatarData struct {
@@ -667,12 +670,13 @@ func (s *Service) Login(ctx context.Context, username, password, deviceID string
 	var user User
 	var pwHash string
 	var avatarUpdatedAt *time.Time
+	var usernameChangedAt *time.Time
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, username, display_name, avatar_color, avatar_updated_at, password_hash, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		SELECT id, username, display_name, avatar_color, avatar_updated_at, password_hash, username_changed_at, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
 		FROM users
 		WHERE LOWER(username) = $1
 	`, u).Scan(
-		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash,
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash, &usernameChangedAt,
 		&user.Role, &user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -683,6 +687,7 @@ func (s *Service) Login(ctx context.Context, username, password, deviceID string
 	}
 	user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
 	user.HasPassword = pwHash != ""
+	user.UsernameChanged = usernameChangedAt != nil
 	if !VerifyPassword(password, pwHash) {
 		return nil, ErrInvalidCredentials
 	}
@@ -735,11 +740,12 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken, deviceID string)
 	var user User
 	var avatarUpdatedAt *time.Time
 	var pwHash string
+	var usernameChangedAt *time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT id, username, display_name, avatar_color, avatar_updated_at, password_hash, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		SELECT id, username, display_name, avatar_color, avatar_updated_at, password_hash, username_changed_at, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
 		FROM users WHERE id = $1
 	`, userID).Scan(
-		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash, &user.Role,
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash, &usernameChangedAt, &user.Role,
 		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
 	)
 	if err != nil {
@@ -747,6 +753,7 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken, deviceID string)
 	}
 	user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
 	user.HasPassword = pwHash != ""
+	user.UsernameChanged = usernameChangedAt != nil
 	if !user.IsActive {
 		return nil, ErrAccountDisabled
 	}
@@ -772,11 +779,12 @@ func (s *Service) GetUser(ctx context.Context, userID uuid.UUID) (*User, error) 
 	var user User
 	var avatarUpdatedAt *time.Time
 	var pwHash string
+	var usernameChangedAt *time.Time
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, username, display_name, avatar_color, avatar_updated_at, password_hash, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		SELECT id, username, display_name, avatar_color, avatar_updated_at, password_hash, username_changed_at, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
 		FROM users WHERE id = $1
 	`, userID).Scan(
-		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash, &user.Role,
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash, &usernameChangedAt, &user.Role,
 		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -784,6 +792,7 @@ func (s *Service) GetUser(ctx context.Context, userID uuid.UUID) (*User, error) 
 	}
 	user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
 	user.HasPassword = pwHash != ""
+	user.UsernameChanged = usernameChangedAt != nil
 	return &user, err
 }
 
@@ -903,17 +912,23 @@ func (s *Service) GetAdminOverviewStats(ctx context.Context) (*AdminOverviewStat
 			(SELECT COUNT(*) FROM bubbles),
 			(SELECT COUNT(*) FROM user_invites WHERE revoked_at IS NULL AND expires_at > NOW() AND use_count < max_uses),
 			(SELECT COUNT(DISTINCT user_id) FROM user_identities WHERE provider = 'apple'),
-			(SELECT COUNT(DISTINCT user_id) FROM user_identities WHERE provider = 'google')
+			(SELECT COUNT(DISTINCT user_id) FROM user_identities WHERE provider = 'google'),
+			(SELECT COUNT(*) FROM users WHERE password_hash <> '')
 	`).Scan(
 		&st.TotalUsers, &st.ActiveUsers, &st.DisabledUsers, &st.AdminUsers, &st.NewUsers7d,
 		&st.ProIndividualSubs, &st.ProCircleSubs,
 		&st.TotalGroups, &st.TotalBubbles, &st.ActiveInvites,
-		&st.OAuthAppleUsers, &st.OAuthGoogleUsers,
+		&st.OAuthAppleUsers, &st.OAuthGoogleUsers, &st.PasswordUsers,
 	)
 	if err != nil {
 		return nil, err
 	}
 	st.TotalActiveSubs = st.ProIndividualSubs + st.ProCircleSubs
+	if series, err := s.GetSignups14d(ctx); err == nil {
+		st.Signups14d = series
+	} else {
+		st.Signups14d = []DailyCount{}
+	}
 	return &st, nil
 }
 

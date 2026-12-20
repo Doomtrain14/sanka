@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -15,9 +15,10 @@
       font-display: swap;
     }
 
-    :root {
+    :root, html[data-theme="light"] {
       --brand: #0D9488;
       --brand-pressed: #0F766E;
+      --brand-fg: #FFFFFF;
       --indigo: #4F46E5;
       --emerald: #10B981;
       --amber: #F59E0B;
@@ -28,10 +29,18 @@
       --canvas: #F8FAFC;
       --surface: #FFFFFF;
       --elevated: #F1F5F9;
+      --hover-surface: #FFFFFF;
+      --btn-sec-hover: #E2E8F0;
       --border: #E2E8F0;
       --text: #0F172A;
       --text-secondary: #475569;
       --text-muted: #94A3B8;
+      --glass-sidebar: rgba(255, 255, 255, 0.88);
+      --glass-topbar: rgba(248, 250, 252, 0.86);
+      --glass-pill: rgba(255, 255, 255, 0.88);
+      --privacy-bg: rgba(13, 148, 136, 0.08);
+      --privacy-border: rgba(13, 148, 136, 0.20);
+      --privacy-text: #115E59;
 
       --radius-card: 20px;
       --radius-btn: 14px;
@@ -39,6 +48,166 @@
       --shadow-card: 0 8px 30px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
       --shadow-float: 0 14px 36px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.05);
     }
+
+    html[data-theme="dark"] {
+      --brand: #2DD4BF;
+      --brand-pressed: #14B8A6;
+      --brand-fg: #0B1120;
+      --indigo: #818CF8;
+      --emerald: #34D399;
+      --amber: #FBBF24;
+      --rose: #FB7185;
+      --sky: #38BDF8;
+      --violet: #A78BFA;
+
+      --canvas: #0B1120;
+      --surface: #131C31;
+      --elevated: #1E293B;
+      --hover-surface: #19243B;
+      --btn-sec-hover: #293752;
+      --border: #27354D;
+      --text: #F8FAFC;
+      --text-secondary: #94A3B8;
+      --text-muted: #64748B;
+      --glass-sidebar: rgba(19, 28, 49, 0.88);
+      --glass-topbar: rgba(11, 17, 32, 0.86);
+      --glass-pill: rgba(19, 28, 49, 0.86);
+      --privacy-bg: rgba(45, 212, 191, 0.10);
+      --privacy-border: rgba(45, 212, 191, 0.24);
+      --privacy-text: #99F6E4;
+
+      --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.30);
+      --shadow-float: 0 18px 44px rgba(0, 0, 0, 0.45);
+    }
+
+    html[data-theme="dark"] .btn-primary { color: #0B1120; }
+    html[data-theme="dark"] .nav-btn.active { color: var(--brand); }
+    html[data-theme="dark"] .nav-btn.active .nav-badge { color: var(--brand); }
+    html[data-theme="dark"] .bottom-nav { background: rgba(19, 28, 49, 0.92); }
+    html[data-theme="dark"] .bottom-nav button.active { color: var(--brand); }
+    html[data-theme="dark"] .tint-teal .stat-label { color: #2DD4BF; }
+    html[data-theme="dark"] .tint-emerald .stat-label { color: #34D399; }
+    html[data-theme="dark"] .tint-indigo .stat-label { color: #818CF8; }
+    html[data-theme="dark"] .tint-amber .stat-label { color: #FBBF24; }
+    html[data-theme="dark"] .tint-violet .stat-label { color: #A78BFA; }
+    html[data-theme="dark"] .pill-ok { color: #34D399; }
+    html[data-theme="dark"] .pill-warn { color: #FBBF24; }
+    html[data-theme="dark"] .pill-danger { color: #FB7185; }
+    html[data-theme="dark"] .pill-teal { color: #2DD4BF; }
+    html[data-theme="dark"] .pill-indigo { color: #A5B4FC; }
+    html[data-theme="dark"] .pill-violet { color: #C4B5FD; }
+    html[data-theme="dark"] .pill-muted { background: #27354D; color: #CBD5E1; }
+    html[data-theme="dark"] .toast { background: #1E293B; border: 1px solid #334155; }
+    html[data-theme="dark"] .error-banner { color: #FDA4AF; }
+    html[data-theme="dark"] .btn-danger { color: #FB7185; }
+    html[data-theme="dark"] .avatar { border-color: #1E293B; }
+
+    .floating-theme-toggle {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 20;
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--glass-pill);
+      backdrop-filter: blur(14px);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .quick-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .chart-box {
+      width: 100%;
+      overflow-x: auto;
+    }
+    .chart-svg {
+      width: 100%;
+      height: 190px;
+      display: block;
+    }
+    .donut-wrap {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      flex-wrap: wrap;
+    }
+    .donut-legend {
+      flex: 1;
+      min-width: 180px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .legend-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13.5px;
+    }
+    .legend-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-right: 8px;
+    }
+    .seg-bar {
+      height: 10px;
+      border-radius: 999px;
+      background: var(--elevated);
+      overflow: hidden;
+      display: flex;
+      margin-top: 12px;
+    }
+    .seg-bar > div { height: 100%; transition: width 0.3s ease; }
+
+    .retention-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: var(--elevated);
+      margin-bottom: 16px;
+    }
+    .retention-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .log-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 15px;
+      border-radius: 14px;
+      background: var(--elevated);
+      font-size: 13.5px;
+    }
+    .log-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .log-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+    .log-detail { font-size: 12.5px; color: var(--text-secondary); }
+    .log-time { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -148,7 +317,7 @@
       gap: 8px;
       padding: 7px 14px;
       border-radius: var(--radius-pill);
-      background: rgba(255, 255, 255, 0.88);
+      background: var(--glass-pill);
       backdrop-filter: blur(12px);
       border: 1px solid var(--border);
       font-size: 13px;
@@ -236,7 +405,7 @@
       color: var(--text);
       border: 1px solid var(--border);
     }
-    .btn-secondary:hover:not(:disabled) { background: #E2E8F0; }
+    .btn-secondary:hover:not(:disabled) { background: var(--btn-sec-hover); }
     .btn-indigo {
       background: rgba(79, 70, 229, 0.11);
       color: var(--indigo);
@@ -269,9 +438,9 @@
       gap: 12px;
       padding: 14px 16px;
       border-radius: 16px;
-      background: rgba(13, 148, 136, 0.08);
-      border: 1px solid rgba(13, 148, 136, 0.20);
-      color: #115E59;
+      background: var(--privacy-bg);
+      border: 1px solid var(--privacy-border);
+      color: var(--privacy-text);
       font-size: 13px;
       line-height: 1.5;
     }
@@ -285,7 +454,7 @@
     .sidebar {
       width: 256px;
       flex-shrink: 0;
-      background: rgba(255, 255, 255, 0.88);
+      background: var(--glass-sidebar);
       backdrop-filter: blur(16px);
       border-right: 1px solid var(--border);
       padding: 20px 16px;
@@ -399,7 +568,7 @@
       position: sticky;
       top: 0;
       z-index: 10;
-      background: rgba(248, 250, 252, 0.86);
+      background: var(--glass-topbar);
       backdrop-filter: blur(14px);
       border-bottom: 1px solid var(--border);
       padding: 14px 28px;
@@ -563,7 +732,7 @@
       transition: border-color 0.15s ease, background 0.15s ease;
     }
     .row-card:hover {
-      background: #FFFFFF;
+      background: var(--hover-surface);
       border-color: var(--border);
     }
     .row-left {
@@ -745,8 +914,13 @@
   </style>
 </head>
 <body>
-  <!-- LOGIN VIEW -->
+  <!-- LOGIN / FIRST-RUN ADMIN BOOTSTRAP VIEW -->
   <section id="loginView" class="login-shell">
+    <button class="floating-theme-toggle" id="loginThemeToggle" type="button" aria-label="Toggle color theme">
+      <span class="theme-icon">🌙</span>
+      <span class="theme-label">Dark</span>
+    </button>
+
     <div class="radar-backdrop" aria-hidden="true">
       <div class="radar-ring r1"></div>
       <div class="radar-ring r2"></div>
@@ -759,14 +933,15 @@
     <div class="login-stack">
       <img class="hero-icon" src="/static/sanka-icon.svg" alt="Sanka" />
       <div class="hero-title">
-        <h1>Sanka Admin</h1>
-        <p>Cloud dashboard &amp; account controls</p>
+        <h1 id="authHeroHeading">Sanka Admin</h1>
+        <p id="authHeroSub">Cloud dashboard &amp; account controls</p>
       </div>
       <div class="server-pill" id="loginServerPill">
         <span class="dot-live"></span>
         <span id="loginServerText">Connecting to Sanka...</span>
       </div>
 
+      <!-- Standard Admin Login -->
       <form class="card login-card" id="loginForm">
         <div class="field">
           <label for="loginUsername">Admin Username</label>
@@ -780,9 +955,31 @@
         <div class="error-banner hidden" id="loginError"></div>
       </form>
 
+      <!-- First-Run Self-Hosted / Fresh Server Admin Bootstrap (redirects directly to /admin) -->
+      <form class="card login-card hidden" id="bootstrapForm">
+        <div style="margin-bottom:14px">
+          <div style="font-size:16px;font-weight:700">Create First Admin Account</div>
+          <div style="font-size:13px;color:var(--text-secondary);margin-top:3px">Fresh server detected. Create your Admin account to unlock the <code>/admin</code> dashboard.</div>
+        </div>
+        <div class="field">
+          <label for="bootUsername">Admin Username</label>
+          <input class="input" id="bootUsername" type="text" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" placeholder="admin" />
+        </div>
+        <div class="field">
+          <label for="bootDisplayName">Display Name</label>
+          <input class="input" id="bootDisplayName" type="text" required minlength="1" maxlength="64" placeholder="Server Admin" />
+        </div>
+        <div class="field">
+          <label for="bootPassword">Password (min 8 chars)</label>
+          <input class="input" id="bootPassword" type="password" required minlength="8" maxlength="128" placeholder="At least 8 characters" />
+        </div>
+        <button class="btn btn-primary btn-block" type="submit" id="bootstrapBtn">Create Admin &amp; Open Dashboard</button>
+        <div class="error-banner hidden" id="bootstrapError"></div>
+      </form>
+
       <div class="privacy-pill-box">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <div><strong>Zero-Trust Privacy:</strong> Admin accounts manage users, plans, and invite links only — zero GPS locations, path history, or device telemetry are accessible here.</div>
+        <div><strong>Zero-Trust Privacy:</strong> Admin accounts manage users, plans, invites, and activity logs only — zero GPS locations, path history, or device telemetry are accessible here.</div>
       </div>
     </div>
   </section>
@@ -813,6 +1010,11 @@
           Invites
           <span class="nav-badge" id="badgeInvites">0</span>
         </button>
+        <button class="nav-btn" data-tab="logs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          Activity Logs
+          <span class="nav-badge" id="badgeLogs">0</span>
+        </button>
         <button class="nav-btn" data-tab="system">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           System
@@ -838,13 +1040,24 @@
           <div class="topbar-sub" id="pageSubtitle">Live server health &amp; SaaS summary</div>
         </div>
         <div class="topbar-actions">
-          <button class="btn btn-secondary btn-sm" id="refreshBtn">Refresh</button>
+          <button class="btn btn-secondary btn-sm" id="autoRefreshBtn" title="Toggle 30s auto-refresh">Auto: Off</button>
+          <button class="btn btn-secondary btn-sm" id="appThemeToggle" type="button">
+            <span class="theme-icon">🌙</span>
+            <span class="theme-label">Dark</span>
+          </button>
+          <button class="btn btn-primary btn-sm" id="refreshBtn">Refresh</button>
         </div>
       </header>
 
       <main class="content">
         <!-- OVERVIEW TAB -->
         <section id="tab-overview" class="tab-panel">
+          <div class="quick-bar">
+            <button class="btn btn-primary btn-sm" type="button" id="quickCreateUserBtn">+ Create User</button>
+            <button class="btn btn-secondary btn-sm" type="button" id="quickInviteBtn">New Invite Link</button>
+            <button class="btn btn-secondary btn-sm" type="button" id="quickLogsBtn">View Activity Logs</button>
+          </div>
+
           <div class="stat-row" style="margin-bottom:20px">
             <div class="stat-cell tint-teal">
               <div class="stat-label">Users</div>
@@ -873,6 +1086,35 @@
             </div>
           </div>
 
+          <!-- GRAPHS ROW -->
+          <div class="grid-2" style="margin-bottom:18px">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>New Signups (Last 14 Days)</h3>
+                  <p>Daily account registrations (UTC)</p>
+                </div>
+                <span class="pill pill-teal" id="chart14dTotal">0 total</span>
+              </div>
+              <div class="chart-box" id="signupsChart"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Plans &amp; Sign-In Distribution</h3>
+                  <p>Subscription mix &amp; linked identity providers</p>
+                </div>
+              </div>
+              <div class="donut-wrap" id="plansDonutWrap"></div>
+              <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+                <div style="font-size:12.5px;font-weight:600;color:var(--text-secondary);margin-bottom:8px">Identity Providers</div>
+                <div id="authMixLegend" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+                <div class="seg-bar" id="authMixBar"></div>
+              </div>
+            </div>
+          </div>
+
           <div class="grid-2" style="margin-bottom:18px">
             <div class="card">
               <div class="card-header">
@@ -887,12 +1129,23 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>Cloud Plans &amp; Sign-In Breakdown</h3>
-                  <p>Active tier limits &amp; identity providers</p>
+                  <h3>Recent Activity</h3>
+                  <p>Latest administrative &amp; account events</p>
                 </div>
+                <button class="btn btn-secondary btn-sm" type="button" onclick="setTab('logs')">All Logs</button>
               </div>
-              <div class="kv-table" id="limitsTable"></div>
+              <div class="list-stack" id="recentLogsList"></div>
             </div>
+          </div>
+
+          <div class="card" style="margin-bottom:18px">
+            <div class="card-header">
+              <div>
+                <h3>Cloud Tier Limits &amp; Retention</h3>
+                <p>Active configuration enforced by this server</p>
+              </div>
+            </div>
+            <div class="kv-table" id="limitsTable"></div>
           </div>
 
           <div class="privacy-pill-box">
@@ -907,8 +1160,9 @@
             <div class="card-header">
               <div>
                 <h3>Cloud Accounts</h3>
-                <p>Search accounts, manage Pro / Circle Pass plans, suspend access, or assign Admin role</p>
+                <p>Create users, reset passwords, manage Pro / Circle Pass plans, suspend access, or assign Admin role</p>
               </div>
+              <button class="btn btn-primary btn-sm" type="button" id="openCreateUserBtn">+ Create User</button>
             </div>
 
             <div class="toolbar">
@@ -978,6 +1232,47 @@
           </div>
         </section>
 
+        <!-- ACTIVITY LOGS TAB -->
+        <section id="tab-logs" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Admin Activity Logs</h3>
+                <p>Account lifecycle, plan updates, invite operations &amp; settings changes (zero location data)</p>
+              </div>
+              <button class="btn btn-danger btn-sm" type="button" id="clearAllLogsBtn">Clear All Logs</button>
+            </div>
+
+            <div class="retention-bar">
+              <div>
+                <div style="font-size:14px;font-weight:700">Auto-Clear Activity Logs</div>
+                <div style="font-size:12.5px;color:var(--text-secondary)" id="retentionDesc">Automatically purge logs older than N days (set 0 to keep forever).</div>
+              </div>
+              <div class="retention-controls">
+                <input class="input input-sm" id="retentionDaysInput" type="number" min="0" max="3650" value="30" style="width:92px" />
+                <span style="font-size:13px;color:var(--text-secondary);font-weight:600">days</span>
+                <button class="btn btn-secondary btn-sm" type="button" onclick="setRetentionPreset(7)">7d</button>
+                <button class="btn btn-secondary btn-sm" type="button" onclick="setRetentionPreset(30)">30d</button>
+                <button class="btn btn-secondary btn-sm" type="button" onclick="setRetentionPreset(90)">90d</button>
+                <button class="btn btn-secondary btn-sm" type="button" onclick="setRetentionPreset(0)">Never</button>
+                <button class="btn btn-primary btn-sm" type="button" id="saveRetentionBtn">Save</button>
+              </div>
+            </div>
+
+            <div class="toolbar">
+              <div class="chip-group" id="logFilters">
+                <button class="filter-chip active" data-logfilter="">All</button>
+                <button class="filter-chip" data-logfilter="user">Users</button>
+                <button class="filter-chip" data-logfilter="invite">Invites</button>
+                <button class="filter-chip" data-logfilter="settings">Settings</button>
+                <button class="filter-chip" data-logfilter="admin">Admin</button>
+              </div>
+            </div>
+
+            <div class="list-stack" id="logsList"></div>
+          </div>
+        </section>
+
         <!-- SYSTEM TAB -->
         <section id="tab-system" class="tab-panel hidden">
           <div class="card">
@@ -1006,11 +1301,62 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         Invites
       </button>
+      <button data-tab="logs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        Logs
+      </button>
       <button data-tab="system">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33"/></svg>
         System
       </button>
     </nav>
+  </div>
+
+  <!-- CREATE USER MODAL -->
+  <div id="createUserModal" class="modal-backdrop hidden">
+    <form class="modal-card" id="createUserForm">
+      <h3>Create New User</h3>
+      <div class="modal-sub">Directly provision an account on this server.</div>
+      <div class="field">
+        <label for="newUsername">Username</label>
+        <input class="input" id="newUsername" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" placeholder="e.g. alex_m" />
+      </div>
+      <div class="field">
+        <label for="newDisplayName">Display Name</label>
+        <input class="input" id="newDisplayName" required minlength="1" maxlength="64" placeholder="Alex" />
+      </div>
+      <div class="field">
+        <label for="newPassword">Password (min 8 chars)</label>
+        <input class="input" id="newPassword" type="password" required minlength="8" maxlength="128" placeholder="At least 8 characters" />
+      </div>
+      <div class="field">
+        <label for="newRole">Role</label>
+        <select class="select" id="newRole">
+          <option value="member">Member</option>
+          <option value="admin">Admin</option>
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button" id="createUserCancelBtn">Cancel</button>
+        <button class="btn btn-primary" type="submit" id="createUserSubmitBtn">Create User</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- RESET PASSWORD MODAL -->
+  <div id="resetPwModal" class="modal-backdrop hidden">
+    <form class="modal-card" id="resetPwForm">
+      <h3>Reset User Password</h3>
+      <div class="modal-sub" id="resetPwUser">User</div>
+      <div class="field">
+        <label for="resetPwInput">New Password (min 8 chars)</label>
+        <input class="input" id="resetPwInput" type="password" required minlength="8" maxlength="128" placeholder="Enter new password" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button" id="resetPwCancelBtn">Cancel</button>
+        <button class="btn btn-primary" type="submit" id="resetPwSaveBtn">Reset Password</button>
+      </div>
+    </form>
   </div>
 
   <!-- PLAN MODAL -->
@@ -1064,6 +1410,7 @@
     const TOKEN_KEY = "sanka_admin_access";
     const REFRESH_KEY = "sanka_admin_refresh";
     const USER_KEY = "sanka_admin_user";
+    const THEME_KEY = "sanka_web_theme";
 
     let state = {
       accessToken: sessionStorage.getItem(TOKEN_KEY) || "",
@@ -1073,14 +1420,35 @@
       overview: null,
       users: [],
       invites: [],
+      logs: [],
+      retentionDays: 30,
+      logFilter: "",
       userFilter: "all",
       userQuery: "",
       lastInvite: null,
       planTarget: null,
-      deleteTarget: null
+      resetPwTarget: null,
+      deleteTarget: null,
+      autoRefresh: false,
+      autoRefreshTimer: null
     };
 
     const $ = (id) => document.getElementById(id);
+
+    function applyTheme(t) {
+      const mode = t === "dark" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", mode);
+      document.querySelectorAll(".theme-icon").forEach((el) => { el.textContent = mode === "dark" ? "☀️" : "🌙"; });
+      document.querySelectorAll(".theme-label").forEach((el) => { el.textContent = mode === "dark" ? "Light" : "Dark"; });
+      try { localStorage.setItem(THEME_KEY, mode); } catch {}
+    }
+    function toggleTheme() {
+      const cur = document.documentElement.getAttribute("data-theme");
+      applyTheme(cur === "dark" ? "light" : "dark");
+    }
+    applyTheme((() => { try { return localStorage.getItem(THEME_KEY) || "light"; } catch { return "light"; } })());
+    $("loginThemeToggle").addEventListener("click", toggleTheme);
+    $("appThemeToggle").addEventListener("click", toggleTheme);
 
     function esc(str) {
       return String(str ?? "")
@@ -1158,6 +1526,15 @@
         const st = await fetch("/api/v1/system/status").then((r) => r.json());
         const mode = st.registration_mode === "open" ? "Sanka Cloud" : "Self-Hosted";
         $("loginServerText").textContent = `${mode} • v${st.version || "?"}`;
+        const needsBootstrap = st.initialized === false;
+        if (!state.accessToken) {
+          $("loginForm").classList.toggle("hidden", needsBootstrap);
+          $("bootstrapForm").classList.toggle("hidden", !needsBootstrap);
+          $("authHeroHeading").textContent = needsBootstrap ? "Set Up Sanka Server" : "Sanka Admin";
+          $("authHeroSub").textContent = needsBootstrap
+            ? "Create the first Admin account to finish setup"
+            : "Cloud dashboard & account controls";
+        }
       } catch {
         $("loginServerText").textContent = "Server reachable";
       }
@@ -1194,13 +1571,14 @@
     }
 
     const TAB_META = {
-      overview: ["Overview", "Live server health & SaaS summary"],
-      users: ["Users", "Manage cloud accounts, plans & roles"],
+      overview: ["Overview", "Live server health, growth graphs & SaaS summary"],
+      users: ["Users", "Create accounts, reset passwords, manage plans & roles"],
       invites: ["Invites", "Create & revoke onboarding invite links"],
+      logs: ["Activity Logs", "Administrative & account audit history with auto-clear retention"],
       system: ["System", "Endpoints, webhooks & diagnostics"]
     };
 
-    function setTab(tab) {
+    window.setTab = function setTab(tab) {
       state.tab = tab;
       document.querySelectorAll(".tab-panel").forEach((el) => el.classList.add("hidden"));
       $("tab-" + tab).classList.remove("hidden");
@@ -1210,28 +1588,200 @@
       const [title, sub] = TAB_META[tab] || ["Admin", ""];
       $("pageTitle").textContent = title;
       $("pageSubtitle").textContent = sub;
-    }
+    };
 
     async function refreshAll() {
       $("refreshBtn").disabled = true;
       try {
-        const [ov, usersRes, invRes] = await Promise.all([
+        const logPath = state.logFilter
+          ? `/api/v1/admin/logs?limit=150&action=${encodeURIComponent(state.logFilter)}`
+          : "/api/v1/admin/logs?limit=150";
+        const [ov, usersRes, invRes, logsRes] = await Promise.all([
           api("GET", "/api/v1/admin/overview"),
           api("GET", "/api/v1/admin/users"),
-          api("GET", "/api/v1/admin/invites")
+          api("GET", "/api/v1/admin/invites"),
+          api("GET", logPath)
         ]);
         state.overview = ov;
         state.users = usersRes.users || [];
         state.invites = invRes.invites || [];
+        state.logs = logsRes.logs || [];
+        state.retentionDays = logsRes.audit_log_retention_days ?? ov.audit_log_retention_days ?? 30;
         renderOverview();
         renderUsers();
         renderInvites();
+        renderLogs();
         renderSystem();
       } catch (err) {
         if (err.message !== "Session expired") showToast(err.message, true);
       } finally {
         $("refreshBtn").disabled = false;
       }
+    }
+
+    function renderSignupsChart(series) {
+      const data = Array.isArray(series) && series.length ? series : [];
+      const total = data.reduce((acc, d) => acc + (d.count || 0), 0);
+      $("chart14dTotal").textContent = `${total} total`;
+      if (!data.length) {
+        $("signupsChart").innerHTML = `<div style="padding:36px;text-align:center;color:var(--text-secondary);font-size:13.5px">No signup data yet.</div>`;
+        return;
+      }
+      const W = 540, H = 186, padL = 28, padR = 12, padT = 18, padB = 30;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const maxVal = Math.max(4, ...data.map((d) => d.count || 0));
+      const stepX = plotW / Math.max(1, data.length - 1);
+      const barW = Math.max(10, Math.min(22, (plotW / data.length) * 0.56));
+
+      const pts = data.map((d, i) => {
+        const x = padL + i * stepX;
+        const y = padT + plotH - ((d.count || 0) / maxVal) * plotH;
+        return { x, y, ...d };
+      });
+      const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      const areaPath = `${linePath} L${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+      const gridLines = [0, 0.5, 1].map((frac) => {
+        const y = padT + plotH - frac * plotH;
+        const val = Math.round(frac * maxVal);
+        return `
+          <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4 4" stroke-width="1" />
+          <text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="10.5">${val}</text>
+        `;
+      }).join("");
+
+      const bars = pts.map((p, i) => {
+        const h = Math.max(2, (padT + plotH) - p.y);
+        const label = p.date ? p.date.slice(5) : "";
+        const showLabel = i === 0 || i === pts.length - 1 || i % 3 === 0;
+        return `
+          <g>
+            <rect x="${(p.x - barW / 2).toFixed(1)}" y="${p.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="5" fill="var(--brand)" opacity="0.22">
+              <title>${esc(p.date)}: ${p.count} signup(s)</title>
+            </rect>
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.6" fill="var(--brand)">
+              <title>${esc(p.date)}: ${p.count} signup(s)</title>
+            </circle>
+            ${showLabel ? `<text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">${esc(label)}</text>` : ""}
+          </g>
+        `;
+      }).join("");
+
+      $("signupsChart").innerHTML = `
+        <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="sankaAreaGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--brand)" stop-opacity="0.28" />
+              <stop offset="100%" stop-color="var(--brand)" stop-opacity="0.01" />
+            </linearGradient>
+          </defs>
+          ${gridLines}
+          <path d="${areaPath}" fill="url(#sankaAreaGrad)" />
+          <path d="${linePath}" fill="none" stroke="var(--brand)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+          ${bars}
+        </svg>
+      `;
+    }
+
+    function renderPlansAndAuth(s) {
+      const total = Math.max(0, s.total_users || 0);
+      const pro = s.pro_individual_subs || 0;
+      const circle = s.pro_circle_subs || 0;
+      const free = Math.max(0, total - pro - circle);
+      const denom = Math.max(1, free + pro + circle);
+
+      const R = 46, C = 2 * Math.PI * R;
+      const segs = [
+        { label: "Free Plan", count: free, color: "#94A3B8" },
+        { label: "Sanka Pro", count: pro, color: "#4F46E5" },
+        { label: "Circle Pass", count: circle, color: "#8B5CF6" }
+      ];
+      let offset = 0;
+      const arcs = segs.map((seg) => {
+        const len = (seg.count / denom) * C;
+        const dash = `${len.toFixed(1)} ${(C - len).toFixed(1)}`;
+        const el = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="${seg.color}" stroke-width="14" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 60 60)" />`;
+        offset += len;
+        return el;
+      }).join("");
+
+      $("plansDonutWrap").innerHTML = `
+        <svg width="120" height="120" viewBox="0 0 120 120" style="flex-shrink:0">
+          <circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--elevated)" stroke-width="14" />
+          ${arcs}
+          <text x="60" y="57" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="700">${total}</text>
+          <text x="60" y="72" text-anchor="middle" fill="var(--text-muted)" font-size="10.5" font-weight="600">USERS</text>
+        </svg>
+        <div class="donut-legend">
+          ${segs.map((seg) => {
+            const pct = total > 0 ? Math.round((seg.count / total) * 100) : 0;
+            return `<div class="legend-row"><span><span class="legend-dot" style="background:${seg.color}"></span>${seg.label}</span><strong>${seg.count} <span style="color:var(--text-muted);font-weight:500">(${pct}%)</span></strong></div>`;
+          }).join("")}
+        </div>
+      `;
+
+      const apple = s.oauth_apple_users || 0;
+      const google = s.oauth_google_users || 0;
+      const pw = s.password_users || 0;
+      const aDen = Math.max(1, apple + google + pw);
+      const authSegs = [
+        { label: "Apple ID", count: apple, color: "#0D9488" },
+        { label: "Google", count: google, color: "#0284C7" },
+        { label: "Password", count: pw, color: "#64748B" }
+      ];
+      $("authMixLegend").innerHTML = authSegs.map((x) =>
+        `<span class="pill pill-muted"><span class="legend-dot" style="background:${x.color};margin-right:5px"></span>${x.label}: <strong>${x.count}</strong></span>`
+      ).join("");
+      $("authMixBar").innerHTML = authSegs.map((x) =>
+        `<div style="width:${((x.count / aDen) * 100).toFixed(1)}%;background:${x.color}" title="${x.label}: ${x.count}"></div>`
+      ).join("");
+    }
+
+    function fmtDateTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      return isNaN(d) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    }
+
+    function actionPillClass(action) {
+      if (action.includes("delete") || action.includes("suspend") || action.includes("revoke") || action.includes("clear")) return "pill-danger";
+      if (action.includes("plan") || action.includes("role")) return "pill-indigo";
+      if (action.includes("settings")) return "pill-violet";
+      if (action.includes("create") || action.includes("register") || action.includes("reactivate") || action.includes("bootstrap")) return "pill-ok";
+      return "pill-teal";
+    }
+
+    function renderLogRow(l) {
+      return `
+        <div class="log-row">
+          <div class="log-main">
+            <div class="log-head">
+              <span class="pill ${actionPillClass(l.action)}">${esc(l.action)}</span>
+              <strong>@${esc(l.actor_username || "system")}</strong>
+              ${l.target_label ? `<span style="color:var(--text-secondary)">→ ${esc(l.target_label)}</span>` : ""}
+            </div>
+            ${l.details ? `<div class="log-detail">${esc(l.details)}</div>` : ""}
+          </div>
+          <div class="log-time">${esc(fmtDateTime(l.created_at))}</div>
+        </div>
+      `;
+    }
+
+    function renderLogs() {
+      $("badgeLogs").textContent = state.logs.length;
+      $("retentionDaysInput").value = state.retentionDays;
+      $("retentionDesc").textContent = state.retentionDays > 0
+        ? `Auto-clearing activity logs older than ${state.retentionDays} day(s) automatically.`
+        : "Auto-clear is disabled (logs are kept until manually cleared).";
+
+      if (state.logs.length === 0) {
+        $("logsList").innerHTML = `<div style="padding:28px;text-align:center;color:var(--text-secondary);font-size:14px">No activity logs recorded yet.</div>`;
+        $("recentLogsList").innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:13.5px">No recent events yet.</div>`;
+        return;
+      }
+      $("logsList").innerHTML = state.logs.map(renderLogRow).join("");
+      $("recentLogsList").innerHTML = state.logs.slice(0, 5).map(renderLogRow).join("");
     }
 
     function renderOverview() {
@@ -1250,6 +1800,9 @@
       $("statGroups").textContent = s.total_groups ?? 0;
       $("statBubbles").textContent = s.total_bubbles ?? 0;
       $("statInvitesSub").textContent = `${s.active_invites ?? 0} active invites`;
+
+      renderSignupsChart(s.signups_14d);
+      renderPlansAndAuth(s);
 
       const providers = ov.oauth_providers || [];
       const hasApple = providers.includes("apple");
@@ -1359,6 +1912,7 @@
             </div>
             <div class="row-actions">
               <button class="btn btn-indigo btn-sm" onclick="openPlanModal('${esc(u.id)}')">Plan</button>
+              <button class="btn btn-secondary btn-sm" onclick="openResetPwModal('${esc(u.id)}')">Password</button>
               ${isSelf ? `<span class="pill pill-muted">You</span>` : `
                 <button class="btn btn-secondary btn-sm" onclick="toggleRole('${esc(u.id)}', '${u.role === "admin" ? "member" : "admin"}')">${u.role === "admin" ? "Remove Admin" : "Make Admin"}</button>
                 <button class="btn ${u.is_active ? "btn-danger" : "btn-primary"} btn-sm" onclick="toggleActive('${esc(u.id)}', ${!u.is_active})">${u.is_active ? "Suspend" : "Reactivate"}</button>
@@ -1623,6 +2177,148 @@
         $("loginError").classList.remove("hidden");
       } finally {
         $("loginBtn").disabled = false;
+      }
+    });
+
+    // Create User modal
+    function openCreateUserModal() {
+      $("newUsername").value = "";
+      $("newDisplayName").value = "";
+      $("newPassword").value = "";
+      $("newRole").value = "member";
+      $("createUserModal").classList.remove("hidden");
+    }
+    $("openCreateUserBtn").addEventListener("click", openCreateUserModal);
+    $("quickCreateUserBtn").addEventListener("click", openCreateUserModal);
+    $("quickInviteBtn").addEventListener("click", () => setTab("invites"));
+    $("quickLogsBtn").addEventListener("click", () => setTab("logs"));
+    $("createUserCancelBtn").addEventListener("click", () => $("createUserModal").classList.add("hidden"));
+    $("createUserForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("createUserSubmitBtn").disabled = true;
+      try {
+        await api("POST", "/api/v1/admin/users", {
+          username: $("newUsername").value.trim(),
+          display_name: $("newDisplayName").value.trim(),
+          password: $("newPassword").value,
+          role: $("newRole").value
+        });
+        $("createUserModal").classList.add("hidden");
+        showToast("User account created");
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("createUserSubmitBtn").disabled = false;
+      }
+    });
+
+    // Reset Password modal
+    window.openResetPwModal = (userId) => {
+      const u = state.users.find((x) => x.id === userId);
+      if (!u) return;
+      state.resetPwTarget = u;
+      $("resetPwUser").textContent = `${u.display_name || u.username} (@${u.username})`;
+      $("resetPwInput").value = "";
+      $("resetPwModal").classList.remove("hidden");
+    };
+    $("resetPwCancelBtn").addEventListener("click", () => $("resetPwModal").classList.add("hidden"));
+    $("resetPwForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.resetPwTarget) return;
+      $("resetPwSaveBtn").disabled = true;
+      try {
+        await api("POST", `/api/v1/admin/users/${encodeURIComponent(state.resetPwTarget.id)}/password`, {
+          password: $("resetPwInput").value
+        });
+        $("resetPwModal").classList.add("hidden");
+        showToast(`Password reset for @${state.resetPwTarget.username}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("resetPwSaveBtn").disabled = false;
+      }
+    });
+
+    // Activity Logs & Auto-Clear Retention controls
+    window.setRetentionPreset = (days) => {
+      $("retentionDaysInput").value = days;
+    };
+    $("saveRetentionBtn").addEventListener("click", async () => {
+      const days = parseInt($("retentionDaysInput").value, 10);
+      if (isNaN(days) || days < 0 || days > 3650) {
+        showToast("Enter a number of days between 0 and 3650", true);
+        return;
+      }
+      $("saveRetentionBtn").disabled = true;
+      try {
+        const res = await api("PATCH", "/api/v1/admin/settings", { audit_log_retention_days: days });
+        state.retentionDays = res.audit_log_retention_days;
+        showToast(days === 0 ? "Auto-clear disabled" : `Auto-clear saved (${days} days)`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("saveRetentionBtn").disabled = false;
+      }
+    });
+    $("clearAllLogsBtn").addEventListener("click", async () => {
+      if (!confirm("Clear ALL admin activity logs permanently?")) return;
+      try {
+        const res = await api("DELETE", "/api/v1/admin/logs");
+        showToast(`Cleared ${res.deleted || 0} log entry(s)`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+    $("logFilters").addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-logfilter]");
+      if (!btn) return;
+      state.logFilter = btn.dataset.logfilter;
+      $("logFilters").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+      await refreshAll();
+    });
+
+    // Auto-refresh toggle (30s)
+    $("autoRefreshBtn").addEventListener("click", () => {
+      state.autoRefresh = !state.autoRefresh;
+      $("autoRefreshBtn").textContent = state.autoRefresh ? "Auto: 30s" : "Auto: Off";
+      clearInterval(state.autoRefreshTimer);
+      if (state.autoRefresh) {
+        state.autoRefreshTimer = setInterval(() => {
+          if (state.accessToken && !document.hidden) refreshAll();
+        }, 30000);
+        showToast("Auto-refresh enabled (every 30s)");
+      }
+    });
+
+    // Self-hosted first-run Admin Bootstrap -> redirects directly to /admin
+    $("bootstrapForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("bootstrapBtn").disabled = true;
+      $("bootstrapError").classList.add("hidden");
+      try {
+        const res = await fetch("/api/v1/auth/bootstrap-admin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: $("bootUsername").value.trim(),
+            display_name: $("bootDisplayName").value.trim(),
+            password: $("bootPassword").value,
+            device_id: "sanka-admin-web"
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Could not create admin account");
+        saveSession(data);
+        window.location.replace("/admin");
+      } catch (err) {
+        $("bootstrapError").textContent = err.message;
+        $("bootstrapError").classList.remove("hidden");
+      } finally {
+        $("bootstrapBtn").disabled = false;
       }
     });
 

@@ -23,6 +23,11 @@ data class DeleteAccountRequest(
 )
 
 @Serializable
+data class ChangeUsernameRequest(
+    val username: String
+)
+
+@Serializable
 data class OAuthSignInRequest(
     val provider: String,
     @SerialName("id_token") val idToken: String,
@@ -50,6 +55,7 @@ data class UserDto(
     val role: String = "member",
     @SerialName("is_active") val isActive: Boolean = true,
     @SerialName("has_password") val hasPassword: Boolean = true,
+    @SerialName("username_changed") val usernameChanged: Boolean = false,
     @SerialName("global_sharing_enabled") val globalSharingEnabled: Boolean = true,
     @SerialName("sharing_paused_until") val sharingPausedUntil: String? = null,
     @SerialName("created_at") val createdAt: String = ""

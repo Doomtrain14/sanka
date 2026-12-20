@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,109 +7,210 @@
   <link rel="icon" type="image/png" href="/static/favicon-64.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
   <style>
-    :root {
-      --bg: #f8fafc;
-      --surface: #ffffff;
-      --elevated: #f1f5f9;
-      --border: #e2e8f0;
-      --text: #0f172a;
+    @font-face {
+      font-family: "Outfit";
+      src: url("/static/outfit_variable.ttf") format("truetype");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root, html[data-theme="light"] {
+      --brand: #0D9488;
+      --brand-pressed: #0F766E;
+      --indigo: #4F46E5;
+      --emerald: #10B981;
+      --danger: #E11D48;
+      --canvas: #F8FAFC;
+      --surface: #FFFFFF;
+      --elevated: #F1F5F9;
+      --border: #E2E8F0;
+      --text: #0F172A;
       --muted: #475569;
-      --primary: #0d9488;
-      --primary-hover: #0f766e;
-      --secondary: #4f46e5;
-      --danger: #e11d48;
-      --success: #059669;
+      --pill-bg: rgba(255, 255, 255, 0.88);
+      --privacy-bg: rgba(13, 148, 136, 0.08);
+      --privacy-border: rgba(13, 148, 136, 0.22);
+      --privacy-text: #115E59;
+      --shadow: 0 18px 44px rgba(15, 23, 42, 0.09), 0 2px 6px rgba(15, 23, 42, 0.04);
+      --radar-1: rgba(13, 148, 136, 0.14);
+      --radar-2: rgba(79, 70, 229, 0.10);
+      --radar-pulse: rgba(13, 148, 136, 0.26);
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0b1120;
-        --surface: #131c31;
-        --elevated: #1e293b;
-        --border: #27354d;
-        --text: #f8fafc;
-        --muted: #94a3b8;
-        --primary: #2dd4bf;
-        --primary-hover: #14b8a6;
-        --secondary: #818cf8;
-        --danger: #fb7185;
-        --success: #34d399;
-      }
+
+    html[data-theme="dark"] {
+      --brand: #2DD4BF;
+      --brand-pressed: #14B8A6;
+      --indigo: #818CF8;
+      --emerald: #34D399;
+      --danger: #FB7185;
+      --canvas: #0B1120;
+      --surface: #131C31;
+      --elevated: #1E293B;
+      --border: #27354D;
+      --text: #F8FAFC;
+      --muted: #94A3B8;
+      --pill-bg: rgba(19, 28, 49, 0.86);
+      --privacy-bg: rgba(45, 212, 191, 0.10);
+      --privacy-border: rgba(45, 212, 191, 0.24);
+      --privacy-text: #99F6E4;
+      --shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
+      --radar-1: rgba(45, 212, 191, 0.14);
+      --radar-2: rgba(129, 140, 248, 0.12);
+      --radar-pulse: rgba(45, 212, 191, 0.26);
     }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background: var(--bg);
+      font-family: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(circle at 50% 22%, rgba(13, 148, 136, 0.10), transparent 56%),
+        radial-gradient(circle at 82% 78%, rgba(79, 70, 229, 0.07), transparent 48%),
+        var(--canvas);
       color: var(--text);
       min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 24px;
+      position: relative;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      transition: background 0.2s ease, color 0.2s ease;
     }
-    .card {
+    button, input { font-family: inherit; }
+
+    .radar-backdrop {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .radar-ring {
+      position: absolute;
+      border-radius: 50%;
+      border: 1.5px solid var(--radar-1);
+      transform: translateY(-100px);
+    }
+    .radar-ring.r1 { width: 250px; height: 250px; }
+    .radar-ring.r2 { width: 430px; height: 430px; border-style: dashed; }
+    .radar-ring.r3 { width: 630px; height: 630px; border-color: var(--radar-2); }
+    .radar-pulse {
+      position: absolute;
+      width: 180px;
+      height: 180px;
+      border-radius: 50%;
+      border: 2px solid var(--radar-pulse);
+      transform: translateY(-100px);
+      animation: sonar 4.6s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+    }
+    .radar-pulse.delay { animation-delay: 2.3s; }
+    @keyframes sonar {
+      0% { transform: translateY(-100px) scale(0.7); opacity: 0.55; }
+      100% { transform: translateY(-100px) scale(4.1); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .radar-pulse { animation: none; opacity: 0; }
+    }
+
+    .theme-toggle {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 10;
+      height: 42px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--pill-bg);
+      backdrop-filter: blur(14px);
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+    }
+
+    .stack {
+      position: relative;
+      z-index: 2;
       width: 100%;
       max-width: 440px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 32px;
-      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.10);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
       animation: fadeUp 0.35s cubic-bezier(0.22, 1, 0.36, 1);
     }
     @keyframes fadeUp {
       from { opacity: 0; transform: translateY(14px); }
       to { opacity: 1; transform: translateY(0); }
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      margin-bottom: 24px;
+
+    .hero-icon {
+      width: 82px;
+      height: 82px;
+      border-radius: 22px;
+      box-shadow: 0 16px 34px rgba(13, 148, 136, 0.22), 0 4px 10px rgba(15, 23, 42, 0.10);
     }
-    .brand img {
-      width: 56px;
-      height: 56px;
-      border-radius: 14px;
-    }
-    .brand h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
-    .brand p { font-size: 14px; color: var(--muted); margin-top: 2px; }
+    .hero-title { text-align: center; }
+    .hero-title h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.025em; }
+    .hero-title p { font-size: 14.5px; color: var(--muted); margin-top: 4px; }
+
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
+      gap: 7px;
+      padding: 7px 14px;
       border-radius: 999px;
       font-size: 13px;
       font-weight: 600;
-      background: var(--elevated);
+      background: var(--pill-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
       color: var(--muted);
-      margin-bottom: 20px;
     }
-    .badge.ok { color: var(--success); }
+    .badge.ok { color: var(--emerald); }
     .badge.err { color: var(--danger); }
-    .field { margin-bottom: 16px; }
+
+    .card {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 26px;
+      box-shadow: var(--shadow);
+    }
+
+    .field { margin-bottom: 14px; }
     label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--muted); }
     input {
       width: 100%;
       height: 48px;
       border-radius: 14px;
       border: 1px solid var(--border);
-      background: var(--bg);
+      background: var(--canvas);
       color: var(--text);
       padding: 0 14px;
       font-size: 15px;
       outline: none;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
     }
     input:focus {
-      border-color: var(--primary);
-      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.2);
+      background: var(--surface);
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.18);
     }
     .actions {
       display: flex;
       flex-direction: column;
       gap: 10px;
-      margin-top: 20px;
+      margin-top: 18px;
     }
     .btn {
       width: 100%;
@@ -122,12 +223,14 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      gap: 8px;
       text-decoration: none;
-      transition: transform 0.15s ease, background 0.2s ease;
+      transition: transform 0.12s ease, background 0.18s ease;
     }
     .btn:active { transform: scale(0.985); }
-    .btn-primary { background: var(--primary); color: #ffffff; }
-    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary { background: var(--brand); color: #FFFFFF; }
+    html[data-theme="dark"] .btn-primary { color: #0B1120; }
+    .btn-primary:hover:not(:disabled) { background: var(--brand-pressed); }
     .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-secondary {
       background: var(--elevated);
@@ -135,73 +238,119 @@
       border: 1px solid var(--border);
     }
     .privacy-note {
-      margin-top: 18px;
-      font-size: 12.5px;
+      width: 100%;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 12.8px;
       line-height: 1.5;
-      color: var(--muted);
-      background: var(--elevated);
-      padding: 12px 14px;
-      border-radius: 14px;
+      color: var(--privacy-text);
+      background: var(--privacy-bg);
+      border: 1px solid var(--privacy-border);
+      padding: 13px 15px;
+      border-radius: 16px;
     }
-    .msg { margin-top: 14px; font-size: 14px; font-weight: 500; }
+    .msg { margin-top: 12px; font-size: 14px; font-weight: 500; }
     .msg.error { color: var(--danger); }
-    .msg.success { color: var(--success); }
+    .msg.success { color: var(--emerald); }
     .hidden { display: none; }
   </style>
 </head>
 <body>
-  <main class="card">
-    <div class="brand">
-      <img src="/static/sanka-icon.svg" alt="Sanka" />
-      <div>
-        <h1>Sanka</h1>
-        <p>You've been invited to create an account</p>
-      </div>
+  <div class="radar-backdrop" aria-hidden="true">
+    <div class="radar-ring r1"></div>
+    <div class="radar-ring r2"></div>
+    <div class="radar-ring r3"></div>
+    <div class="radar-pulse"></div>
+    <div class="radar-pulse delay"></div>
+  </div>
+
+  <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle color theme">
+    <span id="themeIcon">🌙</span>
+    <span id="themeLabel">Dark</span>
+  </button>
+
+  <main class="stack">
+    <img class="hero-icon" src="/static/sanka-icon.svg" alt="Sanka" />
+    <div class="hero-title">
+      <h1>Join Sanka</h1>
+      <p>You've been invited to create a private account</p>
     </div>
 
     <div id="statusBadge" class="badge">Validating invite link…</div>
 
-    <form id="signupForm" class="hidden">
-      <div class="field">
-        <label for="username">Username</label>
-        <input id="username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="username" placeholder="e.g. alex_m" />
-      </div>
-      <div class="field">
-        <label for="displayName">Display Name</label>
-        <input id="displayName" name="display_name" required minlength="1" maxlength="64" autocomplete="name" placeholder="Alex" />
-      </div>
-      <div class="field">
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" />
-      </div>
-      <div class="actions">
-        <button id="submitBtn" class="btn btn-primary" type="submit">Create Sanka Account</button>
-        <a class="btn btn-secondary" href="{{.DeepLink}}">Open Invite in Sanka App</a>
-      </div>
-      <div id="formMsg" class="msg"></div>
-    </form>
+    <div class="card">
+      <form id="signupForm" class="hidden">
+        <div class="field">
+          <label for="username">Username</label>
+          <input id="username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" autocomplete="username" placeholder="e.g. alex_m" />
+        </div>
+        <div class="field">
+          <label for="displayName">Display Name</label>
+          <input id="displayName" name="display_name" required minlength="1" maxlength="64" autocomplete="name" placeholder="Alex" />
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" />
+        </div>
+        <div class="actions">
+          <button id="submitBtn" class="btn btn-primary" type="submit">Create Sanka Account</button>
+          <a class="btn btn-secondary" href="{{.DeepLink}}">Open Invite in Sanka App</a>
+        </div>
+        <div id="formMsg" class="msg"></div>
+      </form>
 
-    <div id="successBox" class="hidden">
-      <p class="msg success" style="margin-top:0; font-size:15px;">Your Sanka account is ready! Open the Sanka iOS or Android app and sign in with this server URL:</p>
-      <p id="serverHint" style="margin-top:10px; font-family:monospace; background:var(--elevated); padding:10px 12px; border-radius:10px; word-break:break-all;"></p>
-      <div class="actions">
-        <a class="btn btn-primary" href="sanka://open">Open Sanka App</a>
+      <div id="invalidBox" class="hidden" style="text-align:center;color:var(--muted);font-size:14px;line-height:1.6;">
+        Ask the server admin for a fresh invite link or short code (<span style="font-family:monospace">SNK-XXXX-XXXX</span>).
+      </div>
+
+      <div id="successBox" class="hidden">
+        <p class="msg success" style="margin-top:0; font-size:15px;">Your Sanka account is ready! Open the Sanka iOS or Android app and sign in with this server URL:</p>
+        <p id="serverHint" style="margin-top:10px; font-family:ui-monospace,monospace; font-size:13px; background:var(--elevated); border:1px solid var(--border); padding:10px 12px; border-radius:12px; word-break:break-all;"></p>
+        <div class="actions">
+          <a class="btn btn-primary" href="sanka://open">Open Sanka App</a>
+          <button id="copyServerBtn" class="btn btn-secondary" type="button">Copy Server URL</button>
+        </div>
       </div>
     </div>
 
     <div class="privacy-note">
-      <strong>Privacy guarantee:</strong> Your location and device status are never visible to the server admin or anyone else unless you join a private group and enable sharing for that group.
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <div><strong>Privacy guarantee:</strong> Your location and device status are never visible to the server admin or anyone else unless you join a private group and enable sharing for that group.</div>
     </div>
   </main>
 
   <script>
+    // Theme toggle — defaults to Light like the Sanka app
+    const THEME_KEY = "sanka_web_theme";
+    function applyTheme(t) {
+      const mode = t === "dark" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", mode);
+      document.getElementById("themeIcon").textContent = mode === "dark" ? "☀️" : "🌙";
+      document.getElementById("themeLabel").textContent = mode === "dark" ? "Light" : "Dark";
+      try { localStorage.setItem(THEME_KEY, mode); } catch {}
+    }
+    applyTheme((() => { try { return localStorage.getItem(THEME_KEY) || "light"; } catch { return "light"; } })());
+    document.getElementById("themeToggle").addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      applyTheme(cur === "dark" ? "light" : "dark");
+    });
+
     const inviteToken = "{{.Token}}";
     const statusBadge = document.getElementById("statusBadge");
     const signupForm = document.getElementById("signupForm");
+    const invalidBox = document.getElementById("invalidBox");
     const submitBtn = document.getElementById("submitBtn");
     const formMsg = document.getElementById("formMsg");
     const successBox = document.getElementById("successBox");
     const serverHint = document.getElementById("serverHint");
+
+    document.getElementById("copyServerBtn").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(window.location.origin);
+        document.getElementById("copyServerBtn").textContent = "Server URL Copied!";
+      } catch {}
+    });
 
     async function checkInvite() {
       try {
@@ -214,10 +363,12 @@
         } else {
           statusBadge.className = "badge err";
           statusBadge.textContent = "This invite link is invalid, expired, or already used.";
+          invalidBox.classList.remove("hidden");
         }
       } catch {
         statusBadge.className = "badge err";
         statusBadge.textContent = "Unable to reach server. Please try again.";
+        invalidBox.classList.remove("hidden");
       }
     }
 

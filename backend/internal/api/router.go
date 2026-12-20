@@ -158,6 +158,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/billing/apple/verify", s.handleVerifyApplePurchase)
 			r.Put("/billing/circle-pass/group", s.handleSetCircleGroup)
 			r.Patch("/me/profile", s.handleUpdateProfile)
+			r.Patch("/me/username", s.handleChangeUsernameOnce)
 			r.Put("/me/avatar", s.handleUploadAvatar)
 			r.Delete("/me/avatar", s.handleDeleteAvatar)
 			r.Patch("/me/sharing", s.handleUpdateGlobalSharing)
@@ -217,17 +218,23 @@ func (s *Server) Router() http.Handler {
 			// Real-time WebSocket stream
 			r.Get("/ws", s.handleWS)
 
-			// Admin-only account, subscription & invite management (ZERO location/device access)
+			// Admin-only account, subscription, audit log & invite management (ZERO location/device access)
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(auth.RequireAdminMiddleware)
 				r.Get("/overview", s.handleAdminOverview)
+				r.Get("/logs", s.handleAdminListLogs)
+				r.Delete("/logs", s.handleAdminClearLogs)
+				r.Get("/settings", s.handleAdminGetSettings)
+				r.Patch("/settings", s.handleAdminUpdateSettings)
 				r.Post("/invites", s.handleAdminCreateInvite)
 				r.Get("/invites", s.handleAdminListInvites)
 				r.Delete("/invites", s.handleAdminClearInvites)
 				r.Delete("/invites/{inviteId}", s.handleAdminDeleteInvite)
 				r.Post("/invites/{inviteId}/revoke", s.handleAdminRevokeInvite)
 				r.Get("/users", s.handleAdminListUsers)
+				r.Post("/users", s.handleAdminCreateUser)
 				r.Patch("/users/{userId}", s.handleAdminSetUserActive)
+				r.Post("/users/{userId}/password", s.handleAdminResetUserPassword)
 				r.Post("/users/{userId}/subscription", s.handleAdminSetUserSubscription)
 				r.Delete("/users/{userId}", s.handleAdminDeleteUser)
 			})
@@ -320,6 +327,8 @@ func (s *Server) handleOAuthSignIn(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
+		uid := pair.User.ID
+		s.auth.RecordAuditLog(r.Context(), &uid, pair.User.Username, "user.oauth_registered", "@"+pair.User.Username, fmt.Sprintf("Signed up via %s", strings.ToLower(strings.TrimSpace(body.Provider))))
 	}
 	writeJSON(w, status, pair)
 }
@@ -351,7 +360,39 @@ func (s *Server) handleRegisterOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	uid := pair.User.ID
+	s.auth.RecordAuditLog(r.Context(), &uid, pair.User.Username, "user.registered", "@"+pair.User.Username, "Open cloud signup")
 	writeJSON(w, http.StatusCreated, pair)
+}
+
+func (s *Server) handleChangeUsernameOnce(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		Username string `json:"username"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	user, oldUsername, err := s.auth.ChangeUsernameOnce(r.Context(), claims.UserID, body.Username)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrUsernameAlreadyChanged):
+			writeErr(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, auth.ErrUsernameTaken):
+			writeErr(w, http.StatusConflict, err.Error())
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, auth.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "account not found")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to change username")
+		}
+		return
+	}
+	uid := user.ID
+	s.auth.RecordAuditLog(r.Context(), &uid, user.Username, "user.username_changed", "@"+user.Username, fmt.Sprintf("Changed from @%s to @%s", oldUsername, user.Username))
+	writeJSON(w, http.StatusOK, user)
 }
 
 func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
@@ -511,6 +552,8 @@ func (s *Server) handleBootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	uid := pair.User.ID
+	s.auth.RecordAuditLog(r.Context(), &uid, pair.User.Username, "admin.bootstrapped", "@"+pair.User.Username, "Initial server Admin created")
 	writeJSON(w, http.StatusCreated, pair)
 }
 
@@ -550,6 +593,8 @@ func (s *Server) handleRegisterInvite(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	uid := pair.User.ID
+	s.auth.RecordAuditLog(r.Context(), &uid, pair.User.Username, "user.registered", "@"+pair.User.Username, "Registered via invite link")
 	writeJSON(w, http.StatusCreated, pair)
 }
 
@@ -895,6 +940,8 @@ func (s *Server) handleAdminCreateInvite(w http.ResponseWriter, r *http.Request)
 		inv.InviteURL = fmt.Sprintf("%s/invite/%s", origin, inv.Token)
 		inv.DeepLink = fmt.Sprintf("sanka://invite/%s?server=%s", url.PathEscape(inv.Token), url.QueryEscape(origin))
 	}
+	aid := claims.UserID
+	s.auth.RecordAuditLog(r.Context(), &aid, "", "invite.created", inv.ShortCode, fmt.Sprintf("Label: %s, max_uses: %d", inv.Label, inv.MaxUses))
 	writeJSON(w, http.StatusCreated, inv)
 }
 
@@ -921,6 +968,10 @@ func (s *Server) handleAdminRevokeInvite(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, "failed to revoke invite")
 		return
 	}
+	if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
+		aid := claims.UserID
+		s.auth.RecordAuditLog(r.Context(), &aid, "", "invite.revoked", id.String(), "Invite link revoked")
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
 }
 
@@ -937,6 +988,10 @@ func (s *Server) handleAdminDeleteInvite(w http.ResponseWriter, r *http.Request)
 		}
 		writeErr(w, http.StatusInternalServerError, "failed to delete invite")
 		return
+	}
+	if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
+		aid := claims.UserID
+		s.auth.RecordAuditLog(r.Context(), &aid, "", "invite.deleted", id.String(), "Invite link deleted")
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -956,6 +1011,10 @@ func (s *Server) handleAdminClearInvites(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, "failed to clear invites")
 		return
 	}
+	if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
+		aid := claims.UserID
+		s.auth.RecordAuditLog(r.Context(), &aid, "", "invites.cleared", scope, fmt.Sprintf("Cleared %d invite(s)", deleted))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }
 
@@ -965,6 +1024,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "failed to query admin overview")
 		return
 	}
+	retentionDays, _ := s.auth.GetAuditLogRetentionDays(r.Context())
 	oauthProviders := []string{}
 	if s.oauth != nil {
 		oauthProviders = s.oauth.EnabledProviders()
@@ -992,17 +1052,18 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		redisConnected = s.rdb.Ping(r.Context()).Err() == nil
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":           version.Version,
-		"registration_mode": s.registrationMode(),
-		"billing_enabled":   billingEnabled,
-		"oauth_providers":   oauthProviders,
-		"apns_enabled":      s.notifier.APNsEnabled(),
-		"fcm_enabled":       s.notifier.FCMEnabled(),
-		"redis_connected":   redisConnected,
-		"online_ws_users":   s.hub.OnlineUserCount(),
-		"support_email":     s.opts.SupportEmail,
-		"stats":             stats,
-		"limits":            limits,
+		"version":                  version.Version,
+		"registration_mode":        s.registrationMode(),
+		"billing_enabled":          billingEnabled,
+		"oauth_providers":          oauthProviders,
+		"apns_enabled":             s.notifier.APNsEnabled(),
+		"fcm_enabled":              s.notifier.FCMEnabled(),
+		"redis_connected":          redisConnected,
+		"online_ws_users":          s.hub.OnlineUserCount(),
+		"support_email":            s.opts.SupportEmail,
+		"audit_log_retention_days": retentionDays,
+		"stats":                    stats,
+		"limits":                   limits,
 	})
 }
 
@@ -1013,6 +1074,35 @@ func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+		Role        string `json:"role"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	u, err := s.auth.CreateUserAdmin(r.Context(), body.Username, body.DisplayName, body.Password, body.Role)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrUsernameTaken):
+			writeErr(w, http.StatusConflict, err.Error())
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to create user")
+		}
+		return
+	}
+	aid := claims.UserID
+	s.auth.RecordAuditLog(r.Context(), &aid, "", "user.created", "@"+u.Username, fmt.Sprintf("Role: %s, Name: %s", u.Role, u.DisplayName))
+	writeJSON(w, http.StatusCreated, u)
 }
 
 func (s *Server) handleAdminSetUserActive(w http.ResponseWriter, r *http.Request) {
@@ -1046,10 +1136,52 @@ func (s *Server) handleAdminSetUserActive(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
-	if body.IsActive != nil && !*body.IsActive && s.hub != nil {
-		s.hub.DisconnectUser(targetID)
+	aid := claims.UserID
+	if body.IsActive != nil {
+		if !*body.IsActive {
+			if s.hub != nil {
+				s.hub.DisconnectUser(targetID)
+			}
+			s.auth.RecordAuditLog(r.Context(), &aid, "", "user.suspended", "@"+u.Username, "Account suspended and tokens revoked")
+		} else {
+			s.auth.RecordAuditLog(r.Context(), &aid, "", "user.reactivated", "@"+u.Username, "Account reactivated")
+		}
+	}
+	if body.Role != nil {
+		s.auth.RecordAuditLog(r.Context(), &aid, "", "user.role_changed", "@"+u.Username, fmt.Sprintf("Role set to %s", u.Role))
 	}
 	writeJSON(w, http.StatusOK, u)
+}
+
+func (s *Server) handleAdminResetUserPassword(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	targetID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	username, err := s.auth.ResetUserPasswordAdmin(r.Context(), targetID, body.Password)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, auth.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "user not found")
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to reset password")
+		}
+		return
+	}
+	aid := claims.UserID
+	s.auth.RecordAuditLog(r.Context(), &aid, "", "user.password_reset", "@"+username, "Password reset by admin; active sessions revoked")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "password_reset"})
 }
 
 func (s *Server) handleAdminSetUserSubscription(w http.ResponseWriter, r *http.Request) {
@@ -1057,6 +1189,7 @@ func (s *Server) handleAdminSetUserSubscription(w http.ResponseWriter, r *http.R
 		writeErr(w, http.StatusNotImplemented, billing.ErrBillingDisabled.Error())
 		return
 	}
+	claims, _ := auth.ClaimsFromContext(r.Context())
 	targetID, err := uuid.Parse(chi.URLParam(r, "userId"))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid user id")
@@ -1075,6 +1208,12 @@ func (s *Server) handleAdminSetUserSubscription(w http.ResponseWriter, r *http.R
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	targetLabel := targetID.String()
+	if u, err := s.auth.GetUser(r.Context(), targetID); err == nil {
+		targetLabel = "@" + u.Username
+	}
+	aid := claims.UserID
+	s.auth.RecordAuditLog(r.Context(), &aid, "", "user.plan_updated", targetLabel, fmt.Sprintf("Tier: %s, duration_days: %d", body.Tier, body.DurationDays))
 	writeJSON(w, http.StatusOK, ent)
 }
 
@@ -1084,6 +1223,10 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid user id")
 		return
+	}
+	targetLabel := targetID.String()
+	if u, err := s.auth.GetUser(r.Context(), targetID); err == nil {
+		targetLabel = "@" + u.Username
 	}
 	if err := s.auth.DeleteUserAdmin(r.Context(), claims.UserID, targetID); err != nil {
 		switch {
@@ -1099,7 +1242,93 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	if s.hub != nil {
 		s.hub.DisconnectUser(targetID)
 	}
+	aid := claims.UserID
+	s.auth.RecordAuditLog(r.Context(), &aid, "", "user.deleted", targetLabel, "User deleted by admin")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleAdminListLogs(w http.ResponseWriter, r *http.Request) {
+	limit := 150
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 500 {
+			limit = n
+		}
+	}
+	action := strings.TrimSpace(r.URL.Query().Get("action"))
+	logs, err := s.auth.ListAuditLogs(r.Context(), action, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load activity logs")
+		return
+	}
+	retentionDays, _ := s.auth.GetAuditLogRetentionDays(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"logs":                     logs,
+		"audit_log_retention_days": retentionDays,
+	})
+}
+
+func (s *Server) handleAdminClearLogs(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	olderThan := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("older_than_days")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			writeErr(w, http.StatusBadRequest, "older_than_days must be a non-negative integer")
+			return
+		}
+		olderThan = n
+	}
+	deleted, err := s.auth.ClearAuditLogs(r.Context(), olderThan)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to clear activity logs")
+		return
+	}
+	if olderThan > 0 {
+		aid := claims.UserID
+		s.auth.RecordAuditLog(r.Context(), &aid, "", "logs.cleared", fmt.Sprintf(">%dd", olderThan), fmt.Sprintf("Cleared %d log(s) older than %d days", deleted, olderThan))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
+
+func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request) {
+	retentionDays, err := s.auth.GetAuditLogRetentionDays(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load settings")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"audit_log_retention_days": retentionDays,
+	})
+}
+
+func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		AuditLogRetentionDays *int `json:"audit_log_retention_days"`
+	}
+	if err := decodeJSON(r, &body); err != nil || body.AuditLogRetentionDays == nil {
+		writeErr(w, http.StatusBadRequest, "audit_log_retention_days is required")
+		return
+	}
+	if err := s.auth.SetAuditLogRetentionDays(r.Context(), *body.AuditLogRetentionDays); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Apply immediately if a retention window > 0 was chosen
+	var pruned int64
+	if *body.AuditLogRetentionDays > 0 {
+		pruned, _ = s.auth.ClearAuditLogs(r.Context(), *body.AuditLogRetentionDays)
+	}
+	aid := claims.UserID
+	label := "Never"
+	if *body.AuditLogRetentionDays > 0 {
+		label = fmt.Sprintf("%d days", *body.AuditLogRetentionDays)
+	}
+	s.auth.RecordAuditLog(r.Context(), &aid, "", "settings.updated", "audit_log_retention_days", fmt.Sprintf("Auto-clear set to %s (pruned %d)", label, pruned))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"audit_log_retention_days": *body.AuditLogRetentionDays,
+		"pruned":                   pruned,
+	})
 }
 
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {

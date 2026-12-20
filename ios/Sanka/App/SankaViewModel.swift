@@ -832,6 +832,27 @@ final class SankaViewModel: ObservableObject {
         clearLocalSession()
     }
 
+    func changeUsernameOnce(_ rawUsername: String) async -> Bool {
+        struct Req: Encodable { let username: String }
+        let cleaned = rawUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            errorMessage = "Please enter a new username."
+            return false
+        }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let updated: UserDto = try await api.request("PATCH", path: "/api/v1/me/username", body: Req(username: cleaned))
+            currentUser = updated
+            bannerMessage = "Username changed to @\(updated.username)."
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     func deleteAccount(password: String, confirm: String = "") async -> Bool {
         struct Req: Encodable { let password: String; let confirm: String }
         isLoading = true

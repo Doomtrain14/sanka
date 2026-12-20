@@ -59,6 +59,9 @@ func RegisterRoutes(r chi.Router, supportEmail string) {
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(adminHTML)
 	}
+	r.Get("/", func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, "/admin", http.StatusFound)
+	})
 	r.Get("/admin", renderAdmin)
 	r.Get("/admin/", renderAdmin)
 

@@ -69,6 +69,7 @@ func main() {
 
 	privSvc := privacy.NewService(pool)
 	authSvc := auth.NewService(pool, cfg.JWTSecret, cfg.AccessTokenTTL, cfg.RefreshTokenTTL, cfg.PublicBaseURL)
+	authSvc.StartAuditRetentionWorker(ctx, cfg.RetentionSweepInterval)
 	grpSvc := groups.NewService(pool)
 	devSvc := devices.NewService(pool)
 	locSvc := locations.NewService(pool, privSvc)

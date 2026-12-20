@@ -739,6 +739,30 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun changeUsernameOnce(newUsername: String) {
+        val cleaned = newUsername.trim()
+        if (cleaned.isBlank()) {
+            _state.update { it.copy(errorMessage = "Please enter a new username.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                repo.apiFor().changeUsername(ChangeUsernameRequest(cleaned))
+            }.onSuccess { updated ->
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        currentUser = updated,
+                        bannerMessage = "Username changed to @${updated.username}."
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Could not change username")) }
+            }
+        }
+    }
+
     fun deleteAccount(password: String, confirm: String = "") {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }

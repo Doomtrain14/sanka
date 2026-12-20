@@ -38,6 +38,9 @@ interface SankaApi {
     @HTTP(method = "DELETE", path = "api/v1/me", hasBody = true)
     suspend fun deleteAccount(@Body body: DeleteAccountRequest): StatusResponse
 
+    @PATCH("api/v1/me/username")
+    suspend fun changeUsername(@Body body: ChangeUsernameRequest): UserDto
+
     @PUT("api/v1/me/avatar")
     suspend fun uploadAvatar(@Body body: RequestBody): UserDto
 

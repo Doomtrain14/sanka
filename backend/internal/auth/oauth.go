@@ -421,19 +421,21 @@ func (s *Service) LoginOrRegisterOAuth(
 	var user User
 	var avatarUpdatedAt *time.Time
 	var pwHash string
+	var usernameChangedAt *time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_updated_at, u.password_hash,
+		SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_updated_at, u.password_hash, u.username_changed_at,
 		       u.role, u.is_active, u.global_sharing_enabled, u.sharing_paused_until, u.created_at
 		FROM user_identities ui
 		JOIN users u ON u.id = ui.user_id
 		WHERE ui.provider = $1 AND ui.provider_subject = $2
 	`, ident.Provider, ident.Subject).Scan(
-		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash,
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash, &usernameChangedAt,
 		&user.Role, &user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
 	)
 	if err == nil {
 		user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
 		user.HasPassword = pwHash != ""
+		user.UsernameChanged = usernameChangedAt != nil
 		if !user.IsActive {
 			return nil, false, ErrAccountDisabled
 		}

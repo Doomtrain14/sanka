@@ -48,6 +48,8 @@ fun SettingsScreen(
     var confirmWipeAll by remember { mutableStateOf(false) }
     var confirmDeleteAccount by remember { mutableStateOf(false) }
     var deletePassword by remember { mutableStateOf("") }
+    var showChangeUsername by remember { mutableStateOf(false) }
+    var newUsername by remember { mutableStateOf("") }
     val user = state.currentUser
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -138,6 +140,24 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(0.7f)
                             )
                         }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (!user.usernameChanged) {
+                        SankaSecondaryButton(
+                            text = "Change Username (One-Time)",
+                            icon = Icons.Rounded.AlternateEmail,
+                            onClick = {
+                                newUsername = user.username
+                                showChangeUsername = true
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            "Username already changed once (locked)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -379,6 +399,38 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    if (showChangeUsername) {
+        AlertDialog(
+            onDismissRequest = { showChangeUsername = false },
+            title = { Text("Change Username (One-Time)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("You can only change your @username once. Use 3–32 letters, numbers, _, ., or -.")
+                    OutlinedTextField(
+                        value = newUsername,
+                        onValueChange = { newUsername = it },
+                        label = { Text("New Username") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                SankaPrimaryButton(
+                    text = "Change Username",
+                    onClick = {
+                        val candidate = newUsername
+                        showChangeUsername = false
+                        vm.changeUsernameOnce(candidate)
+                    }
+                )
+            },
+            dismissButton = {
+                SankaSecondaryButton(text = "Cancel", onClick = { showChangeUsername = false })
+            }
+        )
     }
 
     if (confirmDeleteAccount) {

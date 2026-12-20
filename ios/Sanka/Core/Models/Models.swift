@@ -61,6 +61,7 @@ struct UserDto: Codable, Identifiable {
     let role: String
     let isActive: Bool
     let hasPassword: Bool?
+    let usernameChanged: Bool?
     let globalSharingEnabled: Bool
     let sharingPausedUntil: String?
     let createdAt: String
@@ -72,6 +73,7 @@ struct UserDto: Codable, Identifiable {
         case avatarURL = "avatar_url"
         case isActive = "is_active"
         case hasPassword = "has_password"
+        case usernameChanged = "username_changed"
         case globalSharingEnabled = "global_sharing_enabled"
         case sharingPausedUntil = "sharing_paused_until"
         case createdAt = "created_at"

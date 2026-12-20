@@ -559,7 +559,17 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	}
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/places/lookup", "", map[string]any{"points": []any{}}, http.StatusUnauthorized, nil)
 
-	// 16. Admin web dashboard (/admin) & zero-trust admin overview/user controls
+	// 16. Admin web dashboard (/admin), root redirect, zero-trust admin controls, audit logs & one-time username change
+	noRedirectClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	rootResp, err := noRedirectClient.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatalf("GET / failed: %v", err)
+	}
+	rootResp.Body.Close()
+	if rootResp.StatusCode != http.StatusFound || rootResp.Header.Get("Location") != "/admin" {
+		t.Fatalf("expected 302 redirect to /admin, got %d (%q)", rootResp.StatusCode, rootResp.Header.Get("Location"))
+	}
+
 	adminPageResp, err := ts.Client().Get(ts.URL + "/admin")
 	if err != nil {
 		t.Fatalf("GET /admin failed: %v", err)
@@ -574,23 +584,59 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		Stats auth.AdminOverviewStats `json:"stats"`
 	}
 	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/admin/overview", adminPair.AccessToken, nil, http.StatusOK, &overview)
-	if overview.Stats.TotalUsers != 4 || overview.Stats.AdminUsers != 1 {
+	if overview.Stats.TotalUsers != 4 || overview.Stats.AdminUsers != 1 || len(overview.Stats.Signups14d) != 14 {
 		t.Fatalf("unexpected admin overview stats: %+v", overview.Stats)
 	}
+
+	// Admin directly creates a user & resets their password
+	var createdByAdmin auth.AdminUserView
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/admin/users", adminPair.AccessToken, map[string]any{
+		"username": "dan_new", "display_name": "Dan", "password": "Password123!", "role": "member",
+	}, http.StatusCreated, &createdByAdmin)
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/admin/users/"+createdByAdmin.ID.String()+"/password", adminPair.AccessToken, map[string]any{
+		"password": "NewPassword456!",
+	}, http.StatusOK, nil)
+
+	// One-time username change: first succeeds, second is forbidden
+	var renamed auth.User
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/me/username", bobPair.AccessToken, map[string]any{
+		"username": "bobby_new",
+	}, http.StatusOK, &renamed)
+	if renamed.Username != "bobby_new" || !renamed.UsernameChanged {
+		t.Fatalf("expected username_changed=true and username=bobby_new, got %+v", renamed)
+	}
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/me/username", bobPair.AccessToken, map[string]any{
+		"username": "bobby_again",
+	}, http.StatusForbidden, nil)
+
+	// Admin activity logs, auto-clear retention settings, and clear logs
+	var logsResp struct {
+		Logs          []auth.AuditLogEntry `json:"logs"`
+		RetentionDays int                  `json:"audit_log_retention_days"`
+	}
+	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/admin/logs", adminPair.AccessToken, nil, http.StatusOK, &logsResp)
+	if len(logsResp.Logs) == 0 || logsResp.RetentionDays != 30 {
+		t.Fatalf("expected audit logs and default 30d retention, got count=%d retention=%d", len(logsResp.Logs), logsResp.RetentionDays)
+	}
+	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/settings", adminPair.AccessToken, map[string]any{
+		"audit_log_retention_days": 14,
+	}, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/logs", adminPair.AccessToken, nil, http.StatusOK, nil)
 
 	var adminUsers struct {
 		Users []auth.AdminUserView `json:"users"`
 	}
 	doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/admin/users", adminPair.AccessToken, nil, http.StatusOK, &adminUsers)
-	if len(adminUsers.Users) != 4 {
-		t.Fatalf("expected 4 users in admin list, got %d", len(adminUsers.Users))
+	if len(adminUsers.Users) != 5 {
+		t.Fatalf("expected 5 users in admin list, got %d", len(adminUsers.Users))
 	}
 
-	// Admin cannot delete self, can promote/demote and delete another user (Carol)
+	// Admin cannot delete self, can promote/demote and delete other users
 	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/users/"+adminPair.User.ID.String(), adminPair.AccessToken, nil, http.StatusBadRequest, nil)
 	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, map[string]any{"role": "admin"}, http.StatusOK, nil)
 	doJSON(t, ts.Client(), http.MethodPatch, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, map[string]any{"role": "member", "is_active": false}, http.StatusOK, nil)
 	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/users/"+carolPair.User.ID.String(), adminPair.AccessToken, nil, http.StatusOK, nil)
+	doJSON(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/admin/users/"+createdByAdmin.ID.String(), adminPair.AccessToken, nil, http.StatusOK, nil)
 }
 
 func doJSON(t *testing.T, client *http.Client, method, url, bearer string, body any, wantStatus int, out any) {
