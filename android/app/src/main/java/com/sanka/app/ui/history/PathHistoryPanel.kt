@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Battery4Bar
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Directions
@@ -87,7 +86,7 @@ private val timeFmt = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.syst
 /**
  * A member's page in the people sheet: who they are and what they're doing at the top, their phone
  * and their numbers below, and their journeys further down (scroll up or pull the sheet higher).
- * Picking a journey narrows the page to it, with a replay. Others get a floating message button.
+ * Picking a journey narrows the page to it, with a replay.
  */
 @Composable
 fun MemberPage(
@@ -105,8 +104,6 @@ fun MemberPage(
     selectedJourneyId: String? = null,
     onClearJourney: () -> Unit = {},
     replay: JourneyReplayController? = null,
-    onMessage: (() -> Unit)? = null,
-    showMessageButton: Boolean = true,
     encounters: EncounterStatsDto? = null,
     eta: MemberEta? = null,
     onNeedEta: () -> Unit = {},
@@ -123,8 +120,7 @@ fun MemberPage(
     androidx.activity.compose.BackHandler {
         if (journey != null) onClearJourney() else onClose()
     }
-    val fabVisible = onMessage != null && showMessageButton
-    val bottom = listBottomPadding + if (fabVisible) 76.dp else 8.dp
+    val bottom = listBottomPadding + 8.dp
 
     Box(modifier.fillMaxSize()) {
         Column(
@@ -187,21 +183,6 @@ fun MemberPage(
                         }
                     }
                 }
-            }
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = fabVisible,
-            enter = androidx.compose.animation.scaleIn(initialScale = 0.6f) + fadeIn(),
-            exit = androidx.compose.animation.scaleOut(targetScale = 0.6f) + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = listBottomPadding + 16.dp)
-        ) {
-            FloatingActionButton(
-                onClick = { onMessage?.invoke() },
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White
-            ) {
-                Icon(Icons.Rounded.ChatBubble, contentDescription = "Message ${member.displayName}", modifier = Modifier.size(22.dp))
             }
         }
     }

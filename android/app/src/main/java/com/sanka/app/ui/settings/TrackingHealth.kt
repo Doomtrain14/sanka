@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.sanka.app.service.LocationForegroundService
+import com.sanka.app.service.TrackingGuard
 import com.sanka.app.service.TrackingPolicy
 import com.sanka.app.ui.components.SankaSecondaryButton
 import com.sanka.app.ui.theme.SankaColors
@@ -75,7 +76,7 @@ private fun openAppSettings(context: Context) {
  * location ("Allow all the time"), activity recognition, and battery restrictions.
  */
 @Composable
-fun TrackingHealthSection(trackingEnabled: Boolean) {
+fun TrackingHealthSection(showDetails: Boolean) {
     val context = LocalContext.current
     val activity = context as? Activity
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -107,7 +108,8 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(showDetails) {
+        if (!showDetails) return@LaunchedEffect
         while (true) {
             delay(5_000)
             now = System.currentTimeMillis()
@@ -123,7 +125,7 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
     // Android only offers precise location when fine and coarse are asked for together.
     val preciseLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         precise = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        if (precise && trackingEnabled) {
+        if (precise && TrackingGuard.shouldTrack(context)) {
             LocationForegroundService.start(context)
         } else if (!precise && activity != null &&
             !activity.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -131,7 +133,7 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
     }
     val motionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         motion = ok
-        if (ok && trackingEnabled) {
+        if (ok && TrackingGuard.shouldTrack(context)) {
             // Restart so the service registers for activity updates.
             LocationForegroundService.start(context)
         } else if (!ok && activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
@@ -139,11 +141,9 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
         ) openAppSettings(context)
     }
 
-    if (!trackingEnabled) return
-
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(4.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(8.dp))
 
     // Live status line
     val (dotColor, headline) = when {
@@ -156,7 +156,7 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
         Spacer(Modifier.width(8.dp))
         Text(headline, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
     }
-    if (status.running) {
+    if (showDetails && status.running) {
         val parts = buildList {
             if (status.lastUploadMs > 0) add("Sent ${ago(now - status.lastUploadMs)}")
             status.lastAccuracyM?.let { add("±${it.toInt()} m") }
@@ -215,6 +215,13 @@ fun TrackingHealthSection(trackingEnabled: Boolean) {
         )
     }
 
+    if (!showDetails) {
+        if (issues.isNotEmpty()) {
+            Text("Check tracking options: ${issues.joinToString { it.title }}",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
     Spacer(Modifier.height(10.dp))
     if (issues.isEmpty()) {
         Row(verticalAlignment = Alignment.CenterVertically) {

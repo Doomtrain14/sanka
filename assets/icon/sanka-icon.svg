@@ -1,28 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" shape-rendering="geometricPrecision">
   <defs>
-    <linearGradient id="sankaCoral" x1="30%" y1="0%" x2="75%" y2="100%">
-      <stop offset="0%" stop-color="#F25C50"/>
-      <stop offset="55%" stop-color="#EA4335"/>
-      <stop offset="100%" stop-color="#D13426"/>
+    <linearGradient id="coral" x1=".2" y1="0" x2=".75" y2="1">
+      <stop stop-color="#ff735d"/>
+      <stop offset=".5" stop-color="#f1403c"/>
+      <stop offset="1" stop-color="#c91e48"/>
     </linearGradient>
-    <mask id="sPinMask">
-      <rect width="1024" height="1024" fill="#FFFFFF"/>
-      <rect x="440" y="266" width="440" height="144" rx="72" fill="#000000"/>
-      <rect x="140" y="502" width="438" height="132" rx="66" fill="#000000"/>
-    </mask>
   </defs>
-
-  <!-- Smaller concentric radar circles tucked behind the larger S-Pin -->
-  <circle cx="512" cy="520" r="306" fill="none" stroke="#448AFF" stroke-opacity="0.26" stroke-width="14"/>
-  <circle cx="512" cy="520" r="218" fill="none" stroke="#EA4335" stroke-opacity="0.20" stroke-width="12"/>
-  <circle cx="808" cy="444" r="28" fill="#448AFF" fill-opacity="0.20"/>
-  <circle cx="808" cy="444" r="16" fill="#448AFF"/>
-  <circle cx="232" cy="652" r="22" fill="#F59E0B" fill-opacity="0.22"/>
-  <circle cx="232" cy="652" r="12" fill="#F59E0B"/>
-  <ellipse cx="512" cy="922" rx="96" ry="22" fill="#EA4335" fill-opacity="0.20"/>
-  <ellipse cx="512" cy="922" rx="46" ry="10" fill="#EA4335" fill-opacity="0.34"/>
-
-  <!-- Larger Coral-Red S-Pin (letter 'S' forming the Map Pin) -->
-  <path mask="url(#sPinMask)" d="M512 112 C356.3 112 230 238.3 230 394 C230 582 396 796 496 896 C505 906 519 906 528 896 C628 796 794 582 794 394 C794 238.3 667.7 112 512 112 Z" fill="url(#sankaCoral)"/>
-  <circle cx="512" cy="338" r="42" fill="#448AFF"/>
+  <ellipse cx="32" cy="59" rx="12" ry="3.5" fill="#2186d5" opacity=".28"/>
+  <path fill="#fff" d="M32 1C18 1 7 12 7 26c0 13 12 26 22 34q3 2.5 6 0c10-8 22-21 22-34C57 12 46 1 32 1Z"/>
+  <path fill="url(#coral)" d="M54 18H32a6 6 0 0 0 0 12h23c-2 11-12 21-21 29q-2 1.7-4 0L17 46h15a6 6 0 0 0 0-12H10a26 26 0 0 1-1.3-8C8.7 13 19 2.5 32 2.5 42.3 2.5 51 9 54 18Z"/>
+  <path fill="#4285F4" d="M32 19.6H54.55C55.34 22.4 55.65 25.47 55.24 28.4H32a4.4 4.4 0 0 1 0-8.8Z"/>
+  <path fill="#34A853" d="M32 35.6a4.4 4.4 0 0 1 0 8.8H15.78C13.63 41.51 11.83 38.58 10.6 35.6Z"/>
 </svg>

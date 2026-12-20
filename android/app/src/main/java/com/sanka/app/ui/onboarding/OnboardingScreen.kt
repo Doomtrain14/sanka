@@ -36,7 +36,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import android.util.Log
@@ -58,7 +59,8 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.sanka.app.BuildConfig
 import com.sanka.app.ui.SankaUiState
-import com.sanka.app.ui.components.SANKA_S_PIN_PATH
+import com.sanka.app.R
+import com.sanka.app.ui.components.drawSankaMark
 import com.sanka.app.ui.components.SankaCard
 import com.sanka.app.ui.components.SankaPrimaryButton
 import com.sanka.app.ui.components.SankaSecondaryButton
@@ -667,7 +669,7 @@ private fun OnboardingHeroHeader(
     onIconPositioned: (Offset, androidx.compose.ui.unit.IntSize) -> Unit,
     onToggleServerCard: () -> Unit
 ) {
-    val pinPath = remember { PathParser().parsePathString(SANKA_S_PIN_PATH).toPath() }
+    val pin = ImageBitmap.imageResource(R.drawable.sanka_logo)
     val cardColor = if (darkTheme) Color(0xFF21252B) else Color.White
     val borderColor = if (darkTheme) Color.White.copy(alpha = 0.14f) else Color(0xFF0F131A).copy(alpha = 0.10f)
 
@@ -729,41 +731,15 @@ private fun OnboardingHeroHeader(
                         center = Offset(54f + 24f * cos(a1), 54f + 24f * sin(a1))
                     )
                     drawCircle(
-                        color = Color(0xFFF59E0B),
+                        color = Color(0xFF34A853),
                         radius = 1.6f,
                         center = Offset(54f + 24f * cos(a2), 54f + 24f * sin(a2))
-                    )
-
-                    drawOval(
-                        color = SankaColors.PhotoPinRed.copy(alpha = 0.24f),
-                        topLeft = Offset(47f, 80.7f),
-                        size = Size(14f, 3.6f)
                     )
 
                     withTransform({
                         translate(0f, floatY)
                     }) {
-                        drawPath(
-                            path = pinPath,
-                            brush = Brush.linearGradient(
-                                0f to Color(0xFFF25C50),
-                                0.55f to Color(0xFFEA4335),
-                                1f to Color(0xFFD13426),
-                                start = Offset(38f, 24f),
-                                end = Offset(70f, 81f)
-                            )
-                        )
-                        val eyeCenter = Offset(54f, 38.6f)
-                        drawCircle(
-                            color = SankaColors.DefaultAccent.copy(alpha = 0.22f * ((sin(seconds * 2.8f) + 1f) * 0.5f)),
-                            radius = 4.8f,
-                            center = eyeCenter
-                        )
-                        drawCircle(
-                            color = SankaColors.DefaultAccent,
-                            radius = 3.0f,
-                            center = eyeCenter
-                        )
+                        drawSankaMark(pin)
                     }
                 }
             }

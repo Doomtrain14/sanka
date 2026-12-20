@@ -4,17 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Sanka Admin Console</title>
-  <link rel="icon" type="image/png" href="/static/favicon-64.png" />
-  <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg" />
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="/static/favicon-64.png?pin" />
+  <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg?pin" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?pin" />
   <script src="/static/appearance.js"></script>
-  <link rel="stylesheet" href="/static/web.css?map" />
-  <link rel="stylesheet" href="/static/admin.css?columns" />
+  <link rel="stylesheet" href="/static/web.css?pin" />
+  <link rel="stylesheet" href="/static/admin.css?compact" />
 </head>
 <body>
   <section id="loginView" class="public-page">
     <header class="public-header">
-      <div class="wordmark"><img src="/static/sanka-mark.svg" alt="" />Sanka</div>
+      <div class="wordmark"><img src="/static/sanka-mark.svg?pin" alt="" />Sanka</div>
       <label class="appearance-wrap glass">
         <select class="appearance" aria-label="Appearance">
           <option value="system">System</option>
@@ -81,7 +81,7 @@
   </section>
   <div id="appView" class="app-shell hidden">
     <aside class="sidebar glass">
-      <div class="wordmark"><img src="/static/sanka-mark.svg" alt="" />Sanka</div>
+      <div class="wordmark"><img src="/static/sanka-mark.svg?pin" alt="" />Sanka</div>
       <nav class="nav-list" aria-label="Admin" id="sideNav">
         <button class="nav-btn active" data-tab="overview" aria-current="page">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>
@@ -114,7 +114,7 @@
     </aside>
     <div class="main-area">
       <header class="topbar glass">
-        <img class="mobile-mark" src="/static/sanka-mark.svg" alt="Sanka" />
+        <img class="mobile-mark" src="/static/sanka-mark.svg?pin" alt="Sanka" />
         <h1 id="pageTitle" tabindex="-1">Overview</h1>
         <button type="button" class="btn btn-sm btn-secondary" id="refreshBtn" aria-label="Refresh">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>
@@ -1094,14 +1094,13 @@
             <div class="row-left">
               <div class="avatar" style="background:${esc(u.avatar_color || "#0D9488")}">${avatarInner}</div>
               <div class="row-info">
-                <div class="row-title">${esc(u.display_name || u.username)}</div>
-                <div class="muted">@${esc(u.username)}</div>
+                <div class="row-title">${esc(u.display_name || u.username)} <span class="muted">@${esc(u.username)}</span></div>
                 <div class="row-meta">Joined ${esc(fmtDate(u.created_at))}</div>
               </div>
             </div>
-            <div class="badges" data-label="Access">${role}${status}</div>
-            <div class="badges" data-label="Plan">${subBadge(u)}</div>
-            <div class="badges" data-label="Sign-in">${providerBadges(u)}</div>
+            <div class="badges" role="group" aria-label="Role and status">${role}${status}</div>
+            <div class="badges" role="group" aria-label="Plan">${subBadge(u)}</div>
+            <div class="badges" role="group" aria-label="Sign-in">${providerBadges(u)}</div>
             <div class="actions">
               <button class="btn btn-sm btn-secondary" data-plan="${esc(u.id)}" aria-haspopup="dialog" aria-label="Manage plan for @${esc(u.username)}">Manage plan</button>
               <button class="btn btn-sm btn-secondary" data-actions="${esc(u.id)}" aria-haspopup="dialog" aria-label="${isSelf ? "My actions" : "Actions"} for @${esc(u.username)}">

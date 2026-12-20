@@ -209,6 +209,7 @@ private fun PhoneMapHub(
     // While a replay plays, the sheet shrinks to a compact player and the tab bar hides, so the
     // map gets the screen to follow the dot. Pulling the sheet up shows the activities again.
     var replayFocus by remember { mutableStateOf(false) }
+    val messageMember = state.historyMember?.takeUnless { replayFocus || it.userId == state.currentUser?.id }
     val replayFinished by remember(replay) { derivedStateOf { !replay.playing && replay.progress >= 1f } }
     LaunchedEffect(replay.playing) {
         if (replay.playing && state.selectedJourneyId != null) replayFocus = true
@@ -237,6 +238,7 @@ private fun PhoneMapHub(
         val totalPx = constraints.maxHeight.toFloat()
         val widthPx = constraints.maxWidth.toFloat()
         val topReservePx = with(density) { (statusTop + 70.dp).toPx() }
+        val railClearancePx = topReservePx + with(density) { 266.dp.toPx() }
         val peekPx = with(density) { (PeekContentHeight + clearance).toPx() }.coerceAtMost(totalPx * 0.6f)
         val playerPx = with(density) { (ReplayPlayerHeight + clearance).toPx() }.coerceAtMost(totalPx * 0.5f)
         val bottomPx = if (replayFocus) playerPx else peekPx
@@ -358,6 +360,11 @@ private fun PhoneMapHub(
             onUnfold = { railFolded = false },
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .offset {
+                    // Leave a separate column for the message and locate buttons on short maps.
+                    val shortMap = totalPx - sheet.heightPx < railClearancePx
+                    IntOffset(if (messageMember != null && shortMap) -58.dp.roundToPx() else 0, 0)
+                }
                 .padding(top = statusTop + 66.dp, end = 12.dp)
                 .onGloballyPositioned { railRect = it.boundsInRoot() }
         )
@@ -375,7 +382,7 @@ private fun PhoneMapHub(
             ActivityLegend(darkTheme)
         }
 
-        // Locate-me button rides above the sheet
+        // Member actions ride above the sheet.
         AnimatedVisibility(
             visible = !sheetHigh,
             enter = fadeIn() + scaleIn(initialScale = 0.8f),
@@ -385,9 +392,10 @@ private fun PhoneMapHub(
                 .offset { IntOffset(0, -sheet.heightPx.roundToInt()) }
                 .padding(end = 12.dp, bottom = 12.dp)
         ) {
-            LocateButton(
+            MapActions(
                 state = state,
                 vm = vm,
+                messageMember = messageMember,
                 darkTheme = darkTheme,
                 onRequestStartTracking = onRequestStartTracking,
                 modifier = Modifier.onGloballyPositioned { locateRect = it.boundsInRoot() }
@@ -472,12 +480,9 @@ private fun PhoneMapHub(
                             selectedJourneyId = state.selectedJourneyId,
                             onClearJourney = { vm.clearSelectedJourney() },
                             replay = replay,
-                            onMessage = if (isSelf) null else ({ vm.openChatWith(live.userId) }),
                             encounters = state.encounters,
                             eta = state.memberEta?.takeIf { it.userId == live.userId },
                             onNeedEta = { vm.refreshMemberEta(live) },
-                            // Out of the way while the sheet is down to its header.
-                            showMessageButton = expanded,
                             listBottomPadding = clearance
                         )
                         }
@@ -490,7 +495,6 @@ private fun PhoneMapHub(
                             listBottomPadding = clearance,
                             onFocus = focusMember,
                             onHistory = { m -> vm.openMemberHistory(m) },
-                            onMessage = { m -> vm.openChatWith(m.userId) },
                             onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
                             onToggleExpand = {
                                 if (sheet.heightPx > peekPx + 1f) sheet.animateTo(peekPx) else sheet.animateTo(midPx)
@@ -620,7 +624,6 @@ private fun TabletMapHub(
                         selectedJourneyId = state.selectedJourneyId,
                         onClearJourney = { vm.clearSelectedJourney() },
                         replay = replay,
-                        onMessage = if (isSelf) null else ({ vm.openChatWith(live.userId) }),
                         encounters = state.encounters,
                         eta = state.memberEta?.takeIf { it.userId == live.userId },
                         onNeedEta = { vm.refreshMemberEta(live) },
@@ -638,7 +641,6 @@ private fun TabletMapHub(
                             listBottomPadding = 16.dp,
                             onFocus = { m -> vm.openMemberHistory(m) },
                             onHistory = { m -> vm.openMemberHistory(m) },
-                            onMessage = { m -> vm.openChatWith(m.userId) },
                             onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
                             onToggleExpand = null
                         )
@@ -674,9 +676,10 @@ private fun TabletMapHub(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AnimatedVisibility(visible = state.historyMember != null && state.selectedJourney != null) { ActivityLegend(darkTheme) }
-            LocateButton(
+            MapActions(
                 state = state,
                 vm = vm,
+                messageMember = state.historyMember?.takeUnless { it.userId == state.currentUser?.id },
                 darkTheme = darkTheme,
                 onRequestStartTracking = onRequestStartTracking,
                 modifier = Modifier.onGloballyPositioned { locateRect = it.boundsInRoot() }
@@ -685,39 +688,49 @@ private fun TabletMapHub(
     }
 }
 
-/**
- * Centers on you; tapped again (before the map is moved) it zooms out to everyone in the group,
- * so it always does something visible. The icon shows what the next tap does.
- */
 @Composable
-private fun LocateButton(
+private fun MapActions(
     state: SankaUiState,
     vm: SankaViewModel,
+    messageMember: GroupMemberLiveDto?,
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val showEveryone = state.centeredOnMe
-    Surface(
-        onClick = {
-            if (showEveryone) vm.showEveryone()
-            else if (!vm.locateMe()) onRequestStartTracking()
-        },
-        modifier = modifier.size(48.dp).sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
-        shape = CircleShape,
-        color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-    ) {
-        Crossfade(targetState = showEveryone, label = "locateIcon") { everyone ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    if (everyone) Icons.Rounded.Groups else Icons.Rounded.MyLocation,
-                    contentDescription = if (everyone) "Show everyone" else "Center on me",
-                    tint = if (everyone || state.ownLocation != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp)
-                )
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (messageMember != null) {
+            MapActionButton(darkTheme, onClick = { vm.openChatWith(messageMember.userId) }) {
+                Icon(Icons.Rounded.ChatBubble, contentDescription = "Message ${messageMember.displayName}",
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
             }
         }
+        MapActionButton(darkTheme, onClick = {
+            if (state.centeredOnMe) vm.showEveryone()
+            else if (!vm.locateMe()) onRequestStartTracking()
+        }) {
+            Crossfade(targetState = state.centeredOnMe, label = "locateIcon") { everyone ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (everyone) Icons.Rounded.Groups else Icons.Rounded.MyLocation,
+                        contentDescription = if (everyone) "Show everyone" else "Center on me",
+                        tint = if (everyone || state.ownLocation != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MapActionButton(darkTheme: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp).sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
+        shape = CircleShape,
+        color = Color.Transparent
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
     }
 }
 
@@ -1106,8 +1119,7 @@ private fun MembersSheetContent(
     onFocus: (GroupMemberLiveDto) -> Unit,
     onHistory: (GroupMemberLiveDto) -> Unit,
     onOpenGroups: () -> Unit,
-    onToggleExpand: (() -> Unit)?,
-    onMessage: ((GroupMemberLiveDto) -> Unit)? = null
+    onToggleExpand: (() -> Unit)?
 ) {
     val group = state.groups.firstOrNull { it.id == state.selectedGroupId }
     val members = state.displayMembers

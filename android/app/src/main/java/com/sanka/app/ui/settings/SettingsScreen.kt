@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -228,6 +229,7 @@ fun SettingsScreen(
 
         // Background Tracking Controls
         item {
+            var showOptions by rememberSaveable { mutableStateOf(false) }
             SankaCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -235,9 +237,9 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Background Location Service", style = MaterialTheme.typography.titleMedium)
+                        Text("Background tracking", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Records walking/driving paths & device status",
+                            "Records location, motion and device status.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -249,33 +251,31 @@ fun SettingsScreen(
                         }
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("High Precision GPS", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "Sharper walking/driving curves (uses slightly more battery)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = state.highPrecision,
-                        onCheckedChange = { vm.setHighPrecision(it) }
+                TextButton(onClick = { showOptions = !showOptions }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Tracking options")
+                    Spacer(Modifier.weight(1f))
+                    Text(if (state.highPrecision) "High precision" else "Standard",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(
+                        if (showOptions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (showOptions) "Collapse" else "Expand"
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    if (state.highPrecision) "GPS every 2–4 s while moving; a check-in at least every 2 minutes when still."
-                    else "GPS while moving (sent every 10 s driving, 20 s walking); a check-in every 5 minutes when still.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                TrackingHealthSection(trackingEnabled = state.trackingEnabled)
+                if (showOptions) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("High precision GPS", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (state.highPrecision) "Updates every 2–4 seconds while moving. Uses more battery."
+                                else "Updates every 10 seconds driving or 20 seconds walking.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = state.highPrecision, onCheckedChange = vm::setHighPrecision)
+                    }
+                }
+                if (state.trackingEnabled) TrackingHealthSection(showDetails = showOptions)
             }
         }
 

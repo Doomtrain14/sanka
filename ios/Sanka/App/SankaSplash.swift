@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The Sanka logo coming together over the app as it opens: the radar rings grow, the pin drops in
-/// and bounces, its eye lights up, the friends orbit into place and a pulse goes out, then it all
+/// and bounces, the friends orbit into place and a pulse goes out, then it all
 /// zooms away. It is drawn from the app icon's shapes (a 108-unit square, like the Android icon).
 struct SankaSplashOverlay: View {
     var onFinished: () -> Void
@@ -11,7 +11,6 @@ struct SankaSplashOverlay: View {
     static let outroMs = 380.0
 
     @State private var start = Date()
-    private let pin = SankaSplashOverlay.sPin()
 
     var body: some View {
         TimelineView(.animation) { timeline in
@@ -45,7 +44,7 @@ struct SankaSplashOverlay: View {
 
     private static let blue = Color(hex: "#448AFF")
     private static let red = Color(hex: "#EA4335")
-    private static let amber = Color(hex: "#F59E0B")
+    private static let green = Color(hex: "#34A853")
 
     private func circle(_ cx: Double, _ cy: Double, _ r: Double) -> Path {
         Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
@@ -77,24 +76,21 @@ struct SankaSplashOverlay: View {
             g.stroke(circle(54, 54, 22 + 20 * e), with: .color(Self.blue.opacity(0.45 * (1 - e))), lineWidth: 1.6 * (1 - e) + 0.4)
         }
 
-        // Friends orbit in along the outer ring to where they sit in the icon.
+        // Friends orbit in along the outer ring.
         let orbit = Self.window(t, 180, 1150)
         if orbit > 0 {
             let turn = (1 - Self.easeOutCubic(orbit)) * .pi * 1.1
             let fade = Self.window(t, 180, 420)
-            for (angle, r, color) in [(-0.250, 1.7, Self.blue), (2.698, 1.3, Self.amber)] {
+            for (angle, r, color) in [(-0.250, 1.7, Self.blue), (2.698, 1.3, Self.green)] {
                 let a = angle - turn
                 g.fill(circle(54 + 22.1 * cos(a), 54 + 22.1 * sin(a), r), with: .color(color.opacity(fade)))
             }
         }
 
-        // The pin drops in, overshoots a touch and settles; its shadow spreads as it lands.
+        // The pin drops in, overshoots a touch and settles.
         let drop = Self.window(t, 120, 700)
         if drop > 0 {
             let settle = Self.easeOutBack(drop, 1.6)
-            let shadow = Self.easeOutCubic(Self.window(t, 300, 760))
-            g.fill(Path(ellipseIn: CGRect(x: 54 - 7 * shadow, y: 80.7, width: 14 * shadow, height: 3.6)),
-                   with: .color(Self.red.opacity(0.2 * shadow)))
             var p = g
             p.opacity = (1 - out) * Self.window(t, 120, 260)
             let s = 0.7 + 0.3 * settle
@@ -102,46 +98,9 @@ struct SankaSplashOverlay: View {
             p.translateBy(x: 54, y: 80)
             p.scaleBy(x: s, y: s)
             p.translateBy(x: -54, y: -80)
-            p.fill(pin, with: .linearGradient(
-                Gradient(stops: [
-                    .init(color: Color(hex: "#F25C50"), location: 0),
-                    .init(color: Color(hex: "#EA4335"), location: 0.55),
-                    .init(color: Color(hex: "#D13426"), location: 1)
-                ]),
-                startPoint: CGPoint(x: 38, y: 24), endPoint: CGPoint(x: 70, y: 81)))
-        }
-
-        // The eye of the S lights up with a pop.
-        let eye = Self.window(t, 620, 900)
-        if eye > 0 {
-            g.fill(circle(54, 38.6, 3 * Self.easeOutBack(eye, 2.6)), with: .color(Self.blue))
+            p.draw(Image("SankaMark"), in: Self.markBounds)
         }
     }
 
-    /// The icon's S-pin (ic_launcher_foreground's path); its two half-circle notches are drawn as
-    /// pairs of quarter-circle curves.
-    static func sPin() -> Path {
-        let k = 0.5523
-        var p = Path()
-        p.move(to: CGPoint(x: 54, y: 24))
-        p.addCurve(to: CGPoint(x: 33.8, y: 44.2), control1: CGPoint(x: 42.8, y: 24), control2: CGPoint(x: 33.8, y: 33.0))
-        p.addCurve(to: CGPoint(x: 35.4, y: 53.0), control1: CGPoint(x: 33.8, y: 47.2), control2: CGPoint(x: 34.4, y: 50.2))
-        p.addLine(to: CGPoint(x: 54, y: 53.0))
-        // Lower notch: round end to the right, centered at (54, 57.5), radius 4.5.
-        p.addCurve(to: CGPoint(x: 58.5, y: 57.5), control1: CGPoint(x: 54 + k * 4.5, y: 53), control2: CGPoint(x: 58.5, y: 57.5 - k * 4.5))
-        p.addCurve(to: CGPoint(x: 54, y: 62), control1: CGPoint(x: 58.5, y: 57.5 + k * 4.5), control2: CGPoint(x: 54 + k * 4.5, y: 62))
-        p.addLine(to: CGPoint(x: 39.2, y: 62.0))
-        p.addCurve(to: CGPoint(x: 52.8, y: 80.2), control1: CGPoint(x: 43.4, y: 69.6), control2: CGPoint(x: 49.4, y: 76.8))
-        p.addCurve(to: CGPoint(x: 55.2, y: 80.2), control1: CGPoint(x: 53.5, y: 80.9), control2: CGPoint(x: 54.5, y: 80.9))
-        p.addCurve(to: CGPoint(x: 74.2, y: 44.2), control1: CGPoint(x: 62.6, y: 72.8), control2: CGPoint(x: 74.2, y: 57.6))
-        p.addCurve(to: CGPoint(x: 74.2, y: 43.6), control1: CGPoint(x: 74.2, y: 44.0), control2: CGPoint(x: 74.2, y: 43.8))
-        p.addLine(to: CGPoint(x: 54, y: 43.6))
-        // Upper notch: round end to the left, centered at (54, 38.6), radius 5.
-        p.addCurve(to: CGPoint(x: 49, y: 38.6), control1: CGPoint(x: 54 - k * 5, y: 43.6), control2: CGPoint(x: 49, y: 38.6 + k * 5))
-        p.addCurve(to: CGPoint(x: 54, y: 33.6), control1: CGPoint(x: 49, y: 38.6 - k * 5), control2: CGPoint(x: 54 - k * 5, y: 33.6))
-        p.addLine(to: CGPoint(x: 71.8, y: 33.6))
-        p.addCurve(to: CGPoint(x: 54, y: 24), control1: CGPoint(x: 68.0, y: 27.8), control2: CGPoint(x: 61.5, y: 24))
-        p.closeSubpath()
-        return p
-    }
+    static let markBounds = CGRect(x: 23, y: 23, width: 62, height: 62)
 }

@@ -2,12 +2,10 @@ import SwiftUI
 
 /// A member's page in the people sheet: who they are and what they're doing at the top, their phone
 /// and their numbers below, and their journeys further down (scroll, or pull the sheet higher).
-/// Picking a journey narrows the page to it, with a replay. Others get a floating message button.
+/// Picking a journey narrows the page to it, with a replay.
 struct MemberPageView: View {
     let member: GroupMemberLiveDto
     @ObservedObject var vm: SankaViewModel
-    /// The sheet is up far enough for the floating message button.
-    var showMessageButton: Bool = true
 
     @State private var showDirections = false
     @Environment(\.openURL) private var openURL
@@ -15,7 +13,6 @@ struct MemberPageView: View {
     private var journey: TimelineEntryDto? { vm.selectedJourney }
     private var isSelf: Bool { member.userId == vm.currentUser?.id }
     private var firstName: String { member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName }
-    private var showFab: Bool { showMessageButton && !isSelf }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -35,7 +32,7 @@ struct MemberPageView: View {
                             journeysSection(proxy)
                         }
                     }
-                    .padding(.bottom, showFab ? 84 : 16)
+                    .padding(.bottom, 16)
                 }
                 // A fresh scroll position per mode: picking a journey far down the list used to
                 // leave the view scrolled past its now single card, so it looked empty.
@@ -44,13 +41,7 @@ struct MemberPageView: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 2)
-        .overlay(alignment: .bottomTrailing) {
-            if showFab {
-                messageButton.transition(.scale(scale: 0.6).combined(with: .opacity))
-            }
-        }
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.selectedJourneyId)
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showFab)
         // Travel time follows both of you (about every 100 m moved).
         .task(id: etaKey) {
             if !isSelf { vm.refreshMemberEta(member) }
@@ -588,24 +579,6 @@ struct MemberPageView: View {
     }
 
     // MARK: - Pieces
-
-    private var messageButton: some View {
-        Button {
-            SankaHaptics.tap()
-            Task { await vm.openChatWith(userId: member.userId) }
-        } label: {
-            Image(systemName: "bubble.left.fill")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 56, height: 56)
-                .background(SankaColors.brandPrimary, in: Circle())
-                .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
-        }
-        .buttonStyle(.plain)
-        .padding(.trailing, 18)
-        .padding(.bottom, 16)
-        .accessibilityLabel("Message \(member.displayName)")
-    }
 
     private func notice(_ text: String, symbol: String = "info.circle.fill", tint: Color = SankaColors.muted) -> some View {
         HStack(spacing: 10) {

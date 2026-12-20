@@ -190,7 +190,7 @@ button svg, .btn svg { width: 20px; height: 20px; flex: none; }
 .public-header, .wordmark { display: flex; align-items: center; }
 .public-header { width: 100%; justify-content: space-between; gap: 12px; }
 .wordmark { gap: 6px; font-weight: 750; font-size: 1.6rem; letter-spacing: -.045em; }
-.wordmark img { width: 44px; height: 44px; filter: drop-shadow(0 3px 4px #14283b24); }
+.wordmark img { width: 48px; height: 48px; flex: none; }
 .appearance-wrap { position: relative; display: inline-flex; border-radius: 30px; }
 .appearance-wrap::before {
   content: "";

@@ -142,6 +142,7 @@ struct MapHubView: View {
         // Pulled up past half way, the sheet nears the top bar: the buttons riding on it step aside.
         let sheetHigh = height > hts.mid + 40
         let inHistory = vm.historyMember != nil
+        let narrowRail = messageMember != nil && geo.size.height - height < 326
 
         // The map not covered by floating UI, in the map's full-screen coordinates.
         let mapTop = safe.top + 60
@@ -165,6 +166,7 @@ struct MapHubView: View {
                 HStack {
                     Spacer()
                     controlRail
+                        .padding(.trailing, narrowRail ? 58 : 0)
                 }
             }
             .padding(.horizontal, 12)
@@ -179,7 +181,7 @@ struct MapHubView: View {
                     }
                     Spacer()
                     if !sheetHigh {
-                        locateButton
+                        mapActions
                             .transition(.scale(scale: 0.8).combined(with: .opacity))
                     }
                 }
@@ -219,8 +221,7 @@ struct MapHubView: View {
                     })
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 } else {
-                    MemberPageView(member: vm.displayMembers.first { $0.userId == member.userId } ?? member, vm: vm,
-                                   showMessageButton: expanded)
+                    MemberPageView(member: vm.displayMembers.first { $0.userId == member.userId } ?? member, vm: vm)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             } else if expanded && !vm.groups.isEmpty {
@@ -353,7 +354,7 @@ struct MapHubView: View {
                 if vm.historyMember != nil && vm.selectedJourney != nil {
                     activityLegend
                 }
-                locateButton
+                mapActions
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(16)
@@ -637,6 +638,32 @@ struct MapHubView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private var messageMember: GroupMemberLiveDto? {
+        guard !replayFocus, let member = vm.historyMember, member.userId != vm.currentUser?.id else { return nil }
+        return member
+    }
+
+    private var mapActions: some View {
+        VStack(spacing: 10) {
+            if let member = messageMember {
+                Button {
+                    SankaHaptics.tap()
+                    Task { await vm.openChatWith(userId: member.userId) }
+                } label: {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                        .frame(width: 48, height: 48)
+                        .sankaGlass(Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Message \(member.displayName)")
+                .transition(.scale.combined(with: .opacity))
+            }
+            locateButton
+        }
     }
 
     /// Centers on you; tapped again (before the map is moved) it zooms out to everyone in the

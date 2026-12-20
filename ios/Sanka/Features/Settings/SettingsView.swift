@@ -15,6 +15,53 @@ struct SettingsView: View {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
     }
 
+    private var trackingOptions: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: Binding(get: { vm.highPrecision }, set: vm.setHighPrecision)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("High precision GPS")
+                        Text("More detailed routes, higher battery use.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: Binding(get: { vm.liveBackground }, set: vm.setLiveBackground)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Live background updates")
+                        Text("Update as you move with Sanka closed. Rest while stationary.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!vm.trackingEnabled)
+                Toggle(isOn: Binding(get: { vm.allowLocationRequests }, set: vm.setLocationRequests)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Allow one-time location requests")
+                        Text("People you share with can refresh your location, activity and battery. Not saved to journeys.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!vm.canAnswerLocationRequests && !vm.allowLocationRequests)
+                if !vm.canAnswerLocationRequests {
+                    Text("Requests need HTTPS, background tracking, live updates, and Always and Precise Location access.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Tracking options").fontWeight(.medium)
+                if vm.trackingEnabled {
+                    Text("\(vm.highPrecision ? "High precision" : "Standard") · Live updates \(vm.liveBackground ? "on" : "off") · Requests \(vm.allowLocationRequests ? "on" : "off")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(minHeight: 44)
+        }
+        .font(.subheadline)
+        .tint(SankaColors.brandPrimary)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -155,117 +202,44 @@ struct SettingsView: View {
                         set: { vm.setTrackingEnabled($0) }
                     )) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Background Location & Motion").font(.headline)
-                            Text("Records walking/driving paths & device status")
+                            Text("Background tracking").font(.headline)
+                            Text("Records location, motion and device status.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .tint(SankaColors.brandPrimary)
 
-                    Toggle(isOn: Binding(
-                        get: { vm.highPrecision },
-                        set: { vm.setHighPrecision($0) }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("High Precision GPS").font(.subheadline.weight(.medium))
-                            Text("Sharper walking/driving curves")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(SankaColors.brandPrimary)
-
-                    Toggle(isOn: Binding(
-                        get: { vm.liveBackground },
-                        set: { vm.setLiveBackground($0) }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Live Background Updates").font(.subheadline.weight(.medium))
-                            Text("Shares your moves live while Sanka is closed. When you stay put, Sanka rests until you leave to save battery.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(SankaColors.brandPrimary)
-                    .disabled(!vm.trackingEnabled)
-
-                    Toggle(isOn: Binding(
-                        get: { vm.allowLocationRequests },
-                        set: { vm.setLocationRequests($0) }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Allow one-time location requests").font(.subheadline.weight(.medium))
-                            Text("People you share with can request your location, activity and battery when they open the map. Live only, not saved to journeys. Requires HTTPS, Live Background Updates, Always and Precise Location.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(SankaColors.brandPrimary)
-                    .disabled(!vm.canAnswerLocationRequests && !vm.allowLocationRequests)
+                    trackingOptions
 
                     if vm.locationAccessDenied || vm.needsAlwaysLocation {
                         VStack(alignment: .leading, spacing: 8) {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(vm.locationAccessDenied ? "Location access is off" : "Location is set to While Using")
-                                        .font(.subheadline.weight(.semibold))
-                                    Text(vm.locationAccessDenied
-                                         ? "Turn Location on and choose \"Always\" in Settings > Sanka > Location so Sanka can share where you are."
-                                         : "For updates in the background and after closing Sanka, change Location to \"Always\".")
-                                        .font(.caption)
-                                        .foregroundStyle(SankaColors.muted)
-                                        .multilineTextAlignment(.leading)
-                                }
-                            } icon: {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(SankaColors.batteryMedium)
-                            }
+                            Label(vm.locationAccessDenied ? "Location access is off" : "Background updates need Always access",
+                                  systemImage: "exclamationmark.triangle.fill")
+                                .font(.subheadline.weight(.semibold))
                             Button {
                                 SankaHaptics.tap()
                                 vm.requestAlwaysOrOpenSettings()
                             } label: {
                                 Label(vm.canPromptForAlwaysInApp && !vm.locationAccessDenied
-                                      ? "Allow \"Always\" Location"
-                                      : "Change to \"Always\" in Settings",
+                                      ? "Allow Always access"
+                                      : "Set Location to Always in Settings",
                                       systemImage: "location.fill")
                             }
                             .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
                         }
                     }
 
-                    if vm.preciseLocationOff {
+                    if vm.trackingEnabled && vm.preciseLocationOff {
                         Button {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
                             }
                         } label: {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Precise Location is off").font(.subheadline.weight(.semibold))
-                                    Text("Sanka only gets your area, so it can't share where you are. Turn on Precise Location in Settings > Sanka > Location.")
-                                        .font(.caption)
-                                        .foregroundStyle(SankaColors.muted)
-                                        .multilineTextAlignment(.leading)
-                                }
-                            } icon: {
-                                Image(systemName: "location.slash.fill")
-                                    .foregroundStyle(SankaColors.batteryMedium)
-                            }
+                            Label("Turn on Precise Location in Settings", systemImage: "location.slash.fill")
+                                .font(.subheadline.weight(.semibold))
                         }
-                        .buttonStyle(.plain)
-                    }
-
-                    Label {
-                        Text(vm.liveBackground
-                             ? "Updates as you move, even with Sanka closed (needs Location set to Always), and as soon as you leave a place. Every \(vm.highPrecision ? 1 : 2) min while the app is open."
-                             : "Updates when you move and every \(vm.highPrecision ? 1 : 2) min while the app is open. In the background iOS only wakes Sanka after larger moves (~500 m).")
-                            .font(.caption)
-                            .foregroundStyle(SankaColors.muted)
-                    } icon: {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.caption)
-                            .foregroundStyle(SankaColors.muted)
+                        .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
                     }
                 }
 

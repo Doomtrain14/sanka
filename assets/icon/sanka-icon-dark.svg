@@ -1,23 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" shape-rendering="geometricPrecision">
   <defs>
-    <linearGradient id="sankaCoralDark" x1="30%" y1="0%" x2="75%" y2="100%">
-      <stop offset="0%" stop-color="#FF6B5E"/>
-      <stop offset="55%" stop-color="#EA4335"/>
-      <stop offset="100%" stop-color="#DC382A"/>
+    <linearGradient id="coral" x1=".2" y1="0" x2=".75" y2="1">
+      <stop stop-color="#ff735d"/>
+      <stop offset=".5" stop-color="#f1403c"/>
+      <stop offset="1" stop-color="#c91e48"/>
     </linearGradient>
-    <mask id="pinCutoutD">
-      <rect width="1024" height="1024" fill="#FFFFFF"/>
-      <circle cx="512" cy="426" r="108" fill="#000000"/>
-    </mask>
   </defs>
-
-  <!-- Transparent dark-optimized artwork so OS renders its native dark glass background -->
-  <circle cx="512" cy="524" r="378" fill="none" stroke="#69A2FF" stroke-opacity="0.32" stroke-width="14"/>
-  <circle cx="512" cy="524" r="282" fill="none" stroke="#FF6B5E" stroke-opacity="0.26" stroke-width="12"/>
-  <circle cx="780" cy="256" r="18" fill="#69A2FF"/>
-  <circle cx="220" cy="676" r="13" fill="#FBBF24"/>
-  <ellipse cx="512" cy="828" rx="88" ry="22" fill="#EA4335" fill-opacity="0.28"/>
-
-  <path mask="url(#pinCutoutD)" d="M512 184 C378.3 184 270 292.3 270 426 C270 578 418 730 499 796 C506.5 802.2 517.5 802.2 525 796 C606 730 754 578 754 426 C754 292.3 645.7 184 512 184 Z" fill="url(#sankaCoralDark)"/>
-  <circle cx="512" cy="426" r="46" fill="#69A2FF"/>
+  <ellipse cx="32" cy="59" rx="12" ry="3.5" fill="#2186d5" opacity=".28"/>
+  <path fill="#fff" d="M32 1C18 1 7 12 7 26c0 13 12 26 22 34q3 2.5 6 0c10-8 22-21 22-34C57 12 46 1 32 1Z"/>
+  <path fill="url(#coral)" d="M54 18H32a6 6 0 0 0 0 12h23c-2 11-12 21-21 29q-2 1.7-4 0L17 46h15a6 6 0 0 0 0-12H10a26 26 0 0 1-1.3-8C8.7 13 19 2.5 32 2.5 42.3 2.5 51 9 54 18Z"/>
+  <path fill="#4285F4" d="M32 19.6H54.55C55.34 22.4 55.65 25.47 55.24 28.4H32a4.4 4.4 0 0 1 0-8.8Z"/>
+  <path fill="#34A853" d="M32 35.6a4.4 4.4 0 0 1 0 8.8H15.78C13.63 41.51 11.83 38.58 10.6 35.6Z"/>
 </svg>

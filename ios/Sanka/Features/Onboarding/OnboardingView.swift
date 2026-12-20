@@ -542,10 +542,9 @@ private struct OnboardingHeroHeader: View {
     let showCustomServer: Bool
     let onToggleServerCard: () -> Void
 
-    private let pin = SankaSplashOverlay.sPin()
-    private static let blue = Color(hex: "#448AFF")
+    private static let blue = Color(hex: "#4285F4")
     private static let coral = Color(hex: "#EA4335")
-    private static let amber = Color(hex: "#F59E0B")
+    private static let green = Color(hex: "#34A853")
 
     private func circle(_ cx: Double, _ cy: Double, _ r: Double) -> Path {
         Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
@@ -574,26 +573,10 @@ private struct OnboardingHeroHeader: View {
                 let a1 = -0.25 + seconds * 0.45
                 let a2 = 2.70 - seconds * 0.32
                 g.fill(circle(54 + 24 * cos(a1), 54 + 24 * sin(a1), 2.0), with: .color(Self.blue))
-                g.fill(circle(54 + 24 * cos(a2), 54 + 24 * sin(a2), 1.6), with: .color(Self.amber))
+                g.fill(circle(54 + 24 * cos(a2), 54 + 24 * sin(a2), 1.6), with: .color(Self.green))
 
-                // Ground anchor shadow
-                g.fill(Path(ellipseIn: CGRect(x: 47, y: 80.7, width: 14, height: 3.6)), with: .color(Self.coral.opacity(0.24)))
-
-                // Coral-red S-Pin + blue beacon eye
-                var p = g
-                p.translateBy(x: 0, y: floatY)
-                p.fill(pin, with: .linearGradient(
-                    Gradient(stops: [
-                        .init(color: Color(hex: "#F25C50"), location: 0),
-                        .init(color: Color(hex: "#EA4335"), location: 0.55),
-                        .init(color: Color(hex: "#D13426"), location: 1)
-                    ]),
-                    startPoint: CGPoint(x: 38, y: 24),
-                    endPoint: CGPoint(x: 70, y: 81)
-                ))
-                let eyeAlpha = 0.22 * ((sin(seconds * 2.8) + 1) * 0.5)
-                p.fill(circle(54, 38.6, 4.8), with: .color(Self.blue.opacity(eyeAlpha)))
-                p.fill(circle(54, 38.6, 3.0), with: .color(Self.blue))
+                g.translateBy(x: 0, y: floatY)
+                g.draw(Image("SankaMark"), in: SankaSplashOverlay.markBounds)
             }
             .frame(width: 88, height: 88)
             .background(
