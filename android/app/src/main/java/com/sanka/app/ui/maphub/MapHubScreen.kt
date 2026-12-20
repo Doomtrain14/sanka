@@ -85,7 +85,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Height of the collapsed sheet content (handle + header + avatar strip), excluding tab bar clearance. */
-private val PeekContentHeight = 184.dp
+private val PeekContentHeight = 170.dp
 
 /** Sheet height of the compact replay player (handle + journey name + controls). */
 private val ReplayPlayerHeight = 154.dp
@@ -899,7 +899,7 @@ private fun GroupSwitcherPill(
                 onClick = {
                     menuOpen = false
                     vm.fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
-                    state.selectedGroupId?.let { vm.loadGroupLive(it) }
+                    state.selectedGroupId?.let { vm.loadGroupLive(it, refreshTrigger = "manual") }
                 }
             )
             DropdownMenuItem(
@@ -1292,14 +1292,6 @@ private fun MemberStripChip(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
         )
-        Text(
-            text = appVersionBadge(member.resolvedAppVersion) ?: " ",
-            fontSize = 9.5.sp,
-            lineHeight = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -1327,7 +1319,6 @@ private fun InviteStripChip(onClick: () -> Unit) {
         }
         Text("Invite", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
         Text(" ", fontSize = 10.sp)
-        Text(" ", fontSize = 9.5.sp, lineHeight = 12.sp)
     }
 }
 
@@ -1367,20 +1358,13 @@ private fun MemberListRow(
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val labelMax = maxWidth * 0.55f
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Text(
+                            text = if (isSelf) "${member.displayName} (You)" else member.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = if (isSelf) "${member.displayName} (You)" else member.displayName,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            AppVersionPill(member.resolvedAppVersion)
-                        }
+                        )
                         Spacer(Modifier.width(10.dp))
                         MemberActivityPlace(member, bubbles, modifier = Modifier.widthIn(max = labelMax))
                     }

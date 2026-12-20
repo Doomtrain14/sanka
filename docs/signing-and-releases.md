@@ -5,7 +5,7 @@ Sanka automatically compiles installable **Android `.apk`** and **iOS `.ipa`** b
 ## Out-of-the-Box Builds (Zero Secrets Needed)
 Every push and pull request (and manual `workflow_dispatch`) produces downloadable workflow artifacts:
 - **Android (`android.yml`)**: `Sanka-<version>-debug.apk` — directly installable on Android phones and tablets.
-- **iOS (`ios.yml` on `macos-15`)**: `Sanka-<version>-unsigned.ipa` — ready for sideloading via AltStore, SideStore, Sideloadly, or TrollStore, or local re-signing.
+- **iOS (`ios.yml` on `xcode-27`)**: `Sanka-<version>-unsigned.ipa` — ready for sideloading via AltStore, SideStore, Sideloadly, or TrollStore, or local re-signing.
 
 ## Optional Signed Release Builds via GitHub Secrets
 

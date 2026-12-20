@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -183,6 +184,16 @@ func (d *Dispatcher) RequestLocation(ctx context.Context, token string, requestI
 	})
 }
 
+// RequestLocationBackground wakes a suspended iOS host app via a silent background APNs push
+// when a dedicated Location Push Service Extension token is not available.
+func (d *Dispatcher) RequestLocationBackground(ctx context.Context, token string, requestID uuid.UUID) error {
+	return d.postAPNs(ctx, token, "background", d.apnsBundleID, map[string]any{
+		"aps":        map[string]any{"content-available": 1},
+		"type":       "location.request",
+		"request_id": requestID,
+	})
+}
+
 func (d *Dispatcher) postAPNs(ctx context.Context, deviceToken, pushType, topic string, payload map[string]any) error {
 	bearer, err := d.getAPNsToken()
 	if err != nil {
@@ -199,10 +210,16 @@ func (d *Dispatcher) postAPNs(ctx context.Context, deviceToken, pushType, topic 
 	req.Header.Set("Authorization", "bearer "+bearer)
 	req.Header.Set("apns-topic", topic)
 	req.Header.Set("apns-push-type", pushType)
-	if pushType == "location" {
+	switch pushType {
+	case "location":
 		req.Header.Set("apns-expiration", "0")
+		req.Header.Set("apns-priority", "10")
+	case "background":
+		req.Header.Set("apns-expiration", strconv.FormatInt(time.Now().Add(30*time.Second).Unix(), 10))
+		req.Header.Set("apns-priority", "5")
+	default:
+		req.Header.Set("apns-priority", "10")
 	}
-	req.Header.Set("apns-priority", "10")
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
@@ -287,6 +304,42 @@ func (d *Dispatcher) sendFCM(ctx context.Context, deviceToken string, msg PushMe
 			"data": msg.Data,
 			"android": map[string]any{
 				"priority": "high",
+			},
+		},
+	}
+	body, _ := json.Marshal(payload)
+
+	endpoint := fmt.Sprintf("https://fcm.googleapis.com/v1/projects/%s/messages:send", d.fcmProjectID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := d.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("fcm status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (d *Dispatcher) SendSilentFCM(ctx context.Context, deviceToken string, data map[string]string) error {
+	accessToken, err := d.getFCMAccessToken(ctx)
+	if err != nil {
+		return err
+	}
+	payload := map[string]any{
+		"message": map[string]any{
+			"token": deviceToken,
+			"data":  data,
+			"android": map[string]any{
+				"priority": "high",
+				"ttl":      "30s",
 			},
 		},
 	}

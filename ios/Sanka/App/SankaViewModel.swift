@@ -120,6 +120,8 @@ final class SankaViewModel: ObservableObject {
     var locationPushSession: AnyObject?
     var registrationTask: Task<Void, Never>?
     var responseTask: Task<Void, Never>?
+    var handlingLocationRequests: Set<String> = []
+    private var pendingAPNsToken: String?
     /// Location is allowed only approximately (iOS "Precise Location" off), so nothing can be shared.
     @Published var preciseLocationOff = false
     @Published var locationAuthStatus: CLAuthorizationStatus = .notDetermined
@@ -534,7 +536,13 @@ final class SankaViewModel: ObservableObject {
     }
 
     func registerAPNsToken(_ tokenHex: String) {
+        pendingAPNsToken = tokenHex
         guard isAuthenticated else { return }
+        uploadAPNsToken(tokenHex)
+    }
+
+    private func uploadAPNsToken(_ tokenHex: String) {
+        guard isAuthenticated, !tokenHex.isEmpty else { return }
         Task {
             struct Req: Encodable { let device_id: String; let platform: String; let token: String }
             try? await api.requestVoid("PUT", path: "/api/v1/me/push-token", body: Req(device_id: store.deviceID, platform: "ios", token: tokenHex))
@@ -807,6 +815,10 @@ final class SankaViewModel: ObservableObject {
         } else {
             SankaNotificationManager.shared.registerIfAuthorized()
         }
+        UIApplication.shared.registerForRemoteNotifications()
+        if let token = pendingAPNsToken {
+            uploadAPNsToken(token)
+        }
     }
 
     /// While Sanka follows a move in the background it keeps running, so the socket stays open
@@ -1004,6 +1016,7 @@ final class SankaViewModel: ObservableObject {
     func refreshAll() async {
         // Run independent startup/foreground fetches concurrently instead of waiting on 10+ serial round-trips.
         loadCachedBubblesIfEmpty()
+        UIApplication.shared.registerForRemoteNotifications()
         async let meTask: Void = refreshMe()
         async let entTask: Void = loadEntitlements()
         async let grpTask: Void = loadGroups()
@@ -1014,6 +1027,14 @@ final class SankaViewModel: ObservableObject {
         inbox.catchUp(postAlerts: false)
         locationTracker.requestOneShotFix()
         _ = await (meTask, entTask, grpTask, invTask, bubTask, evTask, devTask)
+        if let token = pendingAPNsToken {
+            uploadAPNsToken(token)
+        }
+        if allowLocationRequests {
+            registerLocationRequests()
+        } else if store.pendingLocationOptOut {
+            unregisterLocationRequests()
+        }
         if currentUser?.role == "admin" {
             await loadAdminData()
         }

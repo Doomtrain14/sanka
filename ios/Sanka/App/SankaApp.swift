@@ -35,6 +35,9 @@ final class SankaAppDelegate: NSObject, UIApplicationDelegate {
             launchBackgroundWork = BackgroundWork(name: "sanka-bg-relaunch", maxSeconds: 24)
         }
         _ = vm
+        // Always register for remote notifications so silent background APNs pushes work
+        // even before alert notification permission is granted.
+        UIApplication.shared.registerForRemoteNotifications()
         return true
     }
 
@@ -68,6 +71,28 @@ final class SankaAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
         vm.registerAPNsToken(hex)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard (userInfo["type"] as? String) == "location.request",
+              let requestID = userInfo["request_id"] as? String else {
+            completionHandler(.noData)
+            return
+        }
+        let work = BackgroundWork(name: "sanka-loc-req", maxSeconds: 26)
+        Task { @MainActor [weak self] in
+            defer { work.end() }
+            guard let self else {
+                completionHandler(.noData)
+                return
+            }
+            let updated = await self.vm.handleBackgroundLocationRequest(requestID)
+            completionHandler(updated ? .newData : .noData)
+        }
     }
 }
 

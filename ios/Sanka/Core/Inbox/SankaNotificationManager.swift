@@ -28,25 +28,17 @@ final class SankaNotificationManager: NSObject, UNUserNotificationCenterDelegate
 
     func requestAuthorization(completion: ((Bool) -> Void)? = nil) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-            if granted {
-                DispatchQueue.main.async {
-                    UIApplication.shared.registerForRemoteNotifications()
-                }
-            }
             DispatchQueue.main.async {
+                UIApplication.shared.registerForRemoteNotifications()
                 completion?(granted)
             }
         }
     }
 
-    /// Registers for APNs on launch if the user has already granted notifications.
+    /// Registers for APNs so silent background pushes receive a device token even without alert permission.
     func registerIfAuthorized() {
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
-                DispatchQueue.main.async {
-                    UIApplication.shared.registerForRemoteNotifications()
-                }
-            }
+        DispatchQueue.main.async {
+            UIApplication.shared.registerForRemoteNotifications()
         }
     }
 
@@ -104,6 +96,10 @@ final class SankaNotificationManager: NSObject, UNUserNotificationCenterDelegate
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        if (notification.request.content.userInfo["type"] as? String) == "location.request" {
+            completionHandler([])
+            return
+        }
         completionHandler([.banner, .list, .sound])
     }
 

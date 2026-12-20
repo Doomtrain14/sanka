@@ -5,11 +5,114 @@ private let chatAvatarSize: CGFloat = 28
 private let chatAvatarSpacing: CGFloat = 6
 private let chatBubbleLeadingInset: CGFloat = chatAvatarSize + chatAvatarSpacing
 
+private struct BubbleFrameKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private final class BubbleFrameStore {
+    var frames: [String: CGRect] = [:]
+}
+
 private struct SelectedMessageOverlay: Equatable {
     let message: ChatMessageDto
     let mine: Bool
-    let clusterTop: Bool
-    let clusterBottom: Bool
+    let rect: CGRect
+}
+
+struct ChatOverlayPlacement: Equatable {
+    let pillOrigin: CGPoint?
+    let menuOrigin: CGPoint
+
+    static func compute(
+        bubbleRect: CGRect,
+        areaSize: CGSize,
+        mine: Bool,
+        showPill: Bool,
+        pillSize: CGSize,
+        menuSize: CGSize,
+        horizontalMargin: CGFloat = 12,
+        verticalMargin: CGFloat = 8,
+        gap: CGFloat = 8
+    ) -> ChatOverlayPlacement {
+        let areaW = max(areaSize.width, 0)
+        let areaH = max(areaSize.height, 0)
+        let rect: CGRect = bubbleRect == .zero
+            ? CGRect(x: max(horizontalMargin, (areaW - 160) / 2), y: max(verticalMargin, (areaH - 40) / 2), width: 160, height: 40)
+            : bubbleRect
+
+        func clampX(width: CGFloat) -> CGFloat {
+            let idealX = mine ? (rect.maxX - width) : rect.minX
+            let maxX = max(0, areaW - width - horizontalMargin)
+            let minX = min(horizontalMargin, maxX)
+            return min(max(idealX, minX), maxX)
+        }
+
+        let menuX = clampX(width: menuSize.width)
+        let maxMenuY = max(verticalMargin, areaH - verticalMargin - menuSize.height)
+
+        if !showPill {
+            let belowY = rect.maxY + gap
+            let aboveY = rect.minY - gap - menuSize.height
+            let menuY: CGFloat
+            if belowY + menuSize.height <= areaH - verticalMargin {
+                menuY = max(verticalMargin, belowY)
+            } else if aboveY >= verticalMargin {
+                menuY = min(aboveY, maxMenuY)
+            } else {
+                menuY = min(max(rect.minY, verticalMargin), maxMenuY)
+            }
+            return ChatOverlayPlacement(pillOrigin: nil, menuOrigin: CGPoint(x: menuX, y: menuY))
+        }
+
+        let pillX = clampX(width: pillSize.width)
+        let maxPillY = max(verticalMargin, areaH - verticalMargin - pillSize.height)
+
+        let abovePillY = rect.minY - gap - pillSize.height
+        let belowPillY = rect.maxY + gap
+        let belowMenuY = rect.maxY + gap
+
+        let pillFitsAbove = abovePillY >= verticalMargin
+        let menuFitsBelow = belowMenuY + menuSize.height <= areaH - verticalMargin
+
+        let pillY: CGFloat
+        let menuY: CGFloat
+
+        if pillFitsAbove && menuFitsBelow {
+            pillY = min(abovePillY, maxPillY)
+            menuY = max(verticalMargin, belowMenuY)
+        } else if pillFitsAbove && !menuFitsBelow {
+            let candidatePillY = min(abovePillY, maxPillY)
+            let candidateMenuY = candidatePillY - gap - menuSize.height
+            if candidateMenuY >= verticalMargin {
+                pillY = candidatePillY
+                menuY = candidateMenuY
+            } else {
+                menuY = verticalMargin
+                pillY = min(menuY + menuSize.height + gap, maxPillY)
+            }
+        } else if !pillFitsAbove && menuFitsBelow {
+            let candidatePillY = max(verticalMargin, belowPillY)
+            let candidateMenuY = candidatePillY + pillSize.height + gap
+            if candidateMenuY + menuSize.height <= areaH - verticalMargin {
+                pillY = candidatePillY
+                menuY = candidateMenuY
+            } else {
+                menuY = maxMenuY
+                pillY = max(verticalMargin, menuY - gap - pillSize.height)
+            }
+        } else {
+            pillY = verticalMargin
+            menuY = min(pillY + pillSize.height + gap, maxMenuY)
+        }
+
+        return ChatOverlayPlacement(
+            pillOrigin: CGPoint(x: pillX, y: pillY),
+            menuOrigin: CGPoint(x: menuX, y: menuY)
+        )
+    }
 }
 
 private enum ChatRowItem: Identifiable {
@@ -40,6 +143,7 @@ struct ChatView: View {
     @State private var removingThread: ChatThreadDto?
     @State private var deletingMessage: ChatMessageDto?
     @State private var selectedOverlay: SelectedMessageOverlay?
+    @State private var bubbleFrameStore = BubbleFrameStore()
 
     private var myId: String? { vm.currentUser?.id }
 
@@ -84,23 +188,37 @@ struct ChatView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            ZStack {
-                if conv.messages.isEmpty && conv.pending.isEmpty {
-                    if thread == nil || (conv.loading && !conv.loadedOnce) {
-                        ProgressView()
+            GeometryReader { chatGeo in
+                ZStack(alignment: .topLeading) {
+                    if conv.messages.isEmpty && conv.pending.isEmpty {
+                        Group {
+                            if thread == nil || (conv.loading && !conv.loadedOnce) {
+                                ProgressView()
+                            } else {
+                                InboxEmptyState(
+                                    symbol: "hand.wave",
+                                    title: "Say hi to \(peer?.nameOrUsername ?? "your group mate")",
+                                    message: isGroup ? "Everyone in this group can read messages here." : "Messages are private between the two of you."
+                                )
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        InboxEmptyState(
-                            symbol: "hand.wave",
-                            title: "Say hi to \(peer?.nameOrUsername ?? "your group mate")",
-                            message: isGroup ? "Everyone in this group can read messages here." : "Messages are private between the two of you."
-                        )
+                        messagesList(rows: rows, thread: thread, canSend: canSend, loadingOlder: conv.loadingOlder)
                     }
-                } else {
-                    messagesList(rows: rows, thread: thread, canSend: canSend, loadingOlder: conv.loadingOlder)
-                }
 
-                if let sel = selectedOverlay {
-                    reactionPickerOverlay(sel, conv: conv, canSend: canSend)
+                    if let sel = selectedOverlay {
+                        let liveRect = bubbleFrameStore.frames[sel.message.id] ?? sel.rect
+                        reactionPickerOverlay(sel, rect: liveRect, areaSize: chatGeo.size, conv: conv, canSend: canSend)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .coordinateSpace(name: "chatArea")
+                .onPreferenceChange(BubbleFrameKey.self) { frames in
+                    bubbleFrameStore.frames = frames
+                    if let sel = selectedOverlay, let updated = frames[sel.message.id], updated != sel.rect {
+                        selectedOverlay = SelectedMessageOverlay(message: sel.message, mine: sel.mine, rect: updated)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -145,6 +263,7 @@ struct ChatView: View {
         }
         .onChange(of: threadId) { _, _ in
             selectedOverlay = nil
+            bubbleFrameStore.frames.removeAll()
         }
         .onChange(of: conv.messages.map(\.id)) { _, ids in
             if let sel = selectedOverlay, !ids.contains(sel.message.id) {
@@ -251,6 +370,7 @@ struct ChatView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            .scrollDisabled(selectedOverlay != nil)
             .onChange(of: rows.last?.id) { _, newLast in
                 guard let newLast else { return }
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
@@ -312,14 +432,14 @@ struct ChatView: View {
         )
     }
 
-    private func presentOverlay(for message: ChatMessageDto, mine: Bool, clusterTop: Bool, clusterBottom: Bool) {
+    private func presentOverlay(for message: ChatMessageDto, mine: Bool) {
         SankaHaptics.medium()
+        let rect = bubbleFrameStore.frames[message.id] ?? .zero
         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
             selectedOverlay = SelectedMessageOverlay(
                 message: message,
                 mine: mine,
-                clusterTop: clusterTop,
-                clusterBottom: clusterBottom
+                rect: rect
             )
         }
     }
@@ -331,120 +451,117 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private func reactionPickerOverlay(_ sel: SelectedMessageOverlay, conv: ChatConversation, canSend: Bool) -> some View {
+    private func reactionPickerOverlay(
+        _ sel: SelectedMessageOverlay,
+        rect: CGRect,
+        areaSize: CGSize,
+        conv: ChatConversation,
+        canSend: Bool
+    ) -> some View {
         let currentMessage = conv.messages.first(where: { $0.id == sel.message.id }) ?? sel.message
-        let shape = bubbleShape(mine: sel.mine, top: sel.clusterTop, bottom: sel.clusterBottom)
-        let alignment: HorizontalAlignment = sel.mine ? .trailing : .leading
-        let frameAlignment: Alignment = sel.mine ? .trailing : .leading
+        let pillSize = CGSize(width: 276, height: 52)
+        let menuSize = CGSize(width: 196, height: sel.mine ? 85 : 42)
+        let placement = ChatOverlayPlacement.compute(
+            bubbleRect: rect,
+            areaSize: areaSize,
+            mine: sel.mine,
+            showPill: canSend,
+            pillSize: pillSize,
+            menuSize: menuSize
+        )
 
-        ZStack {
-            ZStack {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .opacity(0.85)
-                Color.black.opacity(0.26)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture { dismissOverlay() }
-            .transition(.opacity)
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { dismissOverlay() }
+                .transition(.opacity)
 
-            VStack(alignment: alignment, spacing: 8) {
-                if canSend {
-                    HStack(spacing: 4) {
-                        ForEach(ChatLogic.reactionChoices, id: \.self) { emoji in
-                            let selected = currentMessage.reactions?.contains { $0.userId == myId && $0.emoji == emoji } == true
-                            Button {
-                                SankaHaptics.tap()
-                                dismissOverlay()
-                                Task { await inbox.react(threadId, messageId: currentMessage.id, emoji: emoji) }
-                            } label: {
-                                Text(emoji)
-                                    .font(.system(size: 24))
-                                    .frame(width: 40, height: 40)
-                                    .background(
-                                        selected ? SankaColors.brandPrimary.opacity(0.22) : Color.clear,
-                                        in: Circle()
-                                    )
-                                    .overlay(
-                                        Circle().stroke(selected ? SankaColors.brandPrimary : Color.clear, lineWidth: 1.5)
-                                    )
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(selected ? "Remove \(emoji) reaction" : "React with \(emoji)")
+            if canSend, let pillOrigin = placement.pillOrigin {
+                HStack(spacing: 4) {
+                    ForEach(ChatLogic.reactionChoices, id: \.self) { emoji in
+                        let selected = currentMessage.reactions?.contains { $0.userId == myId && $0.emoji == emoji } == true
+                        Button {
+                            SankaHaptics.tap()
+                            dismissOverlay()
+                            Task { await inbox.react(threadId, messageId: currentMessage.id, emoji: emoji) }
+                        } label: {
+                            Text(emoji)
+                                .font(.system(size: 24))
+                                .frame(width: 40, height: 40)
+                                .background(
+                                    selected ? SankaColors.brandPrimary.opacity(0.22) : Color.clear,
+                                    in: Circle()
+                                )
+                                .overlay(
+                                    Circle().stroke(selected ? SankaColors.brandPrimary : Color.clear, lineWidth: 1.5)
+                                )
+                                .contentShape(Circle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(selected ? "Remove \(emoji) reaction" : "React with \(emoji)")
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .sankaGlass(Capsule(), interactive: true)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(width: pillSize.width, height: pillSize.height)
+                .sankaGlass(Capsule(), interactive: true)
+                .transition(.scale(scale: 0.9, anchor: sel.mine ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
+                .padding(.leading, pillOrigin.x)
+                .padding(.top, pillOrigin.y)
+            }
 
-                Text(currentMessage.body)
-                    .font(.sanka(15.5))
-                    .foregroundStyle(sel.mine ? .white : SankaColors.ink)
-                    .lineLimit(composerFocused ? 3 : 6)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                    .background(shape.fill(sel.mine ? SankaColors.brandPrimary : SankaColors.bgSurface))
-                    .overlay(shape.stroke(sel.mine ? .clear : SankaColors.borderSubtle, lineWidth: 1))
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-                    .padding(sel.mine ? .leading : .trailing, 40)
+            VStack(spacing: 0) {
+                Button {
+                    SankaHaptics.tap()
+                    UIPasteboard.general.string = currentMessage.body
+                    dismissOverlay()
+                } label: {
+                    HStack {
+                        Text("Copy")
+                            .font(.sanka(15, weight: .medium))
+                        Spacer()
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 15, weight: .medium))
+                    }
+                    .foregroundStyle(SankaColors.ink)
+                    .padding(.horizontal, 16)
+                    .frame(height: 42)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                VStack(spacing: 0) {
-                    Button {
+                if sel.mine {
+                    Divider()
+                    Button(role: .destructive) {
                         SankaHaptics.tap()
-                        UIPasteboard.general.string = currentMessage.body
                         dismissOverlay()
+                        deletingMessage = currentMessage
                     } label: {
                         HStack {
-                            Text("Copy")
+                            Text("Delete")
                                 .font(.sanka(15, weight: .medium))
                             Spacer()
-                            Image(systemName: "doc.on.doc")
+                            Image(systemName: "trash")
                                 .font(.system(size: 15, weight: .medium))
                         }
-                        .foregroundStyle(SankaColors.ink)
+                        .foregroundStyle(SankaColors.photoPinRed)
                         .padding(.horizontal, 16)
                         .frame(height: 42)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-
-                    if sel.mine {
-                        Divider()
-                        Button(role: .destructive) {
-                            SankaHaptics.tap()
-                            dismissOverlay()
-                            deletingMessage = currentMessage
-                        } label: {
-                            HStack {
-                                Text("Delete")
-                                    .font(.sanka(15, weight: .medium))
-                                Spacer()
-                                Image(systemName: "trash")
-                                    .font(.system(size: 15, weight: .medium))
-                            }
-                            .foregroundStyle(SankaColors.photoPinRed)
-                            .padding(.horizontal, 16)
-                            .frame(height: 42)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
                 }
-                .frame(width: 196)
-                .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
-                .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: frameAlignment)
-            .transition(.scale(scale: 0.9, anchor: sel.mine ? .trailing : .leading).combined(with: .opacity))
+            .frame(width: menuSize.width)
+            .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
+            .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
+            .transition(.scale(scale: 0.9, anchor: sel.mine ? .topTrailing : .topLeading).combined(with: .opacity))
+            .padding(.leading, placement.menuOrigin.x)
+            .padding(.top, placement.menuOrigin.y)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: areaSize.width, height: areaSize.height, alignment: .topLeading)
         .zIndex(20)
     }
 
@@ -480,7 +597,7 @@ struct ChatView: View {
                     Task { await inbox.react(threadId, messageId: msg.id, emoji: emoji) }
                 },
                 onLongPress: {
-                    presentOverlay(for: msg, mine: mine, clusterTop: clusterTop, clusterBottom: clusterBottom)
+                    presentOverlay(for: msg, mine: mine)
                 }
             )
             .transition(.asymmetric(
@@ -676,8 +793,8 @@ private struct CompactChatAvatar: View {
     }
 }
 
-/// Positions a single horizontal reaction capsule on the bubble's outer bottom corner without clipping
-/// or overflowing past the avatar slot / screen edge on very short messages.
+/// Positions horizontal overlaid reaction emoji(s) on the bubble's outer bottom corner without
+/// clipping or overflowing past the avatar slot / screen edge on very short messages.
 private struct BubbleWithReactionLayout: Layout {
     let mine: Bool
     let overhangX: CGFloat = 6
@@ -782,6 +899,14 @@ private struct MessageBubbleRow: View {
                         .padding(.vertical, 8)
                         .background(shape.fill(mine ? SankaColors.brandPrimary : SankaColors.bgSurface))
                         .overlay(shape.stroke(mine ? .clear : SankaColors.borderSubtle, lineWidth: 1))
+                        .background(
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: BubbleFrameKey.self,
+                                    value: [message.id: proxy.frame(in: .named("chatArea"))]
+                                )
+                            }
+                        )
                         .contentShape(shape)
                         .onTapGesture {}
                         .onLongPressGesture(minimumDuration: 0.32) {
@@ -818,26 +943,21 @@ private struct MessageBubbleRow: View {
     }
 
     private func reactionBadge(_ chips: [ChatLogic.ReactionChip]) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(chips) { chip in
                 Button {
                     onReact(chip.emoji)
                 } label: {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 1) {
                         Text(chip.emoji)
-                            .font(.system(size: 13))
+                            .font(.system(size: 15))
                         if chip.count > 1 {
                             Text("\(chip.count)")
-                                .font(.sanka(11, weight: .semibold))
+                                .font(.sanka(10.5, weight: .bold))
                                 .foregroundStyle(chip.selected ? SankaColors.brandPrimary : SankaColors.muted)
                         }
                     }
-                    .padding(.horizontal, chip.selected ? 5 : 2)
-                    .padding(.vertical, 2)
-                    .background(
-                        chip.selected ? SankaColors.brandPrimary.opacity(0.16) : Color.clear,
-                        in: Capsule()
-                    )
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)
@@ -846,11 +966,6 @@ private struct MessageBubbleRow: View {
                 .accessibilityHint(chip.selected ? "Remove your reaction" : "React with \(chip.emoji)")
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .background(SankaColors.bgSurface, in: Capsule())
-        .overlay(Capsule().stroke(SankaColors.bgCanvas, lineWidth: 1.5))
-        .shadow(color: .black.opacity(0.14), radius: 4, y: 1.5)
     }
 }
 
@@ -872,6 +987,14 @@ private struct PendingBubbleRow: View {
                     .padding(.vertical, 8)
                     .background(shape.fill(pending.failed ? SankaColors.photoPinRed.opacity(0.14) : SankaColors.brandPrimary.opacity(0.62)))
                     .overlay(shape.stroke(pending.failed ? SankaColors.photoPinRed.opacity(0.5) : .clear, lineWidth: 1))
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(
+                                key: BubbleFrameKey.self,
+                                value: ["pending-\(pending.clientId)": proxy.frame(in: .named("chatArea"))]
+                            )
+                        }
+                    )
                     .onTapGesture { if pending.failed { onRetry() } }
                     .contextMenu {
                         Button(action: onRetry) { Label("Retry", systemImage: "arrow.clockwise") }

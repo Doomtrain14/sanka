@@ -27,14 +27,20 @@ import android.telephony.TelephonyManager
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.InboxSegment
+import com.sanka.app.ui.needsLocationRefresh
+import com.sanka.app.ui.inbox.computeAnchoredOverlayPlacement
 import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.theme.ThemeMode
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -411,5 +417,121 @@ class SankaLogicTest {
         assertEquals(ThemeMode.LIGHT, state.themeMode)
         assertEquals(false, state.showSetupWizard)
         assertEquals(0, state.setupWizardInitialStep)
+    }
+
+    @Test
+    fun needsLocationRefreshRespectsThresholdsVisibilityPermissionAndSelf() {
+        val now = Instant.parse("2026-12-21T01:30:00Z")
+        val nowMs = now.toEpochMilli()
+
+        fun member(
+            id: String = "peer",
+            sharing: Boolean = true,
+            perm: String? = "always",
+            ageSec: Long? = 180L
+        ) = GroupMemberLiveDto(
+            userId = id,
+            username = id,
+            displayName = id,
+            sharingVisible = sharing,
+            location = ageSec?.let {
+                LiveLocationDto(
+                    latitude = 14.6,
+                    longitude = 120.98,
+                    recordedAt = now.minusSeconds(it).toString()
+                )
+            },
+            device = perm?.let { DeviceStatus(locationPermission = it) }
+        )
+
+        // Map trigger: stale >= 120s refreshes, < 120s does not.
+        assertTrue(needsLocationRefresh(member(ageSec = 125L), "me", "map", nowMs = nowMs))
+        assertFalse(needsLocationRefresh(member(ageSec = 90L), "me", "map", nowMs = nowMs))
+
+        // Member & manual triggers: stale >= 30s refreshes, < 30s does not.
+        assertTrue(needsLocationRefresh(member(ageSec = 35L), "me", "member", targetMemberId = "peer", nowMs = nowMs))
+        assertFalse(needsLocationRefresh(member(ageSec = 20L), "me", "member", targetMemberId = "peer", nowMs = nowMs))
+        assertTrue(needsLocationRefresh(member(ageSec = 35L), "me", "manual", nowMs = nowMs))
+        assertFalse(needsLocationRefresh(member(ageSec = 15L), "me", "manual", nowMs = nowMs))
+
+        // Missing location triggers refresh when eligible.
+        assertTrue(needsLocationRefresh(member(ageSec = null), "me", "map", nowMs = nowMs))
+
+        // Ignores self, paused sharing, non-always permission, missing device, and non-matching targetMemberId.
+        assertFalse(needsLocationRefresh(member(id = "me", ageSec = 300L), "me", "map", nowMs = nowMs))
+        assertFalse(needsLocationRefresh(member(sharing = false, ageSec = 300L), "me", "manual", nowMs = nowMs))
+        assertFalse(needsLocationRefresh(member(perm = "when_in_use", ageSec = 300L), "me", "manual", nowMs = nowMs))
+        assertFalse(needsLocationRefresh(member(perm = null, ageSec = 300L), "me", "manual", nowMs = nowMs))
+        assertFalse(needsLocationRefresh(member(id = "other", ageSec = 300L), "me", "member", targetMemberId = "peer", nowMs = nowMs))
+
+        // JSON model serialization/deserialization for refresh support.
+        val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
+        val live = json.decodeFromString<GroupLiveResponse>("""{"group_id":"g1","members":[],"supports_location_refresh":true}""")
+        assertTrue(live.supportsLocationRefresh)
+        val liveLegacy = json.decodeFromString<GroupLiveResponse>("""{"group_id":"g1","members":[]}""")
+        assertFalse(liveLegacy.supportsLocationRefresh)
+        assertEquals("""{"trigger":"map"}""", json.encodeToString(LocationRefreshRequest("map")))
+        assertEquals("""{"trigger":"member","member_id":"u1"}""", json.encodeToString(LocationRefreshRequest("member", "u1")))
+    }
+
+    @Test
+    fun anchoredChatActionOverlayStaysPinnedAroundBubbleAndAboveKeyboard() {
+        val container = IntSize(400, 600)
+        val pill = IntSize(260, 52)
+        val card = IntSize(196, 96)
+        val margin = 12
+        val gap = 8
+
+        // Middle outgoing bubble: pill directly above, card directly below, trailing-aligned.
+        val midMine = computeAnchoredOverlayPlacement(
+            bubbleRect = Rect(200f, 250f, 380f, 310f),
+            containerSize = container,
+            mine = true,
+            pillSize = pill,
+            cardSize = card,
+            marginPx = margin,
+            gapPx = gap
+        )
+        assertEquals(IntOffset(120, 190), midMine.pillOffset)
+        assertEquals(IntOffset(184, 318), midMine.cardOffset)
+
+        // Incoming bubble near bottom/keyboard: card flips above the emoji pill so both remain visible.
+        val bottomIncoming = computeAnchoredOverlayPlacement(
+            bubbleRect = Rect(40f, 500f, 220f, 560f),
+            containerSize = container,
+            mine = false,
+            pillSize = pill,
+            cardSize = card,
+            marginPx = margin,
+            gapPx = gap
+        )
+        assertEquals(IntOffset(40, 440), bottomIncoming.pillOffset)
+        assertEquals(IntOffset(40, 336), bottomIncoming.cardOffset)
+
+        // Bubble near top edge: pill flips below bubble, card sits below pill.
+        val topIncoming = computeAnchoredOverlayPlacement(
+            bubbleRect = Rect(8f, 20f, 180f, 70f),
+            containerSize = container,
+            mine = false,
+            pillSize = pill,
+            cardSize = card,
+            marginPx = margin,
+            gapPx = gap
+        )
+        assertEquals(IntOffset(12, 78), topIncoming.pillOffset)
+        assertEquals(IntOffset(12, 138), topIncoming.cardOffset)
+
+        // Pending bubble near bottom (no emoji pill): card flips above bubble.
+        val pendingBottom = computeAnchoredOverlayPlacement(
+            bubbleRect = Rect(220f, 510f, 395f, 560f),
+            containerSize = container,
+            mine = true,
+            pillSize = null,
+            cardSize = card,
+            marginPx = margin,
+            gapPx = gap
+        )
+        assertNull(pendingBottom.pillOffset)
+        assertEquals(IntOffset(192, 406), pendingBottom.cardOffset)
     }
 }

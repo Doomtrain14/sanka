@@ -107,6 +107,27 @@ func (s *Server) sendLocationRequest(target locations.RefreshTarget) {
 			}
 		}
 	}
+	// Fallback when no dedicated Location Push extension token is present: wake suspended
+	// apps via silent background push while also publishing over any live WebSocket.
+	if target.PushToken != "" {
+		switch target.Platform {
+		case "ios":
+			if s.notifier.APNsEnabled() {
+				if err := s.notifier.RequestLocationBackground(ctx, target.PushToken, target.RequestID); err != nil {
+					slog.Warn("silent APNs location refresh push failed", "error", err)
+				}
+			}
+		case "android":
+			if s.notifier.FCMEnabled() {
+				if err := s.notifier.SendSilentFCM(ctx, target.PushToken, map[string]string{
+					"type":       "location.request",
+					"request_id": target.RequestID.String(),
+				}); err != nil {
+					slog.Warn("silent FCM location refresh push failed", "error", err)
+				}
+			}
+		}
+	}
 	s.hub.RequestLocation(ctx, target.UserID, target.DeviceID, target.RequestID)
 }
 

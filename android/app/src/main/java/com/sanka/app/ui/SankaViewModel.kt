@@ -18,6 +18,7 @@ import com.sanka.app.data.repo.InboxSignal
 import com.sanka.app.data.repo.InboxState
 import com.sanka.app.data.repo.SankaInbox
 import com.sanka.app.data.repo.apiMessage
+import com.sanka.app.data.repo.parseServerInstant
 import com.sanka.app.ui.components.JOIN_CODE_MAX_USES
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
@@ -42,6 +43,27 @@ enum class InboxSegment { CHATS, ALERTS }
 
 /** Path history asks for this far back; the server answers with the days its admin keeps. */
 private const val HISTORY_REQUEST_DAYS = 3650L
+
+internal fun needsLocationRefresh(
+    member: GroupMemberLiveDto,
+    viewerId: String?,
+    trigger: String,
+    targetMemberId: String? = null,
+    nowMs: Long = System.currentTimeMillis()
+): Boolean {
+    if (!member.sharingVisible) return false
+    if (viewerId != null && member.userId == viewerId) return false
+    if (targetMemberId != null && member.userId != targetMemberId) return false
+    if (member.device?.locationPermission != "always") return false
+    val minAgeMs = when (trigger) {
+        "map" -> 120_000L
+        "member", "manual" -> 30_000L
+        else -> return false
+    }
+    val recordedAt = member.location?.recordedAt ?: return true
+    val instant = parseServerInstant(recordedAt) ?: return true
+    return nowMs - instant.toEpochMilli() >= minAgeMs
+}
 
 data class CameraTarget(
     val latitude: Double,
@@ -641,7 +663,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         when (tab) {
-            SankaTab.MAP -> _state.value.selectedGroupId?.let { loadGroupLive(it) }
+            SankaTab.MAP -> _state.value.selectedGroupId?.let { loadGroupLive(it, refreshTrigger = "map") }
             SankaTab.GROUPS -> {
                 loadGroups()
                 loadIncomingGroupInvites()
@@ -914,6 +936,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
+        locationRefreshFollowUpJob?.cancel()
         LocationForegroundService.stop(app)
         historyCache.clear()
         clearDiskCaches()
@@ -1068,6 +1091,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Private Groups ----
 
+    private var locationRefreshFollowUpJob: Job? = null
+
     fun loadGroups() {
         viewModelScope.launch {
             runCatching { repo.apiFor().listGroups().groups }.onSuccess { list ->
@@ -1079,6 +1104,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 val previous = _state.value.groups
                 previous.filter { old -> list.none { it.id == old.id } }.forEach { inbox.dropGroupChat(it.id) }
                 if (previous != list) inbox.refreshThreads()
+                val switchedOrFirst = nextSel != currentSel || _state.value.liveMembers.isEmpty()
+                if (nextSel != currentSel) locationRefreshFollowUpJob?.cancel()
                 _state.update { cur ->
                     cur.copy(
                         groups = list,
@@ -1089,20 +1116,29 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         historyResponse = if (nextSel != currentSel) null else cur.historyResponse
                     )
                 }
-                if (nextSel != null) loadGroupLive(nextSel)
+                if (nextSel != null) {
+                    val trigger = if (switchedOrFirst && _state.value.activeTab == SankaTab.MAP) "map" else null
+                    loadGroupLive(nextSel, refreshTrigger = trigger)
+                }
             }
         }
     }
 
     fun selectGroup(groupId: String) {
+        locationRefreshFollowUpJob?.cancel()
         _state.update { it.copy(selectedGroupId = groupId, historyMember = null, historyResponse = null) }
-        loadGroupLive(groupId)
+        loadGroupLive(groupId, refreshTrigger = "map")
     }
 
-    fun loadGroupLive(groupId: String) {
+    fun loadGroupLive(
+        groupId: String,
+        refreshTrigger: String? = null,
+        refreshMemberId: String? = null
+    ) {
         viewModelScope.launch {
             runCatching { repo.apiFor().getGroupLive(groupId) }.onSuccess { resp ->
                 val firstLoc = resp.members.firstOrNull { it.location != null }?.location
+                val viewerId = _state.value.currentUser?.id
                 _state.update { cur ->
                     if (cur.selectedGroupId != groupId) return@update cur
                     cur.copy(
@@ -1112,7 +1148,44 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         } else cur.cameraTarget
                     )
                 }
+                if (_state.value.selectedGroupId != groupId) return@onSuccess
+                val trigger = refreshTrigger ?: return@onSuccess
+                val targetId = if (trigger == "member") refreshMemberId else null
+                if (trigger == "member" && targetId == null) return@onSuccess
+                val nowMs = System.currentTimeMillis()
+                if (resp.supportsLocationRefresh && resp.members.any {
+                        needsLocationRefresh(it, viewerId, trigger, targetId, nowMs)
+                    }
+                ) {
+                    runCatching {
+                        repo.apiFor().requestGroupRefresh(
+                            groupId,
+                            LocationRefreshRequest(trigger = trigger, memberId = targetId)
+                        )
+                    }.onSuccess {
+                        scheduleRefreshFollowUp(groupId)
+                    }.onFailure { err ->
+                        if (trigger == "manual") {
+                            val isRateLimit = (err as? retrofit2.HttpException)?.code() == 429
+                            if (!isRateLimit) {
+                                _state.update { it.copy(errorMessage = err.apiMessage("Couldn't refresh locations")) }
+                            }
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    private fun scheduleRefreshFollowUp(groupId: String) {
+        locationRefreshFollowUpJob?.cancel()
+        locationRefreshFollowUpJob = viewModelScope.launch {
+            delay(10_000L)
+            if (_state.value.selectedGroupId != groupId) return@launch
+            loadGroupLive(groupId)
+            delay(12_000L)
+            if (_state.value.selectedGroupId != groupId) return@launch
+            loadGroupLive(groupId)
         }
     }
 
@@ -1380,7 +1453,10 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(historyResponse = null, historyError = "${member.displayName.substringBefore(' ')} has paused sharing, so their journeys are hidden.") }
             return
         }
-        if (member.userId != _state.value.currentUser?.id) loadEncounters(gid, member)
+        if (member.userId != _state.value.currentUser?.id) {
+            loadEncounters(gid, member)
+            loadGroupLive(gid, refreshTrigger = "member", refreshMemberId = member.userId)
+        }
         if (cached != null && now - cached.atMs < 30_000L) return
         viewModelScope.launch {
             // Ask for everything: the server clamps it to the days it keeps.

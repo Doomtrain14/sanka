@@ -147,6 +147,12 @@ interface SankaApi {
     @GET("api/v1/groups/{groupId}/live")
     suspend fun getGroupLive(@Path("groupId") groupId: String): GroupLiveResponse
 
+    @POST("api/v1/groups/{groupId}/refresh")
+    suspend fun requestGroupRefresh(
+        @Path("groupId") groupId: String,
+        @Body body: LocationRefreshRequest
+    ): Map<String, String>
+
     @GET("api/v1/groups/{groupId}/members/{userId}/history")
     suspend fun getMemberHistory(
         @Path("groupId") groupId: String,

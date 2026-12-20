@@ -22,7 +22,7 @@ enum MemberRefreshTrigger {
     func needsReport(_ member: GroupMemberLiveDto, viewer: String, now: Date) -> Bool {
         guard member.sharingVisible, member.userId != viewer,
               let device = member.device, device.locationPermission == "always",
-              ["ios", "ipados", "iphone os"].contains(device.osName.lowercased()) else { return false }
+              ["ios", "ipados", "iphone os", "android"].contains(device.osName.lowercased()) else { return false }
         if let memberID, memberID != member.userId { return false }
         guard let recorded = SankaFormatting.parseISO(member.location?.recordedAt) else { return true }
         if case .map = self { return now.timeIntervalSince(recorded) >= 120 }
@@ -60,12 +60,17 @@ extension SankaViewModel {
         checkingMembers = checks
         // A later member tap must not inherit the map's earlier deadline.
         Task { [weak self] in
-            try await Task.sleep(for: .seconds(12))
+            try await Task.sleep(for: .seconds(10))
             guard let self, self.checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
             await self.loadGroupLive(group)
         }
         Task { [weak self] in
-            try await Task.sleep(for: .seconds(15))
+            try await Task.sleep(for: .seconds(22))
+            guard let self, self.checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
+            await self.loadGroupLive(group)
+        }
+        Task { [weak self] in
+            try await Task.sleep(for: .seconds(30))
             self?.endMemberCheck(batch)
         }
         do {
@@ -213,15 +218,37 @@ extension SankaViewModel {
 
     func answerLocationRequest(_ id: String) {
         guard allowLocationRequests, canAnswerLocationRequests, responseTask == nil,
+              !handlingLocationRequests.contains(id),
               currentUser?.globalSharingEnabled == true,
               (SankaFormatting.parseISO(currentUser?.sharingPausedUntil) ?? .distantPast) <= Date() else { return }
+        handlingLocationRequests.insert(id)
         responseTask = Task {
-            defer { responseTask = nil }
+            defer {
+                responseTask = nil
+                handlingLocationRequests.remove(id)
+            }
             do {
                 try await LocationRefresh().respond(to: id)
             } catch {
                 if !Task.isCancelled { NSLog("One-time location request could not be completed.") }
             }
+        }
+    }
+
+    func handleBackgroundLocationRequest(_ id: String) async -> Bool {
+        guard UUID(uuidString: id) != nil,
+              !store.pendingLocationOptOut else { return false }
+        let user = currentUser ?? store.loadUser()
+        guard user?.globalSharingEnabled != false,
+              (SankaFormatting.parseISO(user?.sharingPausedUntil) ?? .distantPast) <= Date(),
+              (try? RefreshRegistration.load()) != nil else { return false }
+        guard handlingLocationRequests.insert(id).inserted else { return false }
+        defer { handlingLocationRequests.remove(id) }
+        do {
+            return try await LocationRefresh().respond(to: id)
+        } catch {
+            if !Task.isCancelled { NSLog("Background location request could not be completed.") }
+            return false
         }
     }
 }

@@ -32,12 +32,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -50,6 +48,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -57,15 +58,25 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -149,8 +160,107 @@ private fun buildChatRows(
 }
 
 private sealed interface ActiveChatAction {
-    data class Message(val row: ChatRow.Message) : ActiveChatAction
-    data class Pending(val pending: PendingChatMessage, val clusterTop: Boolean) : ActiveChatAction
+    val bubbleRect: Rect
+    data class Message(val row: ChatRow.Message, override val bubbleRect: Rect) : ActiveChatAction
+    data class Pending(val pending: PendingChatMessage, val clusterTop: Boolean, override val bubbleRect: Rect) : ActiveChatAction
+}
+
+internal data class AnchoredOverlayPlacement(
+    val pillOffset: IntOffset?,
+    val cardOffset: IntOffset
+)
+
+internal fun computeAnchoredOverlayPlacement(
+    bubbleRect: Rect,
+    containerSize: IntSize,
+    mine: Boolean,
+    pillSize: IntSize?,
+    cardSize: IntSize,
+    marginPx: Int,
+    gapPx: Int
+): AnchoredOverlayPlacement {
+    val containerW = containerSize.width
+    val containerH = containerSize.height
+    val topEdge = marginPx
+    val bottomEdge = (containerH - marginPx).coerceAtLeast(topEdge)
+
+    fun clampX(w: Int): Int {
+        val raw = if (mine) bubbleRect.right.roundToInt() - w else bubbleRect.left.roundToInt()
+        val maxX = containerW - w - marginPx
+        return if (maxX < marginPx) ((containerW - w) / 2).coerceAtLeast(0)
+        else raw.coerceIn(marginPx, maxX)
+    }
+
+    val bubbleTop = bubbleRect.top.roundToInt()
+    val bubbleBottom = bubbleRect.bottom.roundToInt()
+
+    val cardW = cardSize.width
+    val cardH = cardSize.height
+    val cardX = clampX(cardW)
+
+    if (pillSize == null) {
+        val belowY = bubbleBottom + gapPx
+        val aboveY = bubbleTop - gapPx - cardH
+        val cardY = when {
+            belowY + cardH <= bottomEdge -> belowY.coerceAtLeast(topEdge)
+            aboveY >= topEdge -> aboveY.coerceAtMost((bottomEdge - cardH).coerceAtLeast(topEdge))
+            else -> (bottomEdge - cardH).coerceAtLeast(topEdge)
+        }
+        return AnchoredOverlayPlacement(
+            pillOffset = null,
+            cardOffset = IntOffset(cardX, cardY)
+        )
+    }
+
+    val pillW = pillSize.width
+    val pillH = pillSize.height
+    val pillX = clampX(pillW)
+
+    val pillAboveY = bubbleTop - gapPx - pillH
+    val cardBelowY = bubbleBottom + gapPx
+    val pillFitsAbove = pillAboveY >= topEdge && pillAboveY + pillH <= bottomEdge
+    val cardFitsBelow = cardBelowY >= topEdge && cardBelowY + cardH <= bottomEdge
+
+    val (pillY, cardY) = when {
+        pillFitsAbove && cardFitsBelow -> pillAboveY to cardBelowY
+        pillFitsAbove && !cardFitsBelow -> {
+            val stackedCardY = pillAboveY - gapPx - cardH
+            if (stackedCardY >= topEdge) {
+                pillAboveY to stackedCardY
+            } else {
+                val bottomCardY = (bottomEdge - cardH).coerceAtLeast(topEdge)
+                if (pillAboveY + pillH + gapPx <= bottomCardY) {
+                    pillAboveY to bottomCardY
+                } else {
+                    val stackedPillY = (bottomCardY - gapPx - pillH).coerceAtLeast(topEdge)
+                    stackedPillY to bottomCardY
+                }
+            }
+        }
+        !pillFitsAbove && cardFitsBelow -> {
+            val pillBelowY = bubbleBottom + gapPx
+            val stackedCardBelowY = pillBelowY + pillH + gapPx
+            if (stackedCardBelowY + cardH <= bottomEdge) {
+                pillBelowY to stackedCardBelowY
+            } else if (topEdge + pillH + gapPx <= cardBelowY) {
+                topEdge to cardBelowY
+            } else {
+                val bottomCardY = (bottomEdge - cardH).coerceAtLeast(topEdge)
+                val stackedPillY = (bottomCardY - gapPx - pillH).coerceAtLeast(topEdge)
+                stackedPillY to bottomCardY
+            }
+        }
+        else -> {
+            val bottomCardY = (bottomEdge - cardH).coerceAtLeast(topEdge)
+            val stackedPillY = (bottomCardY - gapPx - pillH).coerceAtLeast(topEdge)
+            stackedPillY to bottomCardY
+        }
+    }
+
+    return AnchoredOverlayPlacement(
+        pillOffset = IntOffset(pillX, pillY),
+        cardOffset = IntOffset(cardX, cardY)
+    )
 }
 
 /** [onBack] is null in the tablet two-pane layout. */
@@ -202,13 +312,24 @@ fun ChatConversation(
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmDeleteMessage by remember { mutableStateOf<String?>(null) }
     var activeAction by remember(threadId) { mutableStateOf<ActiveChatAction?>(null) }
+    var containerOrigin by remember { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    fun bubbleRectInContainer(coords: LayoutCoordinates?): Rect {
+        val attached = coords?.takeIf { it.isAttached }
+        if (attached != null) {
+            return attached.boundsInRoot().translate(-containerOrigin.x, -containerOrigin.y)
+        }
+        val cx = containerSize.width / 2f
+        val cy = containerSize.height / 2f
+        return Rect(cx - 80f, cy - 24f, cx + 80f, cy + 24f)
+    }
     val currentAction = when (val a = activeAction) {
         is ActiveChatAction.Message -> rows.filterIsInstance<ChatRow.Message>()
             .firstOrNull { it.msg.id == a.row.msg.id }
-            ?.let { ActiveChatAction.Message(it) }
+            ?.let { ActiveChatAction.Message(it, a.bubbleRect) }
         is ActiveChatAction.Pending -> conv.pending
             .firstOrNull { it.clientId == a.pending.clientId }
-            ?.let { ActiveChatAction.Pending(it, a.clusterTop) }
+            ?.let { ActiveChatAction.Pending(it, a.clusterTop, a.bubbleRect) }
         null -> null
     }
     LaunchedEffect(currentAction) {
@@ -253,192 +374,207 @@ fun ChatConversation(
     }
     val newestKey = displayRows.firstOrNull()?.key
     LaunchedEffect(newestKey) {
-        if (listState.firstVisibleItemIndex <= 2) listState.animateScrollToItem(0)
+        if (currentAction == null && listState.firstVisibleItemIndex <= 2) listState.animateScrollToItem(0)
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            ChatHeader(
-                thread = thread,
-                serverUrl = state.serverUrl,
-                typing = peerTyping,
-                connected = inbox.connected,
-                onBack = onBack,
-                standalone = onBack != null,
-                onMute = { muted -> vm.inbox.setMuted(threadId, muted, vm::showError) },
-                onRemove = { confirmRemove = true }
-            )
-            if (thread == null) {
-                if (conv.error != null) {
-                    InboxEmptyState(
-                        icon = Icons.Rounded.ErrorOutline,
-                        title = "Couldn't open chat",
-                        message = conv.error,
-                        actionLabel = "Retry",
-                        onAction = { vm.inbox.openConversation(threadId) },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
-                    }
-                }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        ChatHeader(
+            thread = thread,
+            serverUrl = state.serverUrl,
+            typing = peerTyping,
+            connected = inbox.connected,
+            onBack = onBack,
+            standalone = onBack != null,
+            onMute = { muted -> vm.inbox.setMuted(threadId, muted, vm::showError) },
+            onRemove = { confirmRemove = true }
+        )
+        if (thread == null) {
+            if (conv.error != null) {
+                InboxEmptyState(
+                    icon = Icons.Rounded.ErrorOutline,
+                    title = "Couldn't open chat",
+                    message = conv.error,
+                    actionLabel = "Retry",
+                    onAction = { vm.inbox.openConversation(threadId) },
+                    modifier = Modifier.fillMaxSize()
+                )
             } else {
-                AnimatedVisibility(
-                    visible = conv.error != null,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                }
+            }
+        } else {
+            AnimatedVisibility(
+                visible = conv.error != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(conv.error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { vm.inbox.clearConversationError(threadId) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (conv.messages.isEmpty() && conv.pending.isEmpty()) {
-                        Crossfade(targetState = conv.loading && !conv.loadedOnce, label = "chatEmpty") { loading ->
-                            if (loading) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
-                                }
-                            } else {
-                                InboxEmptyState(
-                                    icon = Icons.Rounded.WavingHand,
-                                    title = if (isGroup) "Start the group chat" else "Say hi to ${peer?.displayName?.ifBlank { null } ?: "your group mate"}",
-                                    message = if (isGroup) "Everyone in ${thread.peer.displayName} can see messages here." else "Messages are private between the two of you.",
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-                    } else {
-                        BoxWithConstraints(Modifier.fillMaxSize()) {
-                            val maxBubble = maxWidth * 0.76f
-                            LazyColumn(
-                                state = listState,
-                                reverseLayout = true,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
-                            ) {
-                                items(displayRows, key = { it.key }) { row ->
-                                    when (row) {
-                                        is ChatRow.Day -> DaySeparator(row.label, Modifier.animateItem())
-                                        is ChatRow.Message -> MessageBubbleRow(
-                                            row = row,
-                                            thread = thread,
-                                            myId = myId,
-                                            canReact = canSend,
-                                            senderAvatar = if (row.mine) null else resolveSenderAvatar(
-                                                msg = row.msg,
-                                                thread = thread,
-                                                membersById = membersById,
-                                                contactsById = contactsById,
-                                                serverUrl = state.serverUrl
-                                            ),
-                                            maxBubble = maxBubble,
-                                            animateIn = row.msg.id !in initialIds,
-                                            onLongPress = { activeAction = ActiveChatAction.Message(row) },
-                                            onReact = { emoji ->
-                                                vm.inbox.setReaction(threadId, row.msg.id, row.msg.toggleReaction(myId, emoji), vm::showError)
-                                            },
-                                            modifier = Modifier.animateItem()
-                                        )
-                                        is ChatRow.Pending -> PendingBubbleRow(
-                                            pending = row.pending,
-                                            clusterTop = row.clusterTop,
-                                            maxBubble = maxBubble,
-                                            onRetry = { vm.inbox.retry(threadId, row.pending.clientId) },
-                                            onLongPress = { activeAction = ActiveChatAction.Pending(row.pending, row.clusterTop) },
-                                            modifier = Modifier.animateItem()
-                                        )
-                                        ChatRow.Typing -> TypingBubble(peer.takeUnless { isGroup }, state.serverUrl, Modifier.animateItem())
-                                    }
-                                }
-                                if (conv.loadingOlder) {
-                                    item(key = "older-loading") {
-                                        Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (canSend) {
-                    ChatComposer(
-                        onTyping = { typing -> vm.inbox.setTyping(threadId, typing) },
-                        onSend = { text ->
-                            vm.inbox.send(threadId, text)
-                            scope.launch { listState.animateScrollToItem(0) }
-                        }
-                    )
-                } else {
-                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                if (isGroup) "You can't send messages to this group."
-                                else "You can't reply because you no longer share a group with ${peer?.displayName ?: "this person"}.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(conv.error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { vm.inbox.clearConversationError(threadId) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
-        }
 
-        // In-tree overlay (same Window, no Dialog/Popup) so Android keeps the soft keyboard open on BasicTextField.
-        AnimatedVisibility(
-            visible = currentAction != null,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(120)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            var lastAction by remember { mutableStateOf(currentAction) }
-            if (currentAction != null) lastAction = currentAction
-            val displayed = lastAction ?: return@AnimatedVisibility
-            ChatActionOverlay(
-                action = displayed,
-                myId = myId,
-                canReact = canSend,
-                onReact = { msg, emoji ->
-                    vm.inbox.setReaction(threadId, msg.id, msg.toggleReaction(myId, emoji), vm::showError)
-                },
-                onCopy = { body -> clipboard.setText(AnnotatedString(body)) },
-                onDelete = { msgId -> confirmDeleteMessage = msgId },
-                onRetry = { clientId -> vm.inbox.retry(threadId, clientId) },
-                onDiscard = { clientId -> vm.inbox.discardPending(threadId, clientId) },
-                onDismiss = { activeAction = null }
-            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        containerOrigin = coords.positionInRoot()
+                        containerSize = coords.size
+                    }
+            ) {
+                if (conv.messages.isEmpty() && conv.pending.isEmpty()) {
+                    Crossfade(targetState = conv.loading && !conv.loadedOnce, label = "chatEmpty") { loading ->
+                        if (loading) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                            }
+                        } else {
+                            InboxEmptyState(
+                                icon = Icons.Rounded.WavingHand,
+                                title = if (isGroup) "Start the group chat" else "Say hi to ${peer?.displayName?.ifBlank { null } ?: "your group mate"}",
+                                message = if (isGroup) "Everyone in ${thread.peer.displayName} can see messages here." else "Messages are private between the two of you.",
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                } else {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val maxBubble = maxWidth * 0.76f
+                        LazyColumn(
+                            state = listState,
+                            reverseLayout = true,
+                            userScrollEnabled = currentAction == null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                        ) {
+                            items(displayRows, key = { it.key }) { row ->
+                                when (row) {
+                                    is ChatRow.Day -> DaySeparator(row.label, Modifier.animateItem())
+                                    is ChatRow.Message -> MessageBubbleRow(
+                                        row = row,
+                                        thread = thread,
+                                        myId = myId,
+                                        canReact = canSend,
+                                        senderAvatar = if (row.mine) null else resolveSenderAvatar(
+                                            msg = row.msg,
+                                            thread = thread,
+                                            membersById = membersById,
+                                            contactsById = contactsById,
+                                            serverUrl = state.serverUrl
+                                        ),
+                                        maxBubble = maxBubble,
+                                        animateIn = row.msg.id !in initialIds,
+                                        onLongPress = { coords ->
+                                            activeAction = ActiveChatAction.Message(row, bubbleRectInContainer(coords))
+                                        },
+                                        onReact = { emoji ->
+                                            vm.inbox.setReaction(threadId, row.msg.id, row.msg.toggleReaction(myId, emoji), vm::showError)
+                                        },
+                                        modifier = Modifier.animateItem()
+                                    )
+                                    is ChatRow.Pending -> PendingBubbleRow(
+                                        pending = row.pending,
+                                        clusterTop = row.clusterTop,
+                                        maxBubble = maxBubble,
+                                        onRetry = { vm.inbox.retry(threadId, row.pending.clientId) },
+                                        onLongPress = { coords ->
+                                            activeAction = ActiveChatAction.Pending(
+                                                row.pending,
+                                                row.clusterTop,
+                                                bubbleRectInContainer(coords)
+                                            )
+                                        },
+                                        modifier = Modifier.animateItem()
+                                    )
+                                    ChatRow.Typing -> TypingBubble(peer.takeUnless { isGroup }, state.serverUrl, Modifier.animateItem())
+                                }
+                            }
+                            if (conv.loadingOlder) {
+                                item(key = "older-loading") {
+                                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // In-tree overlay inside the messages-area Box (above ChatComposer in the same Activity Window — zero Dialog/Popup so the keyboard stays open).
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = currentAction != null,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(120)),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    var lastAction by remember { mutableStateOf(currentAction) }
+                    if (currentAction != null) lastAction = currentAction
+                    val displayed = lastAction ?: return@AnimatedVisibility
+                    ChatActionOverlay(
+                        action = displayed,
+                        myId = myId,
+                        canReact = canSend,
+                        onReact = { msg, emoji ->
+                            vm.inbox.setReaction(threadId, msg.id, msg.toggleReaction(myId, emoji), vm::showError)
+                        },
+                        onCopy = { body -> clipboard.setText(AnnotatedString(body)) },
+                        onDelete = { msgId -> confirmDeleteMessage = msgId },
+                        onRetry = { clientId -> vm.inbox.retry(threadId, clientId) },
+                        onDiscard = { clientId -> vm.inbox.discardPending(threadId, clientId) },
+                        onDismiss = { activeAction = null }
+                    )
+                }
+            }
+
+            if (canSend) {
+                ChatComposer(
+                    onTyping = { typing -> vm.inbox.setTyping(threadId, typing) },
+                    onSend = { text ->
+                        vm.inbox.send(threadId, text)
+                        scope.launch { listState.animateScrollToItem(0) }
+                    }
+                )
+            } else {
+                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (isGroup) "You can't send messages to this group."
+                            else "You can't reply because you no longer share a group with ${peer?.displayName ?: "this person"}.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -689,7 +825,7 @@ private fun MessageBubbleRow(
     senderAvatar: SenderAvatarInfo?,
     maxBubble: Dp,
     animateIn: Boolean,
-    onLongPress: () -> Unit,
+    onLongPress: (LayoutCoordinates?) -> Unit,
     onReact: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -699,6 +835,7 @@ private fun MessageBubbleRow(
     val selectedReaction = row.msg.myReaction(myId)
     val hasReactions = !row.msg.reactions.isNullOrEmpty()
     val indent = if (row.mine) 0.dp else ChatLeadingIndent
+    var bubbleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     Column(
         modifier = modifier
@@ -746,12 +883,13 @@ private fun MessageBubbleRow(
                         modifier = Modifier
                             .align(if (row.mine) Alignment.TopEnd else Alignment.TopStart)
                             .widthIn(max = maxBubble)
+                            .onGloballyPositioned { bubbleCoords = it }
                             .clip(bubbleShape(row.mine, row.clusterTop, row.clusterBottom))
                             .combinedClickable(
                                 onClick = {},
                                 onLongClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLongPress()
+                                    onLongPress(bubbleCoords)
                                 }
                             )
                     ) {
@@ -770,7 +908,7 @@ private fun MessageBubbleRow(
                             onReact = onReact,
                             modifier = Modifier
                                 .align(if (row.mine) Alignment.BottomStart else Alignment.BottomEnd)
-                                .offset(x = if (row.mine) (-6).dp else 6.dp, y = 12.dp)
+                                .offset(x = if (row.mine) (-4).dp else 4.dp, y = 10.dp)
                         )
                     }
                 }
@@ -822,184 +960,168 @@ private fun ChatActionOverlay(
     val primary = MaterialTheme.colorScheme.primary
     val error = MaterialTheme.colorScheme.error
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val marginPx = with(density) { 12.dp.roundToPx() }
+    val gapPx = with(density) { 8.dp.roundToPx() }
     val mine = when (action) {
         is ActiveChatAction.Message -> action.row.mine
         is ActiveChatAction.Pending -> true
     }
+    val showPill = action is ActiveChatAction.Message && canReact
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f))
+            .background(Color.Black.copy(alpha = 0.18f))
+            .focusProperties { canFocus = false }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onDismiss
             )
-            .statusBarsPadding()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        contentAlignment = Alignment.Center
     ) {
-        val maxBubble = maxWidth * 0.80f
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            when (action) {
-                is ActiveChatAction.Message -> {
-                    val row = action.row
+        Layout(
+            content = {
+                if (showPill) {
+                    val row = (action as ActiveChatAction.Message).row
                     val selectedReaction = row.msg.myReaction(myId)
-                    if (canReact) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 6.dp,
-                            shadowElevation = 8.dp,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                chatReactionChoices.forEach { emoji ->
-                                    val selected = selectedReaction == emoji
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(CircleShape)
-                                            .background(if (selected) primary.copy(alpha = 0.18f) else Color.Transparent)
-                                            .then(
-                                                if (selected) Modifier.border(1.5.dp, primary.copy(alpha = 0.65f), CircleShape)
-                                                else Modifier
-                                            )
-                                            .selectable(selected) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onReact(row.msg, emoji)
-                                                onDismiss()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(emoji, fontSize = 24.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
                     Surface(
-                        shape = bubbleShape(row.mine, row.clusterTop, row.clusterBottom),
-                        color = if (row.mine) primary else MaterialTheme.colorScheme.surface,
-                        border = if (row.mine) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        shadowElevation = 6.dp,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                         modifier = Modifier
-                            .widthIn(max = maxBubble)
+                            .focusProperties { canFocus = false }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {}
                             )
                     ) {
-                        Text(
-                            row.msg.body,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (row.mine) Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                            maxLines = 6,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp,
-                        shadowElevation = 8.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                        modifier = Modifier.width(200.dp)
-                    ) {
-                        Column {
-                            ChatActionRow(
-                                icon = Icons.Rounded.ContentCopy,
-                                label = "Copy",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                onClick = {
-                                    onCopy(row.msg.body)
-                                    onDismiss()
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            chatReactionChoices.forEach { emoji ->
+                                val selected = selectedReaction == emoji
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) primary.copy(alpha = 0.18f) else Color.Transparent)
+                                        .then(
+                                            if (selected) Modifier.border(1.5.dp, primary.copy(alpha = 0.65f), CircleShape)
+                                            else Modifier
+                                        )
+                                        .focusProperties { canFocus = false }
+                                        .selectable(selected) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onReact(row.msg, emoji)
+                                            onDismiss()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(emoji, fontSize = 23.sp)
                                 }
-                            )
-                            if (row.mine) {
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .width(196.dp)
+                        .focusProperties { canFocus = false }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    Column {
+                        when (action) {
+                            is ActiveChatAction.Message -> {
+                                val row = action.row
+                                ChatActionRow(
+                                    icon = Icons.Rounded.ContentCopy,
+                                    label = "Copy",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    onClick = {
+                                        onCopy(row.msg.body)
+                                        onDismiss()
+                                    }
+                                )
+                                if (row.mine) {
+                                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                                    ChatActionRow(
+                                        icon = Icons.Rounded.DeleteOutline,
+                                        label = "Delete",
+                                        tint = error,
+                                        onClick = {
+                                            onDismiss()
+                                            onDelete(row.msg.id)
+                                        }
+                                    )
+                                }
+                            }
+                            is ActiveChatAction.Pending -> {
+                                val pending = action.pending
+                                ChatActionRow(
+                                    icon = Icons.Rounded.Refresh,
+                                    label = "Retry",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    onClick = {
+                                        onDismiss()
+                                        onRetry(pending.clientId)
+                                    }
+                                )
                                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                                 ChatActionRow(
-                                    icon = Icons.Rounded.DeleteOutline,
-                                    label = "Delete",
+                                    icon = Icons.Rounded.Close,
+                                    label = "Discard",
                                     tint = error,
                                     onClick = {
                                         onDismiss()
-                                        onDelete(row.msg.id)
+                                        onDiscard(pending.clientId)
                                     }
                                 )
                             }
                         }
                     }
                 }
-                is ActiveChatAction.Pending -> {
-                    val pending = action.pending
-                    Surface(
-                        shape = bubbleShape(mine = true, clusterTop = action.clusterTop, clusterBottom = true),
-                        color = if (pending.failed) error.copy(alpha = 0.14f) else primary.copy(alpha = 0.62f),
-                        border = if (pending.failed) BorderStroke(1.dp, error.copy(alpha = 0.5f)) else null,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier
-                            .widthIn(max = maxBubble)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {}
-                            )
-                    ) {
-                        Text(
-                            pending.body,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (pending.failed) MaterialTheme.colorScheme.onSurface else Color.White,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                            maxLines = 6,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp,
-                        shadowElevation = 8.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                        modifier = Modifier.width(200.dp)
-                    ) {
-                        Column {
-                            ChatActionRow(
-                                icon = Icons.Rounded.Refresh,
-                                label = "Retry",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                onClick = {
-                                    onDismiss()
-                                    onRetry(pending.clientId)
-                                }
-                            )
-                            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                            ChatActionRow(
-                                icon = Icons.Rounded.Close,
-                                label = "Discard",
-                                tint = error,
-                                onClick = {
-                                    onDismiss()
-                                    onDiscard(pending.clientId)
-                                }
-                            )
-                        }
-                    }
+            },
+            modifier = Modifier.fillMaxSize()
+        ) { measurables, constraints ->
+            val layoutW = constraints.maxWidth
+            val layoutH = constraints.maxHeight
+            val loose = Constraints(
+                minWidth = 0,
+                maxWidth = (layoutW - marginPx * 2).coerceAtLeast(0),
+                minHeight = 0,
+                maxHeight = (layoutH - marginPx * 2).coerceAtLeast(0)
+            )
+            val pillPlaceable = if (showPill) measurables[0].measure(loose) else null
+            val cardPlaceable = measurables[if (showPill) 1 else 0].measure(loose)
+            val placement = computeAnchoredOverlayPlacement(
+                bubbleRect = action.bubbleRect,
+                containerSize = IntSize(layoutW, layoutH),
+                mine = mine,
+                pillSize = pillPlaceable?.let { IntSize(it.width, it.height) },
+                cardSize = IntSize(cardPlaceable.width, cardPlaceable.height),
+                marginPx = marginPx,
+                gapPx = gapPx
+            )
+            layout(layoutW, layoutH) {
+                pillPlaceable?.let { p ->
+                    placement.pillOffset?.let { off -> p.place(off.x, off.y) }
                 }
+                cardPlaceable.place(placement.cardOffset.x, placement.cardOffset.y)
             }
         }
     }
@@ -1015,6 +1137,7 @@ private fun ChatActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .focusProperties { canFocus = false }
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1038,38 +1161,34 @@ private fun OverlaidReactionBadge(
         message.reactions.orEmpty().groupingBy { it.emoji }.eachCount()
     }
     if (counts.isEmpty()) return
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.background),
-        shadowElevation = 3.dp,
-        modifier = modifier
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            counts.forEach { (emoji, count) ->
-                val selected = emoji == selectedReaction
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (selected) primary.copy(alpha = 0.16f) else Color.Transparent)
-                        .selectable(selected, enabled = enabled && emoji in chatReactionChoices) { onReact(emoji) }
-                        .padding(horizontal = if (selected || count > 1) 4.dp else 2.dp, vertical = 1.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(emoji, fontSize = 13.sp, lineHeight = 16.sp)
-                    if (count > 1) {
-                        Text(
-                            count.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+        counts.forEach { (emoji, count) ->
+            val selected = emoji == selectedReaction
+            Row(
+                modifier = Modifier
+                    .focusProperties { canFocus = false }
+                    .selectable(
+                        selected = selected,
+                        enabled = enabled && emoji in chatReactionChoices,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onReact(emoji) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(emoji, fontSize = 15.sp, lineHeight = 18.sp)
+                if (count > 1) {
+                    Text(
+                        count.toString(),
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -1083,12 +1202,13 @@ private fun PendingBubbleRow(
     clusterTop: Boolean,
     maxBubble: Dp,
     onRetry: () -> Unit,
-    onLongPress: () -> Unit,
+    onLongPress: (LayoutCoordinates?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     val primary = MaterialTheme.colorScheme.primary
     val error = MaterialTheme.colorScheme.error
+    var bubbleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Column(
         modifier = modifier.fillMaxWidth().padding(top = if (clusterTop) 8.dp else 2.dp),
         horizontalAlignment = Alignment.End
@@ -1099,12 +1219,13 @@ private fun PendingBubbleRow(
             border = if (pending.failed) BorderStroke(1.dp, error.copy(alpha = 0.5f)) else null,
             modifier = Modifier
                 .widthIn(max = maxBubble)
+                .onGloballyPositioned { bubbleCoords = it }
                 .clip(bubbleShape(mine = true, clusterTop = clusterTop, clusterBottom = true))
                 .combinedClickable(
                     onClick = { if (pending.failed) onRetry() },
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPress()
+                        onLongPress(bubbleCoords)
                     }
                 )
         ) {

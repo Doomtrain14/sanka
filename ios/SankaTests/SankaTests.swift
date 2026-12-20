@@ -142,6 +142,20 @@ final class SankaTests: XCTestCase {
         XCTAssertTrue(needs(.member("other"), 30))
         XCTAssertFalse(needs(.member("someone-else"), 120))
         XCTAssertFalse(needs(.manual, 600, sharing: false))
+
+        let androidAlways = DeviceStatus(userId: "other", deviceId: "droid", deviceModel: "Pixel", osName: "Android", osVersion: "15",
+                                         appVersion: "1", batteryLevel: 80, isCharging: false, lowPowerMode: false,
+                                         networkType: "wifi", locationPermission: "always", updatedAt: "2026-12-16T01:01:59Z")
+        let androidMember = GroupMemberLiveDto(userId: "other", username: "other", displayName: "Other", avatarColor: "#448AFF",
+                                               avatarURL: nil, role: "member", sharingVisible: true,
+                                               location: original.location, device: androidAlways)
+        XCTAssertTrue(MemberRefreshTrigger.manual.needsReport(androidMember, viewer: "self", now: at.addingTimeInterval(30)))
+        var androidWhenInUse = androidAlways
+        androidWhenInUse.locationPermission = "when_in_use"
+        let androidLimited = GroupMemberLiveDto(userId: "other", username: "other", displayName: "Other", avatarColor: "#448AFF",
+                                                avatarURL: nil, role: "member", sharingVisible: true,
+                                                location: original.location, device: androidWhenInUse)
+        XCTAssertFalse(MemberRefreshTrigger.manual.needsReport(androidLimited, viewer: "self", now: at.addingTimeInterval(120)))
     }
 
     func testRefreshTracksMemberAndBatteryClocksSeparately() throws {
@@ -167,10 +181,17 @@ final class SankaTests: XCTestCase {
 
     func testRequestedFixRejectsCachedCoordinatesAndUnknownSpeedIsNotAStop() {
         let now = Date()
-        let cached = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 14.6, longitude: 121), altitude: 0,
-                                horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: now.addingTimeInterval(-1))
-        XCTAssertFalse(LocationRefresh.valid(cached, since: now, now: now))
-        XCTAssertTrue(LocationRefresh.valid(cached, since: now.addingTimeInterval(-2), now: now))
+        func fix(offset: TimeInterval) -> CLLocation {
+            CLLocation(coordinate: CLLocationCoordinate2D(latitude: 14.6, longitude: 121), altitude: 0,
+                       horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: now.addingTimeInterval(offset))
+        }
+        // Accepts a fresh fix slightly before `since` or with minor clock skew, while rejecting stale/far-future fixes.
+        XCTAssertTrue(LocationRefresh.valid(fix(offset: -5), since: now, now: now))
+        XCTAssertTrue(LocationRefresh.valid(fix(offset: -10), since: now, now: now))
+        XCTAssertTrue(LocationRefresh.valid(fix(offset: 4), since: now, now: now))
+        XCTAssertFalse(LocationRefresh.valid(fix(offset: -11), since: now, now: now))
+        XCTAssertFalse(LocationRefresh.valid(fix(offset: -60), since: now, now: now))
+        XCTAssertFalse(LocationRefresh.valid(fix(offset: 10), since: now, now: now))
         XCTAssertEqual(LocationRefresh.activityType(motion: nil, speed: -1, accuracy: -1), "unknown")
         XCTAssertEqual(LocationRefresh.activityType(motion: nil, speed: 13, accuracy: 0.5), "driving")
         XCTAssertNotEqual(SankaColors.activityLabel("unknown"), "Stopped")
@@ -808,5 +829,35 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(SankaFormatting.appVersionLabel("0.1.54"), "Sanka v0.1.54")
         XCTAssertEqual(SankaFormatting.appVersionLabel("v0.1.54"), "Sanka v0.1.54")
         XCTAssertNil(SankaFormatting.appVersionLabel(""))
+    }
+
+    func testChatOverlayPlacementAnchorsAndFlipsAroundBubble() {
+        let area = CGSize(width: 390, height: 360)
+        let pill = CGSize(width: 276, height: 52)
+        let mineMenu = CGSize(width: 196, height: 85)
+        let peerMenu = CGSize(width: 196, height: 42)
+
+        // Middle incoming bubble: pill directly above, action card directly below, aligned leading.
+        let midPeer = CGRect(x: 46, y: 150, width: 160, height: 40)
+        let midPlace = ChatOverlayPlacement.compute(bubbleRect: midPeer, areaSize: area, mine: false, showPill: true, pillSize: pill, menuSize: peerMenu)
+        XCTAssertEqual(midPlace.pillOrigin, CGPoint(x: 46, y: 90))
+        XCTAssertEqual(midPlace.menuOrigin, CGPoint(x: 46, y: 198))
+
+        // Bottom outgoing bubble (e.g. above open keyboard): pill stays above bubble, action card flips above pill.
+        let bottomMine = CGRect(x: 210, y: 300, width: 168, height: 40)
+        let bottomPlace = ChatOverlayPlacement.compute(bubbleRect: bottomMine, areaSize: area, mine: true, showPill: true, pillSize: pill, menuSize: mineMenu)
+        XCTAssertEqual(bottomPlace.pillOrigin, CGPoint(x: 102, y: 240))
+        XCTAssertEqual(bottomPlace.menuOrigin, CGPoint(x: 182, y: 147))
+
+        // Top bubble with no room above: pill flips below bubble, action card stacks below pill.
+        let topPeer = CGRect(x: 46, y: 16, width: 120, height: 40)
+        let topPlace = ChatOverlayPlacement.compute(bubbleRect: topPeer, areaSize: area, mine: false, showPill: true, pillSize: pill, menuSize: peerMenu)
+        XCTAssertEqual(topPlace.pillOrigin, CGPoint(x: 46, y: 64))
+        XCTAssertEqual(topPlace.menuOrigin, CGPoint(x: 46, y: 124))
+
+        // Read-only thread (`!canSend`): omits pill and flips action card above when near bottom.
+        let readOnly = ChatOverlayPlacement.compute(bubbleRect: bottomMine, areaSize: area, mine: true, showPill: false, pillSize: pill, menuSize: mineMenu)
+        XCTAssertNil(readOnly.pillOrigin)
+        XCTAssertEqual(readOnly.menuOrigin, CGPoint(x: 182, y: 207))
     }
 }

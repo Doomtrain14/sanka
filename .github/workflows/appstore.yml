@@ -22,15 +22,15 @@ on:
 
 jobs:
   appstore-release:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
 
-      - name: Use Xcode 26 when available
+      - name: Select latest Xcode 27 when available
         run: |
           major=$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)
-          if [ "$major" -lt 26 ]; then
-            pick=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ "$major" -lt 27 ]; then
+            pick=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
             if [ -n "$pick" ]; then sudo xcode-select -s "$pick"; fi
           fi
           xcodebuild -version

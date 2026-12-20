@@ -36,7 +36,7 @@ struct MapHubView: View {
         }
     }
 
-    private let peekHeight: CGFloat = 186
+    private let peekHeight: CGFloat = 172
     private let playerHeight: CGFloat = 142
     private let sheetSpring = Animation.spring(response: 0.38, dampingFraction: 0.86)
 
@@ -896,12 +896,6 @@ private struct MemberStripChip: View {
                     .foregroundStyle(SankaColors.muted)
                     .lineLimit(1)
             }
-            if let versionBadge = SankaFormatting.appVersionBadge(member.resolvedAppVersion) {
-                Text(versionBadge)
-                    .font(.sanka(9.5, weight: .medium))
-                    .foregroundStyle(SankaColors.muted.opacity(0.85))
-                    .lineLimit(1)
-            }
         }
         .frame(width: 72)
         .contentShape(Rectangle())
@@ -930,13 +924,10 @@ private struct MemberListRow: View {
             )
             VStack(alignment: .leading, spacing: 5) {
                 SplitLine {
-                    HStack(spacing: 6) {
-                        Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
-                            .font(.sanka(14.5, weight: .semibold))
-                            .foregroundStyle(SankaColors.ink)
-                            .lineLimit(1)
-                        AppVersionBadgeView(rawVersion: member.resolvedAppVersion)
-                    }
+                    Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
+                        .font(.sanka(14.5, weight: .semibold))
+                        .foregroundStyle(SankaColors.ink)
+                        .lineLimit(1)
                 } trailing: {
                     MemberActivityPlace(member: member, bubbles: bubbles)
                 }

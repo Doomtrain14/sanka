@@ -12,12 +12,18 @@ func TestRefreshRequiresFreshMeasuredFields(t *testing.T) {
 	if err := (RefreshReport{Point: &point}).validate(start, now); err != nil || point.ActivityType != "unknown" {
 		t.Fatalf("missing motion evidence should not imply a stop: %v", err)
 	}
+	skewed := point
+	skewed.RecordedAt = start.Add(-5 * time.Second)
+	if err := (RefreshReport{Point: &skewed}).validate(start, now); err != nil {
+		t.Fatalf("minor device clock skew should be accepted: %v", err)
+	}
 	level := 80
 	for _, report := range []RefreshReport{
 		{},
 		{Battery: &BatterySample{Level: &level, RecordedAt: now}},
 		{Point: &PointInput{AccuracyM: 5, ActivityType: "walking"}},
-		{Point: &PointInput{AccuracyM: 5, ActivityType: "walking", RecordedAt: start.Add(-time.Millisecond)}},
+		{Point: &PointInput{AccuracyM: 5, ActivityType: "walking", RecordedAt: start.Add(-16 * time.Second)}},
+		{Point: &PointInput{AccuracyM: 5, ActivityType: "walking", RecordedAt: now.Add(11 * time.Second)}},
 		{Point: &PointInput{AccuracyM: 121, ActivityType: "stationary", RecordedAt: now}},
 		{Point: &PointInput{AccuracyM: 5, Latitude: 95, ActivityType: "driving", RecordedAt: now}},
 	} {

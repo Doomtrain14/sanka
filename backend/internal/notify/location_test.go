@@ -50,3 +50,28 @@ func TestLocationPushUsesSeparateTopicWithoutAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLocationBackgroundPushUsesBackgroundHeaders(t *testing.T) {
+	id := uuid.New()
+	var gotType, gotPriority, gotTopic, gotExpiry string
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotType = r.Header.Get("apns-push-type")
+		gotPriority = r.Header.Get("apns-priority")
+		gotTopic = r.Header.Get("apns-topic")
+		gotExpiry = r.Header.Get("apns-expiration")
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	d := Dispatcher{httpClient: server.Client(), apnsBaseURL: server.URL, apnsBundleID: "app.test",
+		apnsJWT: "test", apnsJWTExpires: time.Now().Add(time.Hour)}
+	if err := d.RequestLocationBackground(context.Background(), "devtok", id); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	aps, _ := gotBody["aps"].(map[string]any)
+	if gotType != "background" || gotPriority != "5" || gotTopic != "app.test" || gotExpiry == "" ||
+		aps["content-available"] != float64(1) || gotBody["type"] != "location.request" || gotBody["request_id"] != id.String() {
+		t.Fatalf("unexpected silent push: type=%q prio=%q topic=%q exp=%q body=%+v", gotType, gotPriority, gotTopic, gotExpiry, gotBody)
+	}
+}

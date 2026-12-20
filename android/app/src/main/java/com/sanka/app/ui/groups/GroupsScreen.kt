@@ -25,7 +25,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.sanka.app.BuildConfig
 import com.sanka.app.data.model.GroupDto
 import com.sanka.app.data.model.GroupMemberDto
 import com.sanka.app.data.local.AvatarImageCache
@@ -571,9 +570,6 @@ fun GroupsScreen(
                         detail.members.forEach { member ->
                             val isSelf = member.userId == state.currentUser?.id
                             val avatarUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, member.avatarUrl)
-                            val resolvedVersion = member.appVersion?.takeIf { it.isNotBlank() }
-                                ?: state.displayMembers.firstOrNull { it.userId == member.userId }?.resolvedAppVersion
-                                ?: if (isSelf) BuildConfig.VERSION_NAME else null
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -586,19 +582,12 @@ fun GroupsScreen(
                                     size = 34.dp
                                 )
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            if (isSelf) "${member.displayName} (You)" else member.displayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        AppVersionPill(resolvedVersion)
-                                    }
+                                    Text(
+                                        if (isSelf) "${member.displayName} (You)" else member.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(
                                         "@${member.username} • ${member.role.replaceFirstChar { it.uppercase() }}",
                                         style = MaterialTheme.typography.labelSmall,

@@ -379,7 +379,14 @@ data class GroupMemberLiveDto(
 @Serializable
 data class GroupLiveResponse(
     @SerialName("group_id") val groupId: String,
-    val members: List<GroupMemberLiveDto> = emptyList()
+    val members: List<GroupMemberLiveDto> = emptyList(),
+    @SerialName("supports_location_refresh") val supportsLocationRefresh: Boolean = false
+)
+
+@Serializable
+data class LocationRefreshRequest(
+    val trigger: String,
+    @SerialName("member_id") val memberId: String? = null
 )
 
 @Serializable

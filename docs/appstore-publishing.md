@@ -1,6 +1,6 @@
 # Publishing Sanka to the Apple App Store (From Windows + GitHub Actions)
 
-You do **not** need to own a Mac to publish Sanka to the Apple App Store. Every certificate conversion can be done with OpenSSL on Windows, and [`.github/workflows/appstore.yml`](../.github/workflows/appstore.yml) compiles, signs, tests, and uploads directly to **TestFlight / App Store Connect** on GitHub's `macos-latest` runners.
+You do **not** need to own a Mac to publish Sanka to the Apple App Store. Every certificate conversion can be done with OpenSSL on Windows, and [`.github/workflows/appstore.yml`](../.github/workflows/appstore.yml) compiles, signs, tests, and uploads directly to **TestFlight / App Store Connect** on GitHub's `xcode-27` runners.
 
 ---
 

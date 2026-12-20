@@ -81,7 +81,9 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
 
     nonisolated static func valid(_ location: CLLocation, since: Date, now: Date) -> Bool {
         CLLocationCoordinate2DIsValid(location.coordinate) && location.horizontalAccuracy > 0 &&
-            location.horizontalAccuracy <= 120 && location.timestamp >= since && location.timestamp <= now
+            location.horizontalAccuracy <= 120 &&
+            location.timestamp >= since.addingTimeInterval(-10) &&
+            location.timestamp <= now.addingTimeInterval(5)
     }
 
     nonisolated static func activityType(motion: CMMotionActivity?, speed: Double, accuracy: Double) -> String {
@@ -95,14 +97,15 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
         return MotionActivityService.classifyFromSpeed(speed)
     }
 
-    func respond(to id: String) async throws {
-        guard UUID(uuidString: id) != nil, allowed, let registration = try RefreshRegistration.load() else { return }
+    @discardableResult
+    func respond(to id: String) async throws -> Bool {
+        guard UUID(uuidString: id) != nil, allowed, let registration = try RefreshRegistration.load() else { return false }
         if #available(iOS 18, *), RefreshRegistration.group != nil { session = CLServiceSession(authorization: .always) }
         defer { session = nil }
         var report = Report(request_id: id)
         try await send(report, to: registration, check: true)
         try Task.checkCancellation()
-        guard allowed, try RefreshRegistration.load() == registration else { return }
+        guard allowed, try RefreshRegistration.load() == registration else { return false }
         let dev = UIDevice.current
         let monitoring = dev.isBatteryMonitoringEnabled
         dev.isBatteryMonitoringEnabled = true
@@ -119,7 +122,7 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
                                  recorded_at: iso.string(from: fix.timestamp))
         }
         try Task.checkCancellation()
-        guard allowed, try RefreshRegistration.load() == registration else { return }
+        guard allowed, try RefreshRegistration.load() == registration else { return false }
         let state = dev.batteryState
         let level = dev.batteryLevel
         if state != .unknown, level >= 0 {
@@ -128,14 +131,16 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
         }
         if report.point != nil || report.battery != nil {
             try await send(report, to: registration, check: false)
+            return true
         }
+        return false
     }
 
     private func send(_ report: Report, to registration: RefreshRegistration, check: Bool) async throws {
         let action = check ? "check" : "respond"
         guard let url = URL(string: registration.server + "/api/v1/location-refresh/" + action),
               url.scheme == "https", url.host != nil else { throw URLError(.badURL) }
-        var request = URLRequest(url: url, timeoutInterval: 3)
+        var request = URLRequest(url: url, timeoutInterval: 8)
         request.httpMethod = "POST"
         request.setValue("Bearer " + registration.credential, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -148,6 +153,12 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
         samplingSince = Date()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
+        if !Bundle.main.bundlePath.hasSuffix(".appex") {
+            manager.allowsBackgroundLocationUpdates = (manager.authorizationStatus == .authorizedAlways)
+        }
+        if let existing = manager.location, Self.valid(existing, since: samplingSince, now: Date()) {
+            return existing
+        }
         if CMMotionActivityManager.authorizationStatus() == .authorized && CMMotionActivityManager.isActivityAvailable() {
             motion.startActivityUpdates(to: .main) { [weak self] activity in
                 Task { @MainActor in self?.activity = activity }
@@ -157,7 +168,7 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
             await withCheckedContinuation { continuation in
                 pending = continuation
                 timeout = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(7))
+                    try? await Task.sleep(for: .seconds(12))
                     if !Task.isCancelled { self?.finish(nil) }
                 }
                 // A cached first callback is common. Stop at the first fresh fix or the deadline.

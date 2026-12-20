@@ -15,23 +15,26 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: macOS runner label (try another pool when macos-latest has no capacity)
+        description: macOS runner label (try another pool when xcode-27 has no capacity)
         required: false
-        default: macos-latest
+        default: xcode-27
   workflow_call:
 
 jobs:
   build-ipa:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     steps:
       - uses: actions/checkout@v4
 
-      # Fallback runner pools (e.g. macos-15) may default to an Xcode without the iOS 26 SDK.
-      - name: Use Xcode 26 when the image defaults to an older one
+      # Prefer Xcode 27 (iOS 27 SDK), falling back to Xcode 26 on older runner pools.
+      - name: Select latest Xcode 27 (or Xcode 26 fallback)
         run: |
           major=$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)
-          if [ "$major" -lt 26 ]; then
-            pick=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ "$major" -lt 27 ]; then
+            pick=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+            if [ -z "$pick" ] && [ "$major" -lt 26 ]; then
+              pick=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+            fi
             if [ -n "$pick" ]; then sudo xcode-select -s "$pick"; fi
           fi
 

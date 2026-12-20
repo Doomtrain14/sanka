@@ -360,7 +360,7 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 			"battery_level": 71, "is_charging": true, "recorded_at": at,
 		}}
 		doJSON(t, ts.Client(), http.MethodPost, answer+"respond", credential, report, http.StatusBadRequest, nil)
-		point["recorded_at"] = at
+		point["recorded_at"] = at.Add(-5 * time.Second)
 		doJSON(t, ts.Client(), http.MethodPost, answer+"respond", credential, report, http.StatusOK, nil)
 		expectEvent(viewer, "member.location", "user_id", alicePair.User.ID.String())
 		doJSON(t, ts.Client(), http.MethodPost, answer+"respond", credential, report, http.StatusForbidden, nil)
@@ -394,7 +394,7 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 			}
 			return recorded
 		}
-		if locationTime().Before(at.Truncate(time.Microsecond)) {
+		if locationTime().Before(at.Add(-5 * time.Second).Truncate(time.Microsecond)) {
 			t.Fatal("delayed history upload replaced the requested fix")
 		}
 		exec(`UPDATE user_latest_locations SET recorded_at=NOW()-INTERVAL '30 seconds' WHERE user_id=$1`)
@@ -428,7 +428,7 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		exec(`UPDATE users SET sharing_paused_until=NOW()+INTERVAL '10 minutes' WHERE id=$1`)
 		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusForbidden, nil)
 		exec(`UPDATE users SET sharing_paused_until=NULL WHERE id=$1`)
-		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '15 seconds' WHERE user_id=$1`)
+		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '30 seconds' WHERE user_id=$1`)
 		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusForbidden, nil)
 
 		// A missing location and two simultaneous viewers in different shared groups

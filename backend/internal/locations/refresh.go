@@ -14,6 +14,8 @@ type RefreshTarget struct {
 	UserID    uuid.UUID
 	DeviceID  string
 	Token     string
+	PushToken string
+	Platform  string
 	RequestID uuid.UUID
 }
 
@@ -60,15 +62,16 @@ func (s *Service) RequestRefresh(ctx context.Context, viewer, group uuid.UUID, m
 		UPDATE location_refresh_devices r
 		SET requested_at=NOW(), request_id=gen_random_uuid(), viewer_id=$1, group_id=$2
 		FROM device_status d
+		LEFT JOIN push_tokens pt ON pt.user_id=d.user_id AND pt.device_id=d.device_id
 		WHERE r.user_id IN (`+privacy.SharingSubjectsSQL+`)
 		  AND r.user_id<>$1 AND ($3::uuid IS NULL OR r.user_id=$3)
 		  AND d.user_id=r.user_id AND d.device_id=r.device_id
-		  AND lower(d.os_name) IN ('ios','ipados','iphone os')
+		  AND lower(d.os_name) IN ('ios','ipados','iphone os','android')
 		  AND r.credential_hash IS NOT NULL AND d.location_permission='always'
 		  AND (r.requested_at IS NULL OR r.requested_at<=NOW()-INTERVAL '5 minutes')
 		  AND NOT EXISTS (SELECT 1 FROM user_latest_locations WHERE user_id=r.user_id AND recorded_at>NOW()-$4::interval)
 		  AND EXISTS (SELECT 1 FROM refresh_tokens WHERE user_id=r.user_id AND device_id=r.device_id AND revoked_at IS NULL AND expires_at>NOW())
-		RETURNING r.user_id, r.device_id, COALESCE(r.location_token,''), r.request_id`,
+		RETURNING r.user_id, r.device_id, COALESCE(r.location_token,''), COALESCE(pt.token,''), COALESCE(pt.platform,''), r.request_id`,
 		viewer, group, member, minAge)
 	if err != nil {
 		return nil, err
@@ -88,9 +91,12 @@ type RefreshReport struct {
 	Battery   *BatterySample
 }
 
+const refreshTTL = 30 * time.Second
+
 func (report RefreshReport) validate(requested, now time.Time) error {
+	// Allow minor device clock drift and recent CoreLocation timestamps while still rejecting stale fixes.
 	fresh := func(at time.Time) bool {
-		return !at.Before(requested) && !at.After(now.Add(2*time.Second))
+		return !at.Before(requested.Add(-15*time.Second)) && !at.After(now.Add(10*time.Second))
 	}
 	if report.Point == nil && report.Battery == nil {
 		return ErrInvalid
@@ -126,9 +132,9 @@ func (s *Service) AnswerRefresh(ctx context.Context, hash string, report Refresh
 	err = tx.QueryRow(ctx, `
 		SELECT r.user_id, r.device_id, r.viewer_id, r.group_id, r.requested_at
 		FROM location_refresh_devices r JOIN device_status d ON d.user_id=r.user_id AND d.device_id=r.device_id
-		WHERE r.request_id=$1 AND r.credential_hash=$2 AND r.requested_at>NOW()-INTERVAL '15 seconds'
+		WHERE r.request_id=$1 AND r.credential_hash=$2 AND r.requested_at>NOW()-INTERVAL '30 seconds'
 		  AND r.viewer_id IS NOT NULL AND r.group_id IS NOT NULL AND d.location_permission='always'
-		  AND lower(d.os_name) IN ('ios','ipados','iphone os')
+		  AND lower(d.os_name) IN ('ios','ipados','iphone os','android')
 		  AND EXISTS (SELECT 1 FROM refresh_tokens WHERE user_id=r.user_id AND device_id=r.device_id AND revoked_at IS NULL AND expires_at>NOW() FOR SHARE)
 		FOR UPDATE OF r,d`, report.RequestID, hash).Scan(&subject, &device, &viewer, &group, &requested)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -141,7 +147,7 @@ func (s *Service) AnswerRefresh(ctx context.Context, hash string, report Refresh
 	if err != nil {
 		return uuid.Nil, "", err
 	}
-	if !allowed || time.Since(requested) >= 15*time.Second {
+	if !allowed || time.Since(requested) >= refreshTTL {
 		return uuid.Nil, "", ErrForbidden
 	}
 	if check {
