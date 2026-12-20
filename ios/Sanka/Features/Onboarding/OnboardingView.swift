@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import UIKit
 
@@ -12,6 +13,7 @@ struct OnboardingView: View {
     @State private var username: String = ""
     @State private var displayName: String = ""
     @State private var password: String = ""
+    @State private var appleNonce: String = ""
     @State private var animOrigin = Date()
     @State private var iconCenter: CGPoint? = nil
 
@@ -21,6 +23,14 @@ struct OnboardingView: View {
 
     private var isOpenRegistration: Bool {
         vm.registrationMode == "open"
+    }
+
+    private var supportsAppleOAuth: Bool {
+        vm.oauthProviders.contains("apple")
+    }
+
+    private var supportsGoogleOAuth: Bool {
+        vm.oauthProviders.contains("google") && !GoogleOAuthSession.configuredIOSClientID.isEmpty
     }
 
     private var serverLabel: String {
@@ -128,6 +138,68 @@ struct OnboardingView: View {
                                 }
                                 .buttonStyle(SankaPrimaryButtonStyle())
                             } else {
+                                if supportsAppleOAuth || supportsGoogleOAuth {
+                                    VStack(spacing: 10) {
+                                        if supportsAppleOAuth {
+                                            SignInWithAppleButton(.continue) { request in
+                                                let nonce = OAuthCrypto.randomURLSafeString(byteCount: 32)
+                                                appleNonce = nonce
+                                                request.requestedScopes = [.fullName, .email]
+                                                request.nonce = OAuthCrypto.sha256Hex(nonce)
+                                            } onCompletion: { result in
+                                                switch result {
+                                                case .success(let auth):
+                                                    guard let credential = auth.credential as? ASAuthorizationAppleIDCredential,
+                                                          let tokenData = credential.identityToken,
+                                                          let idToken = String(data: tokenData, encoding: .utf8) else {
+                                                        vm.errorMessage = "Apple Sign-In did not return an identity token."
+                                                        return
+                                                    }
+                                                    let formattedName = PersonNameComponentsFormatter().string(from: credential.fullName ?? PersonNameComponents()).trimmingCharacters(in: .whitespacesAndNewlines)
+                                                    let nonce = appleNonce
+                                                    appleNonce = ""
+                                                    Task {
+                                                        await vm.signInWithOAuth(
+                                                            provider: "apple",
+                                                            idToken: idToken,
+                                                            nonce: nonce,
+                                                            displayName: formattedName.isEmpty ? nil : formattedName,
+                                                            inviteToken: authMode == .invite ? inviteToken : nil
+                                                        )
+                                                    }
+                                                case .failure(let error):
+                                                    if (error as? ASAuthorizationError)?.code != .canceled {
+                                                        vm.errorMessage = error.localizedDescription
+                                                    }
+                                                }
+                                            }
+                                            .signInWithAppleButtonStyle(isDark ? .white : .black)
+                                            .frame(height: 46)
+                                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                                        }
+
+                                        if supportsGoogleOAuth {
+                                            Button {
+                                                Task {
+                                                    await vm.signInWithGoogle(inviteToken: authMode == .invite ? inviteToken : nil)
+                                                }
+                                            } label: {
+                                                Label("Continue with Google", systemImage: "globe")
+                                            }
+                                            .buttonStyle(SankaSecondaryButtonStyle())
+                                        }
+
+                                        HStack(spacing: 10) {
+                                            Rectangle().fill(Color(.separator)).frame(height: 1)
+                                            Text("or with username")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                            Rectangle().fill(Color(.separator)).frame(height: 1)
+                                        }
+                                        .padding(.vertical, 2)
+                                    }
+                                }
+
                                 HStack(spacing: 10) {
                                     Button("Sign In") { withAnimation { authMode = .signIn } }
                                         .buttonStyle(authMode == .signIn ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))

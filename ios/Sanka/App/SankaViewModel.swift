@@ -91,6 +91,8 @@ final class SankaViewModel: ObservableObject {
     @Published var serverVersion: String = ""
     @Published var registrationMode: String = "invite_only"
     @Published var billingEnabled: Bool = false
+    @Published var oauthProviders: [String] = []
+    @Published var googleClientId: String = ""
     @Published var privacyURL: String = ""
     @Published var termsURL: String = ""
     @Published var supportURL: String = ""
@@ -593,6 +595,8 @@ final class SankaViewModel: ObservableObject {
             serverVersion = status.version
             registrationMode = status.registrationMode ?? "invite_only"
             billingEnabled = status.billingEnabled ?? false
+            oauthProviders = status.oauthProviders ?? []
+            googleClientId = status.googleClientId ?? ""
             privacyURL = status.privacyURL ?? (norm + "/privacy")
             termsURL = status.termsURL ?? (norm + "/terms")
             supportURL = status.supportURL ?? (norm + "/support")
@@ -600,6 +604,62 @@ final class SankaViewModel: ObservableObject {
             errorMessage = "Cannot reach server: \(error.localizedDescription)"
         }
         isLoading = false
+    }
+
+    private let googleOAuth = GoogleOAuthSession()
+
+    func signInWithOAuth(
+        provider: String,
+        idToken: String,
+        nonce: String? = nil,
+        displayName: String? = nil,
+        inviteToken: String? = nil
+    ) async {
+        struct Req: Encodable {
+            let provider: String
+            let id_token: String
+            let nonce: String?
+            let display_name: String?
+            let invite_token: String?
+            let device_id: String
+        }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let pair: TokenPairResponse = try await api.request(
+                "POST", path: "/api/v1/auth/oauth",
+                body: Req(
+                    provider: provider,
+                    id_token: idToken,
+                    nonce: nonce,
+                    display_name: displayName,
+                    invite_token: inviteToken.flatMap { $0.isEmpty ? nil : SankaFormatting.extractInviteToken($0) },
+                    device_id: store.deviceID
+                ),
+                authenticated: false
+            )
+            pendingInviteToken = ""
+            completeLogin(pair)
+            await refreshAll()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    func signInWithGoogle(inviteToken: String? = nil) async {
+        isLoading = true
+        errorMessage = nil
+        do {
+            let idToken = try await googleOAuth.signIn(clientID: GoogleOAuthSession.configuredIOSClientID)
+            isLoading = false
+            await signInWithOAuth(provider: "google", idToken: idToken, inviteToken: inviteToken)
+        } catch OAuthHelperError.cancelled {
+            isLoading = false
+        } catch {
+            errorMessage = error.localizedDescription
+            isLoading = false
+        }
     }
 
     func registerOpen(username: String, displayName: String, password: String) async {
@@ -772,13 +832,13 @@ final class SankaViewModel: ObservableObject {
         clearLocalSession()
     }
 
-    func deleteAccount(password: String) async -> Bool {
-        struct Req: Encodable { let password: String }
+    func deleteAccount(password: String, confirm: String = "") async -> Bool {
+        struct Req: Encodable { let password: String; let confirm: String }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
         do {
-            try await api.requestVoid("DELETE", path: "/api/v1/me", body: Req(password: password))
+            try await api.requestVoid("DELETE", path: "/api/v1/me", body: Req(password: password, confirm: confirm))
             locationTracker.stop()
             clearLocalSession()
             bannerMessage = "Your account and all data have been permanently deleted."

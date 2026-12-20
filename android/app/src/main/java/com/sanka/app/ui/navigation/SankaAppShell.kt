@@ -84,7 +84,11 @@ fun SankaAppShell(
             onBootstrapAdmin = { u, d, p -> vm.bootstrapAdmin(u, d, p) },
             onLogin = { u, p -> vm.login(u, p) },
             onRegisterOpen = { u, d, p -> vm.registerOpen(u, d, p) },
-            onRegisterInvite = { tok, u, d, p -> vm.registerWithInvite(tok, u, d, p) }
+            onRegisterInvite = { tok, u, d, p -> vm.registerWithInvite(tok, u, d, p) },
+            onOAuthSignIn = { provider, idToken, displayName, invite ->
+                vm.signInWithOAuth(provider, idToken, displayName, invite)
+            },
+            onOAuthError = { vm.setAuthError(it) }
         )
         return
     }

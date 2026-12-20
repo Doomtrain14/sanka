@@ -12,6 +12,7 @@ type Config struct {
 	Port                   string
 	PublicBaseURL          string
 	DatabaseURL            string
+	DBMaxConns             int32
 	RedisURL               string
 	JWTSecret              string
 	AccessTokenTTL         time.Duration
@@ -27,6 +28,10 @@ type Config struct {
 	CircleMaxMembers       int
 	AppleBundleID          string
 	AppleAllowSandbox      bool
+	AppleOAuthEnabled      bool
+	AppleOAuthClientIDs    []string
+	GoogleOAuthClientIDs   []string
+	GoogleWebClientID      string
 	LegalPrivacyURL        string
 	LegalTermsURL          string
 	SupportURL             string
@@ -58,11 +63,41 @@ func Load() (*Config, error) {
 		regMode = "invite_only"
 	}
 	apnsBundle := getEnv("APNS_BUNDLE_ID", "com.sanka.app")
+	appleBundle := getEnv("APPLE_BUNDLE_ID", apnsBundle)
+	dbMaxConns := getEnvInt("DB_MAX_CONNS", 20)
+	if dbMaxConns < 4 {
+		dbMaxConns = 4
+	}
+	if dbMaxConns > 200 {
+		dbMaxConns = 200
+	}
+
+	appleOAuthIDs := getEnvCSV("APPLE_OAUTH_CLIENT_IDS")
+	appleOAuthEnabled := getEnvBool("APPLE_OAUTH_ENABLED", len(appleOAuthIDs) > 0)
+	if appleOAuthEnabled && len(appleOAuthIDs) == 0 && appleBundle != "" {
+		appleOAuthIDs = []string{appleBundle}
+	}
+
+	googleWebClientID := getEnv("GOOGLE_WEB_CLIENT_ID", "")
+	googleOAuthIDs := getEnvCSV("GOOGLE_OAUTH_CLIENT_IDS")
+	if googleWebClientID != "" {
+		found := false
+		for _, id := range googleOAuthIDs {
+			if id == googleWebClientID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			googleOAuthIDs = append([]string{googleWebClientID}, googleOAuthIDs...)
+		}
+	}
 
 	cfg := &Config{
 		Port:                   getEnv("PORT", "8080"),
 		PublicBaseURL:          publicBase,
 		DatabaseURL:            getEnv("DATABASE_URL", "postgres://sanka:sanka_dev_password@localhost:5432/sanka?sslmode=disable"),
+		DBMaxConns:             int32(dbMaxConns),
 		RedisURL:               getEnv("REDIS_URL", "redis://localhost:6379/0"),
 		JWTSecret:              getEnv("JWT_SECRET", "dev-insecure-change-me-before-production-00000000"),
 		AccessTokenTTL:         time.Duration(getEnvInt("ACCESS_TOKEN_TTL_MIN", 30)) * time.Minute,
@@ -76,8 +111,12 @@ func Load() (*Config, error) {
 		FreeMaxGroups:          getEnvInt("FREE_MAX_GROUPS", 2),
 		FreeMaxBubbles:         getEnvInt("FREE_MAX_BUBBLES", 2),
 		CircleMaxMembers:       getEnvInt("CIRCLE_MAX_MEMBERS", 6),
-		AppleBundleID:          getEnv("APPLE_BUNDLE_ID", apnsBundle),
+		AppleBundleID:          appleBundle,
 		AppleAllowSandbox:      getEnvBool("APPLE_ALLOW_SANDBOX", true),
+		AppleOAuthEnabled:      appleOAuthEnabled && len(appleOAuthIDs) > 0,
+		AppleOAuthClientIDs:    appleOAuthIDs,
+		GoogleOAuthClientIDs:   googleOAuthIDs,
+		GoogleWebClientID:      googleWebClientID,
 		LegalPrivacyURL:        getEnv("LEGAL_PRIVACY_URL", publicBase+"/privacy"),
 		LegalTermsURL:          getEnv("LEGAL_TERMS_URL", publicBase+"/terms"),
 		SupportURL:             getEnv("SUPPORT_URL", publicBase+"/support"),
@@ -148,4 +187,19 @@ func getEnvBool(key string, fallback bool) bool {
 	default:
 		return fallback
 	}
+}
+
+func getEnvCSV(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

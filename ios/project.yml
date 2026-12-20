@@ -31,6 +31,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: Sanka/Sanka.entitlements
         SANKA_CLOUD_URL: https://api.sanka.app
+        GOOGLE_IOS_CLIENT_ID: ""
       configs:
         Release:
           DEPLOYMENT_POSTPROCESSING: YES
@@ -46,6 +47,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         SankaCloudURL: $(SANKA_CLOUD_URL)
+        GoogleIOSClientID: $(GOOGLE_IOS_CLIENT_ID)
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIApplicationSceneManifest:

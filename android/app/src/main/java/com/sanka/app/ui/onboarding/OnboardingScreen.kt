@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Dns
@@ -41,8 +42,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.sanka.app.BuildConfig
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.components.SANKA_S_PIN_PATH
@@ -52,6 +59,7 @@ import com.sanka.app.ui.components.SankaSecondaryButton
 import com.sanka.app.ui.theme.SankaColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.net.URI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -63,7 +71,9 @@ fun OnboardingScreen(
     onBootstrapAdmin: (String, String, String) -> Unit,
     onLogin: (String, String) -> Unit,
     onRegisterOpen: (String, String, String) -> Unit,
-    onRegisterInvite: (String, String, String, String) -> Unit
+    onRegisterInvite: (String, String, String, String) -> Unit,
+    onOAuthSignIn: (provider: String, idToken: String, displayName: String?, inviteToken: String?) -> Unit = { _, _, _, _ -> },
+    onOAuthError: (String) -> Unit = {}
 ) {
     val defaultCloudUrl = BuildConfig.SANKA_CLOUD_URL.trimEnd('/')
     val initialServer = state.serverUrl.ifBlank { defaultCloudUrl }
@@ -240,7 +250,62 @@ fun OnboardingScreen(
                                 }
                             } else {
                                 val secondaryLabel = if (isOpenRegistration) "Create Account" else "Use Invite"
+                                val supportsGoogleOAuth = state.oauthProviders.contains("google") && state.googleClientId.isNotBlank()
+                                val context = LocalContext.current
+                                val scope = rememberCoroutineScope()
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    if (supportsGoogleOAuth) {
+                                        SankaSecondaryButton(
+                                            text = "Continue with Google",
+                                            icon = Icons.Rounded.AccountCircle,
+                                            enabled = !state.isLoading,
+                                            onClick = {
+                                                scope.launch {
+                                                    runCatching {
+                                                        val googleIdOption = GetGoogleIdOption.Builder()
+                                                            .setFilterByAuthorizedAccounts(false)
+                                                            .setServerClientId(state.googleClientId)
+                                                            .build()
+                                                        val req = GetCredentialRequest.Builder()
+                                                            .addCredentialOption(googleIdOption)
+                                                            .build()
+                                                        val resp = CredentialManager.create(context).getCredential(context, req)
+                                                        val cred = resp.credential
+                                                        if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                                                            val g = GoogleIdTokenCredential.createFrom(cred.data)
+                                                            onOAuthSignIn(
+                                                                "google",
+                                                                g.idToken,
+                                                                g.displayName,
+                                                                if (useSecondaryAuthTab && !isOpenRegistration) inviteToken else null
+                                                            )
+                                                        } else {
+                                                            onOAuthError("Unexpected credential returned by Google Sign-In.")
+                                                        }
+                                                    }.onFailure { err ->
+                                                        if (err !is GetCredentialCancellationException) {
+                                                            onOAuthError(err.localizedMessage ?: "Google Sign-In failed.")
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            HorizontalDivider(modifier = Modifier.weight(1f))
+                                            Text(
+                                                "or with username",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            HorizontalDivider(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)

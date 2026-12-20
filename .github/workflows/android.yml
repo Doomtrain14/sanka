@@ -39,6 +39,7 @@ jobs:
       - name: Run unit tests & build APK (signed release when secrets configured)
         working-directory: android
         env:
+          SANKA_CLOUD_URL: ${{ secrets.SANKA_CLOUD_URL }}
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PATH: /tmp/sanka-release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

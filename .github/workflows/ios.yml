@@ -51,17 +51,20 @@ jobs:
         env:
           SECRET_CLOUD_URL: ${{ secrets.SANKA_CLOUD_URL }}
           SECRET_BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
+          SECRET_GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
         run: |
           chmod +x ios/sync-version.sh
           ./ios/sync-version.sh
           CLOUD_URL="${SECRET_CLOUD_URL:-https://api.sanka.app}"
           BUNDLE_ID="${SECRET_BUNDLE_ID:-com.sanka.app}"
-          python3 - "$CLOUD_URL" "$BUNDLE_ID" <<'PY'
+          GOOGLE_IOS_ID="${SECRET_GOOGLE_IOS_CLIENT_ID:-}"
+          python3 - "$CLOUD_URL" "$BUNDLE_ID" "$GOOGLE_IOS_ID" <<'PY'
           import pathlib, re, sys
-          cloud_url, bundle_id = sys.argv[1], sys.argv[2]
+          cloud_url, bundle_id, google_ios_id = sys.argv[1], sys.argv[2], sys.argv[3]
           p = pathlib.Path("ios/project.yml")
           text = p.read_text()
           text = re.sub(r"SANKA_CLOUD_URL:\s*.*", f"SANKA_CLOUD_URL: {cloud_url}", text)
+          text = re.sub(r"GOOGLE_IOS_CLIENT_ID:\s*.*", f"GOOGLE_IOS_CLIENT_ID: \"{google_ios_id}\"", text)
           text = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER:\s*.*", f"PRODUCT_BUNDLE_IDENTIFIER: {bundle_id}", text)
           text = text.replace("- com.sanka.app.refresh", f"- {bundle_id}.refresh")
           p.write_text(text)
@@ -130,9 +133,15 @@ jobs:
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           PROFILE_PATH="$RUNNER_TEMP/sanka.mobileprovision"
           echo "$APPLE_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
-          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")"
-          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")"
+          PROFILE_XML="$(security cms -D -i "$PROFILE_PATH")"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$PROFILE_XML")"
+          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin <<< "$PROFILE_XML")"
           cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+
+          if ! grep -q "com.apple.developer.applesignin" <<< "$PROFILE_XML"; then
+            echo "::warning::Provisioning profile does not include Sign in with Apple (com.apple.developer.applesignin); omitting entitlement for this build until profile is regenerated."
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.applesignin' ios/Sanka/Sanka.entitlements 2>/dev/null || true
+          fi
 
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>

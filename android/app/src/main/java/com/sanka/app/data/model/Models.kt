@@ -9,6 +9,8 @@ data class SystemStatusResponse(
     val version: String = "",
     @SerialName("registration_mode") val registrationMode: String = "invite_only",
     @SerialName("billing_enabled") val billingEnabled: Boolean = false,
+    @SerialName("oauth_providers") val oauthProviders: List<String> = emptyList(),
+    @SerialName("google_client_id") val googleClientId: String = "",
     @SerialName("privacy_url") val privacyUrl: String = "",
     @SerialName("terms_url") val termsUrl: String = "",
     @SerialName("support_url") val supportUrl: String = ""
@@ -16,7 +18,18 @@ data class SystemStatusResponse(
 
 @Serializable
 data class DeleteAccountRequest(
-    val password: String
+    val password: String = "",
+    val confirm: String = ""
+)
+
+@Serializable
+data class OAuthSignInRequest(
+    val provider: String,
+    @SerialName("id_token") val idToken: String,
+    val nonce: String = "",
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("invite_token") val inviteToken: String = "",
+    @SerialName("device_id") val deviceId: String
 )
 
 @Serializable
@@ -36,6 +49,7 @@ data class UserDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     val role: String = "member",
     @SerialName("is_active") val isActive: Boolean = true,
+    @SerialName("has_password") val hasPassword: Boolean = true,
     @SerialName("global_sharing_enabled") val globalSharingEnabled: Boolean = true,
     @SerialName("sharing_paused_until") val sharingPausedUntil: String? = null,
     @SerialName("created_at") val createdAt: String = ""

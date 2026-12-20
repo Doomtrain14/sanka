@@ -44,6 +44,7 @@ type ServerOptions struct {
 
 type Server struct {
 	auth      *auth.Service
+	oauth     *auth.OAuthVerifier
 	privacy   *privacy.Service
 	groups    *groups.Service
 	locations *locations.Service
@@ -57,6 +58,11 @@ type Server struct {
 	billing   *billing.Service
 	rdb       *redis.Client
 	opts      ServerOptions
+}
+
+// SetOAuth attaches optional Apple / Google OIDC sign-in verification.
+func (s *Server) SetOAuth(v *auth.OAuthVerifier) {
+	s.oauth = v
 }
 
 // SetRouting enables travel times (optional).
@@ -134,6 +140,7 @@ func (s *Server) Router() http.Handler {
 		r.With(authLimiter.middleware).Post("/auth/bootstrap-admin", s.handleBootstrapAdmin)
 		r.With(authLimiter.middleware).Post("/auth/register", s.handleRegisterOpen)
 		r.With(authLimiter.middleware).Post("/auth/register-invite", s.handleRegisterInvite)
+		r.With(authLimiter.middleware).Post("/auth/oauth", s.handleOAuthSignIn)
 		r.With(authLimiter.middleware).Post("/auth/login", s.handleLogin)
 		r.With(authLimiter.middleware).Post("/auth/refresh", s.handleRefresh)
 		r.Post("/auth/logout", s.handleLogout)
@@ -241,15 +248,77 @@ func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	billingEnabled := s.billing != nil && s.billing.Enabled()
+	oauthProviders := []string{}
+	googleClientID := ""
+	if s.oauth != nil {
+		oauthProviders = s.oauth.EnabledProviders()
+		googleClientID = s.oauth.GoogleWebClientID()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"initialized":       initialized,
 		"version":           version.Version,
 		"registration_mode": s.registrationMode(),
 		"billing_enabled":   billingEnabled,
+		"oauth_providers":   oauthProviders,
+		"google_client_id":  googleClientID,
 		"privacy_url":       s.opts.LegalPrivacyURL,
 		"terms_url":         s.opts.LegalTermsURL,
 		"support_url":       s.opts.SupportURL,
 	})
+}
+
+func (s *Server) handleOAuthSignIn(w http.ResponseWriter, r *http.Request) {
+	if s.oauth == nil {
+		writeErr(w, http.StatusNotImplemented, auth.ErrOAuthDisabled.Error())
+		return
+	}
+	var body struct {
+		Provider    string `json:"provider"`
+		IDToken     string `json:"id_token"`
+		Nonce       string `json:"nonce"`
+		DisplayName string `json:"display_name"`
+		InviteToken string `json:"invite_token"`
+		DeviceID    string `json:"device_id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	pair, created, err := s.auth.LoginOrRegisterOAuth(
+		r.Context(),
+		s.oauth,
+		body.Provider,
+		body.IDToken,
+		body.Nonce,
+		body.DisplayName,
+		body.InviteToken,
+		body.DeviceID,
+		s.registrationMode() == "open",
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrOAuthDisabled):
+			writeErr(w, http.StatusNotImplemented, err.Error())
+		case errors.Is(err, auth.ErrInvalidOAuthToken):
+			writeErr(w, http.StatusUnauthorized, err.Error())
+		case errors.Is(err, auth.ErrAccountDisabled):
+			writeErr(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, auth.ErrRegistrationClosed):
+			writeErr(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, auth.ErrInvalidInvite):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "oauth sign-in failed")
+		}
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, pair)
 }
 
 func (s *Server) handleRegisterOpen(w http.ResponseWriter, r *http.Request) {
@@ -286,15 +355,18 @@ func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var body struct {
 		Password string `json:"password"`
+		Confirm  string `json:"confirm"`
 	}
-	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Password) == "" {
-		writeErr(w, http.StatusBadRequest, "password confirmation is required")
+	if err := decodeJSON(r, &body); err != nil || (strings.TrimSpace(body.Password) == "" && strings.TrimSpace(body.Confirm) == "") {
+		writeErr(w, http.StatusBadRequest, "password or confirmation is required")
 		return
 	}
-	if err := s.auth.DeleteAccount(r.Context(), claims.UserID, body.Password); err != nil {
+	if err := s.auth.DeleteAccount(r.Context(), claims.UserID, body.Password, body.Confirm); err != nil {
 		switch {
 		case errors.Is(err, auth.ErrInvalidCredentials):
 			writeErr(w, http.StatusUnauthorized, "incorrect password")
+		case errors.Is(err, auth.ErrInvalidInput):
+			writeErr(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, auth.ErrNotFound):
 			writeErr(w, http.StatusNotFound, "account not found")
 		default:

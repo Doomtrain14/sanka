@@ -5,6 +5,7 @@
 set -euo pipefail
 
 DEPLOY_DIR="${DEPLOY_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.cloud.yml}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/sanka}"
 KEEP_DAYS="${KEEP_DAYS:-14}"
 RCLONE_REMOTE="${RCLONE_REMOTE:-}" # e.g. "r2:sanka-backups/postgres"
@@ -14,7 +15,7 @@ STAMP="$(date -u +%Y-%m-%d_%H%M%S)"
 OUT_FILE="${BACKUP_DIR}/sanka-${STAMP}.sql.gz"
 
 cd "$DEPLOY_DIR"
-docker compose -f docker-compose.cloud.yml --env-file .env.cloud exec -T postgres \
+docker compose -f "$COMPOSE_FILE" --env-file .env.cloud exec -T postgres \
   sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip -9 > "$OUT_FILE"
 
 echo "[$(date -u +%FT%TZ)] Created backup: $OUT_FILE ($(du -h "$OUT_FILE" | cut -f1))"

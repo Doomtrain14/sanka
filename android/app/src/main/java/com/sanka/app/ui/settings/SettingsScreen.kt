@@ -382,17 +382,24 @@ fun SettingsScreen(
     }
 
     if (confirmDeleteAccount) {
+        val hasPassword = state.currentUser?.hasPassword ?: true
         AlertDialog(
             onDismissRequest = { confirmDeleteAccount = false },
             title = { Text("Permanently Delete Account?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("This permanently erases your account, profile photo, location history, Bubbles, and chats.")
+                    Text(
+                        if (hasPassword) {
+                            "Enter your password to permanently erase your account, profile photo, location history, Bubbles, and chats."
+                        } else {
+                            "Type DELETE to permanently erase your account, profile photo, location history, Bubbles, and chats."
+                        }
+                    )
                     OutlinedTextField(
                         value = deletePassword,
                         onValueChange = { deletePassword = it },
-                        label = { Text("Confirm Password") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(if (hasPassword) "Confirm Password" else "Type DELETE") },
+                        visualTransformation = if (hasPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -402,10 +409,14 @@ fun SettingsScreen(
                 SankaPrimaryButton(
                     text = "Delete Forever",
                     onClick = {
-                        val pw = deletePassword
+                        val input = deletePassword
                         deletePassword = ""
                         confirmDeleteAccount = false
-                        vm.deleteAccount(pw)
+                        if (hasPassword) {
+                            vm.deleteAccount(password = input)
+                        } else {
+                            vm.deleteAccount(password = "", confirm = input)
+                        }
                     }
                 )
             },

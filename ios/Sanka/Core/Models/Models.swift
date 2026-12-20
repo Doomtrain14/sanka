@@ -5,6 +5,8 @@ struct SystemStatusResponse: Codable {
     let version: String
     let registrationMode: String?
     let billingEnabled: Bool?
+    let oauthProviders: [String]?
+    let googleClientId: String?
     let privacyURL: String?
     let termsURL: String?
     let supportURL: String?
@@ -13,6 +15,8 @@ struct SystemStatusResponse: Codable {
         case initialized, version
         case registrationMode = "registration_mode"
         case billingEnabled = "billing_enabled"
+        case oauthProviders = "oauth_providers"
+        case googleClientId = "google_client_id"
         case privacyURL = "privacy_url"
         case termsURL = "terms_url"
         case supportURL = "support_url"
@@ -56,6 +60,7 @@ struct UserDto: Codable, Identifiable {
     let avatarURL: String?
     let role: String
     let isActive: Bool
+    let hasPassword: Bool?
     let globalSharingEnabled: Bool
     let sharingPausedUntil: String?
     let createdAt: String
@@ -66,6 +71,7 @@ struct UserDto: Codable, Identifiable {
         case avatarColor = "avatar_color"
         case avatarURL = "avatar_url"
         case isActive = "is_active"
+        case hasPassword = "has_password"
         case globalSharingEnabled = "global_sharing_enabled"
         case sharingPausedUntil = "sharing_paused_until"
         case createdAt = "created_at"

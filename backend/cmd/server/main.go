@@ -41,7 +41,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	pool, err := db.ConnectWithMaxConns(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		slog.Error("database connection failed", "error", err)
 		os.Exit(1)
@@ -109,6 +109,12 @@ func main() {
 	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier, inbox.NewService(pool), chat.NewService(pool))
 	srv.SetRouting(routing.NewService(cfg.RouterEnabled, cfg.RouterOSRMURL, geocoderUserAgent(cfg.GeocoderUserAgent)))
 	srv.SetBilling(billingSvc)
+	srv.SetOAuth(auth.NewOAuthVerifier(auth.OAuthConfig{
+		AppleEnabled:    cfg.AppleOAuthEnabled,
+		AppleClientIDs:  cfg.AppleOAuthClientIDs,
+		GoogleClientIDs: cfg.GoogleOAuthClientIDs,
+		GoogleWebID:     cfg.GoogleWebClientID,
+	}))
 	srv.SetRedis(rdb)
 	srv.SetOptions(api.ServerOptions{
 		RegistrationMode: cfg.RegistrationMode,

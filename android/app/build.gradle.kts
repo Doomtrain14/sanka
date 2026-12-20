@@ -148,6 +148,11 @@ dependencies {
     // In-app QR scanning to join groups (Google code scanner UI; no camera permission needed)
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
+    // Sign in with Google via Jetpack Credential Manager
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+
     // Unit testing
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

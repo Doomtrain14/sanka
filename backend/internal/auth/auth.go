@@ -52,6 +52,7 @@ type User struct {
 	AvatarURL            string     `json:"avatar_url,omitempty"`
 	Role                 string     `json:"role"`
 	IsActive             bool       `json:"is_active"`
+	HasPassword          bool       `json:"has_password"`
 	GlobalSharingEnabled bool       `json:"global_sharing_enabled"`
 	SharingPausedUntil   *time.Time `json:"sharing_paused_until,omitempty"`
 	CreatedAt            time.Time  `json:"created_at"`
@@ -273,6 +274,7 @@ func (s *Service) BootstrapAdmin(ctx context.Context, username, displayName, pas
 	if err != nil {
 		return nil, err
 	}
+	user.HasPassword = true
 
 	pair, err := s.issueTokensTx(ctx, tx, user, deviceID)
 	if err != nil {
@@ -495,6 +497,7 @@ func (s *Service) RegisterWithInvite(ctx context.Context, tokenOrCode, username,
 		}
 		return nil, err
 	}
+	user.HasPassword = true
 
 	pair, err := s.issueTokensTx(ctx, tx, user, deviceID)
 	if err != nil {
@@ -540,6 +543,7 @@ func (s *Service) RegisterOpen(ctx context.Context, username, displayName, passw
 		}
 		return nil, err
 	}
+	user.HasPassword = true
 
 	pair, err := s.issueTokensTx(ctx, tx, user, deviceID)
 	if err != nil {
@@ -552,9 +556,9 @@ func (s *Service) RegisterOpen(ctx context.Context, username, displayName, passw
 }
 
 // DeleteAccount permanently deletes the authenticated user and all associated data after
-// confirming their password. Groups created by the user are transferred to the next member
-// or removed if no other members remain.
-func (s *Service) DeleteAccount(ctx context.Context, userID uuid.UUID, password string) error {
+// confirming their password (or typing "DELETE" for passwordless OAuth-only accounts).
+// Groups created by the user are transferred to the next member or removed if empty.
+func (s *Service) DeleteAccount(ctx context.Context, userID uuid.UUID, password, confirm string) error {
 	var pwHash string
 	err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&pwHash)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -563,8 +567,18 @@ func (s *Service) DeleteAccount(ctx context.Context, userID uuid.UUID, password 
 	if err != nil {
 		return err
 	}
-	if !VerifyPassword(password, pwHash) {
-		return ErrInvalidCredentials
+	if pwHash != "" {
+		if !VerifyPassword(password, pwHash) {
+			return ErrInvalidCredentials
+		}
+	} else {
+		conf := strings.TrimSpace(confirm)
+		if conf == "" {
+			conf = strings.TrimSpace(password)
+		}
+		if !strings.EqualFold(conf, "DELETE") {
+			return fmt.Errorf("%w: type DELETE to confirm account deletion", ErrInvalidInput)
+		}
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -646,6 +660,7 @@ func (s *Service) Login(ctx context.Context, username, password, deviceID string
 		return nil, err
 	}
 	user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
+	user.HasPassword = pwHash != ""
 	if !VerifyPassword(password, pwHash) {
 		return nil, ErrInvalidCredentials
 	}
@@ -697,17 +712,19 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken, deviceID string)
 
 	var user User
 	var avatarUpdatedAt *time.Time
+	var pwHash string
 	err = tx.QueryRow(ctx, `
-		SELECT id, username, display_name, avatar_color, avatar_updated_at, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		SELECT id, username, display_name, avatar_color, avatar_updated_at, password_hash, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
 		FROM users WHERE id = $1
 	`, userID).Scan(
-		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &user.Role,
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash, &user.Role,
 		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
 	user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
+	user.HasPassword = pwHash != ""
 	if !user.IsActive {
 		return nil, ErrAccountDisabled
 	}
@@ -732,17 +749,19 @@ func (s *Service) Logout(ctx context.Context, rawRefreshToken string) error {
 func (s *Service) GetUser(ctx context.Context, userID uuid.UUID) (*User, error) {
 	var user User
 	var avatarUpdatedAt *time.Time
+	var pwHash string
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, username, display_name, avatar_color, avatar_updated_at, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
+		SELECT id, username, display_name, avatar_color, avatar_updated_at, password_hash, role, is_active, global_sharing_enabled, sharing_paused_until, created_at
 		FROM users WHERE id = $1
 	`, userID).Scan(
-		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &user.Role,
+		&user.ID, &user.Username, &user.DisplayName, &user.AvatarColor, &avatarUpdatedAt, &pwHash, &user.Role,
 		&user.IsActive, &user.GlobalSharingEnabled, &user.SharingPausedUntil, &user.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	user.AvatarURL = FormatAvatarURL(user.ID, avatarUpdatedAt)
+	user.HasPassword = pwHash != ""
 	return &user, err
 }
 

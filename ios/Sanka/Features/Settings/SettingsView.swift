@@ -390,15 +390,32 @@ struct SettingsView: View {
             Text("This permanently deletes all of your recorded walking and driving paths from the server.")
         }
         .alert("Permanently Delete Account?", isPresented: $showDeleteAccount) {
-            SecureField("Enter your password", text: $deletePassword)
+            if vm.currentUser?.hasPassword ?? true {
+                SecureField("Enter your password", text: $deletePassword)
+            } else {
+                TextField("Type DELETE to confirm", text: $deletePassword)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+            }
             Button("Cancel", role: .cancel) { deletePassword = "" }
             Button("Delete Forever", role: .destructive) {
-                let pw = deletePassword
+                let input = deletePassword
+                let hasPw = vm.currentUser?.hasPassword ?? true
                 deletePassword = ""
-                Task { _ = await vm.deleteAccount(password: pw) }
+                Task {
+                    if hasPw {
+                        _ = await vm.deleteAccount(password: input)
+                    } else {
+                        _ = await vm.deleteAccount(password: "", confirm: input)
+                    }
+                }
             }
         } message: {
-            Text("This permanently erases your account, profile photo, location history, Bubbles, and chats. Active App Store subscriptions should also be canceled in iOS Settings > Apple Account > Subscriptions.")
+            Text(
+                (vm.currentUser?.hasPassword ?? true)
+                    ? "Enter your password to permanently erase your account, profile photo, location history, Bubbles, and chats. Active App Store subscriptions should also be canceled in iOS Settings > Apple Account > Subscriptions."
+                    : "Type DELETE to permanently erase your account, profile photo, location history, Bubbles, and chats. Active App Store subscriptions should also be canceled in iOS Settings > Apple Account > Subscriptions."
+            )
         }
     }
 

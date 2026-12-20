@@ -72,6 +72,8 @@ data class SankaUiState(
     val serverVersion: String = "",
     val registrationMode: String = "invite_only",
     val billingEnabled: Boolean = false,
+    val oauthProviders: List<String> = emptyList(),
+    val googleClientId: String = "",
     val pendingInviteToken: String = "",
     val isAuthenticated: Boolean = false,
     val currentUser: UserDto? = null,
@@ -629,7 +631,9 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         serverInitialized = status.initialized,
                         serverVersion = status.version,
                         registrationMode = status.registrationMode,
-                        billingEnabled = status.billingEnabled
+                        billingEnabled = status.billingEnabled,
+                        oauthProviders = status.oauthProviders,
+                        googleClientId = status.googleClientId
                     )
                 }
             }.onFailure { err ->
@@ -666,6 +670,50 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAuthError(message: String) {
+        _state.update { it.copy(isLoading = false, errorMessage = message) }
+    }
+
+    fun signInWithOAuth(
+        provider: String,
+        idToken: String,
+        displayName: String? = null,
+        inviteToken: String? = null
+    ) {
+        val cleanInvite = inviteToken?.takeIf { it.isNotBlank() }?.let {
+            com.sanka.app.ui.components.extractInviteToken(it)
+        } ?: ""
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            runCatching {
+                repo.apiFor(_state.value.serverUrl).signInWithOAuth(
+                    OAuthSignInRequest(
+                        provider = provider,
+                        idToken = idToken,
+                        displayName = displayName.orEmpty().trim(),
+                        inviteToken = cleanInvite,
+                        deviceId = repo.store.deviceId
+                    )
+                )
+            }.onSuccess { pair ->
+                repo.persistAuth(_state.value.serverUrl, pair)
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isAuthenticated = true,
+                        currentUser = pair.user,
+                        pendingInviteToken = "",
+                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        setupWizardInitialStep = 0
+                    )
+                }
+                refreshAll()
+            }.onFailure { err ->
+                _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Sign-in failed")) }
+            }
+        }
+    }
+
     fun registerOpen(username: String, displayName: String, password: String) {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
@@ -691,11 +739,11 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteAccount(password: String) {
+    fun deleteAccount(password: String, confirm: String = "") {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
             runCatching {
-                repo.apiFor().deleteAccount(DeleteAccountRequest(password))
+                repo.apiFor().deleteAccount(DeleteAccountRequest(password = password, confirm = confirm))
             }.onSuccess {
                 LocationForegroundService.stop(app)
                 historyCache.clear()

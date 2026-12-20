@@ -14,6 +14,9 @@ interface SankaApi {
     @POST("api/v1/auth/register")
     suspend fun registerOpen(@Body body: RegisterOpenRequest): TokenPairResponse
 
+    @POST("api/v1/auth/oauth")
+    suspend fun signInWithOAuth(@Body body: OAuthSignInRequest): TokenPairResponse
+
     @GET("api/v1/invites/{token}/preview")
     suspend fun previewInvite(@Path("token") token: String): InvitePreviewResponse
 
