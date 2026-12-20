@@ -14,17 +14,29 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sanka.app.data.model.AdminInviteDto
+import com.sanka.app.data.model.AdminUserDto
 import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
+
+private enum class AdminSection(val label: String) {
+    OVERVIEW("Overview"),
+    USERS("Users"),
+    INVITES("Invites"),
+    CONFIG("Config")
+}
 
 @Composable
 fun AdminScreen(
@@ -35,12 +47,34 @@ fun AdminScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
+    var section by remember { mutableStateOf(AdminSection.OVERVIEW) }
     var label by remember { mutableStateOf("") }
     var ttlHours by remember { mutableIntStateOf(72) }
+    var userSearch by remember { mutableStateOf("") }
     var showClearMenu by remember { mutableStateOf(false) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
+    var confirmClearLogs by remember { mutableStateOf(false) }
     var confirmDeleteActive by remember { mutableStateOf<AdminInviteDto?>(null) }
+
+    var showCreateUser by remember { mutableStateOf(false) }
+    var newUsername by remember { mutableStateOf("") }
+    var newDisplayName by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var newRole by remember { mutableStateOf("member") }
+
+    var planTarget by remember { mutableStateOf<AdminUserDto?>(null) }
+    var resetPwTarget by remember { mutableStateOf<AdminUserDto?>(null) }
+    var resetPwInput by remember { mutableStateOf("") }
+    var deleteUserTarget by remember { mutableStateOf<AdminUserDto?>(null) }
+
     val inactiveCount = state.adminInvites.count { it.isInactive() }
+    val filteredUsers = remember(state.adminUsers, userSearch) {
+        val q = userSearch.trim().lowercase()
+        if (q.isEmpty()) state.adminUsers
+        else state.adminUsers.filter { it.username.lowercase().contains(q) || it.displayName.lowercase().contains(q) }
+    }
+
+    LaunchedEffect(Unit) { vm.loadAdminData() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -49,263 +83,539 @@ fun AdminScreen(
     ) {
         if (onBack != null) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to settings")
                     }
-                    Text("Admin Console", style = MaterialTheme.typography.titleLarge)
+                    Text("Admin Console", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { vm.loadAdminData() }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh admin data")
+                    }
                 }
             }
         }
         item {
             SankaRadarHeroCard(
                 title = "Admin Console",
-                subtitle = "Zero-trust user invites & accounts — locations stay strictly private unless shared in a group",
+                subtitle = "Zero-trust server health, accounts, plans & audit logs — zero GPS visibility",
                 icon = Icons.Rounded.AdminPanelSettings,
-                badgeText = "${state.adminUsers.size} users"
+                badgeText = state.adminOverview?.version?.takeIf { it.isNotBlank() }?.let { "v$it" } ?: "${state.adminUsers.size} users"
             )
         }
 
-        // User Creation Link Generator
+        // Section Selector Chips
         item {
-            SankaCard {
-                Text("Generate User Creation Link", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    label = { Text("Note / Recipient Label (optional)") },
-                    placeholder = { Text("e.g. Marco's iPhone") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(24 to "24h", 72 to "3 days", 168 to "7 days").forEach { (hrs, text) ->
-                        FilterChip(
-                            selected = ttlHours == hrs,
-                            onClick = { ttlHours = hrs },
-                            label = { Text(text) },
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AdminSection.entries.forEach { sec ->
+                    FilterChip(
+                        selected = section == sec,
+                        onClick = { section = sec },
+                        label = {
+                            Text(sec.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        when (section) {
+            AdminSection.OVERVIEW -> {
+                val ov = state.adminOverview
+                val stats = ov?.stats
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AdminStatTile(
+                                title = "Users",
+                                value = "${stats?.totalUsers ?: state.adminUsers.size}",
+                                subtitle = "+${stats?.newUsers7d ?: 0} last 7d",
+                                icon = Icons.Rounded.People,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AdminStatTile(
+                                title = "Online Now",
+                                value = "${ov?.onlineWsUsers ?: 0}",
+                                subtitle = "Live WebSockets",
+                                icon = Icons.Rounded.Sensors,
+                                tint = SankaColors.ActivityWalking,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AdminStatTile(
+                                title = "Pro & Circle",
+                                value = "${stats?.totalActiveSubs ?: 0}",
+                                subtitle = "${stats?.proIndividualSubs ?: 0} Pro • ${stats?.proCircleSubs ?: 0} Circle",
+                                icon = Icons.Rounded.Star,
+                                tint = Color(0xFF4F46E5),
+                                modifier = Modifier.weight(1f)
+                            )
+                            AdminStatTile(
+                                title = "Groups / Bubbles",
+                                value = "${stats?.totalGroups ?: 0} / ${stats?.totalBubbles ?: 0}",
+                                subtitle = "${stats?.activeInvites ?: 0} active invites",
+                                icon = Icons.Rounded.Hub,
+                                tint = Color(0xFF8B5CF6),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                if (ov != null) {
+                    item {
+                        SankaCard {
+                            Text("Live Services & Gateways", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ServiceStatusRow("APNs iOS Push", ov.apnsEnabled, "Active", "Not Configured")
+                                ServiceStatusRow("FCM Android Push", ov.fcmEnabled, "Active", "WS Only")
+                                ServiceStatusRow("Redis Pub/Sub", ov.redisConnected, "Connected", "Local")
+                                ServiceStatusRow("Sign in with Apple", ov.oauthProviders.contains("apple"), "Enabled", "Disabled")
+                                ServiceStatusRow("Sign in with Google", ov.oauthProviders.contains("google"), "Enabled", "Disabled")
+                                ServiceStatusRow("Cloud Billing", ov.billingEnabled, "Enabled", "Unlimited")
+                            }
+                        }
+                    }
+                }
+                item {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SankaPrimaryButton(
+                            text = "Create User",
+                            icon = Icons.Rounded.PersonAdd,
+                            onClick = { showCreateUser = true },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SankaSecondaryButton(
+                            text = "New Invite",
+                            icon = Icons.Rounded.AddLink,
+                            onClick = { section = AdminSection.INVITES },
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                SankaPrimaryButton(
-                    text = "Create User Creation Link",
-                    icon = Icons.Rounded.AddLink,
-                    onClick = {
-                        vm.createAdminInvite(label, ttlHours, maxUses = 1)
-                        label = ""
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+            }
 
-                val latest = state.latestCreatedInvite
-                if (latest != null) {
-                    val base = state.serverUrl.trim().trimEnd('/')
-                    val resolvedInviteUrl = when {
-                        latest.token.isNotBlank() && base.isNotBlank() -> "$base/invite/${latest.token}"
-                        latest.inviteUrl.isNotBlank() && base.isNotBlank() -> {
-                            val tok = extractInviteToken(latest.inviteUrl)
-                            if (tok.isNotBlank()) "$base/invite/$tok" else latest.inviteUrl
-                        }
-                        else -> latest.inviteUrl
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(14.dp))
-                    Column(
+            AdminSection.USERS -> {
+                item {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        QrCodeImage(content = resolvedInviteUrl, size = 172.dp)
-                        Text(latest.shortCode, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            resolvedInviteUrl,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        OutlinedTextField(
+                            value = userSearch,
+                            onValueChange = { userSearch = it },
+                            placeholder = { Text("Search users...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
                         )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SankaSecondaryButton(
-                                text = "Copy Link",
-                                icon = Icons.Rounded.ContentCopy,
-                                onClick = { clipboard.setText(AnnotatedString(resolvedInviteUrl)) },
-                                modifier = Modifier.weight(1f)
+                        FilledIconButton(
+                            onClick = { showCreateUser = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.PersonAdd, contentDescription = "Create User")
+                        }
+                    }
+                }
+                items(filteredUsers, key = { it.id }) { u ->
+                    val isSelf = u.id == state.currentUser?.id
+                    var menuOpen by remember { mutableStateOf(false) }
+                    SankaCard(padding = 13.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            MemberAvatar(
+                                displayName = u.displayName,
+                                colorHex = u.avatarColor,
+                                avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, u.avatarUrl),
+                                size = 40.dp
                             )
-                            SankaPrimaryButton(
-                                text = "Share Link",
-                                icon = Icons.Rounded.Share,
-                                onClick = {
-                                    val share = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(
-                                            Intent.EXTRA_TEXT,
-                                            "Create your Sanka account here:\n$resolvedInviteUrl\n\nOr enter code: ${latest.shortCode}"
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(u.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (u.role == "admin") AdminChip("Admin", MaterialTheme.colorScheme.primary)
+                                    if (!u.isActive) AdminChip("Suspended", MaterialTheme.colorScheme.error)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("@${u.username}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (u.subscriptionTier == "pro_circle") AdminChip("Circle", Color(0xFF8B5CF6))
+                                    else if (u.subscriptionTier == "pro_individual") AdminChip("Pro", Color(0xFF4F46E5))
+                                }
+                            }
+                            Box {
+                                IconButton(onClick = { menuOpen = true }) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "User actions")
+                                }
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Manage Plan") },
+                                        leadingIcon = { Icon(Icons.Rounded.Star, contentDescription = null) },
+                                        onClick = { menuOpen = false; planTarget = u }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Reset Password") },
+                                        leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                                        onClick = { menuOpen = false; resetPwInput = ""; resetPwTarget = u }
+                                    )
+                                    if (!isSelf) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (u.role == "admin") "Remove Admin" else "Promote to Admin") },
+                                            leadingIcon = { Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null) },
+                                            onClick = { menuOpen = false; vm.adminSetUserRole(u.id, if (u.role == "admin") "member" else "admin") }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (u.isActive) "Suspend Account" else "Reactivate Account") },
+                                            leadingIcon = { Icon(if (u.isActive) Icons.Rounded.Block else Icons.Rounded.CheckCircle, contentDescription = null) },
+                                            onClick = { menuOpen = false; vm.setUserActive(u.id, !u.isActive) }
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text("Delete Account", color = MaterialTheme.colorScheme.error) },
+                                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                            onClick = { menuOpen = false; deleteUserTarget = u }
                                         )
                                     }
-                                    context.startActivity(Intent.createChooser(share, "Send Sanka Invite Link"))
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Active & Past Invite Links
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Invite Links (${state.adminInvites.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                if (state.adminInvites.isNotEmpty()) {
-                    Box {
-                        TextButton(onClick = { showClearMenu = true }) {
-                            Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Clear")
-                        }
-                        DropdownMenu(expanded = showClearMenu, onDismissRequest = { showClearMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Clear used & expired ($inactiveCount)") },
-                                leadingIcon = { Icon(Icons.Rounded.AutoDelete, contentDescription = null) },
-                                enabled = inactiveCount > 0,
-                                onClick = {
-                                    showClearMenu = false
-                                    vm.clearAdminInvites(onlyInactive = true)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Delete all links", color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                onClick = {
-                                    showClearMenu = false
-                                    confirmDeleteAll = true
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        if (state.adminInvites.isEmpty()) {
-            item {
-                Text(
-                    "No invite links. Create one above to add someone to Sanka.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        items(state.adminInvites, key = { it.id }) { inv ->
-            val status = inv.statusLabel()
-            val statusColor = when (status) {
-                "Active" -> SankaColors.ActivityWalking
-                "Redeemed" -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            SankaCard(padding = 12.dp, modifier = Modifier.animateItem()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            if (inv.label.isNotBlank()) "${inv.shortCode} • ${inv.label}" else inv.shortCode,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            AdminSection.INVITES -> {
+                item {
+                    SankaCard {
+                        Text("Generate User Creation Link", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = label,
+                            onValueChange = { label = it },
+                            label = { Text("Note / Recipient Label (optional)") },
+                            placeholder = { Text("e.g. Marco's iPhone") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = statusColor.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.30f))
-                            ) {
-                                Text(
-                                    status,
-                                    color = statusColor,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        Spacer(Modifier.height(10.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(24 to "24h", 72 to "3 days", 168 to "7 days").forEach { (hrs, text) ->
+                                FilterChip(
+                                    selected = ttlHours == hrs,
+                                    onClick = { ttlHours = hrs },
+                                    label = { Text(text) },
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                            Text(
-                                "Used ${inv.useCount}/${inv.maxUses}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        SankaPrimaryButton(
+                            text = "Create User Creation Link",
+                            icon = Icons.Rounded.AddLink,
+                            onClick = {
+                                vm.createAdminInvite(label, ttlHours, maxUses = 1)
+                                label = ""
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        val latest = state.latestCreatedInvite
+                        if (latest != null) {
+                            val base = state.serverUrl.trim().trimEnd('/')
+                            val resolvedInviteUrl = when {
+                                latest.token.isNotBlank() && base.isNotBlank() -> "$base/invite/${latest.token}"
+                                latest.inviteUrl.isNotBlank() && base.isNotBlank() -> {
+                                    val tok = extractInviteToken(latest.inviteUrl)
+                                    if (tok.isNotBlank()) "$base/invite/$tok" else latest.inviteUrl
+                                }
+                                else -> latest.inviteUrl
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            HorizontalDivider()
+                            Spacer(Modifier.height(14.dp))
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                QrCodeImage(content = resolvedInviteUrl, size = 172.dp)
+                                Text(latest.shortCode, style = MaterialTheme.typography.titleMedium)
+                                Text(resolvedInviteUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SankaSecondaryButton(
+                                        text = "Copy Link",
+                                        icon = Icons.Rounded.ContentCopy,
+                                        onClick = { clipboard.setText(AnnotatedString(resolvedInviteUrl)) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SankaPrimaryButton(
+                                        text = "Share Link",
+                                        icon = Icons.Rounded.Share,
+                                        onClick = {
+                                            val share = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, "Create your Sanka account here:\n$resolvedInviteUrl\n\nOr enter code: ${latest.shortCode}")
+                                            }
+                                            context.startActivity(Intent.createChooser(share, "Send Sanka Invite Link"))
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
                     }
-                    if (status == "Active") {
-                        IconButton(onClick = { vm.revokeAdminInvite(inv.id) }) {
-                            Icon(Icons.Rounded.Block, contentDescription = "Revoke invite", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                item {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Invite Links (${state.adminInvites.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        if (state.adminInvites.isNotEmpty()) {
+                            Box {
+                                TextButton(onClick = { showClearMenu = true }) {
+                                    Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Clear")
+                                }
+                                DropdownMenu(expanded = showClearMenu, onDismissRequest = { showClearMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Clear used & expired ($inactiveCount)") },
+                                        leadingIcon = { Icon(Icons.Rounded.AutoDelete, contentDescription = null) },
+                                        enabled = inactiveCount > 0,
+                                        onClick = { showClearMenu = false; vm.clearAdminInvites(onlyInactive = true) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete all links", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = { showClearMenu = false; confirmDeleteAll = true }
+                                    )
+                                }
+                            }
                         }
                     }
-                    IconButton(onClick = {
-                        if (status == "Active") confirmDeleteActive = inv else vm.deleteAdminInvite(inv.id)
-                    }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete invite", tint = MaterialTheme.colorScheme.error)
+                }
+                items(state.adminInvites, key = { it.id }) { inv ->
+                    val status = inv.statusLabel()
+                    val statusColor = when (status) {
+                        "Active" -> SankaColors.ActivityWalking
+                        "Redeemed" -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    SankaCard(padding = 12.dp, modifier = Modifier.animateItem()) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    if (inv.label.isNotBlank()) "${inv.shortCode} • ${inv.label}" else inv.shortCode,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AdminChip(status, statusColor)
+                                    Text("Used ${inv.useCount}/${inv.maxUses}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (status == "Active") {
+                                IconButton(onClick = { vm.revokeAdminInvite(inv.id) }) {
+                                    Icon(Icons.Rounded.Block, contentDescription = "Revoke invite", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            IconButton(onClick = {
+                                if (status == "Active") confirmDeleteActive = inv else vm.deleteAdminInvite(inv.id)
+                            }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete invite", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        // Identity-only Users List
-        item {
-            Text("Accounts (${state.adminUsers.size})", style = MaterialTheme.typography.titleMedium)
-        }
-        items(state.adminUsers, key = { it.id }) { u ->
-            SankaCard(padding = 14.dp) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    MemberAvatar(
-                        displayName = u.displayName,
-                        colorHex = u.avatarColor,
-                        avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, u.avatarUrl),
-                        size = 38.dp
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(u.displayName, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "@${u.username} • ${u.role}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            AdminSection.CONFIG -> {
+                val ov = state.adminOverview
+                if (ov != null) {
+                    item {
+                        SankaCard {
+                            Text("Server Controls", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(10.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Allow Username Sign-Up on Cloud", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("Off by default so Cloud users sign in with Google/Apple", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = ov.allowPasswordSignup, onCheckedChange = { vm.adminUpdateSettings(allowPasswordSignup = it) })
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Allow One-Time Username Change", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("Lets users rename @username once in Settings", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = ov.allowUsernameChange, onCheckedChange = { vm.adminUpdateSettings(allowUsernameChange = it) })
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text("Auto-Clear Activity Logs", style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.height(6.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(7 to "7d", 30 to "30d", 90 to "90d", 0 to "Never").forEach { (days, lbl) ->
+                                    FilterChip(
+                                        selected = ov.auditLogRetentionDays == days,
+                                        onClick = { vm.adminUpdateSettings(auditLogRetentionDays = days) },
+                                        label = { Text(lbl) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
                     }
-                    if (u.id != state.currentUser?.id) {
-                        Switch(
-                            checked = u.isActive,
-                            onCheckedChange = { active -> vm.setUserActive(u.id, active) }
-                        )
+                }
+                item {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Activity Logs (${state.adminLogs.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        if (state.adminLogs.isNotEmpty()) {
+                            TextButton(onClick = { confirmClearLogs = true }) {
+                                Text("Clear All", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+                items(state.adminLogs, key = { it.id }) { log ->
+                    SankaCard(padding = 12.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AdminChip(log.action, MaterialTheme.colorScheme.primary)
+                                Text("@${log.actorUsername}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                if (log.targetLabel.isNotBlank()) {
+                                    Text("→ ${log.targetLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (log.details.isNotBlank()) {
+                                Text(log.details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }
         }
     }
+
+    if (showCreateUser) {
+        AlertDialog(
+            onDismissRequest = { showCreateUser = false },
+            title = { Text("Create New User") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = newUsername, onValueChange = { newUsername = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = newDisplayName, onValueChange = { newDisplayName = it }, label = { Text("Display Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = newPassword, onValueChange = { newPassword = it }, label = { Text("Password (min 8 chars)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = newRole == "member", onClick = { newRole = "member" }, label = { Text("Member") })
+                        FilterChip(selected = newRole == "admin", onClick = { newRole = "admin" }, label = { Text("Admin") })
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = newUsername.length >= 3 && newDisplayName.isNotBlank() && newPassword.length >= 8,
+                    onClick = {
+                        vm.adminCreateUser(newUsername, newDisplayName, newPassword, newRole)
+                        newUsername = ""; newDisplayName = ""; newPassword = ""; newRole = "member"
+                        showCreateUser = false
+                    }
+                ) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showCreateUser = false }) { Text("Cancel") } }
+        )
+    }
+
+    planTarget?.let { u ->
+        AlertDialog(
+            onDismissRequest = { planTarget = null },
+            title = { Text("Manage Plan (@${u.username})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SankaSecondaryButton(text = "Grant Pro (30 days)", onClick = { vm.adminSetSubscription(u.id, "pro_individual", 30); planTarget = null }, modifier = Modifier.fillMaxWidth())
+                    SankaSecondaryButton(text = "Grant Pro (1 year)", onClick = { vm.adminSetSubscription(u.id, "pro_individual", 365); planTarget = null }, modifier = Modifier.fillMaxWidth())
+                    SankaSecondaryButton(text = "Grant Circle Pass (30 days)", onClick = { vm.adminSetSubscription(u.id, "pro_circle", 30); planTarget = null }, modifier = Modifier.fillMaxWidth())
+                    SankaSecondaryButton(text = "Grant Lifetime Pro", onClick = { vm.adminSetSubscription(u.id, "pro_individual", 0); planTarget = null }, modifier = Modifier.fillMaxWidth())
+                    SankaSecondaryButton(text = "Revoke Manual Plan (Free)", tint = MaterialTheme.colorScheme.error, onClick = { vm.adminSetSubscription(u.id, "free", 0); planTarget = null }, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = { TextButton(onClick = { planTarget = null }) { Text("Close") } }
+        )
+    }
+
+    resetPwTarget?.let { u ->
+        AlertDialog(
+            onDismissRequest = { resetPwTarget = null },
+            title = { Text("Reset Password (@${u.username})") },
+            text = {
+                OutlinedTextField(
+                    value = resetPwInput,
+                    onValueChange = { resetPwInput = it },
+                    label = { Text("New Password (min 8 chars)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = resetPwInput.length >= 8,
+                    onClick = {
+                        vm.adminResetPassword(u.id, resetPwInput)
+                        resetPwInput = ""
+                        resetPwTarget = null
+                    }
+                ) { Text("Reset") }
+            },
+            dismissButton = { TextButton(onClick = { resetPwTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    deleteUserTarget?.let { u ->
+        AlertDialog(
+            onDismissRequest = { deleteUserTarget = null },
+            title = { Text("Delete @${u.username}?") },
+            text = { Text("This signs @${u.username} out immediately and permanently erases their account and history.") },
+            confirmButton = {
+                TextButton(onClick = { vm.adminDeleteUser(u.id); deleteUserTarget = null }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleteUserTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (confirmClearLogs) {
+        AlertDialog(
+            onDismissRequest = { confirmClearLogs = false },
+            title = { Text("Clear all activity logs?") },
+            text = { Text("This removes every recorded admin audit log from the server.") },
+            confirmButton = {
+                TextButton(onClick = { confirmClearLogs = false; vm.adminClearLogs() }) {
+                    Text("Clear All", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearLogs = false }) { Text("Cancel") } }
+        )
+    }
+
     if (confirmDeleteAll) {
         AlertDialog(
             onDismissRequest = { confirmDeleteAll = false },
             icon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("Delete all invite links?") },
-            text = { Text("Every user creation link and code is removed, including active ones. People who haven't signed up yet will need a new link.") },
+            text = { Text("Every user creation link and code is removed, including active ones.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmDeleteAll = false
-                    vm.clearAdminInvites(onlyInactive = false)
-                }) { Text("Delete all", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { confirmDeleteAll = false; vm.clearAdminInvites(onlyInactive = false) }) {
+                    Text("Delete all", color = MaterialTheme.colorScheme.error)
+                }
             },
             dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text("Cancel") } }
         )
@@ -317,12 +627,62 @@ fun AdminScreen(
             title = { Text("Delete active link?") },
             text = { Text("${inv.shortCode} still works. Deleting it stops anyone from using it to create an account.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmDeleteActive = null
-                    vm.deleteAdminInvite(inv.id)
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { confirmDeleteActive = null; vm.deleteAdminInvite(inv.id) }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
             },
             dismissButton = { TextButton(onClick = { confirmDeleteActive = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun AdminStatTile(
+    title: String,
+    value: String,
+    subtitle: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = tint.copy(alpha = 0.11f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.24f))
+    ) {
+        Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                Text(title, style = MaterialTheme.typography.labelMedium, color = tint, fontWeight = FontWeight.SemiBold)
+            }
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun ServiceStatusRow(name: String, active: Boolean, activeLabel: String, inactiveLabel: String) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        AdminChip(if (active) activeLabel else inactiveLabel, if (active) SankaColors.ActivityWalking else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun AdminChip(text: String, color: Color) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = color.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.28f))
+    ) {
+        Text(
+            text = text,
+            color = color,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
         )
     }
 }

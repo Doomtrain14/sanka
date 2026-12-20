@@ -134,6 +134,10 @@ struct AdminUserDto: Codable, Identifiable {
     let avatarURL: String?
     let role: String
     let isActive: Bool
+    let authProviders: [String]?
+    let subscriptionTier: String?
+    let subscriptionProvider: String?
+    let subscriptionExpiresAt: String?
     let createdAt: String
 
     enum CodingKeys: String, CodingKey {
@@ -142,12 +146,99 @@ struct AdminUserDto: Codable, Identifiable {
         case avatarColor = "avatar_color"
         case avatarURL = "avatar_url"
         case isActive = "is_active"
+        case authProviders = "auth_providers"
+        case subscriptionTier = "subscription_tier"
+        case subscriptionProvider = "subscription_provider"
+        case subscriptionExpiresAt = "subscription_expires_at"
         case createdAt = "created_at"
     }
 }
 
 struct AdminUsersListResponse: Codable {
     let users: [AdminUserDto]
+}
+
+struct AdminOverviewStatsDto: Codable {
+    let totalUsers: Int
+    let activeUsers: Int
+    let disabledUsers: Int
+    let adminUsers: Int
+    let newUsers7d: Int
+    let proIndividualSubs: Int
+    let proCircleSubs: Int
+    let totalActiveSubs: Int
+    let totalGroups: Int
+    let totalBubbles: Int
+    let activeInvites: Int
+
+    enum CodingKeys: String, CodingKey {
+        case totalUsers = "total_users"
+        case activeUsers = "active_users"
+        case disabledUsers = "disabled_users"
+        case adminUsers = "admin_users"
+        case newUsers7d = "new_users_7d"
+        case proIndividualSubs = "pro_individual_subs"
+        case proCircleSubs = "pro_circle_subs"
+        case totalActiveSubs = "total_active_subs"
+        case totalGroups = "total_groups"
+        case totalBubbles = "total_bubbles"
+        case activeInvites = "active_invites"
+    }
+}
+
+struct AdminOverviewResponse: Codable {
+    let version: String
+    let registrationMode: String
+    let allowPasswordSignup: Bool
+    let allowUsernameChange: Bool
+    let billingEnabled: Bool
+    let oauthProviders: [String]
+    let apnsEnabled: Bool
+    let fcmEnabled: Bool
+    let redisConnected: Bool
+    let onlineWsUsers: Int
+    let auditLogRetentionDays: Int
+    let stats: AdminOverviewStatsDto
+
+    enum CodingKeys: String, CodingKey {
+        case version, stats
+        case registrationMode = "registration_mode"
+        case allowPasswordSignup = "allow_password_signup"
+        case allowUsernameChange = "allow_username_change"
+        case billingEnabled = "billing_enabled"
+        case oauthProviders = "oauth_providers"
+        case apnsEnabled = "apns_enabled"
+        case fcmEnabled = "fcm_enabled"
+        case redisConnected = "redis_connected"
+        case onlineWsUsers = "online_ws_users"
+        case auditLogRetentionDays = "audit_log_retention_days"
+    }
+}
+
+struct AdminAuditLogDto: Codable, Identifiable {
+    let id: String
+    let actorUsername: String
+    let action: String
+    let targetLabel: String?
+    let details: String?
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, action, details
+        case actorUsername = "actor_username"
+        case targetLabel = "target_label"
+        case createdAt = "created_at"
+    }
+}
+
+struct AdminLogsResponse: Codable {
+    let logs: [AdminAuditLogDto]
+    let auditLogRetentionDays: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case logs
+        case auditLogRetentionDays = "audit_log_retention_days"
+    }
 }
 
 struct GroupDto: Codable, Identifiable, Hashable {

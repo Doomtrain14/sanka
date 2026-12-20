@@ -198,9 +198,25 @@ struct OnboardingView: View {
                                                     await vm.signInWithGoogle(inviteToken: authMode == .invite ? inviteToken : nil)
                                                 }
                                             } label: {
-                                                Label("Continue with Google", systemImage: "globe")
+                                                HStack(spacing: 10) {
+                                                    GoogleGMarkView(size: 19)
+                                                    Text("Continue with Google")
+                                                        .font(.system(size: 16, weight: .semibold))
+                                                }
+                                                .foregroundStyle(isDark ? Color.white : Color(red: 0.06, green: 0.09, blue: 0.16))
+                                                .frame(maxWidth: .infinity)
+                                                .frame(height: 46)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .fill(isDark ? Color(.secondarySystemBackground) : Color.white)
+                                                )
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .stroke(Color(.separator), lineWidth: 1)
+                                                )
                                             }
-                                            .buttonStyle(SankaSecondaryButtonStyle())
+                                            .buttonStyle(.plain)
+                                            .disabled(vm.isLoading)
                                         }
 
                                         HStack(spacing: 10) {
@@ -383,6 +399,42 @@ struct OnboardingView: View {
             .padding(12)
             .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+    }
+}
+
+/// Official 4-color Google "G" vector logo rendered natively via SwiftUI Canvas.
+private struct GoogleGMarkView: View {
+    let size: CGFloat
+
+    var body: some View {
+            Canvas { ctx, sz in
+                let s = min(sz.width, sz.height)
+                let center = CGPoint(x: sz.width / 2, y: sz.height / 2)
+                let strokeW = s * 0.21
+                let r = (s - strokeW) / 2
+
+                func arc(from startDeg: Double, to endDeg: Double, color: Color) {
+                    var p = Path()
+                    p.addArc(center: center, radius: r, startAngle: .degrees(startDeg), endAngle: .degrees(endDeg), clockwise: false)
+                    ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: strokeW, lineCap: .butt))
+                }
+
+                // Red (top-left to top-right), Yellow (left), Green (bottom), Blue (right + horizontal bar)
+                arc(from: -145, to: -42, color: Color(red: 0.918, green: 0.263, blue: 0.208))
+                arc(from: 138, to: 218, color: Color(red: 0.984, green: 0.737, blue: 0.020))
+                arc(from: 36, to: 142, color: Color(red: 0.204, green: 0.659, blue: 0.325))
+                arc(from: -6, to: 42, color: Color(red: 0.259, green: 0.522, blue: 0.957))
+
+                let barRect = CGRect(
+                    x: center.x - s * 0.01,
+                    y: center.y - strokeW * 0.48,
+                    width: r + strokeW * 0.48,
+                    height: strokeW * 0.96
+                )
+                ctx.fill(Path(barRect), with: .color(Color(red: 0.259, green: 0.522, blue: 0.957)))
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

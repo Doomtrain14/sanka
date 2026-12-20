@@ -142,6 +142,10 @@ data class AdminUserDto(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     val role: String,
     @SerialName("is_active") val isActive: Boolean,
+    @SerialName("auth_providers") val authProviders: List<String> = emptyList(),
+    @SerialName("subscription_tier") val subscriptionTier: String = "free",
+    @SerialName("subscription_provider") val subscriptionProvider: String = "",
+    @SerialName("subscription_expires_at") val subscriptionExpiresAt: String? = null,
     @SerialName("created_at") val createdAt: String = ""
 )
 
@@ -149,7 +153,81 @@ data class AdminUserDto(
 data class AdminUsersListResponse(val users: List<AdminUserDto> = emptyList())
 
 @Serializable
-data class SetUserActiveRequest(@SerialName("is_active") val isActive: Boolean)
+data class SetUserActiveRequest(
+    @SerialName("is_active") val isActive: Boolean? = null,
+    val role: String? = null
+)
+
+@Serializable
+data class AdminCreateUserRequest(
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    val password: String,
+    val role: String = "member"
+)
+
+@Serializable
+data class AdminResetPasswordRequest(val password: String)
+
+@Serializable
+data class AdminSetSubscriptionRequest(
+    val tier: String,
+    @SerialName("duration_days") val durationDays: Int
+)
+
+@Serializable
+data class AdminUpdateSettingsRequest(
+    @SerialName("allow_password_signup") val allowPasswordSignup: Boolean? = null,
+    @SerialName("allow_username_change") val allowUsernameChange: Boolean? = null,
+    @SerialName("audit_log_retention_days") val auditLogRetentionDays: Int? = null
+)
+
+@Serializable
+data class AdminOverviewStatsDto(
+    @SerialName("total_users") val totalUsers: Int = 0,
+    @SerialName("active_users") val activeUsers: Int = 0,
+    @SerialName("disabled_users") val disabledUsers: Int = 0,
+    @SerialName("admin_users") val adminUsers: Int = 0,
+    @SerialName("new_users_7d") val newUsers7d: Int = 0,
+    @SerialName("pro_individual_subs") val proIndividualSubs: Int = 0,
+    @SerialName("pro_circle_subs") val proCircleSubs: Int = 0,
+    @SerialName("total_active_subs") val totalActiveSubs: Int = 0,
+    @SerialName("total_groups") val totalGroups: Int = 0,
+    @SerialName("total_bubbles") val totalBubbles: Int = 0,
+    @SerialName("active_invites") val activeInvites: Int = 0
+)
+
+@Serializable
+data class AdminOverviewResponse(
+    val version: String = "",
+    @SerialName("registration_mode") val registrationMode: String = "invite_only",
+    @SerialName("allow_password_signup") val allowPasswordSignup: Boolean = true,
+    @SerialName("allow_username_change") val allowUsernameChange: Boolean = true,
+    @SerialName("billing_enabled") val billingEnabled: Boolean = false,
+    @SerialName("oauth_providers") val oauthProviders: List<String> = emptyList(),
+    @SerialName("apns_enabled") val apnsEnabled: Boolean = false,
+    @SerialName("fcm_enabled") val fcmEnabled: Boolean = false,
+    @SerialName("redis_connected") val redisConnected: Boolean = false,
+    @SerialName("online_ws_users") val onlineWsUsers: Int = 0,
+    @SerialName("audit_log_retention_days") val auditLogRetentionDays: Int = 30,
+    val stats: AdminOverviewStatsDto = AdminOverviewStatsDto()
+)
+
+@Serializable
+data class AdminAuditLogDto(
+    val id: String,
+    @SerialName("actor_username") val actorUsername: String = "system",
+    val action: String,
+    @SerialName("target_label") val targetLabel: String = "",
+    val details: String = "",
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class AdminLogsResponse(
+    val logs: List<AdminAuditLogDto> = emptyList(),
+    @SerialName("audit_log_retention_days") val auditLogRetentionDays: Int = 30
+)
 
 @Serializable
 data class UpdateGlobalSharingRequest(

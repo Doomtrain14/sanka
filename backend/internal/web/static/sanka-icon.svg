@@ -1,28 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108" shape-rendering="geometricPrecision">
   <defs>
-    <linearGradient id="sankaCoral" x1="30%" y1="0%" x2="75%" y2="100%">
-      <stop offset="0%" stop-color="#F25C50"/>
-      <stop offset="55%" stop-color="#EA4335"/>
-      <stop offset="100%" stop-color="#D13426"/>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EEF5FA"/>
     </linearGradient>
-    <mask id="sPinMask">
-      <rect width="1024" height="1024" fill="#FFFFFF"/>
-      <rect x="440" y="266" width="440" height="144" rx="72" fill="#000000"/>
-      <rect x="140" y="502" width="438" height="132" rx="66" fill="#000000"/>
-    </mask>
+    <linearGradient id="sankaCoral" x1="28%" y1="0%" x2="78%" y2="100%">
+      <stop offset="0%" stop-color="#F6675B"/>
+      <stop offset="52%" stop-color="#EA4335"/>
+      <stop offset="100%" stop-color="#CF2E20"/>
+    </linearGradient>
+    <linearGradient id="eyeBlue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
   </defs>
 
-  <!-- Smaller concentric radar circles tucked behind the larger S-Pin -->
-  <circle cx="512" cy="520" r="306" fill="none" stroke="#448AFF" stroke-opacity="0.26" stroke-width="14"/>
-  <circle cx="512" cy="520" r="218" fill="none" stroke="#EA4335" stroke-opacity="0.20" stroke-width="12"/>
-  <circle cx="808" cy="444" r="28" fill="#448AFF" fill-opacity="0.20"/>
-  <circle cx="808" cy="444" r="16" fill="#448AFF"/>
-  <circle cx="232" cy="652" r="22" fill="#F59E0B" fill-opacity="0.22"/>
-  <circle cx="232" cy="652" r="12" fill="#F59E0B"/>
-  <ellipse cx="512" cy="922" rx="96" ry="22" fill="#EA4335" fill-opacity="0.20"/>
-  <ellipse cx="512" cy="922" rx="46" ry="10" fill="#EA4335" fill-opacity="0.34"/>
+  <!-- Crisp rounded squircle card -->
+  <rect x="2" y="2" width="104" height="104" rx="26" fill="url(#bgGrad)" stroke="#E2E8F0" stroke-width="1.5"/>
 
-  <!-- Larger Coral-Red S-Pin (letter 'S' forming the Map Pin) -->
-  <path mask="url(#sPinMask)" d="M512 112 C356.3 112 230 238.3 230 394 C230 582 396 796 496 896 C505 906 519 906 528 896 C628 796 794 582 794 394 C794 238.3 667.7 112 512 112 Z" fill="url(#sankaCoral)"/>
-  <circle cx="512" cy="338" r="42" fill="#448AFF"/>
+  <!-- Concentric radar rings & orbiting friend beacons -->
+  <circle cx="54" cy="54" r="35" fill="none" stroke="#448AFF" stroke-opacity="0.24" stroke-width="1.6"/>
+  <circle cx="54" cy="54" r="24" fill="none" stroke="#EA4335" stroke-opacity="0.18" stroke-width="1.4"/>
+  <circle cx="85" cy="43" r="4.2" fill="#448AFF" fill-opacity="0.22"/>
+  <circle cx="85" cy="43" r="2.3" fill="#3B82F6"/>
+  <circle cx="24" cy="69" r="3.6" fill="#F59E0B" fill-opacity="0.24"/>
+  <circle cx="24" cy="69" r="2.0" fill="#F59E0B"/>
+
+  <!-- Soft ground shadow -->
+  <ellipse cx="54" cy="87.5" rx="12" ry="2.8" fill="#EA4335" fill-opacity="0.20"/>
+  <ellipse cx="54" cy="87.5" rx="5.8" ry="1.3" fill="#EA4335" fill-opacity="0.34"/>
+
+  <!-- Pure-vector S-Pin (zero mask rasterization) -->
+  <path d="M54,24 C42.8,24 33.8,33.0 33.8,44.2 C33.8,47.2 34.4,50.2 35.4,53.0 L54,53.0 A4.5,4.5 0,1 1,54,62.0 L39.2,62.0 C43.4,69.6 49.4,76.8 52.8,80.2 C53.5,80.9 54.5,80.9 55.2,80.2 C62.6,72.8 74.2,57.6 74.2,44.2 C74.2,44.0 74.2,43.8 74.2,43.6 L54,43.6 A5.0,5.0 0,1 1,54,33.6 L71.8,33.6 C68.0,27.8 61.5,24 54,24 Z" fill="url(#sankaCoral)"/>
+
+  <!-- Blue pin eye -->
+  <circle cx="54" cy="38.6" r="3.6" fill="url(#eyeBlue)"/>
 </svg>

@@ -268,11 +268,9 @@ fun OnboardingScreen(
                                 val scope = rememberCoroutineScope()
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     if (supportsGoogleOAuth) {
-                                        SankaSecondaryButton(
-                                            text = "Continue with Google",
-                                            icon = Icons.Rounded.AccountCircle,
-                                            enabled = !state.isLoading,
+                                        Surface(
                                             onClick = {
+                                                if (state.isLoading) return@Surface
                                                 scope.launch {
                                                     runCatching {
                                                         val googleIdOption = GetGoogleIdOption.Builder()
@@ -302,8 +300,25 @@ fun OnboardingScreen(
                                                     }
                                                 }
                                             },
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (darkTheme) MaterialTheme.colorScheme.surfaceVariant else Color.White,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                GoogleGMark(modifier = Modifier.size(20.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    "Continue with Google",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -465,6 +480,33 @@ fun OnboardingScreen(
                 }
             }
         }
+    }
+}
+
+/** Official 4-color Google "G" vector logo rendered natively via Compose Canvas. */
+@Composable
+private fun GoogleGMark(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val s = size.minDimension
+        val strokeW = s * 0.21f
+        val inset = strokeW / 2f
+        val arcSize = Size(s - strokeW, s - strokeW)
+        val topLeft = Offset((size.width - s) / 2f + inset, (size.height - s) / 2f + inset)
+        val stroke = Stroke(width = strokeW)
+
+        // Red (top), Yellow (left), Green (bottom), Blue (right + crossbar)
+        drawArc(Color(0xFFEA4335), startAngle = -145f, sweepAngle = 103f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
+        drawArc(Color(0xFFFBBC05), startAngle = 138f, sweepAngle = 80f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
+        drawArc(Color(0xFF34A853), startAngle = 36f, sweepAngle = 106f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
+        drawArc(Color(0xFF4285F4), startAngle = -6f, sweepAngle = 48f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
+
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        drawRect(
+            color = Color(0xFF4285F4),
+            topLeft = Offset(cx - s * 0.01f, cy - strokeW * 0.48f),
+            size = Size(s * 0.50f, strokeW * 0.96f)
+        )
     }
 }
 

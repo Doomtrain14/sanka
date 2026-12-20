@@ -128,6 +128,8 @@ data class SankaUiState(
     val adminInvites: List<AdminInviteDto> = emptyList(),
     val latestCreatedInvite: AdminInviteDto? = null,
     val adminUsers: List<AdminUserDto> = emptyList(),
+    val adminOverview: AdminOverviewResponse? = null,
+    val adminLogs: List<AdminAuditLogDto> = emptyList(),
     val latestGroupJoinCode: String? = null,
 
     // Inbox & chat navigation (data lives in SankaInbox)
@@ -1595,10 +1597,97 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun loadAdminData() {
         if (_state.value.currentUser?.role != "admin") return
         viewModelScope.launch {
+            runCatching { repo.apiFor().adminOverview() }
+                .onSuccess { ov -> _state.update { it.copy(adminOverview = ov) } }
             runCatching { repo.apiFor().adminListInvites().invites }
                 .onSuccess { list -> _state.update { it.copy(adminInvites = list) } }
             runCatching { repo.apiFor().adminListUsers().users }
                 .onSuccess { list -> _state.update { it.copy(adminUsers = list) } }
+            runCatching { repo.apiFor().adminListLogs(60).logs }
+                .onSuccess { list -> _state.update { it.copy(adminLogs = list) } }
+        }
+    }
+
+    fun adminCreateUser(username: String, displayName: String, password: String, role: String) {
+        viewModelScope.launch {
+            runCatching {
+                repo.apiFor().adminCreateUser(AdminCreateUserRequest(username.trim(), displayName.trim(), password, role))
+            }.onSuccess { u ->
+                _state.update { it.copy(bannerMessage = "User @${u.username} created") }
+                loadAdminData()
+            }.onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+        }
+    }
+
+    fun adminSetUserRole(userId: String, role: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminSetUserActive(userId, SetUserActiveRequest(role = role)) }
+                .onSuccess {
+                    _state.update { it.copy(bannerMessage = if (role == "admin") "Promoted to Admin" else "Changed to Member") }
+                    loadAdminData()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+        }
+    }
+
+    fun adminResetPassword(userId: String, newPassword: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminResetUserPassword(userId, AdminResetPasswordRequest(newPassword)) }
+                .onSuccess {
+                    _state.update { it.copy(bannerMessage = "Password reset; active sessions signed out") }
+                    loadAdminData()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+        }
+    }
+
+    fun adminSetSubscription(userId: String, tier: String, durationDays: Int) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminSetUserSubscription(userId, AdminSetSubscriptionRequest(tier, durationDays)) }
+                .onSuccess {
+                    _state.update { it.copy(bannerMessage = if (tier == "free") "Manual plan revoked" else "Plan updated") }
+                    loadAdminData()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+        }
+    }
+
+    fun adminDeleteUser(userId: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminDeleteUser(userId) }
+                .onSuccess {
+                    _state.update { it.copy(bannerMessage = "User deleted and signed out") }
+                    loadAdminData()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+        }
+    }
+
+    fun adminUpdateSettings(
+        allowPasswordSignup: Boolean? = null,
+        allowUsernameChange: Boolean? = null,
+        auditLogRetentionDays: Int? = null
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.apiFor().adminUpdateSettings(
+                    AdminUpdateSettingsRequest(allowPasswordSignup, allowUsernameChange, auditLogRetentionDays)
+                )
+            }.onSuccess {
+                _state.update { it.copy(bannerMessage = "Server setting updated") }
+                loadAdminData()
+            }.onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+        }
+    }
+
+    fun adminClearLogs() {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminClearLogs() }
+                .onSuccess {
+                    _state.update { it.copy(bannerMessage = "Activity logs cleared") }
+                    loadAdminData()
+                }
+                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
     }
 

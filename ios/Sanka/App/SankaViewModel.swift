@@ -172,6 +172,8 @@ final class SankaViewModel: ObservableObject {
     @Published var adminInvites: [AdminInviteDto] = []
     @Published var latestCreatedInvite: AdminInviteDto?
     @Published var adminUsers: [AdminUserDto] = []
+    @Published var adminOverview: AdminOverviewResponse?
+    @Published var adminLogs: [AdminAuditLogDto] = []
     @Published var latestGroupJoinCode: String?
     @Published var showAdminConsole = false
 
@@ -1716,11 +1718,103 @@ final class SankaViewModel: ObservableObject {
 
     func loadAdminData() async {
         guard currentUser?.role == "admin" else { return }
+        if let ov: AdminOverviewResponse = try? await api.request("GET", path: "/api/v1/admin/overview") {
+            adminOverview = ov
+        }
         if let res: AdminInvitesListResponse = try? await api.request("GET", path: "/api/v1/admin/invites") {
             adminInvites = res.invites
         }
         if let res: AdminUsersListResponse = try? await api.request("GET", path: "/api/v1/admin/users") {
             adminUsers = res.users
+        }
+        if let res: AdminLogsResponse = try? await api.request("GET", path: "/api/v1/admin/logs?limit=60") {
+            adminLogs = res.logs
+        }
+    }
+
+    func adminCreateUser(username: String, displayName: String, password: String, role: String) async {
+        struct Req: Encodable { let username, display_name, password, role: String }
+        do {
+            let _: AdminUserDto = try await api.request(
+                "POST", path: "/api/v1/admin/users",
+                body: Req(username: username.trimmingCharacters(in: .whitespacesAndNewlines), display_name: displayName.trimmingCharacters(in: .whitespacesAndNewlines), password: password, role: role)
+            )
+            bannerMessage = "User @\(username.trimmingCharacters(in: .whitespacesAndNewlines)) created"
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func adminSetUserRole(id: String, role: String) async {
+        struct Req: Encodable { let role: String }
+        do {
+            let _: AdminUserDto = try await api.request("PATCH", path: "/api/v1/admin/users/\(id)", body: Req(role: role))
+            bannerMessage = role == "admin" ? "Promoted to Admin" : "Changed to Member"
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func adminResetPassword(id: String, password: String) async {
+        struct Req: Encodable { let password: String }
+        do {
+            try await api.requestVoid("POST", path: "/api/v1/admin/users/\(id)/password", body: Req(password: password))
+            bannerMessage = "Password reset; active sessions signed out"
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func adminSetSubscription(id: String, tier: String, durationDays: Int) async {
+        struct Req: Encodable { let tier: String; let duration_days: Int }
+        do {
+            let _: EntitlementsDto = try await api.request("POST", path: "/api/v1/admin/users/\(id)/subscription", body: Req(tier: tier, duration_days: durationDays))
+            bannerMessage = tier == "free" ? "Manual plan revoked" : "Plan updated"
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func adminDeleteUser(id: String) async {
+        do {
+            try await api.requestVoid("DELETE", path: "/api/v1/admin/users/\(id)")
+            bannerMessage = "User deleted"
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func adminUpdateSettings(allowPasswordSignup: Bool? = nil, allowUsernameChange: Bool? = nil, auditLogRetentionDays: Int? = nil) async {
+        struct Req: Encodable {
+            let allow_password_signup: Bool?
+            let allow_username_change: Bool?
+            let audit_log_retention_days: Int?
+        }
+        do {
+            try await api.requestVoid("PATCH", path: "/api/v1/admin/settings", body: Req(
+                allow_password_signup: allowPasswordSignup,
+                allow_username_change: allowUsernameChange,
+                audit_log_retention_days: auditLogRetentionDays
+            ))
+            bannerMessage = "Server setting updated"
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func adminClearLogs() async {
+        do {
+            try await api.requestVoid("DELETE", path: "/api/v1/admin/logs")
+            bannerMessage = "Activity logs cleared"
+            await loadAdminData()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

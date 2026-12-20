@@ -3,12 +3,42 @@ import UIKit
 
 struct AdminView: View {
     @ObservedObject var vm: SankaViewModel
+    @State private var section: AdminSection = .overview
     @State private var label: String = ""
     @State private var ttlHours: Int = 72
+    @State private var userSearch: String = ""
     @State private var confirmDeleteAll = false
+    @State private var confirmClearLogs = false
     @State private var confirmDeleteActive: AdminInviteDto?
 
+    // User management sheets/alerts
+    @State private var showCreateUser = false
+    @State private var newUsername = ""
+    @State private var newDisplayName = ""
+    @State private var newPassword = ""
+    @State private var newRole = "member"
+
+    @State private var resetPwUser: AdminUserDto?
+    @State private var resetPwText = ""
+    @State private var deleteUserTarget: AdminUserDto?
+
+    enum AdminSection: String, CaseIterable, Identifiable {
+        case overview = "Overview"
+        case users = "Users"
+        case invites = "Invites"
+        case config = "Logs & Config"
+        var id: String { rawValue }
+    }
+
     private var inactiveCount: Int { vm.adminInvites.filter { Self.status(of: $0) != "Active" }.count }
+
+    private var filteredUsers: [AdminUserDto] {
+        let q = userSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return vm.adminUsers }
+        return vm.adminUsers.filter {
+            $0.username.lowercased().contains(q) || $0.displayName.lowercased().contains(q)
+        }
+    }
 
     static func status(of inv: AdminInviteDto) -> String {
         if inv.revokedAt != nil { return "Revoked" }
@@ -22,189 +52,63 @@ struct AdminView: View {
             VStack(alignment: .leading, spacing: 14) {
                 SankaRadarHeroCard(
                     title: "Admin Console",
-                    subtitle: "Zero-trust user invites & accounts — locations stay strictly private unless shared in a group",
+                    subtitle: "Zero-trust server health, accounts, plans & audit logs — zero GPS visibility",
                     symbol: "shield.checkered",
-                    badge: "\(vm.adminUsers.count) users"
+                    badge: vm.adminOverview.map { "v\($0.version)" } ?? "\(vm.adminUsers.count) users"
                 )
 
-                SankaCard {
-                    Text("Generate User Creation Link").font(.headline)
-                    TextField("Note / Recipient (optional)", text: $label)
-                        .padding(12)
-                        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
-
-                    Picker("Expiry", selection: $ttlHours) {
-                        Text("24h").tag(24)
-                        Text("3 days").tag(72)
-                        Text("7 days").tag(168)
-                    }
-                    .pickerStyle(.segmented)
-
-                    Button {
-                        let note = label
-                        label = ""
-                        Task { await vm.createAdminInvite(label: note, ttlHours: ttlHours) }
-                    } label: {
-                        Label("Create User Creation Link", systemImage: "link.badge.plus")
-                    }
-                    .buttonStyle(SankaPrimaryButtonStyle())
-
-                    if let inv = vm.latestCreatedInvite {
-                        let resolvedURL: String = {
-                            let base = SankaAPIClient.normalizeServerURL(vm.serverURL)
-                            if let tok = inv.token, !tok.isEmpty, !base.isEmpty {
-                                return "\(base)/invite/\(tok)"
-                            }
-                            if let raw = inv.inviteURL, !raw.isEmpty {
-                                let extracted = SankaFormatting.extractInviteToken(raw)
-                                if !extracted.isEmpty, !base.isEmpty {
-                                    return "\(base)/invite/\(extracted)"
-                                }
-                                return raw
-                            }
-                            return ""
-                        }()
-                        if !resolvedURL.isEmpty {
-                            Divider().padding(.vertical, 6)
-                            VStack(spacing: 10) {
-                                QrCodeView(content: resolvedURL, size: 170)
-                                Text(inv.shortCode).font(.headline.monospaced())
-                                Text(resolvedURL)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                HStack(spacing: 10) {
-                                    Button {
-                                        UIPasteboard.general.string = resolvedURL
-                                        vm.bannerMessage = "Invite link copied"
-                                    } label: {
-                                        Label("Copy Link", systemImage: "doc.on.doc")
-                                    }
-                                    .buttonStyle(SankaSecondaryButtonStyle())
-
-                                    ShareLink(item: "Create your Sanka account:\n\(resolvedURL)\n\nOr enter code: \(inv.shortCode)") {
-                                        Label("Share", systemImage: "square.and.arrow.up")
-                                    }
-                                    .buttonStyle(SankaPrimaryButtonStyle())
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
+                Picker("Admin Section", selection: $section) {
+                    ForEach(AdminSection.allCases) { sec in
+                        Text(sec.rawValue).tag(sec)
                     }
                 }
+                .pickerStyle(.segmented)
 
-                HStack {
-                    Text("Invite Links (\(vm.adminInvites.count))").font(.headline)
-                    Spacer()
-                    if !vm.adminInvites.isEmpty {
-                        Menu {
-                            Button {
-                                Task { await vm.clearAdminInvites(onlyInactive: true) }
-                            } label: {
-                                Label("Clear used & expired (\(inactiveCount))", systemImage: "clock.arrow.circlepath")
-                            }
-                            .disabled(inactiveCount == 0)
-                            Button(role: .destructive) {
-                                confirmDeleteAll = true
-                            } label: {
-                                Label("Delete all links", systemImage: "trash")
-                            }
-                        } label: {
-                            Label("Clear", systemImage: "sparkles")
-                                .font(.sanka(14, weight: .semibold))
-                        }
-                    }
-                }
-                if vm.adminInvites.isEmpty {
-                    Text("No invite links. Create one above to add someone to Sanka.")
-                        .font(.sanka(13))
-                        .foregroundStyle(SankaColors.muted)
-                }
-                ForEach(vm.adminInvites) { inv in
-                    let status = Self.status(of: inv)
-                    let statusColor: Color = status == "Active" ? SankaColors.activityWalking : (status == "Redeemed" ? SankaColors.brandPrimary : SankaColors.muted)
-                    SankaCard(padding: 12) {
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(inv.label.isEmpty ? inv.shortCode : "\(inv.shortCode) • \(inv.label)")
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                                HStack(spacing: 6) {
-                                    Text(status)
-                                        .font(.sanka(11, weight: .semibold))
-                                        .foregroundStyle(statusColor)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1)
-                                        .background(statusColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(statusColor.opacity(0.30), lineWidth: 1))
-                                    Text("Used \(inv.useCount)/\(inv.maxUses)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            if status == "Active" {
-                                Button {
-                                    Task { await vm.revokeAdminInvite(inv.id) }
-                                } label: {
-                                    Image(systemName: "nosign")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(SankaColors.muted)
-                                        .frame(width: 36, height: 36)
-                                }
-                                .accessibilityLabel("Revoke invite")
-                            }
-                            Button {
-                                if status == "Active" {
-                                    confirmDeleteActive = inv
-                                } else {
-                                    Task { await vm.deleteAdminInvite(inv.id) }
-                                }
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(SankaColors.photoPinRed)
-                                    .frame(width: 36, height: 36)
-                            }
-                            .accessibilityLabel("Delete invite")
-                        }
-                    }
-                    .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .trailing).combined(with: .opacity)))
-                }
-
-                Text("Accounts (\(vm.adminUsers.count))").font(.headline)
-                ForEach(vm.adminUsers) { u in
-                    SankaCard(padding: 14) {
-                        HStack(spacing: 12) {
-                            MemberAvatarView(
-                                displayName: u.displayName,
-                                colorHex: u.avatarColor,
-                                avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: u.avatarURL),
-                                size: 38
-                            )
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(u.displayName).font(.subheadline.weight(.semibold))
-                                Text("@\(u.username) • \(u.role)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if u.id != vm.currentUser?.id {
-                                Toggle("", isOn: Binding(
-                                    get: { u.isActive },
-                                    set: { val in Task { await vm.setUserActive(id: u.id, active: val) } }
-                                ))
-                                .labelsHidden()
-                                .tint(SankaColors.brandPrimary)
-                            }
-                        }
-                    }
+                switch section {
+                case .overview:
+                    overviewSection
+                case .users:
+                    usersSection
+                case .invites:
+                    invitesSection
+                case .config:
+                    configAndLogsSection
                 }
             }
             .padding(16)
-            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: vm.adminInvites.map(\.id))
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: section)
         }
         .background(SankaColors.bgCanvas.ignoresSafeArea())
+        .refreshable { await vm.loadAdminData() }
+        .sheet(isPresented: $showCreateUser) { createUserSheet }
+        .alert(
+            "Reset Password",
+            isPresented: Binding(get: { resetPwUser != nil }, set: { if !$0 { resetPwUser = nil; resetPwText = "" } }),
+            presenting: resetPwUser
+        ) { u in
+            SecureField("New password (min 8 chars)", text: $resetPwText)
+            Button("Cancel", role: .cancel) { resetPwText = "" }
+            Button("Reset") {
+                let pw = resetPwText
+                resetPwText = ""
+                Task { await vm.adminResetPassword(id: u.id, password: pw) }
+            }
+        } message: { u in
+            Text("Reset password for @\(u.username). Their active sessions will be signed out.")
+        }
+        .confirmationDialog(
+            "Delete account?",
+            isPresented: Binding(get: { deleteUserTarget != nil }, set: { if !$0 { deleteUserTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: deleteUserTarget
+        ) { u in
+            Button("Delete @\(u.username)", role: .destructive) {
+                Task { await vm.adminDeleteUser(id: u.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { u in
+            Text("@\(u.username) will be signed out immediately and their account data permanently erased.")
+        }
         .confirmationDialog("Delete all invite links?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
             Button("Delete all", role: .destructive) {
                 Task { await vm.clearAdminInvites(onlyInactive: false) }
@@ -212,6 +116,14 @@ struct AdminView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Every user creation link and code is removed, including active ones.")
+        }
+        .confirmationDialog("Clear all activity logs?", isPresented: $confirmClearLogs, titleVisibility: .visible) {
+            Button("Clear All Logs", role: .destructive) {
+                Task { await vm.adminClearLogs() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes all recorded admin audit logs from the server.")
         }
         .confirmationDialog(
             "Delete active link?",
@@ -227,5 +139,411 @@ struct AdminView: View {
             Text("This link still works. Deleting it stops anyone from using it to create an account.")
         }
         .task { await vm.loadAdminData() }
+    }
+
+    @ViewBuilder
+    private var overviewSection: some View {
+        let stats = vm.adminOverview?.stats
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            adminStatTile("Users", value: "\(stats?.totalUsers ?? vm.adminUsers.count)", subtitle: "+\(stats?.newUsers7d ?? 0) last 7d", symbol: "person.3.fill", tint: SankaColors.brandPrimary)
+            adminStatTile("Online Now", value: "\(vm.adminOverview?.onlineWsUsers ?? 0)", subtitle: "Live WebSockets", symbol: "dot.radiowaves.left.and.right", tint: SankaColors.activityWalking)
+            adminStatTile("Pro & Circle", value: "\(stats?.totalActiveSubs ?? 0)", subtitle: "\(stats?.proIndividualSubs ?? 0) Pro • \(stats?.proCircleSubs ?? 0) Circle", symbol: "star.fill", tint: Color(red: 0.31, green: 0.27, blue: 0.90))
+            adminStatTile("Groups & Bubbles", value: "\(stats?.totalGroups ?? 0) / \(stats?.totalBubbles ?? 0)", subtitle: "\(stats?.activeInvites ?? 0) active invites", symbol: "mappin.and.ellipse", tint: Color(red: 0.55, green: 0.36, blue: 0.96))
+        }
+
+        if let ov = vm.adminOverview {
+            SankaCard {
+                Text("Live Services & Gateways").font(.headline)
+                VStack(spacing: 8) {
+                    serviceStatusRow("APNs iOS Push", active: ov.apnsEnabled, activeLabel: "Active", inactiveLabel: "Not Configured")
+                    serviceStatusRow("FCM Android Push", active: ov.fcmEnabled, activeLabel: "Active", inactiveLabel: "WS Only")
+                    serviceStatusRow("Redis Pub/Sub", active: ov.redisConnected, activeLabel: "Connected", inactiveLabel: "Local")
+                    serviceStatusRow("Sign in with Apple", active: ov.oauthProviders.contains("apple"), activeLabel: "Enabled", inactiveLabel: "Disabled")
+                    serviceStatusRow("Sign in with Google", active: ov.oauthProviders.contains("google"), activeLabel: "Enabled", inactiveLabel: "Disabled")
+                    serviceStatusRow("Cloud Billing", active: ov.billingEnabled, activeLabel: "Enabled", inactiveLabel: "Unlimited")
+                }
+            }
+        }
+
+        HStack(spacing: 10) {
+            Button {
+                showCreateUser = true
+            } label: {
+                Label("Create User", systemImage: "person.badge.plus")
+            }
+            .buttonStyle(SankaPrimaryButtonStyle())
+
+            Button {
+                section = .invites
+            } label: {
+                Label("New Invite", systemImage: "link.badge.plus")
+            }
+            .buttonStyle(SankaSecondaryButtonStyle())
+        }
+    }
+
+    @ViewBuilder
+    private var usersSection: some View {
+        HStack(spacing: 10) {
+            TextField("Search users...", text: $userSearch)
+                .padding(11)
+                .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+            Button {
+                showCreateUser = true
+            } label: {
+                Image(systemName: "person.badge.plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .accessibilityLabel("Create User")
+        }
+
+        ForEach(filteredUsers) { u in
+            let isSelf = u.id == vm.currentUser?.id
+            let tier = u.subscriptionTier ?? "free"
+            SankaCard(padding: 13) {
+                HStack(spacing: 12) {
+                    MemberAvatarView(
+                        displayName: u.displayName,
+                        colorHex: u.avatarColor,
+                        avatarURL: AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: u.avatarURL),
+                        size: 40
+                    )
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(u.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            if u.role == "admin" {
+                                badgeChip("Admin", color: SankaColors.brandPrimary)
+                            }
+                            if !u.isActive {
+                                badgeChip("Suspended", color: .red)
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            Text("@\(u.username)").font(.caption).foregroundStyle(.secondary)
+                            if tier == "pro_circle" {
+                                badgeChip("Circle", color: .purple)
+                            } else if tier == "pro_individual" {
+                                badgeChip("Pro", color: .indigo)
+                            }
+                        }
+                    }
+                    Spacer()
+                    Menu {
+                        Menu("Manage Plan") {
+                            Button("Grant Pro (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 30) } }
+                            Button("Grant Pro (1 year)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 365) } }
+                            Button("Grant Circle Pass (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_circle", durationDays: 30) } }
+                            Button("Grant Lifetime Pro") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 0) } }
+                            Button("Revoke Manual Plan", role: .destructive) { Task { await vm.adminSetSubscription(id: u.id, tier: "free", durationDays: 0) } }
+                        }
+                        Button {
+                            resetPwText = ""
+                            resetPwUser = u
+                        } label: {
+                            Label("Reset Password", systemImage: "key")
+                        }
+                        if !isSelf {
+                            Button {
+                                Task { await vm.adminSetUserRole(id: u.id, role: u.role == "admin" ? "member" : "admin") }
+                            } label: {
+                                Label(u.role == "admin" ? "Remove Admin" : "Promote to Admin", systemImage: "shield")
+                            }
+                            Button {
+                                Task { await vm.setUserActive(id: u.id, active: !u.isActive) }
+                            } label: {
+                                Label(u.isActive ? "Suspend Account" : "Reactivate Account", systemImage: u.isActive ? "nosign" : "checkmark.circle")
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                deleteUserTarget = u
+                            } label: {
+                                Label("Delete Account", systemImage: "trash")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle.fill")
+                            .font(.system(size: 22))
+                            .foregroundStyle(SankaColors.muted)
+                            .frame(width: 36, height: 36)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var invitesSection: some View {
+        SankaCard {
+            Text("Generate User Creation Link").font(.headline)
+            TextField("Note / Recipient (optional)", text: $label)
+                .padding(12)
+                .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+
+            Picker("Expiry", selection: $ttlHours) {
+                Text("24h").tag(24)
+                Text("3 days").tag(72)
+                Text("7 days").tag(168)
+            }
+            .pickerStyle(.segmented)
+
+            Button {
+                let note = label
+                label = ""
+                Task { await vm.createAdminInvite(label: note, ttlHours: ttlHours) }
+            } label: {
+                Label("Create User Creation Link", systemImage: "link.badge.plus")
+            }
+            .buttonStyle(SankaPrimaryButtonStyle())
+
+            if let inv = vm.latestCreatedInvite {
+                let resolvedURL: String = {
+                    let base = SankaAPIClient.normalizeServerURL(vm.serverURL)
+                    if let tok = inv.token, !tok.isEmpty, !base.isEmpty {
+                        return "\(base)/invite/\(tok)"
+                    }
+                    if let raw = inv.inviteURL, !raw.isEmpty {
+                        let extracted = SankaFormatting.extractInviteToken(raw)
+                        if !extracted.isEmpty, !base.isEmpty {
+                            return "\(base)/invite/\(extracted)"
+                        }
+                        return raw
+                    }
+                    return ""
+                }()
+                if !resolvedURL.isEmpty {
+                    Divider().padding(.vertical, 6)
+                    VStack(spacing: 10) {
+                        QrCodeView(content: resolvedURL, size: 170)
+                        Text(inv.shortCode).font(.headline.monospaced())
+                        Text(resolvedURL)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        HStack(spacing: 10) {
+                            Button {
+                                UIPasteboard.general.string = resolvedURL
+                                vm.bannerMessage = "Invite link copied"
+                            } label: {
+                                Label("Copy Link", systemImage: "doc.on.doc")
+                            }
+                            .buttonStyle(SankaSecondaryButtonStyle())
+
+                            ShareLink(item: "Create your Sanka account:\n\(resolvedURL)\n\nOr enter code: \(inv.shortCode)") {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                            }
+                            .buttonStyle(SankaPrimaryButtonStyle())
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+
+        HStack {
+            Text("Invite Links (\(vm.adminInvites.count))").font(.headline)
+            Spacer()
+            if !vm.adminInvites.isEmpty {
+                Menu {
+                    Button {
+                        Task { await vm.clearAdminInvites(onlyInactive: true) }
+                    } label: {
+                        Label("Clear used & expired (\(inactiveCount))", systemImage: "clock.arrow.circlepath")
+                    }
+                    .disabled(inactiveCount == 0)
+                    Button(role: .destructive) {
+                        confirmDeleteAll = true
+                    } label: {
+                        Label("Delete all links", systemImage: "trash")
+                    }
+                } label: {
+                    Label("Clear", systemImage: "sparkles")
+                        .font(.sanka(14, weight: .semibold))
+                }
+            }
+        }
+        if vm.adminInvites.isEmpty {
+            Text("No invite links. Create one above to add someone to Sanka.")
+                .font(.sanka(13))
+                .foregroundStyle(SankaColors.muted)
+        }
+        ForEach(vm.adminInvites) { inv in
+            let status = Self.status(of: inv)
+            let statusColor: Color = status == "Active" ? SankaColors.activityWalking : (status == "Redeemed" ? SankaColors.brandPrimary : SankaColors.muted)
+            SankaCard(padding: 12) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(inv.label.isEmpty ? inv.shortCode : "\(inv.shortCode) • \(inv.label)")
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            badgeChip(status, color: statusColor)
+                            Text("Used \(inv.useCount)/\(inv.maxUses)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if status == "Active" {
+                        Button {
+                            Task { await vm.revokeAdminInvite(inv.id) }
+                        } label: {
+                            Image(systemName: "nosign")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(SankaColors.muted)
+                                .frame(width: 36, height: 36)
+                        }
+                        .accessibilityLabel("Revoke invite")
+                    }
+                    Button {
+                        if status == "Active" {
+                            confirmDeleteActive = inv
+                        } else {
+                            Task { await vm.deleteAdminInvite(inv.id) }
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(SankaColors.photoPinRed)
+                            .frame(width: 36, height: 36)
+                    }
+                    .accessibilityLabel("Delete invite")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var configAndLogsSection: some View {
+        if let ov = vm.adminOverview {
+            SankaCard {
+                Text("Server Controls").font(.headline)
+                Toggle("Allow Username Sign-Up on Cloud", isOn: Binding(
+                    get: { ov.allowPasswordSignup },
+                    set: { val in Task { await vm.adminUpdateSettings(allowPasswordSignup: val) } }
+                ))
+                .tint(SankaColors.brandPrimary)
+
+                Toggle("Allow One-Time Username Change", isOn: Binding(
+                    get: { ov.allowUsernameChange },
+                    set: { val in Task { await vm.adminUpdateSettings(allowUsernameChange: val) } }
+                ))
+                .tint(SankaColors.brandPrimary)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Auto-Clear Activity Logs").font(.subheadline.weight(.semibold))
+                    Picker("Auto-Clear", selection: Binding(
+                        get: { ov.auditLogRetentionDays },
+                        set: { days in Task { await vm.adminUpdateSettings(auditLogRetentionDays: days) } }
+                    )) {
+                        Text("7d").tag(7)
+                        Text("30d").tag(30)
+                        Text("90d").tag(90)
+                        Text("Never").tag(0)
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+        }
+
+        HStack {
+            Text("Activity Logs (\(vm.adminLogs.count))").font(.headline)
+            Spacer()
+            if !vm.adminLogs.isEmpty {
+                Button(role: .destructive) {
+                    confirmClearLogs = true
+                } label: {
+                    Label("Clear All", systemImage: "trash")
+                        .font(.caption.weight(.semibold))
+                }
+            }
+        }
+        if vm.adminLogs.isEmpty {
+            Text("No activity logs recorded yet.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        ForEach(vm.adminLogs) { log in
+            SankaCard(padding: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        badgeChip(log.action, color: SankaColors.brandPrimary)
+                        Text("@\(log.actorUsername)").font(.caption.weight(.semibold))
+                        if let tgt = log.targetLabel, !tgt.isEmpty {
+                            Text("→ \(tgt)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    if let det = log.details, !det.isEmpty {
+                        Text(det).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var createUserSheet: some View {
+        NavigationStack {
+            Form {
+                TextField("Username", text: $newUsername)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Display Name", text: $newDisplayName)
+                SecureField("Password (min 8 chars)", text: $newPassword)
+                Picker("Role", selection: $newRole) {
+                    Text("Member").tag("member")
+                    Text("Admin").tag("admin")
+                }
+            }
+            .navigationTitle("Create User")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showCreateUser = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        let u = newUsername, d = newDisplayName, p = newPassword, r = newRole
+                        newUsername = ""; newDisplayName = ""; newPassword = ""; newRole = "member"
+                        showCreateUser = false
+                        Task { await vm.adminCreateUser(username: u, displayName: d, password: p, role: r) }
+                    }
+                    .disabled(newUsername.count < 3 || newDisplayName.isEmpty || newPassword.count < 8)
+                }
+            }
+        }
+    }
+
+    private func adminStatTile(_ title: String, value: String, subtitle: String, symbol: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.caption.weight(.bold)).foregroundStyle(tint)
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(tint)
+            }
+            Text(value).font(.title2.bold())
+            Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(13)
+        .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(tint.opacity(0.22), lineWidth: 1))
+    }
+
+    private func serviceStatusRow(_ name: String, active: Bool, activeLabel: String, inactiveLabel: String) -> some View {
+        HStack {
+            Text(name).font(.subheadline.weight(.medium))
+            Spacer()
+            badgeChip(active ? activeLabel : inactiveLabel, color: active ? SankaColors.activityWalking : SankaColors.muted)
+        }
+    }
+
+    private func badgeChip(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.sanka(11, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }

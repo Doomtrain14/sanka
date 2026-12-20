@@ -60,6 +60,18 @@ interface SankaApi {
     suspend fun deleteOwnHistory(@Query("before") before: String? = null): DeleteHistoryResponse
 
     // Admin (zero location visibility)
+    @GET("api/v1/admin/overview")
+    suspend fun adminOverview(): AdminOverviewResponse
+
+    @GET("api/v1/admin/logs")
+    suspend fun adminListLogs(@Query("limit") limit: Int = 60): AdminLogsResponse
+
+    @DELETE("api/v1/admin/logs")
+    suspend fun adminClearLogs(): ClearInvitesResponse
+
+    @PATCH("api/v1/admin/settings")
+    suspend fun adminUpdateSettings(@Body body: AdminUpdateSettingsRequest): StatusResponse
+
     @POST("api/v1/admin/invites")
     suspend fun adminCreateInvite(@Body body: CreateAdminInviteRequest): AdminInviteDto
 
@@ -79,8 +91,20 @@ interface SankaApi {
     @GET("api/v1/admin/users")
     suspend fun adminListUsers(): AdminUsersListResponse
 
+    @POST("api/v1/admin/users")
+    suspend fun adminCreateUser(@Body body: AdminCreateUserRequest): AdminUserDto
+
     @PATCH("api/v1/admin/users/{id}")
     suspend fun adminSetUserActive(@Path("id") id: String, @Body body: SetUserActiveRequest): AdminUserDto
+
+    @POST("api/v1/admin/users/{id}/password")
+    suspend fun adminResetUserPassword(@Path("id") id: String, @Body body: AdminResetPasswordRequest): StatusResponse
+
+    @POST("api/v1/admin/users/{id}/subscription")
+    suspend fun adminSetUserSubscription(@Path("id") id: String, @Body body: AdminSetSubscriptionRequest): StatusResponse
+
+    @DELETE("api/v1/admin/users/{id}")
+    suspend fun adminDeleteUser(@Path("id") id: String): StatusResponse
 
     // Private Groups
     @GET("api/v1/groups")

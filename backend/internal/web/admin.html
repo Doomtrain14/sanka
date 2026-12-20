@@ -16,6 +16,7 @@
     }
 
     :root, html[data-theme="light"] {
+      color-scheme: light;
       --brand: #0D9488;
       --brand-pressed: #0F766E;
       --brand-fg: #FFFFFF;
@@ -26,30 +27,35 @@
       --sky: #0284C7;
       --violet: #8B5CF6;
 
-      --canvas: #F8FAFC;
+      --canvas: #EBF2F8;
       --surface: #FFFFFF;
-      --elevated: #F1F5F9;
-      --hover-surface: #FFFFFF;
-      --btn-sec-hover: #E2E8F0;
-      --border: #E2E8F0;
+      --elevated: rgba(241, 245, 249, 0.72);
+      --input-bg: rgba(248, 250, 252, 0.78);
+      --hover-surface: rgba(255, 255, 255, 0.92);
+      --btn-sec-hover: rgba(226, 232, 240, 0.85);
+      --border: rgba(203, 213, 225, 0.75);
       --text: #0F172A;
       --text-secondary: #475569;
       --text-muted: #94A3B8;
-      --glass-sidebar: rgba(255, 255, 255, 0.88);
-      --glass-topbar: rgba(248, 250, 252, 0.86);
-      --glass-pill: rgba(255, 255, 255, 0.88);
-      --privacy-bg: rgba(13, 148, 136, 0.08);
-      --privacy-border: rgba(13, 148, 136, 0.20);
+      --glass-sidebar: rgba(255, 255, 255, 0.68);
+      --glass-topbar: rgba(248, 250, 252, 0.66);
+      --glass-pill: rgba(255, 255, 255, 0.78);
+      --map-stroke: rgba(13, 148, 136, 0.16);
+      --map-road: rgba(79, 70, 229, 0.13);
+      --map-grid: rgba(15, 23, 42, 0.045);
+      --privacy-bg: rgba(13, 148, 136, 0.09);
+      --privacy-border: rgba(13, 148, 136, 0.22);
       --privacy-text: #115E59;
 
       --radius-card: 20px;
       --radius-btn: 14px;
       --radius-pill: 999px;
-      --shadow-card: 0 8px 30px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
-      --shadow-float: 0 14px 36px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.05);
+      --shadow-card: 0 8px 30px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-float: 0 18px 44px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
     }
 
     html[data-theme="dark"] {
+      color-scheme: dark;
       --brand: #2DD4BF;
       --brand-pressed: #14B8A6;
       --brand-fg: #0B1120;
@@ -60,24 +66,28 @@
       --sky: #38BDF8;
       --violet: #A78BFA;
 
-      --canvas: #0B1120;
+      --canvas: #060C1A;
       --surface: #131C31;
-      --elevated: #1E293B;
-      --hover-surface: #19243B;
-      --btn-sec-hover: #293752;
-      --border: #27354D;
+      --elevated: rgba(30, 41, 59, 0.68);
+      --input-bg: rgba(15, 23, 42, 0.72);
+      --hover-surface: rgba(30, 41, 59, 0.90);
+      --btn-sec-hover: rgba(51, 65, 85, 0.85);
+      --border: rgba(148, 163, 184, 0.20);
       --text: #F8FAFC;
       --text-secondary: #94A3B8;
       --text-muted: #64748B;
-      --glass-sidebar: rgba(19, 28, 49, 0.88);
-      --glass-topbar: rgba(11, 17, 32, 0.86);
-      --glass-pill: rgba(19, 28, 49, 0.86);
+      --glass-sidebar: rgba(15, 23, 42, 0.68);
+      --glass-topbar: rgba(11, 17, 32, 0.66);
+      --glass-pill: rgba(19, 28, 49, 0.78);
+      --map-stroke: rgba(45, 212, 191, 0.16);
+      --map-road: rgba(129, 140, 248, 0.14);
+      --map-grid: rgba(148, 163, 184, 0.055);
       --privacy-bg: rgba(45, 212, 191, 0.10);
       --privacy-border: rgba(45, 212, 191, 0.24);
       --privacy-text: #99F6E4;
 
-      --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.30);
-      --shadow-float: 0 18px 44px rgba(0, 0, 0, 0.45);
+      --shadow-card: 0 12px 34px rgba(0, 0, 0, 0.36);
+      --shadow-float: 0 22px 54px rgba(0, 0, 0, 0.56);
     }
 
     html[data-theme="dark"] .btn-primary { color: #0B1120; }
@@ -102,28 +112,190 @@
     html[data-theme="dark"] .btn-danger { color: #FB7185; }
     html[data-theme="dark"] .avatar { border-color: #1E293B; }
 
-    /* ---- Ambient iOS Mesh Backdrop for Glass Blur ---- */
+    /* ---- Ambient iOS Map & Luminous Terrain Backdrop for Glass Blur ---- */
     .ambient-mesh {
       position: fixed;
       inset: 0;
       z-index: 0;
       pointer-events: none;
       overflow: hidden;
+      background:
+        radial-gradient(circle at 12% 16%, rgba(13, 148, 136, 0.26), transparent 44%),
+        radial-gradient(circle at 86% 18%, rgba(79, 70, 229, 0.22), transparent 46%),
+        radial-gradient(circle at 72% 84%, rgba(234, 67, 53, 0.14), transparent 42%),
+        radial-gradient(circle at 22% 82%, rgba(56, 189, 248, 0.22), transparent 46%),
+        var(--canvas);
+    }
+    .ambient-map-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0.9;
     }
     .mesh-orb {
       position: absolute;
       border-radius: 50%;
-      filter: blur(88px);
-      opacity: 0.42;
+      filter: blur(78px);
+      opacity: 0.52;
       animation: orbDrift 18s ease-in-out infinite alternate;
     }
-    .mesh-orb.o1 { width: 460px; height: 460px; top: -140px; left: -100px; background: rgba(13, 148, 136, 0.28); }
-    .mesh-orb.o2 { width: 420px; height: 420px; top: 18%; right: -120px; background: rgba(79, 70, 229, 0.20); animation-delay: -5s; }
-    .mesh-orb.o3 { width: 380px; height: 380px; bottom: -120px; left: 32%; background: rgba(14, 165, 233, 0.18); animation-delay: -11s; }
-    html[data-theme="dark"] .mesh-orb { opacity: 0.34; }
-    html[data-theme="dark"] .mesh-orb.o1 { background: rgba(45, 212, 191, 0.22); }
-    html[data-theme="dark"] .mesh-orb.o2 { background: rgba(129, 140, 248, 0.22); }
-    html[data-theme="dark"] .mesh-orb.o3 { background: rgba(56, 189, 248, 0.18); }
+    .mesh-orb.o1 { width: 460px; height: 460px; top: -120px; left: -80px; background: rgba(13, 148, 136, 0.32); }
+    .mesh-orb.o2 { width: 440px; height: 440px; top: 14%; right: -100px; background: rgba(79, 70, 229, 0.26); animation-delay: -5s; }
+    .mesh-orb.o3 { width: 400px; height: 400px; bottom: -110px; left: 30%; background: rgba(14, 165, 233, 0.24); animation-delay: -11s; }
+    html[data-theme="dark"] .mesh-orb { opacity: 0.42; }
+    html[data-theme="dark"] .mesh-orb.o1 { background: rgba(45, 212, 191, 0.26); }
+    html[data-theme="dark"] .mesh-orb.o2 { background: rgba(129, 140, 248, 0.28); }
+    html[data-theme="dark"] .mesh-orb.o3 { background: rgba(56, 189, 248, 0.22); }
+
+    /* ---- Fully Themed Form Controls, Custom Dropdowns, Scrollbars & Glass Popover Menus ---- */
+    .input, .select {
+      background: var(--input-bg) !important;
+      color: var(--text) !important;
+      border-color: var(--border) !important;
+    }
+    .select {
+      appearance: none;
+      -webkit-appearance: none;
+      padding-right: 38px !important;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important;
+      background-repeat: no-repeat !important;
+      background-position: right 12px center !important;
+      cursor: pointer;
+    }
+    .select option {
+      background-color: var(--surface);
+      color: var(--text);
+    }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+
+    /* Icon-only glass action buttons + hover tooltips */
+    .icon-btn {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--glass-pill);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.14s ease, background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+    }
+    .icon-btn:hover {
+      background: var(--hover-surface);
+      color: var(--text);
+      border-color: var(--brand);
+      transform: translateY(-1px);
+    }
+    .icon-btn.accent { color: var(--indigo); }
+    .icon-btn.danger:hover { color: #E11D48; border-color: rgba(244, 63, 94, 0.45); background: rgba(244, 63, 94, 0.10); }
+    .icon-btn[data-tip]::after {
+      content: attr(data-tip);
+      position: absolute;
+      bottom: calc(100% + 8px);
+      left: 50%;
+      transform: translateX(-50%) translateY(4px);
+      padding: 5px 9px;
+      border-radius: 8px;
+      background: #0F172A;
+      color: #F8FAFC;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+      transition: opacity 0.16s ease, transform 0.16s ease;
+      z-index: 40;
+    }
+    html[data-theme="dark"] .icon-btn[data-tip]::after {
+      background: #F8FAFC;
+      color: #0F172A;
+    }
+    .icon-btn[data-tip]:hover::after, .icon-btn[data-tip]:focus-visible::after {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Floating iOS Frosted Glass Overflow Action Menu */
+    .action-menu {
+      position: fixed;
+      z-index: 70;
+      min-width: 204px;
+      padding: 6px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(26px) saturate(190%);
+      -webkit-backdrop-filter: blur(26px) saturate(190%);
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      box-shadow: var(--shadow-float);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      animation: modalSpring 0.18s cubic-bezier(0.34, 1.4, 0.64, 1);
+    }
+    html[data-theme="dark"] .action-menu {
+      background: rgba(19, 28, 49, 0.90);
+      border-color: rgba(148, 163, 184, 0.22);
+    }
+    .action-menu button {
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      padding: 9px 11px;
+      border-radius: 11px;
+      font-size: 13.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.14s ease;
+    }
+    .action-menu button:hover { background: var(--elevated); }
+    .action-menu button.danger { color: #E11D48; }
+    html[data-theme="dark"] .action-menu button.danger { color: #FB7185; }
+    .action-menu button.danger:hover { background: rgba(244, 63, 94, 0.12); }
+    .action-menu .menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+
+    /* Subtle Decorative Header Banner for Non-Overview Tabs */
+    .section-banner {
+      position: relative;
+      overflow: hidden;
+      border-radius: 20px;
+      padding: 18px 22px;
+      margin-bottom: 16px;
+      background: linear-gradient(135deg, rgba(13, 148, 136, 0.11), rgba(79, 70, 229, 0.08) 58%, rgba(255, 255, 255, 0.66));
+      backdrop-filter: blur(22px) saturate(185%);
+      -webkit-backdrop-filter: blur(22px) saturate(185%);
+      border: 1px solid rgba(255, 255, 255, 0.8);
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    html[data-theme="dark"] .section-banner {
+      background: linear-gradient(135deg, rgba(45, 212, 191, 0.12), rgba(129, 140, 248, 0.10) 58%, rgba(19, 28, 49, 0.72));
+      border-color: rgba(148, 163, 184, 0.18);
+    }
+    .section-banner-art {
+      position: absolute;
+      right: -12px;
+      top: -16px;
+      width: 220px;
+      height: 120px;
+      opacity: 0.16;
+      pointer-events: none;
+    }
     @keyframes orbDrift {
       0% { transform: translate3d(0, 0, 0) scale(1); }
       100% { transform: translate3d(38px, 26px, 0) scale(1.08); }
@@ -1220,11 +1392,35 @@
   </style>
 </head>
 <body>
-  <!-- AMBIENT MESH BACKDROP FOR IOS GLASS BLUR -->
+  <!-- AMBIENT TOPOGRAPHIC MAP + MESH BACKDROP FOR IOS GLASS BLUR -->
   <div class="ambient-mesh" aria-hidden="true">
     <div class="mesh-orb o1"></div>
     <div class="mesh-orb o2"></div>
     <div class="mesh-orb o3"></div>
+    <svg class="ambient-map-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" fill="none">
+      <defs>
+        <pattern id="sankaGrid" width="72" height="72" patternUnits="userSpaceOnUse">
+          <path d="M 72 0 L 0 0 0 72" fill="none" stroke="var(--map-grid)" stroke-width="1"/>
+        </pattern>
+      </defs>
+      <rect width="1440" height="900" fill="url(#sankaGrid)"/>
+      <!-- Stylized arterial routes & contour lines -->
+      <path d="M-80 180 C 190 110, 420 270, 760 190 S 1220 80, 1520 170" stroke="var(--map-stroke)" stroke-width="2"/>
+      <path d="M-60 430 C 270 340, 540 500, 910 390 S 1260 300, 1520 420" stroke="var(--map-road)" stroke-width="2.2" stroke-dasharray="8 8"/>
+      <path d="M-40 700 C 310 610, 640 780, 980 670 S 1300 590, 1520 690" stroke="var(--map-stroke)" stroke-width="1.8"/>
+      <path d="M290 -40 C 340 240, 230 530, 360 940" stroke="var(--map-road)" stroke-width="1.6"/>
+      <path d="M840 -40 C 790 260, 920 560, 810 940" stroke="var(--map-stroke)" stroke-width="1.4" stroke-dasharray="5 7"/>
+      <path d="M1180 -40 C 1120 250, 1240 540, 1110 940" stroke="var(--map-road)" stroke-width="1.6"/>
+      <!-- Geofence radar bubbles on the background map -->
+      <circle cx="315" cy="400" r="88" stroke="var(--map-stroke)" stroke-width="1.6" stroke-dasharray="6 6"/>
+      <circle cx="315" cy="400" r="44" fill="var(--brand)" opacity="0.06"/>
+      <circle cx="315" cy="400" r="6" fill="var(--brand)" opacity="0.45"/>
+      <circle cx="1150" cy="245" r="120" stroke="var(--map-road)" stroke-width="1.6"/>
+      <circle cx="1150" cy="245" r="62" fill="var(--indigo)" opacity="0.06"/>
+      <circle cx="1150" cy="245" r="6" fill="var(--indigo)" opacity="0.42"/>
+      <circle cx="835" cy="680" r="78" stroke="var(--map-stroke)" stroke-width="1.4" stroke-dasharray="4 6"/>
+      <circle cx="835" cy="680" r="5" fill="#EA4335" opacity="0.40"/>
+    </svg>
   </div>
 
   <!-- LOGIN / FIRST-RUN ADMIN BOOTSTRAP VIEW -->
@@ -1505,15 +1701,16 @@
 
         <!-- USERS TAB -->
         <section id="tab-users" class="tab-panel hidden">
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <h3>Cloud Accounts</h3>
-                <p>Create users, reset passwords, manage Pro / Circle Pass plans, suspend access, or assign Admin role</p>
-              </div>
-              <button class="btn btn-primary btn-sm" type="button" id="openCreateUserBtn">+ Create User</button>
+          <div class="section-banner">
+            <svg class="section-banner-art" viewBox="0 0 220 120" fill="none" aria-hidden="true"><circle cx="150" cy="52" r="24" stroke="currentColor" stroke-width="2"/><path d="M108 112c6-24 22-34 42-34s36 10 42 34" stroke="currentColor" stroke-width="2"/><circle cx="94" cy="42" r="14" stroke="currentColor" stroke-width="1.6" stroke-dasharray="4 4"/></svg>
+            <div style="position:relative;z-index:1">
+              <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em">Cloud Accounts &amp; Entitlements</div>
+              <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">Manage Pro &amp; Circle Pass plans, roles, passwords, and instant session revocation</div>
             </div>
+            <button class="btn btn-primary btn-sm" type="button" id="openCreateUserBtn" style="position:relative;z-index:1">+ Create User</button>
+          </div>
 
+          <div class="card">
             <div class="toolbar">
               <div class="search-wrap">
                 <input class="input input-sm" id="userSearch" type="search" placeholder="Search by name or @username..." />
@@ -1533,6 +1730,13 @@
 
         <!-- INVITES TAB -->
         <section id="tab-invites" class="tab-panel hidden">
+          <div class="section-banner">
+            <svg class="section-banner-art" viewBox="0 0 220 120" fill="none" aria-hidden="true"><circle cx="155" cy="60" r="36" stroke="currentColor" stroke-width="1.6" stroke-dasharray="5 5"/><path d="M126 60h58M155 31v58" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <div style="position:relative;z-index:1">
+              <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em">Invite Links &amp; Onboarding Codes</div>
+              <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">Generate expiring single- or multi-use links and SNK-XXXX-XXXX short codes</div>
+            </div>
+          </div>
           <div class="card" style="margin-bottom:18px">
             <div class="card-header">
               <div>
@@ -1583,14 +1787,16 @@
 
         <!-- ACTIVITY LOGS TAB -->
         <section id="tab-logs" class="tab-panel hidden">
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <h3>Admin Activity Logs</h3>
-                <p>Account lifecycle, plan updates, invite operations &amp; settings changes (zero location data)</p>
-              </div>
-              <button class="btn btn-danger btn-sm" type="button" id="clearAllLogsBtn">Clear All Logs</button>
+          <div class="section-banner">
+            <svg class="section-banner-art" viewBox="0 0 220 120" fill="none" aria-hidden="true"><path d="M80 90 L115 58 L145 72 L195 28" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="195" cy="28" r="6" fill="currentColor"/></svg>
+            <div style="position:relative;z-index:1">
+              <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em">Activity &amp; Audit Logs</div>
+              <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">Account lifecycle, plan grants, invite events &amp; server changes (zero location data)</div>
             </div>
+            <button class="btn btn-danger btn-sm" type="button" id="clearAllLogsBtn" style="position:relative;z-index:1">Clear All Logs</button>
+          </div>
+
+          <div class="card">
 
             <div class="retention-bar">
               <div>
@@ -1624,13 +1830,21 @@
 
         <!-- SYSTEM & SERVER CONFIG TAB -->
         <section id="tab-system" class="tab-panel hidden">
+          <div class="section-banner">
+            <svg class="section-banner-art" viewBox="0 0 220 120" fill="none" aria-hidden="true"><circle cx="160" cy="60" r="22" stroke="currentColor" stroke-width="2"/><circle cx="160" cy="60" r="42" stroke="currentColor" stroke-width="1.5" stroke-dasharray="6 5"/></svg>
+            <div style="position:relative;z-index:1">
+              <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em">Server Configuration &amp; Endpoints</div>
+              <div style="font-size:13px;color:var(--text-secondary);margin-top:2px">Live policy toggles, Free/Pro tier limits, and webhook URLs</div>
+            </div>
+            <button class="btn btn-primary btn-sm" type="button" id="saveServerConfigBtn" style="position:relative;z-index:1">Save Configuration</button>
+          </div>
+
           <div class="card" style="margin-bottom:18px">
             <div class="card-header">
               <div>
-                <h3>Live Server Configuration</h3>
-                <p>Changes save to PostgreSQL and apply immediately across all connected clients without restarting Docker</p>
+                <h3>Live Runtime Policy &amp; Limits</h3>
+                <p>Persists to PostgreSQL and takes effect immediately across connected apps</p>
               </div>
-              <button class="btn btn-primary btn-sm" type="button" id="saveServerConfigBtn">Save Configuration</button>
             </div>
 
             <div class="config-toggle-row">
@@ -1823,6 +2037,7 @@
     </div>
   </div>
 
+  <div id="actionMenu" class="action-menu hidden" role="menu"></div>
   <div id="toast" class="toast hidden"></div>
 
   <script>
@@ -2353,18 +2568,72 @@
               </div>
             </div>
             <div class="row-actions">
-              <button class="btn btn-indigo btn-sm" onclick="openPlanModal('${esc(u.id)}')">Plan</button>
-              <button class="btn btn-secondary btn-sm" onclick="openResetPwModal('${esc(u.id)}')">Password</button>
-              ${isSelf ? `<span class="pill pill-muted">You</span>` : `
-                <button class="btn btn-secondary btn-sm" onclick="toggleRole('${esc(u.id)}', '${u.role === "admin" ? "member" : "admin"}')">${u.role === "admin" ? "Remove Admin" : "Make Admin"}</button>
-                <button class="btn ${u.is_active ? "btn-danger" : "btn-primary"} btn-sm" onclick="toggleActive('${esc(u.id)}', ${!u.is_active})">${u.is_active ? "Suspend" : "Reactivate"}</button>
-                <button class="btn btn-danger btn-sm" onclick="openDeleteModal('${esc(u.id)}')">Delete</button>
-              `}
+              <button class="icon-btn accent" data-tip="Manage Plan" aria-label="Manage Plan" onclick="openPlanModal('${esc(u.id)}')">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              </button>
+              <button class="icon-btn" data-tip="More Actions" aria-label="More Actions" onclick="openUserMenu(event, '${esc(u.id)}')">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
+              </button>
             </div>
           </div>
         `;
       }).join("");
     }
+
+    window.closeActionMenu = function closeActionMenu() {
+      $("actionMenu").classList.add("hidden");
+    };
+    document.addEventListener("click", (e) => {
+      const menu = $("actionMenu");
+      if (!menu.classList.contains("hidden") && !menu.contains(e.target) && !e.target.closest(".icon-btn")) {
+        window.closeActionMenu();
+      }
+    });
+    window.addEventListener("scroll", window.closeActionMenu, true);
+
+    window.openUserMenu = (event, userId) => {
+      event.stopPropagation();
+      const u = state.users.find((x) => x.id === userId);
+      if (!u) return;
+      const isSelf = state.me && u.id === state.me.id;
+      const menu = $("actionMenu");
+      const items = [
+        `<button type="button" onclick="closeActionMenu();openPlanModal('${esc(u.id)}')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          Manage Plan
+        </button>`,
+        `<button type="button" onclick="closeActionMenu();openResetPwModal('${esc(u.id)}')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          Reset Password
+        </button>`
+      ];
+      if (!isSelf) {
+        items.push(
+          `<button type="button" onclick="closeActionMenu();toggleRole('${esc(u.id)}', '${u.role === "admin" ? "member" : "admin"}')">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            ${u.role === "admin" ? "Remove Admin Role" : "Promote to Admin"}
+          </button>`,
+          `<button type="button" onclick="closeActionMenu();toggleActive('${esc(u.id)}', ${!u.is_active})">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/>${u.is_active ? '<line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>' : '<polyline points="9 12 11 14 15 10"/>'}</svg>
+            ${u.is_active ? "Suspend Account" : "Reactivate Account"}
+          </button>`,
+          `<div class="menu-sep"></div>`,
+          `<button type="button" class="danger" onclick="closeActionMenu();openDeleteModal('${esc(u.id)}')">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+            Delete Account
+          </button>`
+        );
+      }
+      menu.innerHTML = items.join("");
+      menu.classList.remove("hidden");
+      const rect = event.currentTarget.getBoundingClientRect();
+      const mw = menu.offsetWidth || 210;
+      const mh = menu.offsetHeight || 200;
+      const left = Math.max(12, Math.min(window.innerWidth - mw - 12, rect.right - mw));
+      const top = (rect.bottom + mh + 12 > window.innerHeight) ? Math.max(12, rect.top - mh - 6) : rect.bottom + 6;
+      menu.style.left = left + "px";
+      menu.style.top = top + "px";
+    };
 
     function renderInvites() {
       if (state.invites.length === 0) {
@@ -2395,9 +2664,15 @@
               </div>
             </div>
             <div class="row-actions">
-              <button class="btn btn-secondary btn-sm" onclick="copyText('${esc(inv.short_code)}', 'Short code copied')">Copy Code</button>
-              ${canRevoke ? `<button class="btn btn-secondary btn-sm" onclick="revokeInvite('${esc(inv.id)}')">Revoke</button>` : ""}
-              <button class="btn btn-danger btn-sm" onclick="deleteInvite('${esc(inv.id)}')">Delete</button>
+              <button class="icon-btn" data-tip="Copy Code" aria-label="Copy Short Code" onclick="copyText('${esc(inv.short_code)}', 'Short code copied')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              ${canRevoke ? `<button class="icon-btn" data-tip="Revoke Invite" aria-label="Revoke Invite" onclick="revokeInvite('${esc(inv.id)}')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+              </button>` : ""}
+              <button class="icon-btn danger" data-tip="Delete Invite" aria-label="Delete Invite" onclick="deleteInvite('${esc(inv.id)}')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+              </button>
             </div>
           </div>
         `;
@@ -2436,7 +2711,9 @@
           <span class="k">${esc(k)}</span>
           <span class="v" style="display:flex;align-items:center;gap:8px">
             <span style="font-family:ui-monospace,monospace;font-size:12.5px">${esc(v)}</span>
-            <button class="btn btn-secondary btn-sm" style="height:28px;padding:0 10px;font-size:12px" onclick="copyText('${esc(v)}', 'Copied')">Copy</button>
+            <button class="icon-btn" style="width:30px;height:30px;border-radius:9px" data-tip="Copy" aria-label="Copy ${esc(k)}" onclick="copyText('${esc(v)}', 'Copied')">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
           </span>
         </div>
       `).join("");
