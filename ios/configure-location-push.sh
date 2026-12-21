@@ -39,14 +39,17 @@ profile="$RUNNER_TEMP/location.mobileprovision"
 echo "$APPLE_LOCATION_PROFILE_BASE64" | base64 --decode > "$profile"
 extension_xml="$(security cms -D -i "$profile")"
 buddy=/usr/libexec/PlistBuddy
-uuid="$("$buddy" -c 'Print :UUID' /dev/stdin <<< "$extension_xml")"
-LOCATION_PROFILE_NAME="$("$buddy" -c 'Print :Name' /dev/stdin <<< "$extension_xml")"
-if ! grep -Fq "com.apple.developer.location.push" <<< "$PROFILE_XML" ||
-   ! grep -Fq "$group" <<< "$PROFILE_XML" || ! grep -Fq "$group" <<< "$extension_xml" ||
+if ! grep -Fq "$group" <<< "$PROFILE_XML" || ! grep -Fq "$group" <<< "$extension_xml" ||
    ! grep -Fq ".$extension_id</string>" <<< "$extension_xml"; then
-    echo "::error::Location push requires matching app and extension profiles with the shared App Group and host location push capability."
+    echo "::error::Location push requires matching app and extension profiles with shared App Group '$group' and extension bundle ID '$extension_id'."
     exit 1
 fi
+if ! grep -Fq "com.apple.developer.location.push" <<< "$PROFILE_XML"; then
+    echo "::warning::Host profile does not yet include com.apple.developer.location.push; skipping SankaLocationPush.appex (using silent APNs background push fallback) until Apple approves the entitlement and the host profile is regenerated."
+    return
+fi
+uuid="$("$buddy" -c 'Print :UUID' /dev/stdin <<< "$extension_xml")"
+LOCATION_PROFILE_NAME="$("$buddy" -c 'Print :Name' /dev/stdin <<< "$extension_xml")"
 cp "$profile" "$HOME/Library/MobileDevice/Provisioning Profiles/${uuid}.mobileprovision"
 "$buddy" -c "Add :provisioningProfiles:${extension_id} string ${LOCATION_PROFILE_NAME}" "$RUNNER_TEMP/ExportOptions.plist"
 entitlements=ios/Sanka/Sanka.entitlements
