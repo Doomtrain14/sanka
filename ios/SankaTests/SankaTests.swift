@@ -832,33 +832,70 @@ final class SankaTests: XCTestCase {
         XCTAssertNil(SankaFormatting.appVersionLabel(""))
     }
 
-    func testChatOverlayPlacementAnchorsAndFlipsAroundBubble() {
-        let area = CGSize(width: 390, height: 360)
-        let pill = CGSize(width: 276, height: 52)
-        let mineMenu = CGSize(width: 196, height: 85)
-        let peerMenu = CGSize(width: 196, height: 42)
+    func testChatMessageReplyAndLocationDecodingAndPreviews() throws {
+        let withReplyAndLocation = try JSONDecoder().decode(ChatMessageDto.self, from: Data("""
+        {"id":"m10","thread_id":"t1","sender_id":"u2","sender_name":"Alex","body":"",
+         "created_at":"2026-12-21T08:00:00Z",
+         "reply_to_id":"m9",
+         "reply_to":{"id":"m9","sender_id":"u1","sender_name":"Sam","body":"","has_location":true},
+         "location":{"latitude":14.5494,"longitude":121.0545,"label":"SM Aura"}}
+        """.utf8))
+        XCTAssertEqual(withReplyAndLocation.replyToId, "m9")
+        XCTAssertEqual(withReplyAndLocation.replyTo?.id, "m9")
+        XCTAssertEqual(withReplyAndLocation.replyTo?.senderId, "u1")
+        XCTAssertEqual(withReplyAndLocation.replyTo?.senderName, "Sam")
+        XCTAssertEqual(withReplyAndLocation.replyTo?.hasLocation, true)
+        XCTAssertEqual(ChatLogic.replyPreviewSummary(try XCTUnwrap(withReplyAndLocation.replyTo)), "📍 Shared location")
+        XCTAssertEqual(withReplyAndLocation.location?.latitude ?? 0, 14.5494, accuracy: 1e-6)
+        XCTAssertEqual(withReplyAndLocation.location?.longitude ?? 0, 121.0545, accuracy: 1e-6)
+        XCTAssertEqual(withReplyAndLocation.location?.label, "SM Aura")
 
-        // Middle incoming bubble: pill directly above, action card directly below, aligned leading.
+        let legacy = try JSONDecoder().decode(ChatMessageDto.self, from: Data("""
+        {"id":"m1","thread_id":"t1","sender_id":"u2","body":"Plain","created_at":"2026-12-21T07:59:00Z"}
+        """.utf8))
+        XCTAssertNil(legacy.replyToId)
+        XCTAssertNil(legacy.replyTo)
+        XCTAssertNil(legacy.location)
+
+        let unlabeledLoc = ChatMessageDto(
+            id: "m11", threadId: "dm", senderId: "u2", body: "   ", clientId: nil,
+            createdAt: "2026-12-21T08:01:00Z", senderName: "Alex",
+            location: ChatLocationDto(latitude: 14.6, longitude: 121.0, label: nil)
+        )
+        let peer = ChatPeerDto(userId: "u2", username: "alex", displayName: "Alex", avatarColor: "#448AFF", avatarURL: nil)
+        let dmUnlabeled = ChatThreadDto(id: "dm", peer: peer, lastMessage: unlabeledLoc, unreadCount: 0, peerLastReadAt: nil, canSend: true, updatedAt: "")
+        XCTAssertEqual(ChatLogic.preview(dmUnlabeled, myId: "me"), "📍 Shared location")
+        XCTAssertEqual(ChatLogic.preview(dmUnlabeled, myId: "u2"), "You: 📍 Shared location")
+
+        let groupLabeled = ChatThreadDto(id: "grp", peer: peer, lastMessage: withReplyAndLocation, unreadCount: 0, peerLastReadAt: nil, canSend: true, updatedAt: "", groupId: "g1")
+        XCTAssertEqual(ChatLogic.preview(groupLabeled, myId: "me"), "Alex: 📍 SM Aura")
+        XCTAssertEqual(ChatLogic.preview(groupLabeled, myId: "u2"), "You: 📍 SM Aura")
+
+        let captioned = ChatMessageDto(
+            id: "m12", threadId: "grp", senderId: "u2", body: "Meet here!", clientId: nil,
+            createdAt: "2026-12-21T08:02:00Z", senderName: "Alex", location: withReplyAndLocation.location
+        )
+        let groupCaptioned = ChatThreadDto(id: "grp", peer: peer, lastMessage: captioned, unreadCount: 0, peerLastReadAt: nil, canSend: true, updatedAt: "", groupId: "g1")
+        XCTAssertEqual(ChatLogic.preview(groupCaptioned, myId: "me"), "Alex: Meet here!")
+    }
+
+    func testChatActionPanelLayoutAnchorsBelowAndFlipsAbove() {
+        let bounds = CGRect(x: 0, y: 0, width: 390, height: 600)
+        let panel = CGSize(width: 268, height: 196)
+
+        // Incoming bubble with room below: placed 12pt below, aligned to leading edge.
         let midPeer = CGRect(x: 46, y: 150, width: 160, height: 40)
-        let midPlace = ChatOverlayPlacement.compute(bubbleRect: midPeer, areaSize: area, mine: false, showPill: true, pillSize: pill, menuSize: peerMenu)
-        XCTAssertEqual(midPlace.pillOrigin, CGPoint(x: 46, y: 90))
-        XCTAssertEqual(midPlace.menuOrigin, CGPoint(x: 46, y: 198))
+        let midOrigin = ChatActionPanelLayout.origin(anchor: midPeer, panelSize: panel, in: bounds, alignTrailing: false)
+        XCTAssertEqual(midOrigin, CGPoint(x: 46, y: 202))
 
-        // Bottom outgoing bubble (e.g. above open keyboard): pill stays above bubble, action card flips above pill.
-        let bottomMine = CGRect(x: 210, y: 300, width: 168, height: 40)
-        let bottomPlace = ChatOverlayPlacement.compute(bubbleRect: bottomMine, areaSize: area, mine: true, showPill: true, pillSize: pill, menuSize: mineMenu)
-        XCTAssertEqual(bottomPlace.pillOrigin, CGPoint(x: 102, y: 240))
-        XCTAssertEqual(bottomPlace.menuOrigin, CGPoint(x: 182, y: 147))
+        // Outgoing bubble near bottom: flips 12pt above bubble, aligned to trailing edge.
+        let bottomMine = CGRect(x: 210, y: 500, width: 168, height: 40)
+        let bottomOrigin = ChatActionPanelLayout.origin(anchor: bottomMine, panelSize: panel, in: bounds, alignTrailing: true)
+        XCTAssertEqual(bottomOrigin, CGPoint(x: 110, y: 292))
 
-        // Top bubble with no room above: pill flips below bubble, action card stacks below pill.
-        let topPeer = CGRect(x: 46, y: 16, width: 120, height: 40)
-        let topPlace = ChatOverlayPlacement.compute(bubbleRect: topPeer, areaSize: area, mine: false, showPill: true, pillSize: pill, menuSize: peerMenu)
-        XCTAssertEqual(topPlace.pillOrigin, CGPoint(x: 46, y: 64))
-        XCTAssertEqual(topPlace.menuOrigin, CGPoint(x: 46, y: 124))
-
-        // Read-only thread (`!canSend`): omits pill and flips action card above when near bottom.
-        let readOnly = ChatOverlayPlacement.compute(bubbleRect: bottomMine, areaSize: area, mine: true, showPill: false, pillSize: pill, menuSize: mineMenu)
-        XCTAssertNil(readOnly.pillOrigin)
-        XCTAssertEqual(readOnly.menuOrigin, CGPoint(x: 182, y: 207))
+        // Incoming bubble near right edge: clamped inside horizontal 12pt margin.
+        let farRight = CGRect(x: 260, y: 100, width: 110, height: 40)
+        let clampedOrigin = ChatActionPanelLayout.origin(anchor: farRight, panelSize: panel, in: bounds, alignTrailing: false)
+        XCTAssertEqual(clampedOrigin, CGPoint(x: 110, y: 152))
     }
 }

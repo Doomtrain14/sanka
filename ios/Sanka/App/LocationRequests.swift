@@ -127,6 +127,8 @@ extension SankaViewModel {
     func clearLocationRequests() {
         allowLocationRequests = false
         registrationTask?.cancel()
+        registrationTask = nil
+        registrationTaskID = nil
         responseTask?.cancel()
         locationPushSession = nil
         if RefreshRegistration.group != nil { locationPushManager.stopMonitoringLocationPushes() }
@@ -158,7 +160,7 @@ extension SankaViewModel {
             try RefreshRegistration(server: serverURL, userID: userID, deviceID: store.deviceID, credential: credential).save()
             store.pendingLocationOptOut = false
             allowLocationRequests = true
-            registerLocationRequests()
+            registerLocationRequests(userInitiated: true)
         } catch {
             clearLocationRequests()
             errorMessage = "Could not save location request settings."
@@ -169,7 +171,15 @@ extension SankaViewModel {
         guard isAuthenticated, !allowLocationRequests, store.pendingLocationOptOut else { return }
         let device = store.deviceID
         registrationTask?.cancel()
+        let token = UUID()
+        registrationTaskID = token
         registrationTask = Task {
+            defer {
+                if registrationTaskID == token {
+                    registrationTask = nil
+                    registrationTaskID = nil
+                }
+            }
             do {
                 try Task.checkCancellation()
                 try await api.requestVoid("DELETE", path: "/api/v1/me/location-refresh", body: ["device_id": device])
@@ -180,10 +190,21 @@ extension SankaViewModel {
         }
     }
 
-    func registerLocationRequests() {
+    func registerLocationRequests(userInitiated: Bool = false) {
         guard canAnswerLocationRequests, allowLocationRequests else { return }
-        registrationTask?.cancel()
+        if !userInitiated && registrationTask != nil { return }
+        if userInitiated {
+            registrationTask?.cancel()
+        }
+        let token = UUID()
+        registrationTaskID = token
         registrationTask = Task {
+            defer {
+                if registrationTaskID == token {
+                    registrationTask = nil
+                    registrationTaskID = nil
+                }
+            }
             do {
                 try Task.checkCancellation()
                 guard let registration = try RefreshRegistration.load(), registration.server == serverURL,
@@ -197,21 +218,48 @@ extension SankaViewModel {
                         locationPushSession = CLServiceSession(authorization: .always)
                     }
                     do {
-                        let token = try await locationPushManager.startMonitoringLocationPushes()
-                        body["location_token"] = token.map { String(format: "%02x", $0) }.joined()
+                        let pushToken = try await locationPushManager.startMonitoringLocationPushes()
+                        body["location_token"] = pushToken.map { String(format: "%02x", $0) }.joined()
                     } catch {
-                        if !Task.isCancelled { bannerMessage = "Location push unavailable. Requests require a live connection." }
+                        if !Task.isCancelled && userInitiated {
+                            bannerMessage = "Location push unavailable. Requests require a live connection."
+                        } else if !Task.isCancelled {
+                            NSLog("Location push unavailable during registration: %@", error.localizedDescription)
+                        }
                     }
                 }
                 try Task.checkCancellation()
                 guard allowLocationRequests, canAnswerLocationRequests, try RefreshRegistration.load() == registration else { return }
-                try await api.requestVoid("PUT", path: "/api/v1/me/location-refresh", body: body)
+                do {
+                    try await api.requestVoid("PUT", path: "/api/v1/me/location-refresh", body: body, waitForConnectivity: true)
+                } catch SankaAPIError.serverError(404, let msg) {
+                    throw SankaAPIError.serverError(404, msg)
+                } catch is CancellationError {
+                    return
+                } catch let urlErr as URLError where urlErr.code == .cancelled {
+                    return
+                } catch {
+                    try Task.checkCancellation()
+                    try await Task.sleep(for: .seconds(2))
+                    try Task.checkCancellation()
+                    guard allowLocationRequests, canAnswerLocationRequests, try RefreshRegistration.load() == registration else { return }
+                    try await api.requestVoid("PUT", path: "/api/v1/me/location-refresh", body: body, waitForConnectivity: true)
+                }
             } catch SankaAPIError.serverError(404, _) {
                 guard !Task.isCancelled else { return }
                 clearLocationRequests()
                 errorMessage = "This server does not support one-time location requests."
+            } catch is CancellationError {
+                return
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                return
             } catch {
-                if !Task.isCancelled { errorMessage = "Could not register location requests. Sanka will retry when reopened." }
+                guard !Task.isCancelled else { return }
+                if userInitiated {
+                    errorMessage = "Could not register location requests. Sanka will retry when reopened."
+                } else {
+                    NSLog("Could not register location requests (will retry automatically): %@", error.localizedDescription)
+                }
             }
         }
     }

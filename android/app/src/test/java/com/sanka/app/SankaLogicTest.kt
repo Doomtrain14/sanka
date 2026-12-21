@@ -28,7 +28,7 @@ import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.InboxSegment
 import com.sanka.app.ui.needsLocationRefresh
-import com.sanka.app.ui.inbox.computeAnchoredOverlayPlacement
+import com.sanka.app.ui.inbox.computeChatActionPanelOffset
 import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.theme.ThemeMode
 import androidx.compose.ui.geometry.Rect
@@ -476,62 +476,133 @@ class SankaLogicTest {
 
     @Test
     fun anchoredChatActionOverlayStaysPinnedAroundBubbleAndAboveKeyboard() {
-        val container = IntSize(400, 600)
-        val pill = IntSize(260, 52)
-        val card = IntSize(196, 96)
+        val container = IntSize(400, 800)
+        val panel = IntSize(260, 190)
         val margin = 12
-        val gap = 8
+        val gap = 12
 
-        // Middle outgoing bubble: pill directly above, card directly below, trailing-aligned.
-        val midMine = computeAnchoredOverlayPlacement(
-            bubbleRect = Rect(200f, 250f, 380f, 310f),
+        // Middle outgoing bubble: panel sits directly below, aligned to bubble right edge.
+        val midMine = computeChatActionPanelOffset(
+            anchor = Rect(200f, 250f, 380f, 310f),
             containerSize = container,
-            mine = true,
-            pillSize = pill,
-            cardSize = card,
+            panelSize = panel,
+            alignEnd = true,
             marginPx = margin,
             gapPx = gap
         )
-        assertEquals(IntOffset(120, 190), midMine.pillOffset)
-        assertEquals(IntOffset(184, 318), midMine.cardOffset)
+        assertEquals(IntOffset(120, 322), midMine)
 
-        // Incoming bubble near bottom/keyboard: card flips above the emoji pill so both remain visible.
-        val bottomIncoming = computeAnchoredOverlayPlacement(
-            bubbleRect = Rect(40f, 500f, 220f, 560f),
+        // Incoming bubble above an open keyboard (bottomInsetPx = 300): flips above bubble so it stays above the IME.
+        val aboveKeyboard = computeChatActionPanelOffset(
+            anchor = Rect(40f, 380f, 220f, 440f),
             containerSize = container,
-            mine = false,
-            pillSize = pill,
-            cardSize = card,
+            panelSize = panel,
+            alignEnd = false,
             marginPx = margin,
-            gapPx = gap
+            gapPx = gap,
+            bottomInsetPx = 300
         )
-        assertEquals(IntOffset(40, 440), bottomIncoming.pillOffset)
-        assertEquals(IntOffset(40, 336), bottomIncoming.cardOffset)
+        assertEquals(IntOffset(40, 178), aboveKeyboard)
 
-        // Bubble near top edge: pill flips below bubble, card sits below pill.
-        val topIncoming = computeAnchoredOverlayPlacement(
-            bubbleRect = Rect(8f, 20f, 180f, 70f),
+        // Incoming bubble near left & top edge: placed below and clamped inside horizontal margin.
+        val topLeft = computeChatActionPanelOffset(
+            anchor = Rect(4f, 40f, 180f, 90f),
             containerSize = container,
-            mine = false,
-            pillSize = pill,
-            cardSize = card,
+            panelSize = panel,
+            alignEnd = false,
             marginPx = margin,
-            gapPx = gap
+            gapPx = gap,
+            topInsetPx = 24
         )
-        assertEquals(IntOffset(12, 78), topIncoming.pillOffset)
-        assertEquals(IntOffset(12, 138), topIncoming.cardOffset)
+        assertEquals(IntOffset(12, 102), topLeft)
+    }
 
-        // Pending bubble near bottom (no emoji pill): card flips above bubble.
-        val pendingBottom = computeAnchoredOverlayPlacement(
-            bubbleRect = Rect(220f, 510f, 395f, 560f),
-            containerSize = container,
-            mine = true,
-            pillSize = null,
-            cardSize = card,
-            marginPx = margin,
-            gapPx = gap
+    @Test
+    fun chatMessageDecodesReplyAndLocation() {
+        val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+        val raw = """
+            {
+              "id": "m2",
+              "thread_id": "t1",
+              "sender_id": "u1",
+              "body": "Meet here!",
+              "reply_to_id": "m1",
+              "reply_to": {
+                "id": "m1",
+                "sender_id": "u2",
+                "sender_name": "Ana",
+                "body": "",
+                "has_location": true
+              },
+              "location": {
+                "latitude": 14.5547,
+                "longitude": 121.0244,
+                "label": "Ayala Triangle"
+              }
+            }
+        """.trimIndent()
+        val msg = json.decodeFromString<ChatMessageDto>(raw)
+        assertEquals("m1", msg.replyToId)
+        assertEquals("Ana", msg.replyTo?.senderName)
+        assertTrue(msg.replyTo?.hasLocation == true)
+        assertEquals(14.5547, msg.location?.latitude ?: 0.0, 1e-6)
+        assertEquals(121.0244, msg.location?.longitude ?: 0.0, 1e-6)
+        assertEquals("Ayala Triangle", msg.location?.label)
+    }
+
+    @Test
+    fun chatThreadPreviewFormatsLocationOnlyMessagesForDmAndGroup() {
+        val peer = ChatPeerDto(userId = "u2", username = "ana", displayName = "Ana")
+        val unnamedLoc = ChatLocationDto(latitude = 14.6, longitude = 120.98)
+        val labeledLoc = ChatLocationDto(latitude = 14.55, longitude = 121.02, label = "BGC High Street")
+
+        val dmIncomingUnnamed = ChatThreadDto(
+            id = "dm1",
+            peer = peer,
+            lastMessage = ChatMessageDto(id = "m1", threadId = "dm1", senderId = "u2", body = "", location = unnamedLoc)
         )
-        assertNull(pendingBottom.pillOffset)
-        assertEquals(IntOffset(192, 406), pendingBottom.cardOffset)
+        assertEquals("📍 Shared location", dmIncomingUnnamed.preview("me"))
+
+        val dmMineLabeled = ChatThreadDto(
+            id = "dm1",
+            peer = peer,
+            lastMessage = ChatMessageDto(id = "m2", threadId = "dm1", senderId = "me", body = "", location = labeledLoc)
+        )
+        assertEquals("You: 📍 BGC High Street", dmMineLabeled.preview("me"))
+
+        val groupIncomingLabeled = ChatThreadDto(
+            id = "g1",
+            peer = ChatPeerDto(userId = "grp", displayName = "Family"),
+            groupId = "grp",
+            lastMessage = ChatMessageDto(id = "m3", threadId = "g1", senderId = "u2", senderName = "Ana", body = "", location = labeledLoc)
+        )
+        assertEquals("Ana: 📍 BGC High Street", groupIncomingLabeled.preview("me"))
+
+        val groupIncomingUnnamed = ChatThreadDto(
+            id = "g1",
+            peer = ChatPeerDto(userId = "grp", displayName = "Family"),
+            groupId = "grp",
+            lastMessage = ChatMessageDto(id = "m4", threadId = "g1", senderId = "u2", senderName = "Ana", body = "", location = unnamedLoc)
+        )
+        assertEquals("Ana: 📍 Shared location", groupIncomingUnnamed.preview("me"))
+    }
+
+    @Test
+    fun sendChatMessageRequestSerializesReplyAndLocation() {
+        val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+        val req = SendChatMessageRequest(
+            body = "",
+            clientId = "cid-1",
+            replyToId = "m1",
+            location = ChatLocationDto(latitude = 14.5547, longitude = 121.0244, label = "Makati")
+        )
+        val encoded = json.encodeToString(req)
+        val decoded = json.decodeFromString<SendChatMessageRequest>(encoded)
+        assertEquals("", decoded.body)
+        assertEquals("cid-1", decoded.clientId)
+        assertEquals("m1", decoded.replyToId)
+        assertEquals(ChatLocationDto(14.5547, 121.0244, "Makati"), decoded.location)
+        assertTrue(encoded.contains("\"reply_to_id\":\"m1\""))
+        assertTrue(encoded.contains("\"location\":{"))
     }
 }

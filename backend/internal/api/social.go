@@ -227,7 +227,7 @@ func writeChatErr(w http.ResponseWriter, err error, fallback string) {
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, chat.ErrNotConnected):
 		writeErr(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, chat.ErrSelf), errors.Is(err, chat.ErrEmpty), errors.Is(err, chat.ErrTooLong), errors.Is(err, chat.ErrReaction):
+	case errors.Is(err, chat.ErrSelf), errors.Is(err, chat.ErrEmpty), errors.Is(err, chat.ErrTooLong), errors.Is(err, chat.ErrReaction), errors.Is(err, chat.ErrLocation):
 		writeErr(w, http.StatusBadRequest, err.Error())
 	default:
 		writeErr(w, http.StatusInternalServerError, fallback)
@@ -359,8 +359,10 @@ func (s *Server) handleSendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Body     string `json:"body"`
-		ClientID string `json:"client_id"`
+		Body      string               `json:"body"`
+		ClientID  string               `json:"client_id"`
+		ReplyToID *uuid.UUID           `json:"reply_to_id"`
+		Location  *chat.SharedLocation `json:"location"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
@@ -371,7 +373,12 @@ func (s *Server) handleSendChatMessage(w http.ResponseWriter, r *http.Request) {
 		writeChatErr(w, err, "failed to load sender")
 		return
 	}
-	msg, thread, created, err := s.chat.Send(r.Context(), claims.UserID, tid, body.Body, body.ClientID)
+	msg, thread, created, err := s.chat.Send(r.Context(), claims.UserID, tid, chat.SendInput{
+		Body:      body.Body,
+		ClientID:  body.ClientID,
+		ReplyToID: body.ReplyToID,
+		Location:  body.Location,
+	})
 	if err != nil {
 		writeChatErr(w, err, "failed to send message")
 		return
@@ -412,9 +419,17 @@ func (s *Server) deliverChatMessage(ctx context.Context, thread *chat.Thread, ms
 	if thread.GroupID != nil {
 		title = thread.Peer.DisplayName + " · " + title
 	}
+	pushBody := msg.Body
+	if pushBody == "" && msg.Location != nil {
+		if msg.Location.Label != "" {
+			pushBody = "📍 " + msg.Location.Label
+		} else {
+			pushBody = "📍 Shared a location"
+		}
+	}
 	s.notifier.SendToUsers(ctx, recipients.Alerts, notify.PushMessage{
 		Title: title,
-		Body:  inbox.Truncate(msg.Body, 160),
+		Body:  inbox.Truncate(pushBody, 160),
 		Data: map[string]string{
 			"type":      "chat.message",
 			"thread_id": thread.ID.String(),

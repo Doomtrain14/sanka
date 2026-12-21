@@ -6,6 +6,8 @@ struct PendingChatMessage: Identifiable, Equatable {
     let clientId: String
     let body: String
     let createdAt: Date
+    var replyTo: ChatReplyPreviewDto? = nil
+    var location: ChatLocationDto? = nil
     var failed: Bool = false
     var id: String { clientId }
 }
@@ -649,10 +651,30 @@ final class SankaInboxStore: ObservableObject {
         }
     }
 
-    func send(_ threadId: String, text: String) {
+    func send(
+        _ threadId: String,
+        text: String,
+        replyTo: ChatMessageDto? = nil,
+        location: ChatLocationDto? = nil
+    ) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty, thread(threadId)?.canSend == true else { return }
-        let pending = PendingChatMessage(clientId: UUID().uuidString, body: body, createdAt: Date())
+        guard (!body.isEmpty || location != nil), thread(threadId)?.canSend == true else { return }
+        let replyPreview = replyTo.map { target in
+            ChatReplyPreviewDto(
+                id: target.id,
+                senderId: target.senderId,
+                senderName: target.senderName,
+                body: target.body,
+                hasLocation: target.location != nil ? true : nil
+            )
+        }
+        let pending = PendingChatMessage(
+            clientId: UUID().uuidString,
+            body: body,
+            createdAt: Date(),
+            replyTo: replyPreview,
+            location: location
+        )
         withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
             updateConversation(threadId) { $0.pending.append(pending) }
         }
@@ -665,7 +687,16 @@ final class SankaInboxStore: ObservableObject {
         updateConversation(threadId) { conv in
             if let i = conv.pending.firstIndex(where: { $0.clientId == clientId }) { conv.pending[i].failed = false }
         }
-        deliver(threadId, PendingChatMessage(clientId: p.clientId, body: p.body, createdAt: p.createdAt))
+        deliver(
+            threadId,
+            PendingChatMessage(
+                clientId: p.clientId,
+                body: p.body,
+                createdAt: p.createdAt,
+                replyTo: p.replyTo,
+                location: p.location
+            )
+        )
     }
 
     func discardPending(_ threadId: String, clientId: String) {
@@ -675,11 +706,21 @@ final class SankaInboxStore: ObservableObject {
     private func deliver(_ threadId: String, _ pending: PendingChatMessage) {
         guard let instance = conversations[threadId]?.instance else { return }
         Task {
-            struct Req: Encodable { let body: String; let client_id: String }
+            struct Req: Encodable {
+                let body: String
+                let client_id: String
+                let reply_to_id: String?
+                let location: ChatLocationDto?
+            }
             do {
                 let msg: ChatMessageDto = try await api.request(
                     "POST", path: "/api/v1/chats/\(threadId)/messages",
-                    body: Req(body: pending.body, client_id: pending.clientId)
+                    body: Req(
+                        body: pending.body,
+                        client_id: pending.clientId,
+                        reply_to_id: pending.replyTo?.id,
+                        location: pending.location
+                    )
                 )
                 guard conversations[threadId]?.instance == instance else { return }
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {

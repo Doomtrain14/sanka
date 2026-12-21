@@ -918,6 +918,27 @@ extension ChatPeerDto {
     var nameOrUsername: String { displayName.isEmpty ? username : displayName }
 }
 
+struct ChatReplyPreviewDto: Codable, Hashable {
+    let id: String
+    let senderId: String
+    let senderName: String?
+    let body: String
+    let hasLocation: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, body
+        case senderId = "sender_id"
+        case senderName = "sender_name"
+        case hasLocation = "has_location"
+    }
+}
+
+struct ChatLocationDto: Codable, Hashable {
+    let latitude: Double
+    let longitude: Double
+    let label: String?
+}
+
 struct ChatMessageDto: Codable, Hashable, Identifiable {
     let id: String
     let threadId: String
@@ -929,9 +950,12 @@ struct ChatMessageDto: Codable, Hashable, Identifiable {
     var senderAvatarColor: String? = nil
     var senderAvatarURL: String? = nil
     var reactions: [ChatReactionDto]? = nil
+    var replyToId: String? = nil
+    var replyTo: ChatReplyPreviewDto? = nil
+    var location: ChatLocationDto? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, body, reactions
+        case id, body, reactions, location
         case threadId = "thread_id"
         case senderId = "sender_id"
         case senderName = "sender_name"
@@ -939,6 +963,8 @@ struct ChatMessageDto: Codable, Hashable, Identifiable {
         case senderAvatarURL = "sender_avatar_url"
         case clientId = "client_id"
         case createdAt = "created_at"
+        case replyToId = "reply_to_id"
+        case replyTo = "reply_to"
     }
 }
 

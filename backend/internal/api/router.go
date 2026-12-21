@@ -352,6 +352,7 @@ func (s *Server) loadRuntimeConfig(r *http.Request) runtimeServerConfig {
 }
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	initialized, err := s.auth.IsInitialized(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed to query system status")

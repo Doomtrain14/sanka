@@ -34,7 +34,9 @@ data class PendingChatMessage(
     val clientId: String,
     val body: String,
     val createdAt: String,
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    val replyTo: ChatReplyPreviewDto? = null,
+    val location: ChatLocationDto? = null
 )
 
 data class ChatConversationState(
@@ -327,7 +329,7 @@ class SankaInbox(
             val senderName = if (sender.userId == msg.senderId) sender.displayName.ifBlank { sender.username } else msg.groupSender()
             val sentAt = parseServerInstant(msg.createdAt)?.toEpochMilli() ?: System.currentTimeMillis()
             SankaNotifications.showChatMessage(
-                appContext, threadId, msg.senderId, senderName, msg.body, sentAt, avatar,
+                appContext, threadId, msg.senderId, senderName, msg.summaryText(), sentAt, avatar,
                 groupName = thread.peer.displayName.takeIf { thread.isGroup }
             )
         }
@@ -646,13 +648,20 @@ class SankaInbox(
         scope.launch { runCatching { api().markChatRead(threadId) } }
     }
 
-    fun send(threadId: String, rawBody: String) {
+    fun send(
+        threadId: String,
+        rawBody: String,
+        replyTo: ChatReplyPreviewDto? = null,
+        location: ChatLocationDto? = null
+    ) {
         val body = rawBody.trim()
-        if (body.isEmpty() || _state.value.thread(threadId)?.canSend != true) return
+        if ((body.isEmpty() && location == null) || _state.value.thread(threadId)?.canSend != true) return
         val pending = PendingChatMessage(
             clientId = UUID.randomUUID().toString(),
             body = body,
-            createdAt = Instant.now().toString()
+            createdAt = Instant.now().toString(),
+            replyTo = replyTo,
+            location = location
         )
         updateConversation(threadId) { it.copy(pending = it.pending + pending) }
         setTyping(threadId, false)
@@ -671,12 +680,28 @@ class SankaInbox(
 
     private fun deliver(threadId: String, pending: PendingChatMessage) {
         scope.launch {
-            runCatching { api().sendChatMessage(threadId, SendChatMessageRequest(pending.body, pending.clientId)) }
+            runCatching {
+                api().sendChatMessage(
+                    threadId,
+                    SendChatMessageRequest(
+                        body = pending.body,
+                        clientId = pending.clientId,
+                        replyToId = pending.replyTo?.id,
+                        location = pending.location
+                    )
+                )
+            }
                 .onSuccess { msg ->
                     _state.update { s ->
                         val thread = s.thread(threadId) ?: return@update s
                         if (s.conversation(threadId).pending.none { it.clientId == pending.clientId }) return@update s
-                        val event = ChatMessageEvent(threadId, msg.copy(clientId = pending.clientId), thread.peer)
+                        val resolved = msg.copy(
+                            clientId = pending.clientId,
+                            replyToId = msg.replyToId ?: pending.replyTo?.id,
+                            replyTo = msg.replyTo ?: pending.replyTo,
+                            location = msg.location ?: pending.location
+                        )
+                        val event = ChatMessageEvent(threadId, resolved, thread.peer)
                         s.withMessage(event, mine = true, viewing = true)
                     }
                 }

@@ -114,8 +114,8 @@ fun OnboardingScreen(
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var iconCenter by remember { mutableStateOf<Offset?>(null) }
 
-    LaunchedEffect(Unit) {
-        if (!state.serverChecked && activeServerUrl.isNotBlank()) {
+    LaunchedEffect(activeServerUrl, state.serverChecked) {
+        if (!state.serverChecked && !state.isLoading && activeServerUrl.isNotBlank()) {
             onCheckServer(activeServerUrl)
         }
     }

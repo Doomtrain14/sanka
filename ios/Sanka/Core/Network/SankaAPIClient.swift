@@ -135,10 +135,17 @@ final class SankaAPIClient: @unchecked Sendable {
         _ method: String,
         path: String,
         body: Encodable? = nil,
-        authenticated: Bool = true
+        authenticated: Bool = true,
+        waitForConnectivity: Bool = false
     ) async throws {
         struct EmptyOk: Decodable {}
-        _ = try await request(method, path: path, body: body, authenticated: authenticated) as EmptyOk
+        _ = try await request(
+            method,
+            path: path,
+            body: body,
+            authenticated: authenticated,
+            waitForConnectivity: waitForConnectivity
+        ) as EmptyOk
     }
 
     func uploadRaw<T: Decodable>(

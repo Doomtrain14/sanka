@@ -289,15 +289,17 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         clearDiskCaches()
         repo.endLocalSession()
         inbox.reset()
+        val targetServer = repo.store.serverUrl.ifBlank { BuildConfig.SANKA_CLOUD_URL }
         _state.update {
             SankaUiState(
                 serverUrl = repo.store.serverUrl,
-                serverChecked = repo.store.serverUrl.isNotBlank(),
+                serverChecked = false,
                 themeMode = repo.store.themeMode,
                 accentColorHex = repo.store.accentColorHex,
                 errorMessage = message
             )
         }
+        if (targetServer.isNotBlank()) checkServer(targetServer, preserveError = true)
     }
 
     private fun observeSessionExpiry() {
@@ -706,14 +708,14 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         fetchOwnLocationOnce(centerCamera = true)
     }
 
-    fun checkServer(rawUrl: String) {
+    fun checkServer(rawUrl: String, preserveError: Boolean = false) {
         val normalized = repo.normalizeServerUrl(rawUrl)
         if (normalized.isBlank()) {
             _state.update { it.copy(errorMessage = "Please enter your Sanka server URL") }
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            _state.update { it.copy(isLoading = true, errorMessage = if (preserveError) it.errorMessage else null) }
             runCatching {
                 repo.apiFor(normalized).getSystemStatus()
             }.onSuccess { status ->
@@ -869,14 +871,17 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 historyCache.clear()
                 repo.endLocalSession()
                 inbox.reset()
+                val targetServer = repo.store.serverUrl.ifBlank { BuildConfig.SANKA_CLOUD_URL }
                 _state.update {
                     SankaUiState(
                         serverUrl = repo.store.serverUrl,
-                        serverChecked = repo.store.serverUrl.isNotBlank(),
+                        serverChecked = false,
                         themeMode = repo.store.themeMode,
+                        accentColorHex = repo.store.accentColorHex,
                         bannerMessage = "Your account and all data have been permanently deleted."
                     )
                 }
+                if (targetServer.isNotBlank()) checkServer(targetServer)
             }.onFailure { err ->
                 _state.update { it.copy(isLoading = false, errorMessage = err.apiMessage("Failed to delete account")) }
             }
@@ -943,13 +948,16 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.logout()
             inbox.reset()
+            val targetServer = repo.store.serverUrl.ifBlank { BuildConfig.SANKA_CLOUD_URL }
             _state.update {
                 SankaUiState(
                     serverUrl = repo.store.serverUrl,
-                    serverChecked = repo.store.serverUrl.isNotBlank(),
-                    themeMode = repo.store.themeMode
+                    serverChecked = false,
+                    themeMode = repo.store.themeMode,
+                    accentColorHex = repo.store.accentColorHex
                 )
             }
+            if (targetServer.isNotBlank()) checkServer(targetServer)
         }
     }
 

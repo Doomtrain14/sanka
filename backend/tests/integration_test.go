@@ -764,6 +764,41 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		if len(page.Messages) != 1 || page.Messages[0].SenderAvatarURL != aliceWithPhoto.AvatarURL || page.Messages[0].SenderAvatarColor == "" {
 			t.Fatalf("expected sender avatar metadata in group message history, got %+v", page.Messages)
 		}
+		// Reply to a message and share a location (with and without caption)
+		var replyMsg chat.Message
+		doJSON(t, ts.Client(), http.MethodPost, base+"/messages", bobPair.AccessToken, map[string]any{
+			"body":        "On my way now",
+			"reply_to_id": msg.ID.String(),
+		}, http.StatusCreated, &replyMsg)
+		if replyMsg.ReplyToID == nil || *replyMsg.ReplyToID != msg.ID || replyMsg.ReplyTo == nil || replyMsg.ReplyTo.SenderName != "Alice" || replyMsg.ReplyTo.Body != "Everyone ready?" {
+			t.Fatalf("expected populated reply preview, got %+v", replyMsg)
+		}
+		// Cross-thread reply must be rejected
+		doJSON(t, ts.Client(), http.MethodPost, chatURL+"/messages", bobPair.AccessToken, map[string]any{
+			"body":        "Cross-thread reply",
+			"reply_to_id": msg.ID.String(),
+		}, http.StatusNotFound, nil)
+		// Location-only message and invalid coordinates rejection
+		var locMsg chat.Message
+		doJSON(t, ts.Client(), http.MethodPost, base+"/messages", alicePair.AccessToken, map[string]any{
+			"body": "",
+			"location": map[string]any{
+				"latitude":  14.5995,
+				"longitude": 120.9842,
+				"label":     "Meeting Point",
+			},
+		}, http.StatusCreated, &locMsg)
+		if locMsg.Location == nil || locMsg.Location.Latitude != 14.5995 || locMsg.Location.Label != "Meeting Point" {
+			t.Fatalf("expected shared location on message, got %+v", locMsg)
+		}
+		doJSON(t, ts.Client(), http.MethodPost, base+"/messages", alicePair.AccessToken, map[string]any{
+			"body":     "",
+			"location": map[string]any{"latitude": 95, "longitude": 120.98},
+		}, http.StatusBadRequest, nil)
+		doJSON(t, ts.Client(), http.MethodGet, base+"/messages", bobPair.AccessToken, nil, http.StatusOK, &page)
+		if len(page.Messages) != 3 || page.Messages[1].ReplyTo == nil || page.Messages[2].Location == nil {
+			t.Fatalf("expected reply and location in group history, got %+v", page.Messages)
+		}
 		reaction := base + "/messages/" + msg.ID.String() + "/reaction"
 		react := func(token, emoji string, count int) {
 			t.Helper()

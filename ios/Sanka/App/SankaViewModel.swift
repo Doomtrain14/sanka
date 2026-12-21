@@ -119,6 +119,7 @@ final class SankaViewModel: ObservableObject {
     let locationPushManager = CLLocationManager()
     var locationPushSession: AnyObject?
     var registrationTask: Task<Void, Never>?
+    var registrationTaskID: UUID?
     var responseTask: Task<Void, Never>?
     var handlingLocationRequests: Set<String> = []
     private var pendingAPNsToken: String?
@@ -396,8 +397,12 @@ final class SankaViewModel: ObservableObject {
         deviceMonitor.onBackOnline = { [weak self] in
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                self?.unregisterLocationRequests()
-                await self?.flushLocations()
+                guard let self else { return }
+                if self.allowLocationRequests {
+                    self.registerLocationRequests(userInitiated: false)
+                }
+                self.unregisterLocationRequests()
+                await self.flushLocations()
             }
         }
 
@@ -1003,6 +1008,7 @@ final class SankaViewModel: ObservableObject {
         activeChatThreadId = nil
         showAdminConsole = false
         store.clearSession()
+        serverChecked = false
         isAuthenticated = false
         currentUser = nil
         entitlements = nil
@@ -1311,6 +1317,16 @@ final class SankaViewModel: ObservableObject {
         cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.5)
         centeredOnMe = false
         centerOnNextFix = false
+    }
+
+    func focusOnCoordinate(latitude: Double, longitude: Double, zoom: Double = 16.0) {
+        closeMemberHistory()
+        mapImmersive = false
+        cameraTarget = CameraTarget(latitude: latitude, longitude: longitude, zoom: zoom)
+        centeredOnMe = false
+        centerOnNextFix = false
+        activeChatThreadId = nil
+        activeTab = .map
     }
 
     func createGroup(name: String, icon: String = "people", accentColor: String = "#0D9488") async {

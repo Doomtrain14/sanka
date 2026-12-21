@@ -19,12 +19,19 @@ internal fun ChatMessageDto.toggleReaction(userId: String?, emoji: String): Stri
 
 internal fun ChatMessageDto.groupSender(): String = senderName?.takeIf { it.isNotBlank() } ?: "Member"
 
+internal fun ChatLocationDto.displayLabel(): String =
+    label.trim().takeIf { it.isNotEmpty() }?.let { "📍 $it" } ?: "📍 Shared location"
+
+internal fun ChatMessageDto.summaryText(): String =
+    body.trim().takeIf { it.isNotEmpty() } ?: location?.displayLabel() ?: ""
+
 internal fun ChatThreadDto.preview(myId: String?): String {
     val last = lastMessage ?: return if (isGroup) "Start the group chat" else "Say hi 👋"
+    val text = last.summaryText()
     return when {
-        last.senderId == myId -> "You: ${last.body}"
-        isGroup -> "${last.groupSender()}: ${last.body}"
-        else -> last.body
+        last.senderId == myId -> "You: $text"
+        isGroup -> "${last.groupSender()}: $text"
+        else -> text
     }
 }
 

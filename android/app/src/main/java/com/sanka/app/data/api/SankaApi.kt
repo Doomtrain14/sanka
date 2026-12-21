@@ -5,6 +5,7 @@ import okhttp3.RequestBody
 import retrofit2.http.*
 
 interface SankaApi {
+    @Headers("Cache-Control: no-cache")
     @GET("api/v1/system/status")
     suspend fun getSystemStatus(): SystemStatusResponse
 

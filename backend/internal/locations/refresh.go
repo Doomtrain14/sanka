@@ -30,7 +30,8 @@ func (s *Service) SetRefreshDevice(ctx context.Context, userID uuid.UUID, device
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO location_refresh_devices AS old (user_id, device_id, credential_hash, location_token)
 		SELECT $1, $2, $3, NULLIF($4, '') WHERE EXISTS (
-			SELECT 1 FROM refresh_tokens WHERE user_id=$1 AND device_id=$2 AND revoked_at IS NULL AND expires_at>NOW()
+			SELECT 1 FROM refresh_tokens WHERE user_id=$1 AND device_id=$2
+			  AND (revoked_at IS NULL OR revoked_at > NOW() - INTERVAL '15 seconds') AND expires_at>NOW()
 		)
 		ON CONFLICT (user_id, device_id) DO UPDATE SET credential_hash=EXCLUDED.credential_hash,
 			location_token=EXCLUDED.location_token,

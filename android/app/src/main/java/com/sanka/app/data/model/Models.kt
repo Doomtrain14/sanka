@@ -700,17 +700,36 @@ data class ChatPeerDto(
 )
 
 @Serializable
+data class ChatReplyPreviewDto(
+    val id: String,
+    @SerialName("sender_id") val senderId: String = "",
+    @SerialName("sender_name") val senderName: String? = null,
+    val body: String = "",
+    @SerialName("has_location") val hasLocation: Boolean = false
+)
+
+@Serializable
+data class ChatLocationDto(
+    val latitude: Double,
+    val longitude: Double,
+    val label: String = ""
+)
+
+@Serializable
 data class ChatMessageDto(
     val id: String,
     @SerialName("thread_id") val threadId: String,
     @SerialName("sender_id") val senderId: String,
-    val body: String,
+    val body: String = "",
     @SerialName("client_id") val clientId: String? = null,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("sender_name") val senderName: String? = null,
     @SerialName("sender_avatar_color") val senderAvatarColor: String? = null,
     @SerialName("sender_avatar_url") val senderAvatarUrl: String? = null,
-    val reactions: List<ChatReactionDto>? = null
+    val reactions: List<ChatReactionDto>? = null,
+    @SerialName("reply_to_id") val replyToId: String? = null,
+    @SerialName("reply_to") val replyTo: ChatReplyPreviewDto? = null,
+    val location: ChatLocationDto? = null
 )
 
 @Serializable
@@ -772,7 +791,9 @@ data class ChatMutedEvent(@SerialName("thread_id") val threadId: String, val mut
 @Serializable
 data class SendChatMessageRequest(
     val body: String,
-    @SerialName("client_id") val clientId: String
+    @SerialName("client_id") val clientId: String,
+    @SerialName("reply_to_id") val replyToId: String? = null,
+    val location: ChatLocationDto? = null
 )
 
 @Serializable

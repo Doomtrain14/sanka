@@ -29,10 +29,40 @@ enum ChatLogic {
         return name.isEmpty ? "Member" : name
     }
 
+    static func locationSummary(_ location: ChatLocationDto) -> String {
+        let label = location.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return label.isEmpty ? "📍 Shared location" : "📍 \(label)"
+    }
+
+    static func messageSummary(_ message: ChatMessageDto) -> String {
+        if !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return message.body
+        }
+        if let loc = message.location {
+            return locationSummary(loc)
+        }
+        return ""
+    }
+
+    static func replyPreviewSummary(_ preview: ChatReplyPreviewDto) -> String {
+        if !preview.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return preview.body
+        }
+        if preview.hasLocation == true {
+            return "📍 Shared location"
+        }
+        return ""
+    }
+
+    static func coordinateLabel(latitude: Double, longitude: Double) -> String {
+        String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+    }
+
     static func preview(_ thread: ChatThreadDto, myId: String?) -> String {
         guard let last = thread.lastMessage else { return thread.isGroup ? "Start the group chat" : "Say hi 👋" }
-        if last.senderId == myId { return "You: \(last.body)" }
-        return thread.isGroup ? "\(senderLabel(last)): \(last.body)" : last.body
+        let content = messageSummary(last)
+        if last.senderId == myId { return "You: \(content)" }
+        return thread.isGroup ? "\(senderLabel(last)): \(content)" : content
     }
 
     static func date(_ iso: String?) -> Date? {
