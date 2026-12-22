@@ -570,6 +570,10 @@ struct MapLibreView: UIViewRepresentable {
                 guard let coordinator, coordinator.styleLoaded, let mapView, let style = mapView.style else { return }
                 coordinator.applyReplay(frame, style: style, mapView: mapView)
             }
+            replay.cameraSink = { [weak coordinator = context.coordinator, weak mapView] stage, track in
+                guard let coordinator, let mapView else { return }
+                coordinator.applyReplayIntroCamera(stage: stage, track: track, mapView: mapView)
+            }
         }
 
         applyReplayMember(context.coordinator)
@@ -853,6 +857,10 @@ struct MapLibreView: UIViewRepresentable {
         private var lastReplayAt: CLLocationCoordinate2D?
         /// Who the replay marker currently shows.
         var replayPinSignature: String?
+        /// True while a pinch/zoom gesture is actively changing the map's zoom.
+        private var isUserZooming = false
+        private var lastZoomGestureAt: CFTimeInterval = 0
+        private var lastOverviewZoom: Double = 14.0
 
         func setReplayPin(_ image: UIImage?) {
             MainActor.assumeIsolated { replayMarker?.setPin(image) }
@@ -927,10 +935,17 @@ struct MapLibreView: UIViewRepresentable {
                         currentSrc?.shape = nil
                     }
                 }
-                let following = MainActor.assumeIsolated { replay?.follow == true }
-                if following {
-                    let center = SankaGeoMath.centerShowing(latitude: frame.lat, longitude: frame.lng, zoom: mapView.zoomLevel, insets: cameraInsets)
-                    mapView.setCenter(center, animated: false)
+                let (following, inIntro, targetZoom) = MainActor.assumeIsolated {
+                    (replay?.follow == true, replay?.introStage != .none, replay?.userFollowZoom)
+                }
+                if following && !inIntro && !isUserZooming {
+                    let activeZoom = targetZoom ?? mapView.zoomLevel
+                    let center = SankaGeoMath.centerShowing(latitude: frame.lat, longitude: frame.lng, zoom: activeZoom, insets: cameraInsets)
+                    if abs(mapView.zoomLevel - activeZoom) > 0.01 {
+                        mapView.setCenter(center, zoomLevel: activeZoom, animated: false)
+                    } else {
+                        mapView.setCenter(center, animated: false)
+                    }
                 }
                 replayAt = CLLocationCoordinate2D(latitude: frame.lat, longitude: frame.lng)
                 let bucket = SankaColors.activityBucket(frame.activity)
@@ -995,11 +1010,88 @@ struct MapLibreView: UIViewRepresentable {
             pendingUpdate?(style)
         }
 
-        /// Dragging or pinching the map during a replay stops following the marker.
+        func applyReplayIntroCamera(stage: ReplayIntroStage, track: ReplayTrack, mapView: MLNMapView) {
+            guard !track.points.isEmpty else { return }
+            switch stage {
+            case .overview:
+                let coords = track.points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) }
+                if coords.count >= 2 {
+                    var sw = coords[0], ne = coords[0]
+                    for c in coords {
+                        sw.latitude = min(sw.latitude, c.latitude); sw.longitude = min(sw.longitude, c.longitude)
+                        ne.latitude = max(ne.latitude, c.latitude); ne.longitude = max(ne.longitude, c.longitude)
+                    }
+                    let latSpan = abs(ne.latitude - sw.latitude)
+                    let lngSpan = abs(ne.longitude - sw.longitude)
+                    if latSpan > 0.0002 || lngSpan > 0.0002 {
+                        let margin: CGFloat = 48
+                        // On phones the sheet shrinks to ~142pt during replay focus; cap bottom padding accordingly so overview frames cleanly.
+                        let effectiveBottom = min(cameraInsets.bottom, max(160, mapView.bounds.height * 0.28))
+                        let padding = UIEdgeInsets(
+                            top: cameraInsets.top + margin,
+                            left: cameraInsets.left + margin,
+                            bottom: effectiveBottom + margin,
+                            right: cameraInsets.right + margin
+                        )
+                        let fitCamera = mapView.cameraThatFitsCoordinateBounds(MLNCoordinateBounds(sw: sw, ne: ne), edgePadding: padding)
+                        mapView.fly(to: fitCamera, withDuration: 0.45) { [weak self, weak mapView] in
+                            guard let self, let mapView else { return }
+                            self.lastOverviewZoom = mapView.zoomLevel
+                        }
+                        let approx = SankaGeoMath.cameraToFit(track.points.map { ($0.lat, $0.lng) })
+                        lastOverviewZoom = approx.zoom
+                        return
+                    }
+                }
+                let fit = SankaGeoMath.cameraToFit(track.points.map { ($0.lat, $0.lng) })
+                lastOverviewZoom = min(fit.zoom, 14.8)
+                let center = SankaGeoMath.centerShowing(latitude: fit.latitude, longitude: fit.longitude, zoom: lastOverviewZoom, insets: cameraInsets)
+                mapView.setCenter(center, zoomLevel: lastOverviewZoom, animated: true)
+
+            case .zoomingIn:
+                guard let first = track.frame(at: 0, withTrail: false) else { return }
+                let userZoom = MainActor.assumeIsolated { replay?.userFollowZoom }
+                let zoom = userZoom ?? max(JourneyReplayController.defaultFollowZoom, min(17.2, lastOverviewZoom + 1.2))
+                MainActor.assumeIsolated {
+                    if replay?.userFollowZoom == nil {
+                        replay?.userFollowZoom = zoom
+                    }
+                }
+                let center = SankaGeoMath.centerShowing(latitude: first.lat, longitude: first.lng, zoom: zoom, insets: cameraInsets)
+                mapView.setCenter(center, zoomLevel: zoom, direction: mapView.direction, animated: true)
+
+            case .none:
+                break
+            }
+        }
+
+        private func hasMultiTouchOrPinch(_ mapView: MLNMapView) -> Bool {
+            for recognizer in mapView.gestureRecognizers ?? [] {
+                if let pinch = recognizer as? UIPinchGestureRecognizer,
+                   pinch.state == .began || pinch.state == .changed {
+                    return true
+                }
+                if (recognizer.state == .began || recognizer.state == .changed) && recognizer.numberOfTouches >= 2 {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /// One-finger panning during a replay stops following; pinching changes zoom while preserving auto-follow.
         func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
-            let gestures: MLNCameraChangeReason = [.gesturePan, .gesturePinch, .gestureRotate, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom, .gestureTilt]
-            guard !reason.intersection(gestures).isEmpty else { return }
+            let zoomGestures: MLNCameraChangeReason = [.gesturePinch, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom, .gestureRotate]
+            let allGestures: MLNCameraChangeReason = zoomGestures.union([.gesturePan, .gestureTilt])
+            guard !reason.intersection(allGestures).isEmpty else { return }
             onUserMoving?(true)
+            let isZoom = !reason.intersection(zoomGestures).isEmpty || hasMultiTouchOrPinch(mapView)
+            if isZoom {
+                isUserZooming = true
+                lastZoomGestureAt = CACurrentMediaTime()
+                return
+            }
+            // Ignore brief 1-finger tail right after lifting two fingers from a pinch gesture.
+            guard CACurrentMediaTime() - lastZoomGestureAt > 0.25 else { return }
             guard let replay else { return }
             MainActor.assumeIsolated {
                 if replay.active { replay.follow = false }
@@ -1007,6 +1099,16 @@ struct MapLibreView: UIViewRepresentable {
         }
 
         func mapViewRegionIsChanging(_ mapView: MLNMapView) {
+            if hasMultiTouchOrPinch(mapView) {
+                isUserZooming = true
+                lastZoomGestureAt = CACurrentMediaTime()
+            }
+            if isUserZooming, let replay {
+                let z = mapView.zoomLevel
+                MainActor.assumeIsolated {
+                    if replay.active { replay.userFollowZoom = z }
+                }
+            }
             if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
             placeReplayMarker(mapView)
             viewport?.changed()
@@ -1015,6 +1117,21 @@ struct MapLibreView: UIViewRepresentable {
         func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
             let c = mapView.centerCoordinate
             onCameraIdleCenter?(c.latitude, c.longitude)
+            if isUserZooming {
+                isUserZooming = false
+                lastZoomGestureAt = CACurrentMediaTime()
+                if let replay {
+                    let z = mapView.zoomLevel
+                    MainActor.assumeIsolated {
+                        if replay.active {
+                            replay.userFollowZoom = z
+                            if replay.follow && replay.introStage == .none {
+                                replay.push()
+                            }
+                        }
+                    }
+                }
+            }
             if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
             placeReplayMarker(mapView)
             viewport?.changed()

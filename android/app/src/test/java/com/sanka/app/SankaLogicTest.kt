@@ -605,4 +605,69 @@ class SankaLogicTest {
         assertTrue(encoded.contains("\"reply_to_id\":\"m1\""))
         assertTrue(encoded.contains("\"location\":{"))
     }
+
+    @Test
+    fun journeyReplayStartsWithOverviewIntroAndPreservesUserPinchZoom() {
+        val seg = ActivitySegmentDto(
+            activityType = "walking",
+            startedAt = "2026-12-21T08:00:00Z",
+            endedAt = "2026-12-21T08:10:00Z",
+            durationSec = 600,
+            distanceM = 750.0,
+            avgSpeedMps = 1.25,
+            maxSpeedMps = 1.6,
+            isStop = false,
+            centerLat = 14.5547,
+            centerLng = 121.0244,
+            points = listOf(
+                PathCoordinateDto(14.5540, 121.0240, 1.2, "2026-12-21T08:00:00Z"),
+                PathCoordinateDto(14.5555, 121.0250, 1.3, "2026-12-21T08:05:00Z"),
+                PathCoordinateDto(14.5570, 121.0260, 1.2, "2026-12-21T08:10:00Z")
+            )
+        )
+        val track = com.sanka.app.ui.history.ReplayTrack.fromSegments(listOf(seg))!!
+        val controller = com.sanka.app.ui.history.JourneyReplayController()
+        controller.load(track)
+        assertFalse(controller.active)
+        assertEquals(com.sanka.app.ui.history.ReplayIntroStage.NONE, controller.introStage)
+
+        // Fresh start enters full-route overview before zooming in to follow.
+        controller.togglePlay()
+        assertTrue(controller.playing)
+        assertTrue(controller.active)
+        assertTrue(controller.follow)
+        assertEquals(com.sanka.app.ui.history.ReplayIntroStage.OVERVIEW, controller.introStage)
+
+        // User pinches to a custom zoom level: follow stays true and zoom is remembered.
+        controller.userFollowZoom = 17.4
+        assertTrue(controller.follow)
+        assertEquals(17.4, controller.userFollowZoom ?: 0.0, 1e-6)
+
+        // Seeking mid-journey cancels intro, preserves custom zoom, and resuming mid-route skips overview.
+        controller.seekTo(0.45f)
+        assertFalse(controller.playing)
+        assertEquals(com.sanka.app.ui.history.ReplayIntroStage.NONE, controller.introStage)
+        assertEquals(17.4, controller.userFollowZoom ?: 0.0, 1e-6)
+
+        controller.togglePlay()
+        assertTrue(controller.playing)
+        assertEquals(com.sanka.app.ui.history.ReplayIntroStage.NONE, controller.introStage)
+        assertEquals(17.4, controller.userFollowZoom ?: 0.0, 1e-6)
+
+        // Stopping resets progress, intro stage, and custom zoom.
+        controller.stop()
+        assertFalse(controller.playing)
+        assertFalse(controller.active)
+        assertNull(controller.userFollowZoom)
+    }
+
+    @Test
+    fun locationPreviewCacheKeyMatchesBetweenComposerAndBubble() {
+        val composerKey = com.sanka.app.ui.history.locationPreviewCacheKey(14.554701, 121.024402, 68, 68, dark = false)
+        val bubbleKey = com.sanka.app.ui.history.locationPreviewCacheKey(14.554704, 121.024404, 68, 68, dark = false)
+        val darkKey = com.sanka.app.ui.history.locationPreviewCacheKey(14.554701, 121.024402, 68, 68, dark = true)
+        assertEquals("pin|14.55470,121.02440|68x68|l", composerKey)
+        assertEquals(composerKey, bubbleKey)
+        assertTrue(composerKey != darkKey)
+    }
 }

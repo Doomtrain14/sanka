@@ -1,9 +1,19 @@
 import Foundation
 import Security
 
-final class SessionStore {
+final class SessionStore: @unchecked Sendable {
     private let defaults = UserDefaults.standard
     private let keychainService = "com.sanka.app.auth"
+    private let lock = NSLock()
+    private var cachedAccessToken: String?
+    private var cachedRefreshToken: String?
+    private var accessLoaded = false
+    private var refreshLoaded = false
+    private var lastKeychainLocked = false
+
+    init(keychainService: String = "com.sanka.app.auth") {
+        self.keychainService = keychainService
+    }
 
     var serverURL: String {
         get { defaults.string(forKey: "sanka_server_url") ?? "" }
@@ -63,14 +73,69 @@ final class SessionStore {
         return created
     }
 
+    /// True when the last Keychain read failed because iOS protected data is still locked (e.g. headless launch before first unlock).
+    var isKeychainTemporarilyUnavailable: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastKeychainLocked
+    }
+
     var accessToken: String? {
-        get { readKeychain(account: "access_token") }
-        set { writeKeychain(account: "access_token", value: newValue) }
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            if accessLoaded { return cachedAccessToken }
+            let outcome = readKeychainLocked(account: "access_token")
+            if !outcome.locked {
+                cachedAccessToken = outcome.value
+                accessLoaded = true
+            }
+            return outcome.value
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            if writeKeychainLocked(account: "access_token", value: newValue) {
+                cachedAccessToken = newValue
+                accessLoaded = true
+            }
+        }
     }
 
     var refreshToken: String? {
-        get { readKeychain(account: "refresh_token") }
-        set { writeKeychain(account: "refresh_token", value: newValue) }
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            if refreshLoaded { return cachedRefreshToken }
+            let outcome = readKeychainLocked(account: "refresh_token")
+            if !outcome.locked {
+                cachedRefreshToken = outcome.value
+                refreshLoaded = true
+            }
+            return outcome.value
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            if writeKeychainLocked(account: "refresh_token", value: newValue) {
+                cachedRefreshToken = newValue
+                refreshLoaded = true
+            }
+        }
+    }
+
+    /// Atomically updates both access and refresh tokens together so readers never see a half-rotated pair.
+    func saveTokens(access: String, refresh: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if writeKeychainLocked(account: "access_token", value: access) {
+            cachedAccessToken = access
+            accessLoaded = true
+        }
+        if writeKeychainLocked(account: "refresh_token", value: refresh) {
+            cachedRefreshToken = refresh
+            refreshLoaded = true
+        }
     }
 
     func saveUser(_ user: UserDto) {
@@ -85,28 +150,57 @@ final class SessionStore {
     }
 
     func clearSession() {
-        accessToken = nil
-        refreshToken = nil
+        lock.lock()
+        _ = writeKeychainLocked(account: "access_token", value: nil)
+        _ = writeKeychainLocked(account: "refresh_token", value: nil)
+        cachedAccessToken = nil
+        cachedRefreshToken = nil
+        accessLoaded = true
+        refreshLoaded = true
+        lock.unlock()
         defaults.removeObject(forKey: "sanka_user_dto")
         trackingEnabled = false
         pendingLocationOptOut = false
     }
 
-    private func writeKeychain(account: String, value: String?) {
+    @discardableResult
+    private func writeKeychainLocked(account: String, value: String?) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
-        guard let value, let data = value.data(using: .utf8) else { return }
+        guard let value, !value.isEmpty, let data = value.data(using: .utf8) else {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let updateAttrs: [String: Any] = [
+            kSecValueData as String: data
+        ]
+        let updateStatus = SecItemUpdate(query as CFDictionary, updateAttrs as CFDictionary)
+        if updateStatus == errSecSuccess {
+            lastKeychainLocked = false
+            return true
+        }
+        if updateStatus == errSecInteractionNotAllowed {
+            lastKeychainLocked = true
+            return false
+        }
         var insert = query
         insert[kSecValueData as String] = data
         insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(insert as CFDictionary, nil)
+        let addStatus = SecItemAdd(insert as CFDictionary, nil)
+        if addStatus == errSecDuplicateItem {
+            _ = SecItemDelete(query as CFDictionary)
+            let retryStatus = SecItemAdd(insert as CFDictionary, nil)
+            lastKeychainLocked = (retryStatus == errSecInteractionNotAllowed)
+            return retryStatus == errSecSuccess
+        }
+        lastKeychainLocked = (addStatus == errSecInteractionNotAllowed)
+        return addStatus == errSecSuccess
     }
 
-    private func readKeychain(account: String) -> String? {
+    private func readKeychainLocked(account: String) -> (value: String?, locked: Bool) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -115,10 +209,15 @@ final class SessionStore {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else {
-            return nil
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecInteractionNotAllowed {
+            lastKeychainLocked = true
+            return (nil, true)
         }
-        return String(data: data, encoding: .utf8)
+        lastKeychainLocked = false
+        guard status == errSecSuccess, let data = result as? Data else {
+            return (nil, false)
+        }
+        return (String(data: data, encoding: .utf8), false)
     }
 }

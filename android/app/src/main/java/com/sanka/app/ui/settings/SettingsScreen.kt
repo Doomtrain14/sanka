@@ -254,8 +254,11 @@ fun SettingsScreen(
                 TextButton(onClick = { showOptions = !showOptions }, modifier = Modifier.fillMaxWidth()) {
                     Text("Tracking options")
                     Spacer(Modifier.weight(1f))
-                    Text(if (state.highPrecision) "High precision" else "Standard",
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "${if (state.highPrecision) "High precision" else "Standard"} · Requests ${if (state.allowLocationRequests) "on" else "off"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Icon(
                         if (showOptions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = if (showOptions) "Collapse" else "Expand"
@@ -273,6 +276,30 @@ fun SettingsScreen(
                             )
                         }
                         Switch(checked = state.highPrecision, onCheckedChange = vm::setHighPrecision)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    val canAnswer = vm.canAnswerLocationRequests()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Allow one-time location requests", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "People you share with can refresh your location, activity and battery. Not saved to journeys.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (!canAnswer) {
+                                Text(
+                                    "Requests need HTTPS, background tracking, and Allow all the time precise location.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = state.allowLocationRequests,
+                            enabled = canAnswer || state.allowLocationRequests,
+                            onCheckedChange = vm::setAllowLocationRequests
+                        )
                     }
                 }
                 if (state.trackingEnabled) TrackingHealthSection(showDetails = showOptions)

@@ -98,6 +98,73 @@ struct JourneyPathPreview: View {
     }
 }
 
+/// A small street-map thumbnail centered on a shared location pin, matching `JourneyPathPreview` in the journey list.
+struct LocationMapPreview: View {
+    let latitude: Double
+    let longitude: Double
+    var zoom: Double = 15.6
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var map: UIImage?
+
+    static func cacheKey(latitude: Double, longitude: Double, size: CGSize, dark: Bool) -> String {
+        String(format: "pin|%.5f,%.5f|%dx%d|%@", latitude, longitude, Int(size.width.rounded()), Int(size.height.rounded()), dark ? "d" : "l")
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            let dark = colorScheme == .dark
+            let camera = PreviewCamera(lat: latitude, lng: longitude, zoom: zoom)
+            let key = Self.cacheKey(latitude: latitude, longitude: longitude, size: size, dark: dark)
+            ZStack {
+                if let map {
+                    Image(uiImage: map).resizable().scaledToFill()
+                } else {
+                    (dark ? Color(hex: "#1E2430") : Color(hex: "#EEF2F7"))
+                }
+                Canvas { ctx, size in
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    if map == nil {
+                        let gridColor = (dark ? Color.white : Color.black).opacity(0.06)
+                        var grid = Path()
+                        let step = max(12, min(size.width, size.height) / 4)
+                        var x = step
+                        while x < size.width {
+                            grid.move(to: CGPoint(x: x, y: 0))
+                            grid.addLine(to: CGPoint(x: x, y: size.height))
+                            x += step
+                        }
+                        var y = step
+                        while y < size.height {
+                            grid.move(to: CGPoint(x: 0, y: y))
+                            grid.addLine(to: CGPoint(x: size.width, y: y))
+                            y += step
+                        }
+                        ctx.stroke(grid, with: .color(gridColor), lineWidth: 1)
+                    }
+                    func dot(_ r: CGFloat, _ color: Color) {
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
+                            with: .color(color)
+                        )
+                    }
+                    dot(10.5, SankaColors.photoPinRed.opacity(0.20))
+                    dot(5.6, .white)
+                    dot(3.8, SankaColors.photoPinRed)
+                }
+            }
+            .task(id: key) {
+                map = JourneyMapSnapshots.shared.cached(key)
+                guard map == nil, size.width >= 1, size.height >= 1 else { return }
+                map = await JourneyMapSnapshots.shared.render(key: key, camera: camera, size: size, dark: dark)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityLabel("Shared location map preview")
+    }
+}
+
 /// Where a preview's map looks: its center and (MapLibre, 512-point tiles) zoom.
 struct PreviewCamera: Equatable {
     let lat: Double

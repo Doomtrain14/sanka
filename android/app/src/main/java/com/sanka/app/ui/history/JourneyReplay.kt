@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -12,6 +13,7 @@ import androidx.compose.runtime.withFrameNanos
 import com.sanka.app.data.model.ActivitySegmentDto
 import com.sanka.app.service.TrackingPolicy
 import com.sanka.app.ui.theme.SankaColors
+import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.min
 
@@ -226,18 +228,35 @@ class ReplayTrack(val points: List<ReplayPoint>) {
     }
 }
 
+enum class ReplayIntroStage {
+    NONE,
+    OVERVIEW,
+    ZOOMING_IN
+}
+
 /** Shared between the map (draws the trail and marker) and the history panel (controls). */
 @Stable
 class JourneyReplayController {
+    companion object {
+        const val OVERVIEW_HOLD_MS = 1_250L
+        const val ZOOM_IN_DURATION_MS = 600L
+        const val DEFAULT_FOLLOW_ZOOM = 16.0
+    }
+
     var track by mutableStateOf<ReplayTrack?>(null)
         private set
     var progress by mutableFloatStateOf(0f)
     var playing by mutableStateOf(false)
     var speed by mutableFloatStateOf(1f)
-    /** The map keeps the moving dot centered; moving the map by hand turns this off. */
+    var introStage by mutableStateOf(ReplayIntroStage.NONE)
+    var introSeq by mutableIntStateOf(0)
+        private set
+    /** User-chosen zoom level from pinching the screen during replay (null uses default follow zoom). */
+    var userFollowZoom by mutableStateOf<Double?>(null)
+    /** The map keeps the moving dot centered; 1-finger panning turns this off while pinching preserves it. */
     var follow by mutableStateOf(true)
 
-    val active: Boolean get() = track != null && (playing || progress > 0f)
+    val active: Boolean get() = track != null && (playing || progress > 0f || introStage != ReplayIntroStage.NONE)
     val frame: ReplayFrame? get() = if (active) track?.frameAt(progress) else null
 
     /** History segment (activity) being replayed, for highlighting it in the list. */
@@ -247,19 +266,35 @@ class JourneyReplayController {
         track = newTrack
         progress = 0f
         playing = false
+        introStage = ReplayIntroStage.NONE
+        userFollowZoom = null
         follow = true
     }
 
     fun togglePlay() {
         if (track == null) return
-        if (!playing && progress >= 1f) progress = 0f
-        playing = !playing
-        if (playing) follow = true
+        if (playing) {
+            playing = false
+            introStage = ReplayIntroStage.NONE
+            return
+        }
+        val startingFresh = progress <= 0.001f || progress >= 1f
+        if (progress >= 1f) progress = 0f
+        follow = true
+        if (startingFresh) {
+            userFollowZoom = null
+            introStage = ReplayIntroStage.OVERVIEW
+            introSeq++
+        } else {
+            introStage = ReplayIntroStage.NONE
+        }
+        playing = true
     }
 
     /** Jumps to a moment (from the seek bar) and brings the dot back into view. */
     fun seekTo(value: Float) {
         playing = false
+        introStage = ReplayIntroStage.NONE
         progress = value.coerceIn(0f, 1f)
         follow = true
     }
@@ -267,7 +302,9 @@ class JourneyReplayController {
     /** Ends the replay: the dot disappears and the journey shows normally again. */
     fun stop() {
         playing = false
+        introStage = ReplayIntroStage.NONE
         progress = 0f
+        userFollowZoom = null
         follow = true
     }
 
@@ -283,11 +320,24 @@ class JourneyReplayController {
 @Composable
 fun rememberJourneyReplayController(): JourneyReplayController {
     val controller = remember { JourneyReplayController() }
-    LaunchedEffect(controller.playing, controller.track) {
+    LaunchedEffect(controller.playing, controller.track, controller.introSeq) {
         val track = controller.track ?: return@LaunchedEffect
         if (!controller.playing) return@LaunchedEffect
+        if (controller.introStage == ReplayIntroStage.OVERVIEW) {
+            val seq = controller.introSeq
+            delay(JourneyReplayController.OVERVIEW_HOLD_MS)
+            if (!controller.playing || controller.introSeq != seq || controller.introStage != ReplayIntroStage.OVERVIEW) {
+                return@LaunchedEffect
+            }
+            controller.introStage = ReplayIntroStage.ZOOMING_IN
+            delay(JourneyReplayController.ZOOM_IN_DURATION_MS)
+            if (!controller.playing || controller.introSeq != seq || controller.introStage != ReplayIntroStage.ZOOMING_IN) {
+                return@LaunchedEffect
+            }
+            controller.introStage = ReplayIntroStage.NONE
+        }
         var last = withFrameNanos { it }
-        while (controller.playing) {
+        while (controller.playing && controller.introStage == ReplayIntroStage.NONE) {
             val now = withFrameNanos { it }
             val dt = (now - last) / 1_000_000_000.0
             last = now

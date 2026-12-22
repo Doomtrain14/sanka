@@ -31,15 +31,23 @@ enum MemberRefreshTrigger {
 }
 
 struct MemberCheck {
+    static let spinnerTimeout: TimeInterval = 8
+    static let autoMapCheckCooldown: TimeInterval = 90
+
     let batch: UUID
     let baseline: Date
+    let batteryBaseline: Date
+    let expiresAt: Date
     let deviceID: String
     let memberOnly: Bool
 
-    func isPending(for member: GroupMemberLiveDto) -> Bool {
-        guard member.sharingVisible, member.device?.deviceId == deviceID,
+    func isPending(for member: GroupMemberLiveDto, now: Date = Date()) -> Bool {
+        guard now < expiresAt,
+              member.sharingVisible, member.device?.deviceId == deviceID,
               member.device?.locationPermission == "always" else { return false }
-        return (SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast) == baseline
+        let locAt = SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast
+        let battAt = SankaFormatting.parseISO(member.device?.batteryRecordedAt) ?? .distantPast
+        return locAt <= baseline && battAt <= batteryBaseline
     }
 }
 
@@ -48,44 +56,68 @@ extension SankaViewModel {
         guard activeTab == .map, UIApplication.shared.applicationState == .active, !showSetupWizard else { return }
         if let id = trigger.memberID, historyMember?.userId != id { return }
         let now = Date()
+        updateMemberChecks(now: now)
+        let isAutoMap: Bool = {
+            if case .map = trigger { return true }
+            return false
+        }()
         let batch = UUID()
         var checks = checkingMembers
         for member in liveMembers where checks[member.userId] == nil && trigger.needsReport(member, viewer: viewer, now: now) {
             guard let device = member.device else { continue }
-            checks[member.userId] = MemberCheck(batch: batch,
+            if isAutoMap, let prev = lastAutoCheckAt[member.userId],
+               now.timeIntervalSince(prev) < MemberCheck.autoMapCheckCooldown {
+                continue
+            }
+            if isAutoMap { lastAutoCheckAt[member.userId] = now }
+            checks[member.userId] = MemberCheck(
+                batch: batch,
                 baseline: SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast,
-                deviceID: device.deviceId, memberOnly: trigger.memberID != nil)
+                batteryBaseline: SankaFormatting.parseISO(device.batteryRecordedAt) ?? .distantPast,
+                expiresAt: now.addingTimeInterval(MemberCheck.spinnerTimeout),
+                deviceID: device.deviceId,
+                memberOnly: trigger.memberID != nil
+            )
         }
         guard checks.count > checkingMembers.count else { return }
         checkingMembers = checks
-        // A later member tap must not inherit the map's earlier deadline.
+
+        // Guaranteed wall-clock cleanup so the loading circle never stays stuck if no response arrives
+        // or if the app briefly suspends/resumes while waiting.
         Task { [weak self] in
-            try await Task.sleep(for: .seconds(10))
-            guard let self, self.checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
-            await self.loadGroupLive(group)
-        }
-        Task { [weak self] in
-            try await Task.sleep(for: .seconds(22))
-            guard let self, self.checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
-            await self.loadGroupLive(group)
-        }
-        Task { [weak self] in
-            try await Task.sleep(for: .seconds(30))
+            for _ in 0..<9 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self else { return }
+                self.updateMemberChecks()
+                if !self.checkingMembers.values.contains(where: { $0.batch == batch }) { return }
+            }
             self?.endMemberCheck(batch)
         }
+
         do {
             try await api.requestVoid("POST", path: "/api/v1/groups/\(group)/refresh", body: trigger.body)
+            // Quiet follow-up reads pick up fixes even if a realtime event was missed; the visual
+            // spinner still ends promptly at MemberCheck.spinnerTimeout (8 s).
+            for delaySec in [4, 10, 18] {
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(delaySec) * 1_000_000_000)
+                    guard let self, self.selectedGroupId == group, UIApplication.shared.applicationState == .active else { return }
+                    await self.loadGroupLive(group)
+                }
+            }
         } catch {
             guard !Task.isCancelled, checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
             endMemberCheck(batch)
-            errorMessage = "Could not request an update. Showing last known reports."
+            if !isAutoMap {
+                errorMessage = "Could not request an update. Showing last known reports."
+            }
         }
     }
 
-    func updateMemberChecks() {
+    func updateMemberChecks(now: Date = Date()) {
         guard !checkingMembers.isEmpty else { return }
         checkingMembers = checkingMembers.filter { id, check in
-            liveMembers.contains { $0.userId == id && check.isPending(for: $0) }
+            liveMembers.contains { $0.userId == id && check.isPending(for: $0, now: now) }
         }
     }
 

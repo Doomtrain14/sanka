@@ -116,3 +116,68 @@ fun JourneyPathPreview(segments: List<ActivitySegmentDto>, modifier: Modifier = 
         }
     }
 }
+
+internal fun locationPreviewCacheKey(latitude: Double, longitude: Double, widthDp: Int, heightDp: Int, dark: Boolean): String =
+    String.format(java.util.Locale.US, "pin|%.5f,%.5f|%dx%d|%s", latitude, longitude, widthDp, heightDp, if (dark) "d" else "l")
+
+/**
+ * A small street-map thumbnail centered on a shared location pin, matching [JourneyPathPreview] in the journey list.
+ */
+@Composable
+fun LocationMapPreview(
+    latitude: Double,
+    longitude: Double,
+    modifier: Modifier = Modifier,
+    zoom: Double = 15.6
+) {
+    val casing = MaterialTheme.colorScheme.surface
+    val dark = casing.luminance() < 0.5f
+    val context = LocalContext.current
+    BoxWithConstraints(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .semantics { contentDescription = "Shared location map preview" }
+    ) {
+        val w = maxWidth.value
+        val h = maxHeight.value
+        val camera = remember(latitude, longitude, zoom) { PreviewCamera(latitude, longitude, zoom) }
+        val key = remember(latitude, longitude, w.toInt(), h.toInt(), dark) {
+            locationPreviewCacheKey(latitude, longitude, w.toInt(), h.toInt(), dark)
+        }
+        var map by remember(key) { mutableStateOf(JourneyMapSnapshots.cached(key)) }
+        LaunchedEffect(key) {
+            if (map == null && w >= 1f && h >= 1f) {
+                map = JourneyMapSnapshots.render(context, key, camera, w.toInt(), h.toInt(), dark)
+            }
+        }
+        map?.let { bmp ->
+            Image(
+                bmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+        Canvas(Modifier.matchParentSize()) {
+            if (map == null) {
+                drawRect(if (dark) androidx.compose.ui.graphics.Color(0xFF1E2430) else androidx.compose.ui.graphics.Color(0xFFEEF2F7))
+                val gridColor = (if (dark) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black).copy(alpha = 0.06f)
+                val step = max(12.dp.toPx(), min(size.width, size.height) / 4f)
+                var x = step
+                while (x < size.width) {
+                    drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+                    x += step
+                }
+                var y = step
+                while (y < size.height) {
+                    drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                    y += step
+                }
+            }
+            val center = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(SankaColors.PhotoPinRed.copy(alpha = 0.20f), radius = 10.5.dp.toPx(), center = center)
+            drawCircle(androidx.compose.ui.graphics.Color.White, radius = 5.6.dp.toPx(), center = center)
+            drawCircle(SankaColors.PhotoPinRed, radius = 3.8.dp.toPx(), center = center)
+        }
+    }
+}

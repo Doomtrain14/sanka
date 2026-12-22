@@ -34,6 +34,7 @@ data class RealtimeEvent(
 class SankaWebSocket(
     private val scope: CoroutineScope,
     private val tokenProvider: () -> String?,
+    private val deviceIdProvider: () -> String? = { null },
     private val onAuthRejected: suspend () -> Unit
 ) {
     companion object {
@@ -125,6 +126,9 @@ class SankaWebSocket(
         val req = Request.Builder()
             .url(wsUrl)
             .addHeader("Authorization", "Bearer $token")
+            .apply {
+                deviceIdProvider()?.takeIf { it.isNotBlank() }?.let { addHeader("X-Sanka-Device-ID", it) }
+            }
             .build()
 
         socket = client.newWebSocket(req, object : WebSocketListener() {

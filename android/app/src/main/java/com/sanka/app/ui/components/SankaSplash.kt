@@ -122,7 +122,7 @@ private fun DrawScope.drawLogo(t: Float, alpha: Float, pin: ImageBitmap) {
     if (orbit > 0f) {
         val turn = (1 - easeOutCubic(orbit)) * PI.toFloat() * 1.1f
         val fade = window(t, 180f, 420f) * alpha
-        listOf(Triple(-0.250f, 1.7f, blue), Triple(2.698f, 1.3f, Color(0xFF34A853))).forEach { (angle, r, color) ->
+        listOf(Triple(-0.250f, 1.7f, blue), Triple(2.698f, 1.3f, Color(0xFFCBD5E1))).forEach { (angle, r, color) ->
             val a = angle - turn
             drawCircle(color.copy(alpha = fade), radius = r, center = Offset(54f + 22.1f * cos(a), 54f + 22.1f * sin(a)))
         }

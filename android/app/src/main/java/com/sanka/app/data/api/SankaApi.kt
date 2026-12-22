@@ -57,6 +57,12 @@ interface SankaApi {
     @PUT("api/v1/me/push-token")
     suspend fun registerPushToken(@Body body: PushTokenRequest): StatusResponse
 
+    @PUT("api/v1/me/location-refresh")
+    suspend fun registerLocationRefresh(@Body body: Map<String, String>): Map<String, Boolean>
+
+    @HTTP(method = "DELETE", path = "api/v1/me/location-refresh", hasBody = true)
+    suspend fun unregisterLocationRefresh(@Body body: Map<String, String>): Map<String, Boolean>
+
     @DELETE("api/v1/me/history")
     suspend fun deleteOwnHistory(@Query("before") before: String? = null): DeleteHistoryResponse
 

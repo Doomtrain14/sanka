@@ -898,4 +898,96 @@ final class SankaTests: XCTestCase {
         let clampedOrigin = ChatActionPanelLayout.origin(anchor: farRight, panelSize: panel, in: bounds, alignTrailing: false)
         XCTAssertEqual(clampedOrigin, CGPoint(x: 110, y: 152))
     }
+
+    func testMemberCheckClearsOnLocationOrBatteryUpdateAndWallClockExpiry() throws {
+        let t0 = SankaFormatting.parseISO("2026-12-23T00:00:00Z")!
+        let check = MemberCheck(
+            batch: UUID(),
+            baseline: t0,
+            batteryBaseline: t0,
+            expiresAt: t0.addingTimeInterval(MemberCheck.spinnerTimeout),
+            deviceID: "ios-1",
+            memberOnly: false
+        )
+        let baseMember = try JSONDecoder().decode(GroupMemberLiveDto.self, from: Data("""
+        {"user_id":"u2","username":"ben","display_name":"Ben","avatar_color":"#448AFF",
+         "role":"member","sharing_visible":true,
+         "location":{"latitude":14.6,"longitude":121.0,"accuracy_m":8,"altitude_m":0,"speed_mps":0,
+                     "heading_deg":0,"activity_type":"stationary","activity_confidence":"high",
+                     "recorded_at":"2026-12-23T00:00:00Z"},
+         "device":{"device_id":"ios-1","device_model":"iPhone","os_name":"iOS","os_version":"18.2",
+                   "app_version":"0.1.48","battery_level":75,"is_charging":false,
+                   "low_power_mode":false,"network_type":"wifi","location_permission":"always",
+                   "battery_recorded_at":"2026-12-23T00:00:00Z"}}
+        """.utf8))
+        XCTAssertTrue(check.isPending(for: baseMember, now: t0.addingTimeInterval(3)))
+        // Wall-clock deadline clears stuck spinner even with unchanged timestamps.
+        XCTAssertFalse(check.isPending(for: baseMember, now: t0.addingTimeInterval(MemberCheck.spinnerTimeout)))
+
+        // Battery-only refresh response also clears the spinner right away.
+        let batteryUpdated = try JSONDecoder().decode(GroupMemberLiveDto.self, from: Data("""
+        {"user_id":"u2","username":"ben","display_name":"Ben","avatar_color":"#448AFF",
+         "role":"member","sharing_visible":true,
+         "location":{"latitude":14.6,"longitude":121.0,"accuracy_m":8,"altitude_m":0,"speed_mps":0,
+                     "heading_deg":0,"activity_type":"stationary","activity_confidence":"high",
+                     "recorded_at":"2026-12-23T00:00:00Z"},
+         "device":{"device_id":"ios-1","device_model":"iPhone","os_name":"iOS","os_version":"18.2",
+                   "app_version":"0.1.48","battery_level":74,"is_charging":false,
+                   "low_power_mode":false,"network_type":"wifi","location_permission":"always",
+                   "battery_recorded_at":"2026-12-23T00:00:04Z"}}
+        """.utf8))
+        XCTAssertFalse(check.isPending(for: batteryUpdated, now: t0.addingTimeInterval(4)))
+    }
+
+    @MainActor
+    func testJourneyReplayIntroOverviewAndPinchZoomPreservation() {
+        let seg = ActivitySegmentDto(
+            activityType: "walking",
+            startedAt: "2026-12-23T01:00:00Z",
+            endedAt: "2026-12-23T01:08:00Z",
+            durationSec: 480,
+            distanceM: 600,
+            avgSpeedMPS: 1.25,
+            maxSpeedMPS: 1.5,
+            isStop: false,
+            centerLat: 14.555,
+            centerLng: 121.025,
+            points: [
+                PathCoordinateDto(latitude: 14.554, longitude: 121.024, speedMPS: 1.2, recordedAt: "2026-12-23T01:00:00Z"),
+                PathCoordinateDto(latitude: 14.555, longitude: 121.025, speedMPS: 1.3, recordedAt: "2026-12-23T01:04:00Z"),
+                PathCoordinateDto(latitude: 14.556, longitude: 121.026, speedMPS: 1.2, recordedAt: "2026-12-23T01:08:00Z")
+            ],
+            place: nil
+        )
+        let replay = JourneyReplayController()
+        replay.load(ReplayTrack.fromSegments([seg]))
+        XCTAssertFalse(replay.active)
+        XCTAssertEqual(replay.introStage, .none)
+
+        replay.togglePlay()
+        XCTAssertTrue(replay.playing)
+        XCTAssertTrue(replay.active)
+        XCTAssertTrue(replay.follow)
+        XCTAssertEqual(replay.introStage, .overview)
+
+        replay.userFollowZoom = 17.1
+        replay.seek(0.5)
+        XCTAssertEqual(replay.introStage, .none)
+        XCTAssertEqual(replay.userFollowZoom ?? 0, 17.1, accuracy: 1e-6)
+
+        replay.stop()
+        XCTAssertFalse(replay.playing)
+        XCTAssertFalse(replay.active)
+        XCTAssertNil(replay.userFollowZoom)
+    }
+
+    func testLocationMapPreviewCacheKeyConsistency() {
+        let size = CGSize(width: 68, height: 68)
+        let lightA = LocationMapPreview.cacheKey(latitude: 14.554701, longitude: 121.024401, size: size, dark: false)
+        let lightB = LocationMapPreview.cacheKey(latitude: 14.554704, longitude: 121.024404, size: size, dark: false)
+        let dark = LocationMapPreview.cacheKey(latitude: 14.554701, longitude: 121.024401, size: size, dark: true)
+        XCTAssertEqual(lightA, "pin|14.55470,121.02440|68x68|l")
+        XCTAssertEqual(lightA, lightB)
+        XCTAssertNotEqual(lightA, dark)
+    }
 }

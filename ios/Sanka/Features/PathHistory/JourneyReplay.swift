@@ -236,63 +236,126 @@ final class ReplaySegmentTracker: ObservableObject {
     @Published fileprivate(set) var activeSegment: Int?
 }
 
+enum ReplayIntroStage: Equatable {
+    case none
+    case overview
+    case zoomingIn
+}
+
 /// Plays a journey replay. The map draws frames through `frameSink` directly (no SwiftUI re-render);
 /// only the small replay controls observe the published progress.
 @MainActor
 final class JourneyReplayController: NSObject, ObservableObject {
+    static let overviewHoldSeconds: Double = 1.25
+    static let zoomInDurationSeconds: Double = 0.60
+    static let defaultFollowZoom: Double = 16.0
+
     @Published private(set) var track: ReplayTrack?
     @Published private(set) var progress: Double = 0
     @Published private(set) var playing = false
     @Published private(set) var speed: Double = 1
-    /// The map keeps the moving dot centered; moving the map by hand turns this off.
+    @Published private(set) var introStage: ReplayIntroStage = .none
+    @Published private(set) var introSeq: Int = 0
+    /// User-chosen zoom level from pinching the map during replay (nil uses the default follow zoom).
+    var userFollowZoom: Double?
+    /// The map keeps the moving dot centered; dragging the map with one finger turns this off, while pinching keeps it on.
     @Published var follow = true {
         didSet { if follow && !oldValue { push() } }
     }
 
     let segments = ReplaySegmentTracker()
     var frameSink: ((ReplayFrame?) -> Void)?
+    var cameraSink: ((ReplayIntroStage, ReplayTrack) -> Void)?
 
     private var link: CADisplayLink?
     private var lastTimestamp: CFTimeInterval?
+    private var introTask: Task<Void, Never>?
 
-    var active: Bool { track != nil && (playing || progress > 0) }
+    var active: Bool { track != nil && (playing || progress > 0 || introStage != .none) }
     var currentFrame: ReplayFrame? { active ? track?.frame(at: progress) : nil }
 
     func load(_ newTrack: ReplayTrack?) {
+        cancelIntro()
         stopLink()
         track = newTrack
         progress = 0
         playing = false
         follow = true
+        userFollowZoom = nil
         push()
     }
 
     func togglePlay() {
-        guard track != nil else { return }
+        guard let track else { return }
         if playing {
+            cancelIntro()
             playing = false
             stopLink()
-        } else {
-            if progress >= 1 { progress = 0 }
-            playing = true
-            follow = true
-            startLink()
+            push()
+            return
         }
+        let startingFresh = progress <= 0.001 || progress >= 1
+        if progress >= 1 { progress = 0 }
+        playing = true
+        follow = true
+        if startingFresh {
+            userFollowZoom = nil
+            startIntroSequence(for: track)
+        } else {
+            introStage = .none
+            startLink()
+            push()
+        }
+    }
+
+    private func startIntroSequence(for track: ReplayTrack) {
+        cancelIntro()
+        stopLink()
+        introStage = .overview
+        introSeq &+= 1
+        let seq = introSeq
         push()
+        introTask = Task { @MainActor [weak self] in
+            // Let SwiftUI collapse the sheet to compact replay focus so cameraInsets reflect the full map area.
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard let self, !Task.isCancelled, self.playing, self.introSeq == seq, let initialTrack = self.track else { return }
+            self.cameraSink?(.overview, initialTrack)
+            try? await Task.sleep(nanoseconds: UInt64((Self.overviewHoldSeconds - 0.05) * 1_000_000_000))
+            guard !Task.isCancelled, self.playing, self.introSeq == seq, let currentTrack = self.track else { return }
+            self.introStage = .zoomingIn
+            self.cameraSink?(.zoomingIn, currentTrack)
+            try? await Task.sleep(nanoseconds: UInt64(Self.zoomInDurationSeconds * 1_000_000_000))
+            guard !Task.isCancelled, self.playing, self.introSeq == seq else { return }
+            self.introStage = .none
+            self.startLink()
+            self.push()
+        }
+    }
+
+    private func cancelIntro() {
+        introTask?.cancel()
+        introTask = nil
+        introStage = .none
     }
 
     /// Ends the replay: the dot disappears and the journey shows normally again.
     func stop() {
+        cancelIntro()
         stopLink()
         playing = false
         progress = 0
+        userFollowZoom = nil
         push()
     }
 
     /// Jumps to a moment (from the seek bar) and brings the dot back into view.
     func seek(_ value: Double) {
+        cancelIntro()
         progress = min(1, max(0, value))
         follow = true
+        if playing && link == nil {
+            startLink()
+        }
         push()
     }
 

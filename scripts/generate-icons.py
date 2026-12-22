@@ -36,7 +36,12 @@ def main() -> None:
         target.write_text(svg, encoding="utf-8")
 
     # Themed icons need transparent gaps rather than a solid white pin silhouette.
-    paths = [p.attrib["d"] for p in ElementTree.fromstring(svg).findall("{*}path") if p.attrib["fill"] != "#fff"]
+    root_el = ElementTree.fromstring(svg)
+    paths = [
+        p.attrib["d"]
+        for p in root_el.findall(".//{*}path")
+        if p.attrib.get("fill") not in ("#fff", "none")
+    ]
     mono = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="white">\n'
     mono += "".join(f'  <path d="{d}"/>\n' for d in paths) + "</svg>\n"
     (MASTER / "sanka-icon-monochrome.svg").write_text(mono, encoding="utf-8")

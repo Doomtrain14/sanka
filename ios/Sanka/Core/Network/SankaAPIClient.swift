@@ -95,7 +95,9 @@ final class SankaAPIClient: @unchecked Sendable {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try encoder.encode(AnyEncodable(body))
         }
+        var sentToken: String?
         if authenticated, let token = store.accessToken, !token.isEmpty {
+            sentToken = token
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
@@ -105,10 +107,8 @@ final class SankaAPIClient: @unchecked Sendable {
             throw SankaAPIError.serverError(0, "Unexpected response")
         }
 
-        if http.statusCode == 401 && authenticated && allowRetry, let refreshed = await tryRefresh(base: base, waitForConnectivity: waitForConnectivity) {
-            store.accessToken = refreshed.accessToken
-            store.refreshToken = refreshed.refreshToken
-            store.saveUser(refreshed.user)
+        if http.statusCode == 401 && authenticated && allowRetry,
+           await tryRefresh(base: base, failedAccessToken: sentToken, waitForConnectivity: waitForConnectivity) != nil {
             return try await request(method, path: path, body: body, baseURLOverride: base, authenticated: true, allowRetry: false, waitForConnectivity: waitForConnectivity)
         }
 
@@ -165,7 +165,9 @@ final class SankaAPIClient: @unchecked Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         req.httpBody = data
+        var sentToken: String?
         if let token = store.accessToken, !token.isEmpty {
+            sentToken = token
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
@@ -174,10 +176,8 @@ final class SankaAPIClient: @unchecked Sendable {
             throw SankaAPIError.serverError(0, "Unexpected response")
         }
 
-        if http.statusCode == 401 && allowRetry, let refreshed = await tryRefresh(base: base) {
-            store.accessToken = refreshed.accessToken
-            store.refreshToken = refreshed.refreshToken
-            store.saveUser(refreshed.user)
+        if http.statusCode == 401 && allowRetry,
+           await tryRefresh(base: base, failedAccessToken: sentToken) != nil {
             return try await uploadRaw(method, path: path, contentType: contentType, data: data, allowRetry: false)
         }
 
@@ -193,10 +193,20 @@ final class SankaAPIClient: @unchecked Sendable {
         return try decoder.decode(T.self, from: respData)
     }
 
-    private func tryRefresh(base: String, waitForConnectivity: Bool = false) async -> TokenPairResponse? {
+    func tryRefresh(base: String, failedAccessToken: String? = nil, waitForConnectivity: Bool = false) async -> TokenPairResponse? {
         await refreshCoordinator.refresh { [self] in
+            // If another concurrent request already rotated the expired access token while we waited,
+            // reuse the newly stored token pair instead of burning another refresh rotation.
+            if let currentAccess = store.accessToken, !currentAccess.isEmpty,
+               let failedAccessToken, currentAccess != failedAccessToken,
+               let currentRefresh = store.refreshToken, !currentRefresh.isEmpty,
+               let user = store.loadUser() {
+                return TokenPairResponse(accessToken: currentAccess, refreshToken: currentRefresh, expiresAt: "", user: user)
+            }
             guard let refresh = store.refreshToken, !refresh.isEmpty else {
-                if store.accessToken?.isEmpty == false { onSessionExpired?() }
+                if !store.isKeychainTemporarilyUnavailable && store.accessToken?.isEmpty == false {
+                    onSessionExpired?()
+                }
                 return nil
             }
             guard let url = URL(string: base + "/api/v1/auth/refresh") else { return nil }
@@ -212,13 +222,18 @@ final class SankaAPIClient: @unchecked Sendable {
             guard let (data, resp) = try? await urlSession.data(for: req),
                   let http = resp as? HTTPURLResponse else { return nil }
             if http.statusCode == 401 || http.statusCode == 403 {
+                // Re-check in case another overlapping task already replaced the refresh token in the meantime.
+                if let latestRefresh = store.refreshToken, !latestRefresh.isEmpty, latestRefresh != refresh,
+                   let latestAccess = store.accessToken, !latestAccess.isEmpty,
+                   let user = store.loadUser() {
+                    return TokenPairResponse(accessToken: latestAccess, refreshToken: latestRefresh, expiresAt: "", user: user)
+                }
                 onSessionExpired?()
                 return nil
             }
             guard (200...299).contains(http.statusCode),
                   let pair = try? decoder.decode(TokenPairResponse.self, from: data) else { return nil }
-            store.accessToken = pair.accessToken
-            store.refreshToken = pair.refreshToken
+            store.saveTokens(access: pair.accessToken, refresh: pair.refreshToken)
             store.saveUser(pair.user)
             return pair
         }

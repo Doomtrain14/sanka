@@ -38,6 +38,14 @@ class SessionStore(context: Context) {
         get() = prefs.getBoolean("high_precision_tracking", false)
         set(value) = prefs.edit().putBoolean("high_precision_tracking", value).apply()
 
+    var allowLocationRequests: Boolean
+        get() = prefs.getBoolean("allow_location_requests", false)
+        set(value) = prefs.edit().putBoolean("allow_location_requests", value).apply()
+
+    var locationRefreshCredential: String?
+        get() = prefs.getString("location_refresh_credential", null)
+        set(value) = prefs.edit().putString("location_refresh_credential", value).apply()
+
     var themeMode: ThemeMode
         get() = runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", "LIGHT") ?: "LIGHT") }
             .getOrDefault(ThemeMode.LIGHT)
@@ -74,7 +82,9 @@ class SessionStore(context: Context) {
             .remove("access_token")
             .remove("refresh_token")
             .remove("user_json")
+            .remove("location_refresh_credential")
             .putBoolean("tracking_enabled", false)
+            .putBoolean("allow_location_requests", false)
             .apply()
     }
 }

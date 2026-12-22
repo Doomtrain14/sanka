@@ -1245,44 +1245,45 @@ private fun InlineLocationCard(
 
     Row(
         modifier = Modifier
-            .widthIn(min = 190.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .widthIn(min = 210.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(innerCardBg)
-            .border(1.dp, innerCardBorder, RoundedCornerShape(10.dp))
+            .border(1.dp, innerCardBorder, RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Box(
+        com.sanka.app.ui.history.LocationMapPreview(
+            latitude = location.latitude,
+            longitude = location.longitude,
             modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (mine) Color.White.copy(alpha = 0.22f) else primary.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.LocationOn,
-                contentDescription = null,
-                tint = if (mine) Color.White else primary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Column(modifier = Modifier.weight(1f, fill = false)) {
+                .size(68.dp)
+                .background(if (mine) Color.White.copy(alpha = 0.18f) else primary.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                .border(1.dp, innerCardBorder, RoundedCornerShape(12.dp))
+        )
+        Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
                 color = titleColor,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "$coords · Tap to view",
+                text = coords,
                 style = MaterialTheme.typography.labelSmall,
                 color = subtitleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Tap to view",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (mine) Color.White.copy(alpha = 0.92f) else primary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
             )
         }
         Icon(
@@ -1943,6 +1944,15 @@ private fun ChatLocationDialog(
         title = { Text(title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                com.sanka.app.ui.history.LocationMapPreview(
+                    latitude = location.latitude,
+                    longitude = location.longitude,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(128.dp)
+                        .background(primary.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                )
                 Text(coords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ChatLocationActionButton(
                     icon = Icons.Rounded.MyLocation,
@@ -2116,50 +2126,44 @@ private fun ChatComposer(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                                .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
+                            com.sanka.app.ui.history.LocationMapPreview(
+                                latitude = loc.latitude,
+                                longitude = loc.longitude,
                                 modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(primary.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
-                                    contentDescription = null,
-                                    tint = primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
+                                    .size(68.dp)
+                                    .background(primary.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = coords,
+                                    text = if (label == coords) "Ready to share" else coords,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = onClearLocation, modifier = Modifier.size(24.dp)) {
+                            IconButton(onClick = onClearLocation, modifier = Modifier.size(28.dp)) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Remove location",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }

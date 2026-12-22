@@ -1,19 +1,32 @@
 package com.sanka.app.data.repo
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.BatteryManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.sanka.app.data.api.RealtimeEvent
 import com.sanka.app.data.api.SankaApi
 import com.sanka.app.data.api.SankaWebSocket
 import com.sanka.app.data.local.OfflineLocationQueue
 import com.sanka.app.data.local.SessionStore
 import com.sanka.app.data.model.*
+import com.sanka.app.service.LocationForegroundService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -29,7 +42,10 @@ import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.IOException
+import java.security.SecureRandom
+import java.time.Instant
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 /** Turns Retrofit/network failures into the server's human-readable `{"error": "..."}` message. */
 fun Throwable.apiMessage(fallback: String = "Something went wrong"): String {
@@ -55,8 +71,27 @@ class SankaRepository(context: Context) {
     val store = SessionStore(appContext)
     val offlineQueue = OfflineLocationQueue(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val webSocket = SankaWebSocket(scope, tokenProvider = { store.accessToken }, onAuthRejected = { refreshSessionQuietly() })
+    val webSocket = SankaWebSocket(
+        scope,
+        tokenProvider = { store.accessToken },
+        deviceIdProvider = { store.deviceId },
+        onAuthRejected = { refreshSessionQuietly() }
+    )
     val realtimeEvents: SharedFlow<RealtimeEvent> = webSocket.events
+    private val handlingRefreshIds = HashSet<String>()
+
+    init {
+        scope.launch {
+            webSocket.events.collect { ev ->
+                if (ev.type == "location.request") {
+                    val reqId = runCatching {
+                        json.parseToJsonElement(ev.rawPayload).jsonObject["request_id"]?.jsonPrimitive?.content
+                    }.getOrNull()
+                    if (!reqId.isNullOrBlank()) answerLocationRequest(reqId)
+                }
+            }
+        }
+    }
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -217,6 +252,9 @@ class SankaRepository(context: Context) {
     }
 
     suspend fun logout() {
+        if (store.allowLocationRequests && store.serverUrl.isNotBlank() && !store.accessToken.isNullOrBlank()) {
+            runCatching { apiFor().unregisterLocationRefresh(mapOf("device_id" to store.deviceId)) }
+        }
         val refresh = store.refreshToken
         if (!refresh.isNullOrBlank() && store.serverUrl.isNotBlank()) {
             runCatching { apiFor().logout(mapOf("refresh_token" to refresh)) }
@@ -249,5 +287,134 @@ class SankaRepository(context: Context) {
             offlineQueue.deleteUpTo(batch.last().rowId)
             batch.size
         }.getOrDefault(-1)
+    }
+
+    fun canAnswerLocationRequests(): Boolean {
+        val base = normalizeServerUrl(store.serverUrl)
+        if (!base.startsWith("https://") || store.accessToken.isNullOrBlank() || !store.trackingEnabled) return false
+        val fine = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val bg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        } else true
+        return fine && bg
+    }
+
+    suspend fun syncLocationRefreshRegistration(enabled: Boolean): Boolean {
+        if (!enabled || !canAnswerLocationRequests()) {
+            store.allowLocationRequests = false
+            store.locationRefreshCredential = null
+            if (store.serverUrl.isNotBlank() && !store.accessToken.isNullOrBlank()) {
+                runCatching { apiFor().unregisterLocationRefresh(mapOf("device_id" to store.deviceId)) }
+            }
+            return false
+        }
+        val credential = store.locationRefreshCredential?.takeIf { it.length == 64 } ?: run {
+            val bytes = ByteArray(32)
+            SecureRandom().nextBytes(bytes)
+            bytes.joinToString("") { "%02x".format(it) }.also { store.locationRefreshCredential = it }
+        }
+        return runCatching {
+            apiFor().registerLocationRefresh(mapOf("device_id" to store.deviceId, "credential" to credential))
+            store.allowLocationRequests = true
+            true
+        }.getOrDefault(false)
+    }
+
+    @Serializable
+    private data class RefreshBatteryPayload(
+        val battery_level: Int,
+        val is_charging: Boolean,
+        val recorded_at: String
+    )
+
+    @Serializable
+    private data class RefreshReportPayload(
+        val request_id: String,
+        val point: PointInputDto? = null,
+        val battery: RefreshBatteryPayload? = null
+    )
+
+    private suspend fun answerLocationRequest(requestId: String) {
+        if (!store.allowLocationRequests || !canAnswerLocationRequests()) return
+        val credential = store.locationRefreshCredential?.takeIf { it.length == 64 } ?: return
+        val user = store.loadUser()
+        if (user?.globalSharingEnabled == false) return
+        val pausedUntil = user?.sharingPausedUntil?.let(::parseServerInstant)
+        if (pausedUntil != null && pausedUntil.isAfter(Instant.now())) return
+        synchronized(handlingRefreshIds) {
+            if (!handlingRefreshIds.add(requestId)) return
+        }
+        try {
+            val base = normalizeServerUrl(store.serverUrl)
+            if (!base.startsWith("https://")) return
+            val directClient = OkHttpClient.Builder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+
+            fun postReport(action: String, report: RefreshReportPayload): Boolean = runCatching {
+                val body = json.encodeToString(RefreshReportPayload.serializer(), report)
+                    .toRequestBody("application/json".toMediaType())
+                val req = Request.Builder()
+                    .url("$base/api/v1/location-refresh/$action")
+                    .header("Authorization", "Bearer $credential")
+                    .post(body)
+                    .build()
+                directClient.newCall(req).execute().use { it.code == 200 }
+            }.getOrDefault(false)
+
+            if (!postReport("check", RefreshReportPayload(request_id = requestId))) return
+            if (!store.allowLocationRequests || !canAnswerLocationRequests()) return
+
+            val loc = withTimeoutOrNull(10_000L) {
+                suspendCancellableCoroutine<android.location.Location?> { cont ->
+                    val cts = CancellationTokenSource()
+                    cont.invokeOnCancellation { cts.cancel() }
+                    try {
+                        LocationServices.getFusedLocationProviderClient(appContext)
+                            .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
+                            .addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+                            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                    } catch (_: SecurityException) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+            val nowMs = System.currentTimeMillis()
+            val point = loc?.takeIf {
+                it.accuracy in 0.1f..120f && it.time >= nowMs - 14_000L && it.time <= nowMs + 5_000L
+            }?.let { fix ->
+                val speed = if (fix.hasSpeed()) fix.speed.toDouble().coerceAtLeast(0.0) else 0.0
+                val act = if (fix.hasSpeed()) LocationForegroundService.classifyActivityFromSpeed(speed) else "unknown"
+                PointInputDto(
+                    latitude = fix.latitude,
+                    longitude = fix.longitude,
+                    accuracyM = fix.accuracy.toDouble(),
+                    altitudeM = fix.altitude,
+                    speedMps = speed,
+                    headingDeg = if (fix.hasBearing()) fix.bearing.toDouble().coerceAtLeast(0.0) else 0.0,
+                    activityType = act,
+                    activityConfidence = if (act == "unknown") "low" else "medium",
+                    recordedAt = Instant.ofEpochMilli(fix.time).toString()
+                )
+            }
+            val bm = appContext.getSystemService(BatteryManager::class.java)
+            val battLevel = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            val battery = if (battLevel in 0..100) {
+                RefreshBatteryPayload(
+                    battery_level = battLevel,
+                    is_charging = bm?.isCharging == true,
+                    recorded_at = Instant.now().toString()
+                )
+            } else null
+
+            if (point != null || battery != null) {
+                postReport("respond", RefreshReportPayload(request_id = requestId, point = point, battery = battery))
+            }
+        } finally {
+            synchronized(handlingRefreshIds) { handlingRefreshIds.remove(requestId) }
+        }
     }
 }

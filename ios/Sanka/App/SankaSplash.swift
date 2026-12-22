@@ -44,7 +44,7 @@ struct SankaSplashOverlay: View {
 
     private static let blue = Color(hex: "#448AFF")
     private static let red = Color(hex: "#EA4335")
-    private static let green = Color(hex: "#34A853")
+    private static let lightGray = Color(hex: "#CBD5E1")
 
     private func circle(_ cx: Double, _ cy: Double, _ r: Double) -> Path {
         Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
@@ -81,7 +81,7 @@ struct SankaSplashOverlay: View {
         if orbit > 0 {
             let turn = (1 - Self.easeOutCubic(orbit)) * .pi * 1.1
             let fade = Self.window(t, 180, 420)
-            for (angle, r, color) in [(-0.250, 1.7, Self.blue), (2.698, 1.3, Self.green)] {
+            for (angle, r, color) in [(-0.250, 1.7, Self.blue), (2.698, 1.3, Self.lightGray)] {
                 let a = angle - turn
                 g.fill(circle(54 + 22.1 * cos(a), 54 + 22.1 * sin(a), r), with: .color(color.opacity(fade)))
             }

@@ -1,6 +1,7 @@
 package com.sanka.app.ui.maphub
 
 import android.graphics.Color
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -31,6 +32,8 @@ import com.sanka.app.data.model.GroupMemberLiveDto
 import com.sanka.app.ui.BubbleDraft
 import com.sanka.app.ui.CameraTarget
 import com.sanka.app.ui.history.JourneyReplayController
+import com.sanka.app.ui.history.ReplayFrame
+import com.sanka.app.ui.history.ReplayIntroStage
 import com.sanka.app.ui.history.smoothLine
 import com.sanka.app.service.TrackingPolicy
 import com.sanka.app.ui.theme.SankaColors
@@ -38,6 +41,8 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.gestures.MoveGestureDetector
+import org.maplibre.android.gestures.StandardScaleGestureDetector
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
@@ -121,6 +126,9 @@ fun MapLibreMapView(
     // move every frame without touching the map's sources.
     val replayMarker = remember { ReplayMarkerView(context).apply { visibility = View.GONE } }
     val replayAt = remember { mutableStateOf<LatLng?>(null) }
+    val isUserScaling = remember { mutableStateOf(false) }
+    val lastScaleEndMs = remember { mutableStateOf(0L) }
+    val lastOverviewZoom = remember { mutableStateOf(14.0) }
     val container = remember {
         val overlay = FrameLayout(context)
         pins.overlay = overlay
@@ -258,6 +266,70 @@ fun MapLibreMapView(
         if (url != null && cached == null) AvatarImageCache.load(url)?.let { replayMarker.pin = draw(it) }
     }
 
+    // Replay intro camera choreography: frame the whole path first, then zoom in on the starting target before playing.
+    LaunchedEffect(replay?.introStage, replay?.introSeq, mapRef.value, styleReady.value) {
+        val controller = replay ?: return@LaunchedEffect
+        val map = mapRef.value ?: return@LaunchedEffect
+        if (!styleReady.value) return@LaunchedEffect
+        val track = controller.track ?: return@LaunchedEffect
+        when (controller.introStage) {
+            ReplayIntroStage.OVERVIEW -> {
+                delay(40L) // Let compact player sheet update target insets first.
+                val insets = latestInsets.value()
+                val latLngs = track.points.map { LatLng(it.lat, it.lng) }
+                val minLat = latLngs.minOfOrNull { it.latitude } ?: return@LaunchedEffect
+                val maxLat = latLngs.maxOfOrNull { it.latitude } ?: return@LaunchedEffect
+                val minLng = latLngs.minOfOrNull { it.longitude } ?: return@LaunchedEffect
+                val maxLng = latLngs.maxOfOrNull { it.longitude } ?: return@LaunchedEffect
+                val margin = (48 * density).toInt()
+                val fitCam = if (kotlin.math.abs(maxLat - minLat) > 0.0002 || kotlin.math.abs(maxLng - minLng) > 0.0002) {
+                    val bounds = LatLngBounds.Builder().includes(latLngs).build()
+                    map.getCameraForLatLngBounds(
+                        bounds,
+                        intArrayOf(insets.left + margin, insets.top + margin, insets.right + margin, insets.bottom + margin)
+                    )
+                } else null
+                if (fitCam != null) {
+                    lastOverviewZoom.value = fitCam.zoom
+                    map.easeCamera(CameraUpdateFactory.newCameraPosition(fitCam), 450)
+                } else {
+                    val first = latLngs.first()
+                    lastOverviewZoom.value = 14.5
+                    map.easeCamera(
+                        CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder()
+                                .target(first)
+                                .zoom(14.5)
+                                .padding(insets.left.toDouble(), insets.top.toDouble(), insets.right.toDouble(), insets.bottom.toDouble())
+                                .build()
+                        ),
+                        450
+                    )
+                }
+            }
+            ReplayIntroStage.ZOOMING_IN -> {
+                val first = track.frameAt(0f, withTrail = false) ?: return@LaunchedEffect
+                val insets = latestInsets.value()
+                val zoom = controller.userFollowZoom
+                    ?: (lastOverviewZoom.value + 1.2).coerceIn(JourneyReplayController.DEFAULT_FOLLOW_ZOOM, 17.2)
+                if (controller.userFollowZoom == null) {
+                    controller.userFollowZoom = zoom
+                }
+                map.easeCamera(
+                    CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder(map.cameraPosition)
+                            .target(LatLng(first.lat, first.lng))
+                            .zoom(zoom)
+                            .padding(insets.left.toDouble(), insets.top.toDouble(), insets.right.toDouble(), insets.bottom.toDouble())
+                            .build()
+                    ),
+                    550
+                )
+            }
+            ReplayIntroStage.NONE -> Unit
+        }
+    }
+
     // Journey replay: the trail and the current activity's glow change every frame, so only their
     // sources are touched; the marker is a view. While following, the camera keeps it centered.
     // While it plays, everyone else's pins hide in the marker; pausing or stopping lets them out.
@@ -268,7 +340,14 @@ fun MapLibreMapView(
         var ghosted = false
         var lastAt: LatLng? = null
         try {
-            snapshotFlow { Triple(controller.frame, controller.follow, controller.playing) }.collect { (frame, follow, playing) ->
+            snapshotFlow {
+                listOf(controller.frame, controller.follow, controller.playing, controller.introStage, controller.userFollowZoom)
+            }.collect { values ->
+                val frame = values[0] as ReplayFrame?
+                val follow = values[1] as Boolean
+                val playing = values[2] as Boolean
+                val introStage = values[3] as ReplayIntroStage
+                val userZoom = values[4] as Double?
                 val map = mapRef.value ?: return@collect
                 val style = map.style ?: return@collect
                 if (!style.isFullyLoaded) return@collect
@@ -300,12 +379,14 @@ fun MapLibreMapView(
                     style.getSourceAs<GeoJsonSource>(SRC_REPLAY_CURRENT)?.setGeoJson(FeatureCollection.fromFeatures(current))
                 }
 
-                if (frame != null && follow) {
+                if (frame != null && follow && introStage == ReplayIntroStage.NONE && !isUserScaling.value) {
                     val insets = latestInsets.value()
+                    val activeZoom = userZoom ?: map.cameraPosition.zoom
                     map.moveCamera(
                         CameraUpdateFactory.newCameraPosition(
                             CameraPosition.Builder(map.cameraPosition)
                                 .target(LatLng(frame.lat, frame.lng))
+                                .zoom(activeZoom)
                                 .padding(insets.left.toDouble(), insets.top.toDouble(), insets.right.toDouble(), insets.bottom.toDouble())
                                 .build()
                         )
@@ -376,13 +457,44 @@ fun MapLibreMapView(
                     placeReplayMarker(map)
                     latestViewport.value?.changed()
                 }
-                // Dragging or pinching the map during a replay stops following the marker.
+                // Pinching changes zoom while keeping auto-follow active; only 1-finger panning stops following.
                 map.addOnCameraMoveStartedListener { reason ->
                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
-                        latestReplay.value?.takeIf { it.active }?.follow = false
                         latestViewport.value?.userMoving = true
                     }
                 }
+                map.addOnScaleListener(object : MapLibreMap.OnScaleListener {
+                    override fun onScaleBegin(detector: StandardScaleGestureDetector) {
+                        isUserScaling.value = true
+                        lastScaleEndMs.value = SystemClock.uptimeMillis()
+                        latestReplay.value?.takeIf { it.active }?.userFollowZoom = map.cameraPosition.zoom
+                    }
+
+                    override fun onScale(detector: StandardScaleGestureDetector) {
+                        isUserScaling.value = true
+                        lastScaleEndMs.value = SystemClock.uptimeMillis()
+                        latestReplay.value?.takeIf { it.active }?.userFollowZoom = map.cameraPosition.zoom
+                    }
+
+                    override fun onScaleEnd(detector: StandardScaleGestureDetector) {
+                        isUserScaling.value = false
+                        lastScaleEndMs.value = SystemClock.uptimeMillis()
+                        latestReplay.value?.takeIf { it.active }?.userFollowZoom = map.cameraPosition.zoom
+                    }
+                })
+                map.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+                    override fun onMoveBegin(detector: MoveGestureDetector) = Unit
+
+                    override fun onMove(detector: MoveGestureDetector) {
+                        if (detector.pointersCount == 1 && !isUserScaling.value &&
+                            SystemClock.uptimeMillis() - lastScaleEndMs.value > 250L
+                        ) {
+                            latestReplay.value?.takeIf { it.active }?.follow = false
+                        }
+                    }
+
+                    override fun onMoveEnd(detector: MoveGestureDetector) = Unit
+                })
                 map.addOnMapClickListener { latLng ->
                     val screenPt = map.projection.toScreenLocation(latLng)
                     val hit = map.queryRenderedFeatures(screenPt, "sanka-members-photopin").firstOrNull()

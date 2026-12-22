@@ -114,6 +114,7 @@ data class SankaUiState(
     // Tracking & Own Immediate GPS Fix (ensures your own PhotoPin always renders)
     val trackingEnabled: Boolean = false,
     val highPrecision: Boolean = false,
+    val allowLocationRequests: Boolean = false,
     val ownLocation: LiveLocationDto? = null,
     val ownDevice: DeviceStatus? = null,
 
@@ -254,6 +255,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             showSetupWizard = !repo.store.setupWizardCompleted,
             trackingEnabled = repo.store.trackingEnabled,
             highPrecision = repo.store.highPrecisionTracking,
+            allowLocationRequests = repo.store.allowLocationRequests,
             showBubbleRadius = repo.store.showBubbleRadius
         )
     )
@@ -493,6 +495,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         forceLogoutLocally(msg)
                     }
+                    com.sanka.app.data.api.SankaWebSocket.EVENT_CONNECTED -> refreshLiveNow()
                     "member.location", "member.device", "member.profile" -> requestLiveRefresh()
                     "bubbles.updated" -> loadBubbles()
                 }
@@ -970,6 +973,12 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         loadBubbleEvents()
         pushCurrentDeviceStatus()
         fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
+        if (repo.store.allowLocationRequests) {
+            viewModelScope.launch {
+                val ok = repo.syncLocationRefreshRegistration(true)
+                _state.update { it.copy(allowLocationRequests = ok) }
+            }
+        }
         if (_state.value.currentUser?.role == "admin") {
             loadAdminData()
         }
@@ -1057,6 +1066,33 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             pushCurrentDeviceStatus()
         } else {
             LocationForegroundService.stop(app)
+            if (_state.value.allowLocationRequests) setAllowLocationRequests(false)
+        }
+    }
+
+    fun canAnswerLocationRequests(): Boolean = repo.canAnswerLocationRequests()
+
+    fun setAllowLocationRequests(enabled: Boolean) {
+        if (enabled && !repo.canAnswerLocationRequests()) {
+            _state.update {
+                it.copy(
+                    allowLocationRequests = false,
+                    errorMessage = "Location requests need HTTPS, background tracking, and Allow all the time precise location."
+                )
+            }
+            return
+        }
+        _state.update { it.copy(allowLocationRequests = enabled) }
+        viewModelScope.launch {
+            val ok = repo.syncLocationRefreshRegistration(enabled)
+            if (enabled && !ok) {
+                _state.update {
+                    it.copy(
+                        allowLocationRequests = false,
+                        errorMessage = "Could not register location requests right now."
+                    )
+                }
+            }
         }
     }
 
@@ -1141,7 +1177,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun loadGroupLive(
         groupId: String,
         refreshTrigger: String? = null,
-        refreshMemberId: String? = null
+        refreshMemberId: String? = null,
+        allowRetryOnEmpty: Boolean = true
     ) {
         viewModelScope.launch {
             runCatching { repo.apiFor().getGroupLive(groupId) }.onSuccess { resp ->
@@ -1181,6 +1218,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+            }.onFailure {
+                if (allowRetryOnEmpty && _state.value.selectedGroupId == groupId && _state.value.liveMembers.isEmpty()) {
+                    delay(2_500L)
+                    if (_state.value.selectedGroupId == groupId && _state.value.liveMembers.isEmpty()) {
+                        loadGroupLive(groupId, refreshTrigger, refreshMemberId, allowRetryOnEmpty = false)
+                    }
+                }
             }
         }
     }
@@ -1188,10 +1232,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     private fun scheduleRefreshFollowUp(groupId: String) {
         locationRefreshFollowUpJob?.cancel()
         locationRefreshFollowUpJob = viewModelScope.launch {
-            delay(10_000L)
+            delay(4_000L)
             if (_state.value.selectedGroupId != groupId) return@launch
             loadGroupLive(groupId)
-            delay(12_000L)
+            delay(6_000L)
+            if (_state.value.selectedGroupId != groupId) return@launch
+            loadGroupLive(groupId)
+            delay(8_000L)
             if (_state.value.selectedGroupId != groupId) return@launch
             loadGroupLive(groupId)
         }

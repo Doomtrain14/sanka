@@ -152,7 +152,7 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
     private func sample() async -> CLLocation? {
         samplingSince = Date()
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         if !Bundle.main.bundlePath.hasSuffix(".appex") {
             manager.allowsBackgroundLocationUpdates = (manager.authorizationStatus == .authorizedAlways)
         }

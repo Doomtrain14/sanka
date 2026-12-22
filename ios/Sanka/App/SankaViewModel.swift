@@ -155,6 +155,7 @@ final class SankaViewModel: ObservableObject {
     }
     @Published var liveMembers: [GroupMemberLiveDto] = []
     @Published var checkingMembers: [String: MemberCheck] = [:]
+    var lastAutoCheckAt: [String: Date] = [:]
     private var liveRead = 0
     private var appliedLiveRead = 0
     @Published var showBubblesOnMap: Bool = true
@@ -297,8 +298,12 @@ final class SankaViewModel: ObservableObject {
         self.privacyURL = initialURL + "/privacy"
         self.termsURL = initialURL + "/terms"
         self.supportURL = initialURL + "/support"
+        let initialAccess = store.accessToken
+        let initialRefresh = store.refreshToken
+        let hasValidTokens = !(initialAccess ?? "").isEmpty || !(initialRefresh ?? "").isEmpty
         self.currentUser = savedUser
-        self.isAuthenticated = (store.accessToken != nil) && (savedUser != nil)
+        // Keep the user signed in if tokens exist OR if Keychain is temporarily locked during a pre-unlock background wake.
+        self.isAuthenticated = savedUser != nil && (hasValidTokens || store.isKeychainTemporarilyUnavailable)
         self.themeMode = store.themeMode
         self.accentColorHex = store.accentColorHex
         self.showSetupWizard = !store.setupWizardCompleted
@@ -403,6 +408,16 @@ final class SankaViewModel: ObservableObject {
                 }
                 self.unregisterLocationRequests()
                 await self.flushLocations()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.restoreLockedSessionIfNeeded()
             }
         }
 
@@ -576,6 +591,9 @@ final class SankaViewModel: ObservableObject {
             bannerMessage = text
             postLocalBubbleNotification(title: "Sanka • \(bubbleName)", body: text)
             Task { await loadBubbleEvents() }
+        case SankaWebSocketClient.connectedEventType:
+            inbox.handle(ev)
+            Task { await refreshLiveNow() }
         default:
             inbox.handle(ev)
         }
@@ -805,8 +823,7 @@ final class SankaViewModel: ObservableObject {
 
     private func completeLogin(_ pair: TokenPairResponse) {
         if currentUser?.id != pair.user.id && allowLocationRequests { clearLocationRequests() }
-        store.accessToken = pair.accessToken
-        store.refreshToken = pair.refreshToken
+        store.saveTokens(access: pair.accessToken, refresh: pair.refreshToken)
         store.saveUser(pair.user)
         currentUser = pair.user
         isAuthenticated = true
@@ -876,17 +893,58 @@ final class SankaViewModel: ObservableObject {
         flushLocationsBeforeSuspend()
     }
 
+    /// Re-evaluates Keychain tokens after iOS protected data unlocks following a pre-unlock background launch.
+    private func restoreLockedSessionIfNeeded() {
+        guard let savedUser = currentUser ?? store.loadUser() else { return }
+        let access = store.accessToken
+        let refresh = store.refreshToken
+        guard !store.isKeychainTemporarilyUnavailable else { return }
+        if !(access ?? "").isEmpty || !(refresh ?? "").isEmpty {
+            let wasUnauthenticated = !isAuthenticated
+            currentUser = savedUser
+            isAuthenticated = true
+            restoreLocationRequests()
+            if trackingEnabled {
+                locationTracker.start(highPrecision: highPrecision)
+            }
+            if UIApplication.shared.applicationState == .active {
+                ws.connect(baseURL: store.serverURL)
+                if wasUnauthenticated || needsInitialForegroundRefresh {
+                    needsInitialForegroundRefresh = false
+                    Task { await refreshAll() }
+                }
+            } else {
+                Task { await flushLocations() }
+            }
+        } else if isAuthenticated {
+            clearLocalSession()
+        }
+    }
+
     func resumeRealtime() {
+        restoreLockedSessionIfNeeded()
         syncLocationAuthState()
         inbox.isAppActive = true
         ws.setBackground(false)
-        guard isAuthenticated, let token = store.accessToken, !token.isEmpty else { return }
+        let hasAccess = !(store.accessToken ?? "").isEmpty
+        let hasRefresh = !(store.refreshToken ?? "").isEmpty
+        guard isAuthenticated, hasAccess || hasRefresh else { return }
+        if !hasAccess && hasRefresh {
+            Task {
+                await refreshMe()
+                if !(store.accessToken ?? "").isEmpty {
+                    ws.connect(baseURL: store.serverURL)
+                }
+            }
+        }
         if allowLocationRequests {
             registerLocationRequests()
         } else if store.pendingLocationOptOut {
             unregisterLocationRequests()
         }
-        ws.connect(baseURL: store.serverURL)
+        if hasAccess {
+            ws.connect(baseURL: store.serverURL)
+        }
         if needsInitialForegroundRefresh {
             needsInitialForegroundRefresh = false
             Task { await refreshAll() }
@@ -1265,7 +1323,7 @@ final class SankaViewModel: ObservableObject {
             if selectedGroupId == nil || !groups.contains(where: { $0.id == selectedGroupId }) {
                 selectedGroupId = groups.first?.id
             }
-            if let gid = selectedGroupId, previous == gid || activeTab != .map || showSetupWizard {
+            if let gid = selectedGroupId, liveMembers.isEmpty || previous == gid || activeTab != .map || showSetupWizard {
                 await loadGroupLive(gid)
             }
         }
@@ -1278,7 +1336,7 @@ final class SankaViewModel: ObservableObject {
         if !changed || activeTab != .map { Task { await loadGroupLive(gid) } }
     }
 
-    func loadGroupLive(_ gid: String, trigger: MemberRefreshTrigger? = nil) async {
+    func loadGroupLive(_ gid: String, trigger: MemberRefreshTrigger? = nil, allowRetryOnEmpty: Bool = true) async {
         guard selectedGroupId == gid, let userID = currentUser?.id else { return }
         liveRead += 1
         let read = liveRead
@@ -1306,9 +1364,17 @@ final class SankaViewModel: ObservableObject {
                 liveMembers = []
                 closeMemberHistory()
                 checkingMembers = [:]
+                return
             }
             if trigger != nil { errorMessage = "Could not refresh the group map." }
             NSLog("Group map refresh failed.")
+            if allowRetryOnEmpty && liveMembers.isEmpty {
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    guard let self, self.selectedGroupId == gid, self.liveMembers.isEmpty else { return }
+                    await self.loadGroupLive(gid, trigger: trigger, allowRetryOnEmpty: false)
+                }
+            }
         }
     }
 

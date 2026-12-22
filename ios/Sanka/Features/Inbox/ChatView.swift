@@ -1225,22 +1225,18 @@ struct ChatView: View {
             if let loc = attachedLocation {
                 let label = nonEmpty(loc.label) ?? "Current location"
                 let coords = ChatLogic.coordinateLabel(latitude: loc.latitude, longitude: loc.longitude)
-                HStack(spacing: 8) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(SankaColors.brandPrimary.opacity(0.14))
-                            .frame(width: 34, height: 34)
-                        Image(systemName: "mappin.and.ellipse")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(SankaColors.brandPrimary)
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 10) {
+                    LocationMapPreview(latitude: loc.latitude, longitude: loc.longitude)
+                        .frame(width: 68, height: 68)
+                        .background(SankaColors.brandPrimary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(label)
-                            .font(.sanka(12.5, weight: .semibold))
+                            .font(.sanka(13.5, weight: .semibold))
                             .foregroundStyle(SankaColors.ink)
                             .lineLimit(1)
                         Text(label == coords ? "Ready to share" : coords)
-                            .font(.sanka(10.5))
+                            .font(.sanka(11.5))
                             .foregroundStyle(SankaColors.muted)
                             .lineLimit(1)
                     }
@@ -1252,16 +1248,16 @@ struct ChatView: View {
                         }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
                             .foregroundStyle(SankaColors.muted)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Remove location")
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(8)
                 .background(SankaColors.bgElevated)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
                 .padding(.horizontal, 12)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -1516,23 +1512,26 @@ private struct ChatLocationCardView: View {
         let innerBg: Color = mine ? Color.white.opacity(0.16) : SankaColors.bgElevated
         let innerBorder: Color = mine ? Color.white.opacity(0.22) : SankaColors.borderSubtle
 
-        let card = HStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(mine ? Color.white.opacity(0.22) : SankaColors.brandPrimary.opacity(0.14))
-                    .frame(width: 38, height: 38)
-                Image(systemName: "mappin.and.ellipse")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(mine ? .white : SankaColors.brandPrimary)
-            }
+        let card = HStack(spacing: 10) {
+            LocationMapPreview(latitude: location.latitude, longitude: location.longitude)
+                .frame(width: 68, height: 68)
+                .background(
+                    (mine ? Color.white.opacity(0.18) : SankaColors.brandPrimary.opacity(0.10)),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(innerBorder, lineWidth: 1))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.sanka(13, weight: .semibold))
+                    .font(.sanka(13.5, weight: .semibold))
                     .foregroundStyle(primaryText)
-                    .lineLimit(1)
-                Text("\(coords) · Tap to view")
+                    .lineLimit(2)
+                Text(coords)
                     .font(.sanka(11))
                     .foregroundStyle(secondaryText)
+                    .lineLimit(1)
+                Text("Tap to view")
+                    .font(.sanka(11, weight: .medium))
+                    .foregroundStyle(mine ? Color.white.opacity(0.9) : SankaColors.brandPrimary)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -1542,8 +1541,8 @@ private struct ChatLocationCardView: View {
         }
         .padding(7)
         .background(innerBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(innerBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(innerBorder, lineWidth: 1))
 
         if let onTap {
             Button(action: onTap) { card }
