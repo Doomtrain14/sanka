@@ -36,8 +36,8 @@ struct MemberCheck {
 
     let batch: UUID
     let baseline: Date
-    let batteryBaseline: Date
-    let expiresAt: Date
+    var batteryBaseline: Date? = nil
+    var expiresAt: Date = .distantFuture
     let deviceID: String
     let memberOnly: Bool
 
@@ -46,8 +46,13 @@ struct MemberCheck {
               member.sharingVisible, member.device?.deviceId == deviceID,
               member.device?.locationPermission == "always" else { return false }
         let locAt = SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast
-        let battAt = SankaFormatting.parseISO(member.device?.batteryRecordedAt) ?? .distantPast
-        return locAt <= baseline && battAt <= batteryBaseline
+        if locAt > baseline { return false }
+        if let batteryBaseline,
+           let battAt = SankaFormatting.parseISO(member.device?.batteryRecordedAt),
+           battAt > batteryBaseline {
+            return false
+        }
+        return true
     }
 }
 
@@ -70,10 +75,14 @@ extension SankaViewModel {
                 continue
             }
             if isAutoMap { lastAutoCheckAt[member.userId] = now }
+            let locBaseline = SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast
+            let battBaseline = SankaFormatting.parseISO(device.batteryRecordedAt)
+                ?? SankaFormatting.parseISO(device.updatedAt)
+                ?? now
             checks[member.userId] = MemberCheck(
                 batch: batch,
-                baseline: SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast,
-                batteryBaseline: SankaFormatting.parseISO(device.batteryRecordedAt) ?? .distantPast,
+                baseline: locBaseline,
+                batteryBaseline: battBaseline,
                 expiresAt: now.addingTimeInterval(MemberCheck.spinnerTimeout),
                 deviceID: device.deviceId,
                 memberOnly: trigger.memberID != nil
