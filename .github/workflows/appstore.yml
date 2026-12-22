@@ -19,18 +19,26 @@ on:
         description: Override Bundle ID (defaults to APPLE_BUNDLE_ID secret or com.sanka.app)
         type: string
         required: false
+      runner:
+        description: macOS runner label (try macos-latest when xcode-27 has no capacity)
+        type: string
+        required: false
+        default: xcode-27
 
 jobs:
   appstore-release:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select latest Xcode 27 when available
+      - name: Select latest Xcode 27 (or Xcode 26 fallback)
         run: |
           major=$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)
           if [ "$major" -lt 27 ]; then
             pick=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+            if [ -z "$pick" ] && [ "$major" -lt 26 ]; then
+              pick=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+            fi
             if [ -n "$pick" ]; then sudo xcode-select -s "$pick"; fi
           fi
           xcodebuild -version
