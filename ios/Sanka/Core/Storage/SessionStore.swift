@@ -3,7 +3,7 @@ import Security
 
 final class SessionStore: @unchecked Sendable {
     private let defaults = UserDefaults.standard
-    private let keychainService = "com.sanka.app.auth"
+    private let keychainService: String
     private let lock = NSLock()
     private var cachedAccessToken: String?
     private var cachedRefreshToken: String?
