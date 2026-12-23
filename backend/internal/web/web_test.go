@@ -26,6 +26,9 @@ func TestPageAssets(t *testing.T) {
 			if !ok || !strings.Contains(head, `/static/appearance.js`) || !strings.Contains(head, `/static/web.css`) {
 				t.Fatal("page is missing shared appearance assets before first paint")
 			}
+			if !strings.Contains(head, `maximum-scale=1.0`) || !strings.Contains(head, `user-scalable=no`) {
+				t.Errorf("page %s does not disable mobile viewport zoom", path)
+			}
 			for _, match := range asset.FindAllStringSubmatch(body, -1) {
 				if !strings.Contains(match[1], "?v=") {
 					t.Errorf("asset URL missing content hash query param: %s", match[1])

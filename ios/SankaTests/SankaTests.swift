@@ -960,9 +960,26 @@ final class SankaTests: XCTestCase {
             place: nil
         )
         let replay = JourneyReplayController()
+        var commands: [ReplayCameraCommand] = []
+        replay.cameraSink = { cmd, _ in commands.append(cmd) }
         replay.load(ReplayTrack.fromSegments([seg]))
         XCTAssertFalse(replay.active)
         XCTAssertEqual(replay.introStage, .none)
+
+        // 200 m radius (400 m diameter) fills the visible map width in points.
+        let z200 = SankaGeoMath.zoomForRadiusWidth(latitude: 14.555, radiusMeters: 200, mapWidthPoints: 390)
+        let cosLat = cos(14.555 * .pi / 180)
+        let metersAcrossMap = (40_075_016.686 * cosLat / (512.0 * pow(2.0, z200))) * 390.0
+        XCTAssertEqual(metersAcrossMap, 400.0, accuracy: 0.2)
+
+        // Overview zooms out to show a multi-kilometre route before zooming in to follow.
+        let wideOverview = SankaGeoMath.overviewCamera(
+            [(14.540, 121.010), (14.585, 121.055)],
+            mapSize: CGSize(width: 390, height: 844),
+            insets: UIEdgeInsets(top: 100, left: 0, bottom: 176, right: 0),
+            maxZoom: z200 - 0.7
+        )
+        XCTAssertLessThan(wideOverview.zoom, z200 - 1.5)
 
         replay.togglePlay()
         XCTAssertTrue(replay.playing)
@@ -970,15 +987,23 @@ final class SankaTests: XCTestCase {
         XCTAssertTrue(replay.follow)
         XCTAssertEqual(replay.introStage, .overview)
 
-        replay.userFollowZoom = 17.1
+        // Manual zoom or scroll cancels auto-follow and exits intro; pressing Auto-Follow activates it again.
+        replay.cancelFollowFromUserGesture()
+        XCTAssertFalse(replay.follow)
+        XCTAssertEqual(replay.introStage, .none)
+        XCTAssertTrue(replay.playing)
+
+        replay.enableFollow()
+        XCTAssertTrue(replay.follow)
+        XCTAssertEqual(commands.last, .recenterFollow)
+
         replay.seek(0.5)
         XCTAssertEqual(replay.introStage, .none)
-        XCTAssertEqual(replay.userFollowZoom ?? 0, 17.1, accuracy: 1e-6)
 
         replay.stop()
         XCTAssertFalse(replay.playing)
         XCTAssertFalse(replay.active)
-        XCTAssertNil(replay.userFollowZoom)
+        XCTAssertTrue(replay.follow)
     }
 
     func testLocationMapPreviewCacheKeyConsistency() {

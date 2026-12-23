@@ -757,20 +757,27 @@ struct JourneyReplayCard: View {
                     .controlSize(.mini)
             }
 
-            // Moved the map by hand: bring the moving dot back to the middle.
-            if replay.active && !replay.follow {
+            // Auto-follow control: active while following; pressing it after manual zoom/scroll re-centers & follows at 200 m radius.
+            if replay.active {
                 Button {
                     SankaHaptics.tick()
-                    replay.follow = true
+                    if replay.follow {
+                        replay.cancelFollowFromUserGesture()
+                    } else {
+                        replay.enableFollow()
+                    }
                 } label: {
                     Image(systemName: "scope")
                         .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(SankaColors.brandPrimary)
+                        .foregroundStyle(replay.follow ? Color.white : SankaColors.brandPrimary)
                         .frame(width: 34, height: 30)
-                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .background(
+                            replay.follow ? SankaColors.brandPrimary : SankaColors.brandPrimary.opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Follow the replay")
+                .accessibilityLabel(replay.follow ? "Auto-follow on" : "Activate auto-follow")
                 .transition(.scale.combined(with: .opacity))
             }
 

@@ -965,18 +965,27 @@ internal fun JourneyReplayCard(replay: JourneyReplayController) {
                     colors = SliderDefaults.colors(thumbColor = SankaColors.PhotoPinRed, activeTrackColor = SankaColors.PhotoPinRed)
                 )
             }
-            // Moved the map by hand: bring the moving dot back to the middle.
-            AnimatedVisibility(visible = replay.active && !replay.follow, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+            // Auto-follow control: active while following; pressing it after manual zoom/scroll re-centers & follows at 200 m radius.
+            AnimatedVisibility(visible = replay.active, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+                val bg = if (replay.follow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                val fg = if (replay.follow) Color.White else MaterialTheme.colorScheme.primary
                 Box(
                     Modifier
                         .padding(start = 6.dp)
                         .size(34.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                        .clickable { replay.follow = true },
+                        .background(bg)
+                        .clickable {
+                            if (replay.follow) replay.cancelFollowFromUserGesture() else replay.enableFollow()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Follow the replay", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Rounded.CenterFocusStrong,
+                        contentDescription = if (replay.follow) "Auto-follow on" else "Activate auto-follow",
+                        tint = fg,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
             Spacer(Modifier.width(6.dp))

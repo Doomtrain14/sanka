@@ -631,6 +631,18 @@ class SankaLogicTest {
         assertFalse(controller.active)
         assertEquals(com.sanka.app.ui.history.ReplayIntroStage.NONE, controller.introStage)
 
+        // 200 m radius (400 m diameter) fills the visible map width in dp.
+        val z200 = com.sanka.app.ui.history.zoomForRadiusWidth(14.5547, radiusMeters = 200.0, mapWidthDp = 390.0)
+        val metersAcross = (40_075_016.686 * kotlin.math.cos(Math.toRadians(14.5547)) / (512.0 * Math.pow(2.0, z200))) * 390.0
+        assertEquals(400.0, metersAcross, 0.2)
+        val wideOverview = com.sanka.app.ui.history.overviewCamera(
+            points = listOf(14.540 to 121.010, 14.585 to 121.055),
+            availWidthDp = 310.0,
+            availHeightDp = 420.0,
+            maxZoom = z200 - 0.7
+        )
+        assertTrue(wideOverview.zoom < z200 - 1.5)
+
         // Fresh start enters full-route overview before zooming in to follow.
         controller.togglePlay()
         assertTrue(controller.playing)
@@ -638,27 +650,27 @@ class SankaLogicTest {
         assertTrue(controller.follow)
         assertEquals(com.sanka.app.ui.history.ReplayIntroStage.OVERVIEW, controller.introStage)
 
-        // User pinches to a custom zoom level: follow stays true and zoom is remembered.
-        controller.userFollowZoom = 17.4
-        assertTrue(controller.follow)
-        assertEquals(17.4, controller.userFollowZoom ?: 0.0, 1e-6)
-
-        // Seeking mid-journey cancels intro, preserves custom zoom, and resuming mid-route skips overview.
-        controller.seekTo(0.45f)
-        assertFalse(controller.playing)
+        // Manual zoom or scroll gesture cancels auto-follow and exits intro; Auto-Follow button re-activates it.
+        controller.cancelFollowFromUserGesture()
+        assertFalse(controller.follow)
         assertEquals(com.sanka.app.ui.history.ReplayIntroStage.NONE, controller.introStage)
-        assertEquals(17.4, controller.userFollowZoom ?: 0.0, 1e-6)
+        assertTrue(controller.playing)
 
-        controller.togglePlay()
+        val prevRecenter = controller.recenterSeq
+        controller.enableFollow()
+        assertTrue(controller.follow)
+        assertEquals(prevRecenter + 1, controller.recenterSeq)
+
+        // Seeking mid-journey keeps playback state and stays out of intro.
+        controller.seekTo(0.45f)
         assertTrue(controller.playing)
         assertEquals(com.sanka.app.ui.history.ReplayIntroStage.NONE, controller.introStage)
-        assertEquals(17.4, controller.userFollowZoom ?: 0.0, 1e-6)
 
-        // Stopping resets progress, intro stage, and custom zoom.
+        // Stopping resets progress, intro stage, and follow.
         controller.stop()
         assertFalse(controller.playing)
         assertFalse(controller.active)
-        assertNull(controller.userFollowZoom)
+        assertTrue(controller.follow)
     }
 
     @Test

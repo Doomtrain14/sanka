@@ -242,13 +242,19 @@ enum ReplayIntroStage: Equatable {
     case zoomingIn
 }
 
+enum ReplayCameraCommand: Equatable {
+    case overview
+    case zoomInToStart
+    case recenterFollow
+}
+
 /// Plays a journey replay. The map draws frames through `frameSink` directly (no SwiftUI re-render);
 /// only the small replay controls observe the published progress.
 @MainActor
 final class JourneyReplayController: NSObject, ObservableObject {
+    static let followRadiusMeters: Double = 200.0
     static let overviewHoldSeconds: Double = 1.25
     static let zoomInDurationSeconds: Double = 0.60
-    static let defaultFollowZoom: Double = 16.0
 
     @Published private(set) var track: ReplayTrack?
     @Published private(set) var progress: Double = 0
@@ -256,16 +262,12 @@ final class JourneyReplayController: NSObject, ObservableObject {
     @Published private(set) var speed: Double = 1
     @Published private(set) var introStage: ReplayIntroStage = .none
     @Published private(set) var introSeq: Int = 0
-    /// User-chosen zoom level from pinching the map during replay (nil uses the default follow zoom).
-    var userFollowZoom: Double?
-    /// The map keeps the moving dot centered; dragging the map with one finger turns this off, while pinching keeps it on.
-    @Published var follow = true {
-        didSet { if follow && !oldValue { push() } }
-    }
+    /// Keeps the moving PhotoPin centered at a 200 m-radius width zoom; any manual pan or zoom cancels this.
+    @Published var follow = true
 
     let segments = ReplaySegmentTracker()
     var frameSink: ((ReplayFrame?) -> Void)?
-    var cameraSink: ((ReplayIntroStage, ReplayTrack) -> Void)?
+    var cameraSink: ((ReplayCameraCommand, ReplayTrack) -> Void)?
 
     private var link: CADisplayLink?
     private var lastTimestamp: CFTimeInterval?
@@ -281,7 +283,6 @@ final class JourneyReplayController: NSObject, ObservableObject {
         progress = 0
         playing = false
         follow = true
-        userFollowZoom = nil
         push()
     }
 
@@ -299,13 +300,37 @@ final class JourneyReplayController: NSObject, ObservableObject {
         playing = true
         follow = true
         if startingFresh {
-            userFollowZoom = nil
             startIntroSequence(for: track)
         } else {
             introStage = .none
+            cameraSink?(.recenterFollow, track)
             startLink()
             push()
         }
+    }
+
+    /// Cancels auto-follow immediately when the user manually scrolls or zooms the map.
+    func cancelFollowFromUserGesture() {
+        let wasInIntro = introStage != .none
+        if wasInIntro {
+            cancelIntro()
+        }
+        if follow {
+            follow = false
+        }
+        if wasInIntro && playing && link == nil {
+            startLink()
+            push()
+        }
+    }
+
+    /// Re-activates auto-follow at the 200 m-radius map width zoom when the user taps the Auto-Follow button.
+    func enableFollow() {
+        follow = true
+        if let track, introStage == .none {
+            cameraSink?(.recenterFollow, track)
+        }
+        push()
     }
 
     private func startIntroSequence(for track: ReplayTrack) {
@@ -316,14 +341,14 @@ final class JourneyReplayController: NSObject, ObservableObject {
         let seq = introSeq
         push()
         introTask = Task { @MainActor [weak self] in
-            // Let SwiftUI collapse the sheet to compact replay focus so cameraInsets reflect the full map area.
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            // Brief settle so SwiftUI updates replayFocus before issuing the overview camera.
+            try? await Task.sleep(nanoseconds: 60_000_000)
             guard let self, !Task.isCancelled, self.playing, self.introSeq == seq, let initialTrack = self.track else { return }
             self.cameraSink?(.overview, initialTrack)
-            try? await Task.sleep(nanoseconds: UInt64((Self.overviewHoldSeconds - 0.05) * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64((Self.overviewHoldSeconds - 0.06) * 1_000_000_000))
             guard !Task.isCancelled, self.playing, self.introSeq == seq, let currentTrack = self.track else { return }
             self.introStage = .zoomingIn
-            self.cameraSink?(.zoomingIn, currentTrack)
+            self.cameraSink?(.zoomInToStart, currentTrack)
             try? await Task.sleep(nanoseconds: UInt64(Self.zoomInDurationSeconds * 1_000_000_000))
             guard !Task.isCancelled, self.playing, self.introSeq == seq else { return }
             self.introStage = .none
@@ -344,15 +369,14 @@ final class JourneyReplayController: NSObject, ObservableObject {
         stopLink()
         playing = false
         progress = 0
-        userFollowZoom = nil
+        follow = true
         push()
     }
 
-    /// Jumps to a moment (from the seek bar) and brings the dot back into view.
+    /// Jumps to a moment (from the seek bar).
     func seek(_ value: Double) {
         cancelIntro()
         progress = min(1, max(0, value))
-        follow = true
         if playing && link == nil {
             startLink()
         }

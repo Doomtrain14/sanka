@@ -339,11 +339,25 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
         }
+        let sinceEmit = lastEmitAt
         if let cached = manager.location, cached.horizontalAccuracy >= 0, cached.horizontalAccuracy <= 120 {
             record(cached, urgent: true)
         }
         oneShotPending = true
         manager.requestLocation()
+        // If stationary indoors and CoreLocation re-delivers a cached fix with an unchanged timestamp,
+        // still refresh "last updated" after 4 s when due so the user's own status stays current.
+        if !isInBackground && Date().timeIntervalSince(sinceEmit) >= 60 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self, !self.isInBackground,
+                      Date().timeIntervalSince(self.lastEmitAt) >= 60,
+                      let spot = self.lastEmitted ?? self.manager.location,
+                      spot.horizontalAccuracy >= 0, spot.horizontalAccuracy <= 180 else { return }
+                let motionNow = self.motion.currentActivity
+                let activity = motionNow != "unknown" ? motionNow : (self.lastActivity ?? "stationary")
+                self.emit(spot, activity: activity, confidence: "high", speed: 0, at: Date(), urgent: true)
+            }
+        }
     }
 
     // MARK: - Foreground
@@ -377,9 +391,18 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
             guard let self, self.isTrackingActive, !self.isInBackground else { return }
             let interval: TimeInterval = self.lastHighPrecision ? 60 : 120
             guard Date().timeIntervalSince(self.lastEmitAt) >= interval else { return }
-            // Restarting updates makes Core Location deliver a fresh fix right away.
-            self.manager.stopUpdatingLocation()
-            self.manager.startUpdatingLocation()
+            let checkSince = self.lastEmitAt
+            self.oneShotPending = true
+            self.manager.requestLocation()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self, self.isTrackingActive, !self.isInBackground,
+                      self.lastEmitAt == checkSince,
+                      let spot = self.lastEmitted ?? self.manager.location,
+                      spot.horizontalAccuracy >= 0, spot.horizontalAccuracy <= 180 else { return }
+                let motionNow = self.motion.currentActivity
+                let activity = motionNow != "unknown" ? motionNow : (self.lastActivity ?? "stationary")
+                self.emit(spot, activity: activity, confidence: "high", speed: 0, at: Date(), urgent: true)
+            }
         }
         RunLoop.main.add(t, forMode: .common)
         heartbeat = t

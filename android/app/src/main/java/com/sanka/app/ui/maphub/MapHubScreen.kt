@@ -316,7 +316,10 @@ private fun PhoneMapHub(
             cameraTarget = state.cameraTarget,
             darkTheme = darkTheme,
             onCameraIdleCenter = { lat, lng -> mapCenter = lat to lng },
-            cameraInsets = { MapCameraInsets(top = topReservePx.toInt(), bottom = sheet.targetPx.toInt()) },
+            cameraInsets = {
+                val settledBottom = if (replayFocus || (replay.playing && state.selectedJourneyId != null)) playerPx else sheet.targetPx
+                MapCameraInsets(top = topReservePx.toInt(), bottom = settledBottom.toInt())
+            },
             attributionMarginsPx = with(density) {
                 MapCameraInsets(left = 14.dp.roundToPx(), top = (statusTop + 66.dp).roundToPx())
             },

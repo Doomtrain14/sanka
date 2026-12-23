@@ -124,6 +124,9 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let fix = await sample() {
+            if activity == nil {
+                activity = await queryRecentActivity(around: fix.timestamp)
+            }
             let motion = activity?.confidence == .low ? nil : activity
             let type = Self.activityType(motion: motion, speed: fix.speed, accuracy: fix.speedAccuracy)
             report.point = Point(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude,
@@ -158,6 +161,35 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
         request.httpBody = try JSONEncoder().encode(report)
         let (_, response) = try await URLSession.shared.data(for: request, delegate: NoRefreshRedirect())
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+    }
+
+    /// Reads recent M-series motion coprocessor samples so quick background wakes still report
+    /// stationary/walking/driving instead of "unknown" when Motion & Fitness is authorized.
+    private func queryRecentActivity(around time: Date) async -> CMMotionActivity? {
+        guard CMMotionActivityManager.authorizationStatus() == .authorized,
+              CMMotionActivityManager.isActivityAvailable() else { return nil }
+        let end = max(time, Date())
+        let start = end.addingTimeInterval(-45)
+        return await withCheckedContinuation { continuation in
+            let lock = NSLock()
+            var finished = false
+            func complete(_ value: CMMotionActivity?) {
+                lock.lock()
+                guard !finished else { lock.unlock(); return }
+                finished = true
+                lock.unlock()
+                continuation.resume(returning: value)
+            }
+            motion.queryActivityStarting(from: start, to: end, to: .main) { activities, _ in
+                let recent = activities?.last { item in
+                    item.confidence != .low && (item.stationary || item.walking || item.running || item.automotive || item.cycling)
+                }
+                complete(recent)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                complete(nil)
+            }
+        }
     }
 
     private func sample() async -> CLLocation? {

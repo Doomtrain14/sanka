@@ -14,8 +14,15 @@ import com.sanka.app.data.model.ActivitySegmentDto
 import com.sanka.app.service.TrackingPolicy
 import com.sanka.app.ui.theme.SankaColors
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.tan
 
 /**
  * A point of a journey replay; [vt] is "virtual" seconds with long stops squeezed down and [seg]
@@ -234,13 +241,70 @@ enum class ReplayIntroStage {
     ZOOMING_IN
 }
 
+data class ReplayCameraSpec(val lat: Double, val lng: Double, val zoom: Double)
+
+/** MapLibre zoom level where a circle of [radiusMeters] (`2 * radiusMeters` diameter) fills [mapWidthDp] horizontally. */
+internal fun zoomForRadiusWidth(latitude: Double, radiusMeters: Double = 200.0, mapWidthDp: Double): Double {
+    val width = max(120.0, mapWidthDp)
+    val diameter = max(10.0, radiusMeters * 2.0)
+    val cosLat = max(0.01, cos(Math.toRadians(latitude)))
+    val z = log2(40_075_016.686 * cosLat * width / (512.0 * diameter))
+    return z.coerceIn(2.0, 20.0)
+}
+
+/** Overview camera fitting every point of a journey inside [availWidthDp] × [availHeightDp]. */
+internal fun overviewCamera(
+    points: List<Pair<Double, Double>>,
+    availWidthDp: Double,
+    availHeightDp: Double,
+    maxZoom: Double = 15.6
+): ReplayCameraSpec {
+    if (points.isEmpty()) return ReplayCameraSpec(0.0, 0.0, 2.0)
+    var minLat = points[0].first
+    var maxLat = points[0].first
+    var minLng = points[0].second
+    var maxLng = points[0].second
+    for ((lat, lng) in points) {
+        if (lat < minLat) minLat = lat
+        if (lat > maxLat) maxLat = lat
+        if (lng < minLng) minLng = lng
+        if (lng > maxLng) maxLng = lng
+    }
+    fun mercX(lng: Double): Double = (lng + 180.0) / 360.0 * 512.0
+    fun mercY(lat: Double): Double {
+        val r = Math.toRadians(lat.coerceIn(-85.05, 85.05))
+        return (0.5 - ln(tan(Math.PI / 4.0 + r / 2.0)) / (2.0 * Math.PI)) * 512.0
+    }
+    val x1 = mercX(minLng)
+    val x2 = mercX(maxLng)
+    val y1 = mercY(maxLat)
+    val y2 = mercY(minLat)
+    val mx = (x1 + x2) / 2.0
+    val my = (y1 + y2) / 2.0
+    val midLng = mx / 512.0 * 360.0 - 180.0
+    val midLat = Math.toDegrees(2.0 * atan(exp((0.5 - my / 512.0) * 2.0 * Math.PI)) - Math.PI / 2.0)
+
+    val dx = abs(x2 - x1)
+    val dy = abs(y2 - y1)
+    val w = max(80.0, availWidthDp)
+    val h = max(80.0, availHeightDp)
+    val fitZoom = if (dx < 1e-7 && dy < 1e-7) {
+        maxZoom
+    } else {
+        val zx = if (dx > 1e-7) log2(w / dx) else 20.0
+        val zy = if (dy > 1e-7) log2(h / dy) else 20.0
+        min(zx, zy)
+    }
+    return ReplayCameraSpec(midLat, midLng, fitZoom.coerceIn(2.5, maxZoom))
+}
+
 /** Shared between the map (draws the trail and marker) and the history panel (controls). */
 @Stable
 class JourneyReplayController {
     companion object {
+        const val FOLLOW_RADIUS_METERS = 200.0
         const val OVERVIEW_HOLD_MS = 1_250L
         const val ZOOM_IN_DURATION_MS = 600L
-        const val DEFAULT_FOLLOW_ZOOM = 16.0
     }
 
     var track by mutableStateOf<ReplayTrack?>(null)
@@ -251,9 +315,9 @@ class JourneyReplayController {
     var introStage by mutableStateOf(ReplayIntroStage.NONE)
     var introSeq by mutableIntStateOf(0)
         private set
-    /** User-chosen zoom level from pinching the screen during replay (null uses default follow zoom). */
-    var userFollowZoom by mutableStateOf<Double?>(null)
-    /** The map keeps the moving dot centered; 1-finger panning turns this off while pinching preserves it. */
+    var recenterSeq by mutableIntStateOf(0)
+        private set
+    /** Keeps the moving PhotoPin centered at a 200 m-radius width zoom; any manual pan or zoom cancels this. */
     var follow by mutableStateOf(true)
 
     val active: Boolean get() = track != null && (playing || progress > 0f || introStage != ReplayIntroStage.NONE)
@@ -267,7 +331,6 @@ class JourneyReplayController {
         progress = 0f
         playing = false
         introStage = ReplayIntroStage.NONE
-        userFollowZoom = null
         follow = true
     }
 
@@ -282,21 +345,35 @@ class JourneyReplayController {
         if (progress >= 1f) progress = 0f
         follow = true
         if (startingFresh) {
-            userFollowZoom = null
             introStage = ReplayIntroStage.OVERVIEW
             introSeq++
         } else {
             introStage = ReplayIntroStage.NONE
+            recenterSeq++
         }
         playing = true
     }
 
-    /** Jumps to a moment (from the seek bar) and brings the dot back into view. */
+    /** Cancels auto-follow immediately when the user manually zooms or scrolls the map. */
+    fun cancelFollowFromUserGesture() {
+        follow = false
+        if (introStage != ReplayIntroStage.NONE) {
+            introStage = ReplayIntroStage.NONE
+        }
+    }
+
+    /** Re-activates auto-follow at the 200 m-radius map width zoom when the user presses the Auto-Follow button. */
+    fun enableFollow() {
+        follow = true
+        if (introStage == ReplayIntroStage.NONE && track != null) {
+            recenterSeq++
+        }
+    }
+
+    /** Jumps to a moment (from the seek bar). */
     fun seekTo(value: Float) {
-        playing = false
         introStage = ReplayIntroStage.NONE
         progress = value.coerceIn(0f, 1f)
-        follow = true
     }
 
     /** Ends the replay: the dot disappears and the journey shows normally again. */
@@ -304,7 +381,6 @@ class JourneyReplayController {
         playing = false
         introStage = ReplayIntroStage.NONE
         progress = 0f
-        userFollowZoom = null
         follow = true
     }
 
@@ -325,16 +401,28 @@ fun rememberJourneyReplayController(): JourneyReplayController {
         if (!controller.playing) return@LaunchedEffect
         if (controller.introStage == ReplayIntroStage.OVERVIEW) {
             val seq = controller.introSeq
-            delay(JourneyReplayController.OVERVIEW_HOLD_MS)
-            if (!controller.playing || controller.introSeq != seq || controller.introStage != ReplayIntroStage.OVERVIEW) {
-                return@LaunchedEffect
+            var waited = 0L
+            while (waited < JourneyReplayController.OVERVIEW_HOLD_MS &&
+                controller.playing && controller.introSeq == seq && controller.introStage == ReplayIntroStage.OVERVIEW
+            ) {
+                delay(50L)
+                waited += 50L
             }
-            controller.introStage = ReplayIntroStage.ZOOMING_IN
-            delay(JourneyReplayController.ZOOM_IN_DURATION_MS)
-            if (!controller.playing || controller.introSeq != seq || controller.introStage != ReplayIntroStage.ZOOMING_IN) {
-                return@LaunchedEffect
+            if (!controller.playing || controller.introSeq != seq) return@LaunchedEffect
+            if (controller.introStage == ReplayIntroStage.OVERVIEW) {
+                controller.introStage = ReplayIntroStage.ZOOMING_IN
+                var zoomWaited = 0L
+                while (zoomWaited < JourneyReplayController.ZOOM_IN_DURATION_MS &&
+                    controller.playing && controller.introSeq == seq && controller.introStage == ReplayIntroStage.ZOOMING_IN
+                ) {
+                    delay(50L)
+                    zoomWaited += 50L
+                }
+                if (!controller.playing || controller.introSeq != seq) return@LaunchedEffect
+                if (controller.introStage == ReplayIntroStage.ZOOMING_IN) {
+                    controller.introStage = ReplayIntroStage.NONE
+                }
             }
-            controller.introStage = ReplayIntroStage.NONE
         }
         var last = withFrameNanos { it }
         while (controller.playing && controller.introStage == ReplayIntroStage.NONE) {

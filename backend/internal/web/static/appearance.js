@@ -17,6 +17,17 @@
 
   apply();
   device.addEventListener("change", apply);
+
+  // Prevent pinch-to-zoom and double-tap zoom on mobile browsers (including iOS Safari, which ignores user-scalable=no for gestures).
+  if (matchMedia("(pointer: coarse)").matches || "ontouchstart" in window) {
+    const blockGesture = event => event.preventDefault();
+    document.addEventListener("gesturestart", blockGesture, { passive: false });
+    document.addEventListener("gesturechange", blockGesture, { passive: false });
+    document.addEventListener("touchmove", event => {
+      if (event.touches && event.touches.length > 1) event.preventDefault();
+    }, { passive: false });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     const selectors = document.querySelectorAll(".appearance");
     selectors.forEach(select => {

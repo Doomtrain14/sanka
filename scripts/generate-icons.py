@@ -40,10 +40,12 @@ def main() -> None:
     paths = [
         p.attrib["d"]
         for p in root_el.findall(".//{*}path")
-        if p.attrib.get("fill") not in ("#fff", "none")
+        if p.attrib.get("data-mono") == "1"
     ]
     mono = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="white">\n'
-    mono += "".join(f'  <path d="{d}"/>\n' for d in paths) + "</svg>\n"
+    mono += '  <g transform="translate(32 31) scale(.93) translate(-32 -31)"><g transform="translate(32 27.6) scale(.974) translate(-32 -27.6)">\n'
+    mono += "".join(f'    <path d="{d}"/>\n' for d in paths)
+    mono += "  </g></g>\n</svg>\n"
     (MASTER / "sanka-icon-monochrome.svg").write_text(mono, encoding="utf-8")
 
     with sync_playwright() as playwright:
