@@ -1192,9 +1192,9 @@
     function subBadge(u) {
       const circle = u.subscription_tier === "pro_circle";
       if (!circle && u.subscription_tier !== "pro_individual") return userBadge("free", "Free");
-      const name = circle ? userBadge("circle", "Circle Pass") : userBadge("pro", "Pro");
+      const manual = u.subscription_provider === "manual" ? " Manual" : "";
+      const name = circle ? userBadge("circle", "Circle Pass" + manual) : userBadge("pro", "Pro" + manual);
       const info = [];
-      if (u.subscription_provider === "manual") info.push("Manual");
       if (u.subscription_expires_at) info.push(`Expires ${fmtDate(u.subscription_expires_at)}`);
       return name + (info.length ? `<span class="plan-info">${esc(info.join(" · "))}</span>` : "");
     }

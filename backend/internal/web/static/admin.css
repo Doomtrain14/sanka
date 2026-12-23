@@ -396,7 +396,7 @@ select:not(.appearance) { padding: 0 28px 0 10px; font-size: .84rem; }
 [data-theme="dark"] .badge-app { color: #5eead4; background: rgb(13 148 136 / 20%); border-color: rgb(45 212 191 / 28%); }
 [data-theme="dark"] .badge-app.is-outdated { color: #fcd34d; background: rgb(217 119 6 / 22%); border-color: rgb(251 191 36 / 28%); }
 .plan-info { flex-basis: 100%; font-size: .75rem; color: var(--muted); }
-.badge-app { white-space: nowrap; }
+.badge-app, .badge-pro, .badge-circle { white-space: nowrap; }
 
 @container (max-width: 900px) {
   .user-head { display: none; }
