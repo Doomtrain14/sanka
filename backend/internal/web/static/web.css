@@ -151,7 +151,7 @@ button:active:not(:disabled), .btn:active:not(:disabled) { transform: scale(.975
 [aria-busy="true"] { cursor: progress; }
 :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
-input:not([type="checkbox"]), select {
+input:not([type="checkbox"]), select, .select-btn {
   border: 1px solid var(--outline);
   border-radius: 9px;
   background-color: var(--input-bg);
@@ -163,7 +163,7 @@ input:not([type="checkbox"]), select {
   min-width: 0;
   width: 100%;
 }
-select {
+select, .select-btn {
   -webkit-appearance: none;
   appearance: none;
   padding-right: 30px;
@@ -174,10 +174,10 @@ select {
 }
 option { background: var(--surface); color: var(--text); }
 input::placeholder { color: var(--muted); opacity: .78; }
-input:not([type="checkbox"]):hover:not(:disabled), select:hover:not(:disabled) {
+input:not([type="checkbox"]):hover:not(:disabled), select:hover:not(:disabled), .select-btn:hover:not(:disabled) {
   border-color: var(--brand);
 }
-input:not([type="checkbox"]):focus, select:focus {
+input:not([type="checkbox"]):focus, select:focus, .select-btn:focus-visible, .select-btn[aria-expanded="true"] {
   outline: none;
   border-color: var(--brand);
   box-shadow: 0 0 0 3px var(--focus-ring);
@@ -345,7 +345,7 @@ button svg, .btn svg { width: 16px; height: 16px; flex: none; }
   pointer-events: none;
   opacity: .8;
 }
-select.appearance {
+select.appearance, .select-btn.appearance {
   width: auto;
   height: var(--compact);
   min-height: var(--compact);
@@ -358,7 +358,91 @@ select.appearance {
   font-size: .8rem;
   font-weight: 560;
 }
-select.appearance:focus { box-shadow: 0 0 0 2px var(--focus-ring); }
+select.appearance:focus, .select-btn.appearance:focus-visible, .select-btn.appearance[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--focus-ring); }
+
+/* Themed dropdown that replaces the OS select popup (see appearance.js). */
+.select-native {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0;
+  pointer-events: none;
+  clip-path: inset(50%);
+}
+.select-btn {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.select-btn > span { overflow: hidden; text-overflow: ellipsis; }
+.select-btn:active:not(:disabled) { transform: none; }
+.select-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 50;
+  box-sizing: border-box;
+  max-height: min(320px, 60vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  box-shadow: var(--shadow), 0 4px 14px rgb(15 35 72 / 10%);
+  transform-origin: top center;
+  animation: menuIn .16s cubic-bezier(.22, 1, .36, 1);
+}
+.select-menu:not(:popover-open):not(.is-open) { display: none; }
+.select-menu.is-up { transform-origin: bottom center; }
+.select-menu [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 6px 10px 6px 28px;
+  border-radius: 7px;
+  font-size: .84rem;
+  line-height: 1.25;
+  cursor: pointer;
+  position: relative;
+  transition: background-color .1s ease, color .1s ease;
+}
+.select-menu [role="option"].is-active { background: var(--tint); }
+.select-menu [role="option"][aria-selected="true"] { color: var(--brand); font-weight: 620; }
+.select-menu [role="option"][aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  width: 11px;
+  height: 6px;
+  margin-top: -5px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+.select-menu [role="option"][aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+@media (pointer: coarse) {
+  .select-menu [role="option"] { min-height: 40px; font-size: .9rem; }
+}
+@keyframes menuIn {
+  from { opacity: 0; transform: translateY(-4px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+.select-menu.is-up { animation-name: menuInUp; }
+@keyframes menuInUp {
+  from { opacity: 0; transform: translateY(4px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
 
 .auth-card {
   --control: 36px;

@@ -9,15 +9,15 @@ html { scroll-padding: 96px 0; }
 }
 
 .app-shell .glass, .app-shell .card, dialog { border-radius: 14px; }
-.btn, input:not([type="checkbox"]), select { border-radius: 8px; }
-.btn, input:not([type="checkbox"]), select:not(.appearance) {
+.btn, input:not([type="checkbox"]), select, .select-btn { border-radius: 8px; }
+.btn, input:not([type="checkbox"]), select:not(.appearance), .select-btn:not(.appearance) {
   height: var(--control);
   min-height: var(--control);
 }
 input:not([type="checkbox"]) { padding: 0 10px; font-size: .84rem; }
-select:not(.appearance) { padding: 0 28px 0 10px; font-size: .84rem; }
+select:not(.appearance), .select-btn:not(.appearance) { padding: 0 28px 0 10px; font-size: .84rem; }
 .btn { padding: 0 12px; font-size: .84rem; }
-.btn-sm, select.appearance {
+.btn-sm, select.appearance, .select-btn.appearance {
   height: var(--compact);
   min-height: var(--compact);
 }
