@@ -965,25 +965,21 @@ internal fun JourneyReplayCard(replay: JourneyReplayController) {
                     colors = SliderDefaults.colors(thumbColor = SankaColors.PhotoPinRed, activeTrackColor = SankaColors.PhotoPinRed)
                 )
             }
-            // Auto-follow control: active while following; pressing it after manual zoom/scroll re-centers & follows at 200 m radius.
-            AnimatedVisibility(visible = replay.active, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
-                val bg = if (replay.follow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                val fg = if (replay.follow) Color.White else MaterialTheme.colorScheme.primary
+            // Appears whenever manual zoom/scroll cancelled auto-follow; pressing it re-centers at 200 m radius and resumes following.
+            AnimatedVisibility(visible = replay.active && !replay.follow, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
                 Box(
                     Modifier
                         .padding(start = 6.dp)
                         .size(34.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(bg)
-                        .clickable {
-                            if (replay.follow) replay.cancelFollowFromUserGesture() else replay.enableFollow()
-                        },
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                        .clickable { replay.enableFollow() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Rounded.CenterFocusStrong,
-                        contentDescription = if (replay.follow) "Auto-follow on" else "Activate auto-follow",
-                        tint = fg,
+                        contentDescription = "Activate auto-follow",
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                 }

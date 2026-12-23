@@ -317,6 +317,9 @@ class JourneyReplayController {
         private set
     var recenterSeq by mutableIntStateOf(0)
         private set
+    /** Monotonic nanoTime when auto-follow was last activated, so leftover fling/scale inertia cannot cancel it. */
+    var followActivatedNano: Long = 0L
+        private set
     /** Keeps the moving PhotoPin centered at a 200 m-radius width zoom; any manual pan or zoom cancels this. */
     var follow by mutableStateOf(true)
 
@@ -331,6 +334,7 @@ class JourneyReplayController {
         progress = 0f
         playing = false
         introStage = ReplayIntroStage.NONE
+        followActivatedNano = System.nanoTime()
         follow = true
     }
 
@@ -343,6 +347,7 @@ class JourneyReplayController {
         }
         val startingFresh = progress <= 0.001f || progress >= 1f
         if (progress >= 1f) progress = 0f
+        followActivatedNano = System.nanoTime()
         follow = true
         if (startingFresh) {
             introStage = ReplayIntroStage.OVERVIEW
@@ -364,8 +369,12 @@ class JourneyReplayController {
 
     /** Re-activates auto-follow at the 200 m-radius map width zoom when the user presses the Auto-Follow button. */
     fun enableFollow() {
+        followActivatedNano = System.nanoTime()
+        if (introStage != ReplayIntroStage.NONE) {
+            introStage = ReplayIntroStage.NONE
+        }
         follow = true
-        if (introStage == ReplayIntroStage.NONE && track != null) {
+        if (track != null) {
             recenterSeq++
         }
     }

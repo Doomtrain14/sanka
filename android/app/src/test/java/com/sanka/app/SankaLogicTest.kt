@@ -650,7 +650,10 @@ class SankaLogicTest {
         assertTrue(controller.follow)
         assertEquals(com.sanka.app.ui.history.ReplayIntroStage.OVERVIEW, controller.introStage)
 
-        // Manual zoom or scroll gesture cancels auto-follow and exits intro; Auto-Follow button re-activates it.
+        val playNano = controller.followActivatedNano
+        assertTrue(playNano > 0L)
+
+        // Manual zoom or scroll gesture cancels auto-follow and exits intro; Auto-Follow button re-activates it with a newer activation timestamp.
         controller.cancelFollowFromUserGesture()
         assertFalse(controller.follow)
         assertEquals(com.sanka.app.ui.history.ReplayIntroStage.NONE, controller.introStage)
@@ -659,6 +662,7 @@ class SankaLogicTest {
         val prevRecenter = controller.recenterSeq
         controller.enableFollow()
         assertTrue(controller.follow)
+        assertTrue(controller.followActivatedNano >= playNano)
         assertEquals(prevRecenter + 1, controller.recenterSeq)
 
         // Seeking mid-journey keeps playback state and stays out of intro.

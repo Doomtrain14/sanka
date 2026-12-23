@@ -2,6 +2,24 @@ import CoreLocation
 import MapLibre
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
+
+/// Passive touch timestamp observer that never consumes or delays MLNMapView gestures.
+private final class MapTouchObserver: UIGestureRecognizer {
+    var onTouchBegan: (() -> Void)?
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onTouchBegan?()
+        state = .failed
+    }
+}
 
 enum SankaGeoMath {
     static func geodesicCircleCoordinates(latDeg: Double, lngDeg: Double, radiusMeters: Double, vertices: Int = 64) -> [CLLocationCoordinate2D] {
@@ -606,7 +624,16 @@ struct MapLibreView: UIViewRepresentable {
         for recognizer in mapView.gestureRecognizers ?? [] where recognizer is UITapGestureRecognizer {
             tap.require(toFail: recognizer)
         }
+        context.coordinator.singleTapRecognizer = tap
         mapView.addGestureRecognizer(tap)
+
+        let touchObserver = MapTouchObserver(target: nil, action: nil)
+        touchObserver.delegate = context.coordinator
+        touchObserver.onTouchBegan = { [weak coordinator = context.coordinator] in
+            coordinator?.lastMapTouchAt = CACurrentMediaTime()
+        }
+        context.coordinator.touchObserver = touchObserver
+        mapView.addGestureRecognizer(touchObserver)
         return mapView
     }
 
@@ -881,7 +908,7 @@ struct MapLibreView: UIViewRepresentable {
         }
         coordinator.layersInstalled = true
     }
-    final class Coordinator: NSObject, MLNMapViewDelegate {
+    final class Coordinator: NSObject, MLNMapViewDelegate, UIGestureRecognizerDelegate {
         var lastDark: Bool = false
         var styleLoaded: Bool = false
         var lastCameraSeq: UUID?
@@ -892,6 +919,8 @@ struct MapLibreView: UIViewRepresentable {
         weak var mapView: MLNMapView?
         weak var replay: JourneyReplayController?
         weak var viewport: MapViewportModel?
+        weak var singleTapRecognizer: UITapGestureRecognizer?
+        weak var touchObserver: UIGestureRecognizer?
         var onUserMoving: ((Bool) -> Void)?
         var cameraInsets: UIEdgeInsets = .zero
         var historySegments: [ActivitySegmentDto] = []
@@ -916,6 +945,12 @@ struct MapLibreView: UIViewRepresentable {
         var replayPinSignature: String?
         /// Brief window while re-enabling auto-follow animates back to the moving target.
         private var recenterUntil: CFTimeInterval = 0
+        /// Monotonic timestamp of the most recent physical touch on MLNMapView.
+        var lastMapTouchAt: CFTimeInterval = 0
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
 
         func setReplayPin(_ image: UIImage?) {
             MainActor.assumeIsolated { replayMarker?.setPin(image) }
@@ -1001,11 +1036,7 @@ struct MapLibreView: UIViewRepresentable {
                         mapWidthPoints: visibleWidth
                     )
                     let center = SankaGeoMath.centerShowing(latitude: frame.lat, longitude: frame.lng, zoom: followZoom, insets: cameraInsets)
-                    if abs(mapView.zoomLevel - followZoom) > 0.01 {
-                        mapView.setCenter(center, zoomLevel: followZoom, direction: mapView.direction, animated: false)
-                    } else {
-                        mapView.setCenter(center, animated: false)
-                    }
+                    mapView.setCenter(center, zoomLevel: followZoom, direction: mapView.direction, animated: false)
                 }
                 replayAt = CLLocationCoordinate2D(latitude: frame.lat, longitude: frame.lng)
                 let bucket = SankaColors.activityBucket(frame.activity)
@@ -1111,29 +1142,64 @@ struct MapLibreView: UIViewRepresentable {
                     mapWidthPoints: visibleWidth
                 )
                 let center = SankaGeoMath.centerShowing(latitude: cur.lat, longitude: cur.lng, zoom: zoom, insets: cameraInsets)
-                recenterUntil = CACurrentMediaTime() + 0.35
-                mapView.setCenter(center, zoomLevel: zoom, direction: mapView.direction, animated: true)
+                recenterUntil = CACurrentMediaTime() + 0.34
+                mapView.setCenter(center, zoomLevel: zoom, direction: mapView.direction, animated: true) { [weak self] in
+                    guard let self else { return }
+                    self.recenterUntil = 0
+                    MainActor.assumeIsolated {
+                        if let r = self.replay, r.active, r.follow, r.introStage == .none {
+                            r.push()
+                        }
+                    }
+                }
             }
         }
 
+        private func hasActiveContinuousGesture(_ mapView: MLNMapView) -> Bool {
+            for recognizer in mapView.gestureRecognizers ?? [] {
+                if recognizer === singleTapRecognizer || recognizer === touchObserver || recognizer is UITapGestureRecognizer {
+                    continue
+                }
+                if recognizer.state == .began || recognizer.state == .changed {
+                    return true
+                }
+            }
+            return false
+        }
+
         /// Any manual zoom or manual scroll during replay cancels auto-follow until the Auto-Follow button is pressed again.
+        /// Ignores programmatic camera changes where MLNMapView retained a stale gesture bit from an interrupted drift.
         func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
             let userGestures: MLNCameraChangeReason = [
                 .gesturePan, .gesturePinch, .gestureZoomIn, .gestureZoomOut,
                 .gestureOneFingerZoom, .gestureRotate, .gestureTilt
             ]
-            guard !reason.intersection(userGestures).isEmpty else { return }
-            recenterUntil = 0
+            let activeFinger = hasActiveContinuousGesture(mapView)
+            if activeFinger {
+                lastMapTouchAt = CACurrentMediaTime()
+            }
+            guard activeFinger || (!reason.contains(.programmatic) && !reason.intersection(userGestures).isEmpty) else {
+                return
+            }
             onUserMoving?(true)
             guard let replay else { return }
             MainActor.assumeIsolated {
-                if replay.active {
-                    replay.cancelFollowFromUserGesture()
-                }
+                guard replay.active, activeFinger || self.lastMapTouchAt > replay.followActivatedAt else { return }
+                self.recenterUntil = 0
+                replay.cancelFollowFromUserGesture()
             }
         }
 
         func mapViewRegionIsChanging(_ mapView: MLNMapView) {
+            if hasActiveContinuousGesture(mapView), let replay {
+                lastMapTouchAt = CACurrentMediaTime()
+                MainActor.assumeIsolated {
+                    if replay.active, self.lastMapTouchAt > replay.followActivatedAt {
+                        self.recenterUntil = 0
+                        replay.cancelFollowFromUserGesture()
+                    }
+                }
+            }
             if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
             placeReplayMarker(mapView)
             viewport?.changed()

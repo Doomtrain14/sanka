@@ -1,8 +1,10 @@
 package com.sanka.app.ui.maphub
 
+import android.annotation.SuppressLint
 import android.graphics.Color
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -127,6 +129,8 @@ fun MapLibreMapView(
     val replayMarker = remember { ReplayMarkerView(context).apply { visibility = View.GONE } }
     val replayAt = remember { mutableStateOf<LatLng?>(null) }
     val recenterUntilMs = remember { mutableStateOf(0L) }
+    val isFingerDownOnMap = remember { mutableStateOf(false) }
+    val lastMapTouchNano = remember { mutableStateOf(0L) }
     val container = remember {
         val overlay = FrameLayout(context)
         pins.overlay = overlay
@@ -340,7 +344,7 @@ fun MapLibreMapView(
             radiusMeters = JourneyReplayController.FOLLOW_RADIUS_METERS,
             mapWidthDp = visibleWidthDp
         )
-        recenterUntilMs.value = SystemClock.uptimeMillis() + 380L
+        recenterUntilMs.value = SystemClock.uptimeMillis() + 360L
         map.easeCamera(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder(map.cameraPosition)
@@ -349,8 +353,10 @@ fun MapLibreMapView(
                     .padding(insets.left.toDouble(), insets.top.toDouble(), insets.right.toDouble(), insets.bottom.toDouble())
                     .build()
             ),
-            350
+            340
         )
+        delay(365L)
+        recenterUntilMs.value = 0L
     }
 
     // Journey replay: the trail and the current activity's glow change every frame, so only their
@@ -364,12 +370,13 @@ fun MapLibreMapView(
         var lastAt: LatLng? = null
         try {
             snapshotFlow {
-                listOf(controller.frame, controller.follow, controller.playing, controller.introStage)
+                listOf(controller.frame, controller.follow, controller.playing, controller.introStage, recenterUntilMs.value)
             }.collect { values ->
                 val frame = values[0] as ReplayFrame?
                 val follow = values[1] as Boolean
                 val playing = values[2] as Boolean
                 val introStage = values[3] as ReplayIntroStage
+                val recenterDeadline = values[4] as Long
                 val map = mapRef.value ?: return@collect
                 val style = map.style ?: return@collect
                 if (!style.isFullyLoaded) return@collect
@@ -402,7 +409,7 @@ fun MapLibreMapView(
                 }
 
                 if (frame != null && follow && introStage == ReplayIntroStage.NONE &&
-                    SystemClock.uptimeMillis() >= recenterUntilMs.value
+                    SystemClock.uptimeMillis() >= recenterDeadline
                 ) {
                     val insets = latestInsets.value()
                     val visibleWidthDp = ((mapView.width - insets.left - insets.right) / density).toDouble().coerceAtLeast(120.0)
@@ -468,8 +475,21 @@ fun MapLibreMapView(
         map.uiSettings.setAttributionMargins(m.left, m.top, m.right, m.bottom)
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     AndroidView(
         factory = {
+            mapView.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> {
+                        isFingerDownOnMap.value = true
+                        lastMapTouchNano.value = System.nanoTime()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        isFingerDownOnMap.value = false
+                    }
+                }
+                false
+            }
             mapView.getMapAsync { map ->
                 map.uiSettings.isCompassEnabled = false
                 map.uiSettings.isAttributionEnabled = true
@@ -490,14 +510,17 @@ fun MapLibreMapView(
                     placeReplayMarker(map)
                     latestViewport.value?.changed()
                 }
-                // Any manual zoom or manual scroll gesture cancels auto-follow until the Auto-Follow button is pressed again.
+                // Any manual zoom or manual scroll gesture started AFTER auto-follow was enabled cancels auto-follow.
+                // Coasting fling / scale animators from earlier touches cannot cancel a newly activated follow.
                 fun cancelFollowOnGesture() {
+                    val r = latestReplay.value ?: return
+                    if (!r.active) return
+                    val touchedSinceFollow = isFingerDownOnMap.value || lastMapTouchNano.value > r.followActivatedNano
+                    if (!touchedSinceFollow) return
                     recenterUntilMs.value = 0L
-                    latestReplay.value?.takeIf { it.active }?.let { r ->
-                        if (r.follow || r.introStage != ReplayIntroStage.NONE) {
-                            map.cancelTransitions()
-                            r.cancelFollowFromUserGesture()
-                        }
+                    if (r.follow || r.introStage != ReplayIntroStage.NONE) {
+                        map.cancelTransitions()
+                        r.cancelFollowFromUserGesture()
                     }
                 }
                 map.addOnCameraMoveStartedListener { reason ->
@@ -518,7 +541,11 @@ fun MapLibreMapView(
                     override fun onMoveBegin(detector: MoveGestureDetector) = Unit
 
                     override fun onMove(detector: MoveGestureDetector) {
-                        cancelFollowOnGesture()
+                        if (isFingerDownOnMap.value &&
+                            (kotlin.math.abs(detector.lastDistanceX) > 0.5f || kotlin.math.abs(detector.lastDistanceY) > 0.5f)
+                        ) {
+                            cancelFollowOnGesture()
+                        }
                     }
 
                     override fun onMoveEnd(detector: MoveGestureDetector) = Unit

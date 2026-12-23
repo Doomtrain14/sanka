@@ -987,7 +987,10 @@ final class SankaTests: XCTestCase {
         XCTAssertTrue(replay.follow)
         XCTAssertEqual(replay.introStage, .overview)
 
-        // Manual zoom or scroll cancels auto-follow and exits intro; pressing Auto-Follow activates it again.
+        let tPlay = replay.followActivatedAt
+        XCTAssertGreaterThan(tPlay, 0)
+
+        // Manual zoom or scroll cancels auto-follow and exits intro; pressing Auto-Follow activates it again with a fresh guard timestamp.
         replay.cancelFollowFromUserGesture()
         XCTAssertFalse(replay.follow)
         XCTAssertEqual(replay.introStage, .none)
@@ -995,6 +998,7 @@ final class SankaTests: XCTestCase {
 
         replay.enableFollow()
         XCTAssertTrue(replay.follow)
+        XCTAssertGreaterThanOrEqual(replay.followActivatedAt, tPlay)
         XCTAssertEqual(commands.last, .recenterFollow)
 
         replay.seek(0.5)

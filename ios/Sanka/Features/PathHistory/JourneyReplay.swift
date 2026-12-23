@@ -254,7 +254,7 @@ enum ReplayCameraCommand: Equatable {
 final class JourneyReplayController: NSObject, ObservableObject {
     static let followRadiusMeters: Double = 200.0
     static let overviewHoldSeconds: Double = 1.25
-    static let zoomInDurationSeconds: Double = 0.60
+    static let zoomInDurationSeconds: Double = 0.45
 
     @Published private(set) var track: ReplayTrack?
     @Published private(set) var progress: Double = 0
@@ -262,6 +262,8 @@ final class JourneyReplayController: NSObject, ObservableObject {
     @Published private(set) var speed: Double = 1
     @Published private(set) var introStage: ReplayIntroStage = .none
     @Published private(set) var introSeq: Int = 0
+    /// Monotonic timestamp when auto-follow was last activated, so leftover map drift from earlier touches cannot cancel it.
+    private(set) var followActivatedAt: CFTimeInterval = 0
     /// Keeps the moving PhotoPin centered at a 200 m-radius width zoom; any manual pan or zoom cancels this.
     @Published var follow = true
 
@@ -282,6 +284,7 @@ final class JourneyReplayController: NSObject, ObservableObject {
         track = newTrack
         progress = 0
         playing = false
+        followActivatedAt = CACurrentMediaTime()
         follow = true
         push()
     }
@@ -297,6 +300,7 @@ final class JourneyReplayController: NSObject, ObservableObject {
         }
         let startingFresh = progress <= 0.001 || progress >= 1
         if progress >= 1 { progress = 0 }
+        followActivatedAt = CACurrentMediaTime()
         playing = true
         follow = true
         if startingFresh {
@@ -326,8 +330,16 @@ final class JourneyReplayController: NSObject, ObservableObject {
 
     /// Re-activates auto-follow at the 200 m-radius map width zoom when the user taps the Auto-Follow button.
     func enableFollow() {
+        followActivatedAt = CACurrentMediaTime()
+        let wasInIntro = introStage != .none
+        if wasInIntro {
+            cancelIntro()
+            if playing && link == nil {
+                startLink()
+            }
+        }
         follow = true
-        if let track, introStage == .none {
+        if let track {
             cameraSink?(.recenterFollow, track)
         }
         push()
