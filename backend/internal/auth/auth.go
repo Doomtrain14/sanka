@@ -59,8 +59,8 @@ type User struct {
 	CreatedAt            time.Time  `json:"created_at"`
 }
 
-// AdminUserView intentionally exposes ONLY identity & account metadata — zero location,
-// path history, or device telemetry fields.
+// AdminUserView intentionally exposes ONLY identity & account metadata plus the installed app
+// version/platform (already visible to group members) — zero location, path history, or device telemetry.
 type AdminUserView struct {
 	ID                    uuid.UUID  `json:"id"`
 	Username              string     `json:"username"`
@@ -75,6 +75,8 @@ type AdminUserView struct {
 	SubscriptionProvider  string     `json:"subscription_provider,omitempty"`
 	SubscriptionExpiresAt *time.Time `json:"subscription_expires_at,omitempty"`
 	CreatedAt             time.Time  `json:"created_at"`
+	AppVersion            string     `json:"app_version,omitempty"`
+	AppPlatform           string     `json:"app_platform,omitempty"`
 }
 
 // AdminOverviewStats contains aggregate account/SaaS counts — zero location or device telemetry.
@@ -855,7 +857,9 @@ func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
 			), ARRAY[]::TEXT[]) AS oauth_providers,
 			COALESCE(sub.tier, 'free') AS sub_tier,
 			COALESCE(sub.provider, '') AS sub_provider,
-			sub.expires_at
+			sub.expires_at,
+			COALESCE(dev.app_version, '') AS app_version,
+			COALESCE(dev.os_name, '') AS app_platform
 		FROM users u
 		LEFT JOIN LATERAL (
 			SELECT s.tier, s.provider, s.expires_at
@@ -866,6 +870,7 @@ func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
 			ORDER BY CASE s.tier WHEN 'pro_circle' THEN 0 ELSE 1 END, s.expires_at DESC NULLS FIRST
 			LIMIT 1
 		) sub ON TRUE
+		LEFT JOIN device_status dev ON dev.user_id = u.id
 		ORDER BY u.created_at DESC
 	`)
 	if err != nil {
@@ -882,6 +887,7 @@ func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
 			&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &avatarUpdatedAt,
 			&u.Role, &u.IsActive, &u.HasPassword, &u.CreatedAt,
 			&oauthProviders, &u.SubscriptionTier, &u.SubscriptionProvider, &u.SubscriptionExpiresAt,
+			&u.AppVersion, &u.AppPlatform,
 		); err != nil {
 			return nil, err
 		}

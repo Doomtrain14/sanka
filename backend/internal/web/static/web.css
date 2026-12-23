@@ -458,6 +458,24 @@ select.appearance:focus { box-shadow: 0 0 0 2px var(--focus-ring); }
 #signupForm:not([hidden]), #successBox:not([hidden]), #loginForm:not(.hidden), #bootstrapForm:not(.hidden) {
   animation: formReveal .3s cubic-bezier(.22, 1, .36, 1) both;
 }
+/* One-shot staggered entrances (transform/opacity only); items past the cap share the last delay. */
+.reading > *, .auth-card .stack > *, .auth-card > header > :is(h1, p), .auth-note {
+  animation: fadeUp .42s cubic-bezier(.22, 1, .36, 1) backwards;
+}
+.reading > * { animation-delay: calc(.08s + var(--d, 9) * 36ms); }
+.auth-card .stack > * { animation-delay: calc(var(--d, 6) * 42ms); }
+.auth-card > header > h1 { animation-delay: .16s; }
+.auth-card > header > p { animation-delay: .22s; }
+.auth-note { animation-delay: .3s; }
+:is(.reading, .auth-card .stack) > :nth-child(1) { --d: 0; }
+:is(.reading, .auth-card .stack) > :nth-child(2) { --d: 1; }
+:is(.reading, .auth-card .stack) > :nth-child(3) { --d: 2; }
+:is(.reading, .auth-card .stack) > :nth-child(4) { --d: 3; }
+:is(.reading, .auth-card .stack) > :nth-child(5) { --d: 4; }
+:is(.reading, .auth-card .stack) > :nth-child(6) { --d: 5; }
+.reading > :nth-child(7) { --d: 6; }
+.reading > :nth-child(8) { --d: 7; }
+.reading > :nth-child(9) { --d: 8; }
 
 @keyframes fadeUp {
   from { opacity: 0; transform: translate3d(0, 10px, 0); }

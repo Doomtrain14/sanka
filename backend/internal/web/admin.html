@@ -646,6 +646,8 @@
       state.overview = null;
       state.lastInvite = null;
       state.dirtyTabs.clear();
+      document.querySelectorAll(".tab-panel").forEach(panel => delete panel.dataset.seen);
+      document.querySelectorAll("[data-sig]").forEach(list => delete list.dataset.sig);
       state.chartSig = "";
       state.planSig = "";
       state.retentionDirty = state.settingsDirty = false;
@@ -757,6 +759,16 @@
       $("pageTitle").textContent = tabs[tab];
       $("pageTitle").focus({ preventScroll: true });
       window.scrollTo(0, 0);
+      enterPanel(tab);
+    }
+
+    // Staggers a tab's cards in on its first visit only; later switches just crossfade.
+    function enterPanel(tab) {
+      const panel = $(`tab-${tab}`);
+      if (content.hidden || panel.dataset.seen) return;
+      panel.dataset.seen = "1";
+      panel.classList.add("is-entering");
+      setTimeout(() => panel.classList.remove("is-entering"), 700);
     }
 
     $("retryStatus").addEventListener("click", loadPublicStatus);
@@ -801,13 +813,15 @@
         const mode = ov.registration_mode === "open" ? "Sanka Cloud" : "Self-hosted";
         $("sidebarVersion").textContent = `Admin · v${ov.version}`;
         $("accountServer").textContent = `${mode} · v${ov.version}`;
-        $("badgeUsers").textContent = s.total_users ?? state.users.length;
-        $("badgeInvites").textContent = s.active_invites ?? 0;
-        $("badgeLogs").textContent = state.logs.length;
+        setCount("badgeUsers", s.total_users ?? state.users.length);
+        setCount("badgeInvites", s.active_invites ?? 0);
+        setCount("badgeLogs", state.logs.length);
         state.dirtyTabs = new Set(["overview", "users", "invites", "logs", "system"]);
         renderTab(state.tab);
         $("loadStatus").hidden = true;
+        const firstShow = content.hidden;
         content.hidden = false;
+        if (firstShow) enterPanel(state.tab);
         $("lastUpdated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
       } catch (err) {
         if (id !== refreshId) return;
@@ -1008,7 +1022,7 @@
     }
 
     function renderLogs() {
-      $("badgeLogs").textContent = state.logs.length;
+      setCount("badgeLogs", state.logs.length);
       if (!state.retentionDirty) $("retentionDaysInput").value = state.retentionDays;
       $("retentionDesc").textContent = state.retentionDays > 0
         ? `Logs older than ${state.retentionDays} days are removed. Set 0 to keep them indefinitely.`
@@ -1019,6 +1033,7 @@
         return;
       }
       $("logsList").innerHTML = logTable(state.logs, "Activity logs");
+      revealOnChange($("logsList"), state.logFilter + "|" + state.logs.map(l => l.id ?? `${l.created_at}${l.action}`).join(","));
     }
 
     function animateStat(el, target) {
@@ -1050,8 +1065,8 @@
       $("heroModeTitle").textContent = mode;
       $("accountServer").textContent = `${mode} · v${ov.version}`;
       $("heroBannerSub").textContent = `${mode} server`;
-      $("badgeUsers").textContent = s.total_users ?? 0;
-      $("badgeInvites").textContent = s.active_invites ?? 0;
+      setCount("badgeUsers", s.total_users ?? 0);
+      setCount("badgeInvites", s.active_invites ?? 0);
 
       animateStat($("statTotalUsers"), s.total_users ?? 0);
       $("statUsersSub").textContent = `${s.active_users ?? 0} active • +${s.new_users_7d ?? 0} last 7d`;
@@ -1123,14 +1138,55 @@
       pro: "M12 2l3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5L7 14.5l-5-5 7-1Z",
       circle: "M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M1 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 4a4 4 0 0 1 0 8M18 15q5 0 5 6",
       password: "M14 4a6 6 0 1 1-2 10l-2 2v2H7v3H3v-4l7-7a6 6 0 0 1 4-6ZM17 8h.1",
-      signin: "M13 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6M3 12h12M10 7l5 5-5 5"
+      signin: "M13 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6M3 12h12M10 7l5 5-5 5",
+      app: "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18h2"
     };
 
-    function userBadge(kind, label) {
-      return `<span class="user-badge badge-${kind}">
+    function userBadge(kind, label, extraClass = "", title = "") {
+      return `<span class="user-badge badge-${kind}${extraClass ? " " + extraClass : ""}"${title ? ` title="${esc(title)}"` : ""}>
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="${badgeIcons[kind]}"/></svg>
         ${esc(label)}
       </span>`;
+    }
+
+    function compareVersions(a, b) {
+      const pa = String(a).split(/[.+-]/).map(n => parseInt(n, 10) || 0);
+      const pb = String(b).split(/[.+-]/).map(n => parseInt(n, 10) || 0);
+      for (let i = 0; i < 3; i++) {
+        if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+      }
+      return 0;
+    }
+
+    function appBadge(u) {
+      if (!u.app_version) return `<span class="muted" title="No app sign-in reported yet">—</span>`;
+      const latest = state.overview?.version || "";
+      const outdated = latest && compareVersions(u.app_version, latest) < 0;
+      const title = outdated ? `Older than server v${latest}` : "Up to date";
+      return userBadge("app", u.app_platform ? `${u.app_platform} ${u.app_version}` : `v${u.app_version}`,
+        outdated ? "is-outdated" : "", title);
+    }
+
+    // Plays the one-shot row entrance only when the list's underlying data changes.
+    function revealOnChange(el, sig) {
+      if (el.dataset.sig === sig) return;
+      el.dataset.sig = sig;
+      el.classList.add("rows-fresh");
+      clearTimeout(el._revealTimer);
+      el._revealTimer = setTimeout(() => el.classList.remove("rows-fresh"), 700);
+    }
+
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    function setCount(id, value) {
+      const el = $(id);
+      const next = String(value);
+      if (el.textContent === next) return;
+      const hadValue = el.textContent !== "";
+      el.textContent = next;
+      if (hadValue && !reducedMotion.matches && el.animate) {
+        el.animate([{ transform: "none" }, { transform: "scale(1.22)", offset: .4 }, { transform: "none" }],
+          { duration: 360, easing: "cubic-bezier(.34, 1.56, .64, 1)" });
+      }
     }
 
     function subBadge(u) {
@@ -1169,7 +1225,7 @@
       const myID = state.me ? state.me.id : "";
       const focused = document.activeElement.dataset;
       const headings = `<div class="user-grid user-head" aria-hidden="true">
-        <span>Account</span><span>Role &amp; status</span><span>Plan</span><span>Sign-in</span><span>Actions</span>
+        <span>Account</span><span>Role &amp; status</span><span>Plan</span><span>Sign-in</span><span>App</span><span>Actions</span>
       </div>`;
       $("usersList").innerHTML = headings + filtered.map((u, idx) => {
         const isSelf = u.id === myID;
@@ -1191,6 +1247,7 @@
             <div class="badges" role="group" aria-label="Role and status">${role}${status}</div>
             <div class="badges" role="group" aria-label="Plan">${subBadge(u)}</div>
             <div class="badges" role="group" aria-label="Sign-in">${providerBadges(u)}</div>
+            <div class="badges" role="group" aria-label="Installed app version">${appBadge(u)}</div>
             <div class="actions">
               <button class="btn btn-sm btn-secondary" data-plan="${esc(u.id)}" aria-haspopup="dialog" aria-label="Manage plan for @${esc(u.username)}">Manage plan</button>
               <button class="btn btn-sm btn-secondary" data-actions="${esc(u.id)}" aria-haspopup="dialog" aria-label="${isSelf ? "My actions" : "Actions"} for @${esc(u.username)}">
@@ -1200,6 +1257,8 @@
           </div>
         `;
       }).join("");
+      revealOnChange($("usersList"), state.userFilter + "|" + state.users.map(u =>
+        [u.id, u.role, u.is_active, u.subscription_tier, u.app_version].join(":")).join(","));
       if (focused.plan || focused.actions) {
         const attr = focused.plan ? "plan" : "actions";
         const target = $("usersList").querySelector(`[data-${attr}="${CSS.escape(focused[attr])}"]`);
@@ -1317,6 +1376,7 @@
           </div>
         `;
       }).join("");
+      revealOnChange($("invitesList"), state.invites.map(inv => `${inv.id}:${inv.use_count}:${inv.revoked_at || ""}`).join(","));
     }
 
     function isActiveInvite(invite) {
