@@ -15,6 +15,13 @@
       ? (device.matches ? "dark" : "light") : preference;
   }
 
+  // Crossfades the whole page between themes as one GPU snapshot instead of repainting every element's colors.
+  function applyAnimated() {
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!document.startViewTransition || reduce) return apply();
+    document.startViewTransition(apply);
+  }
+
   apply();
   device.addEventListener("change", apply);
 
@@ -34,7 +41,7 @@
       select.value = preference;
       select.addEventListener("change", () => {
         preference = select.value;
-        apply();
+        applyAnimated();
         selectors.forEach(other => other.value = preference);
         try {
           localStorage.setItem(key, preference);

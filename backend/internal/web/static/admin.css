@@ -208,8 +208,19 @@ select:not(.appearance) { padding: 0 28px 0 10px; font-size: .84rem; }
 :is(.tab-panel > *, .stat-row > .stat-cell, .nav-list > .nav-btn):nth-child(5) { --d: 4; }
 .stat-row > .stat-cell:nth-child(6) { --d: 5; }
 .user-badge.badge-app { transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+/* Selection feedback: replays whenever an item becomes active (tab tap, filter change). */
+.nav-btn.active svg { animation: iconPop .42s cubic-bezier(.34, 1.56, .64, 1); }
+.filter-chip.active { animation: chipIn .3s cubic-bezier(.34, 1.56, .64, 1); }
+.user-row .avatar, .account-btn .avatar { transition: transform .2s cubic-bezier(.34, 1.56, .64, 1); }
+.account-btn svg { transition: transform .2s cubic-bezier(.22, 1, .36, 1); }
+.account-btn[aria-expanded="true"] svg, body:has(#accountModal[open]) .account-btn svg { transform: rotate(180deg); }
+@media (hover: none) {
+  .user-row:active, .row-card:active, .health-item:active, .log-table tbody tr:active { background: rgb(120 155 200 / 10%); }
+  .nav-btn:active svg { transform: scale(.88); }
+}
 @media (hover: hover) {
   .user-row:hover .badge-app { transform: translateY(-1px); }
+  .user-row:hover .avatar, .account-btn:hover .avatar { transform: translateY(-1px); }
 }
 
 .grid-2, .config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }

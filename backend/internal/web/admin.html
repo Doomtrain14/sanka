@@ -607,6 +607,62 @@
       }
     });
 
+    // Browsers shrink large photos to tiny avatars in one pass, which aliases on 1x screens.
+    // Halve the image step by step on a canvas down to the exact device-pixel size instead.
+    const smoothAvatars = new Map();
+    function avatarKey(img) {
+      const px = Math.round(img.getBoundingClientRect().width * (devicePixelRatio || 1));
+      return px > 0 ? `${img.dataset.src || img.src}@${px}` : "";
+    }
+    function smoothAvatar(img) {
+      if (img.dataset.smoothed) return;
+      const key = avatarKey(img);
+      if (!key) return;
+      const cached = smoothAvatars.get(key);
+      if (cached) {
+        img.dataset.src ||= img.src;
+        img.dataset.smoothed = "1";
+        img.src = cached;
+        return;
+      }
+      const target = Number(key.split("@").pop());
+      let w = img.naturalWidth, h = img.naturalHeight;
+      if (!w || !h || Math.min(w, h) <= target * 1.5) return;
+      try {
+        const side = Math.min(w, h);
+        let canvas = document.createElement("canvas");
+        canvas.width = canvas.height = side;
+        let ctx = canvas.getContext("2d");
+        ctx.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, side, side);
+        let size = side;
+        while (size / 2 >= target) {
+          const next = document.createElement("canvas");
+          size = Math.max(target, Math.floor(size / 2));
+          next.width = next.height = size;
+          const nctx = next.getContext("2d");
+          nctx.imageSmoothingQuality = "high";
+          nctx.drawImage(canvas, 0, 0, size, size);
+          canvas = next;
+        }
+        if (size !== target) {
+          const last = document.createElement("canvas");
+          last.width = last.height = target;
+          const lctx = last.getContext("2d");
+          lctx.imageSmoothingQuality = "high";
+          lctx.drawImage(canvas, 0, 0, target, target);
+          canvas = last;
+        }
+        const url = canvas.toDataURL("image/png");
+        smoothAvatars.set(key, url);
+        img.dataset.src = img.src;
+        img.dataset.smoothed = "1";
+        img.src = url;
+      } catch { /* cross-origin or decode failure: keep the original image */ }
+    }
+    document.addEventListener("load", event => {
+      if (event.target.matches?.(".avatar img")) smoothAvatar(event.target);
+    }, true);
+
     function esc(str) {
       return String(str ?? "")
         .replace(/&/g, "&amp;")
@@ -760,6 +816,11 @@
       $("pageTitle").focus({ preventScroll: true });
       window.scrollTo(0, 0);
       enterPanel(tab);
+      smoothVisibleAvatars();
+    }
+
+    function smoothVisibleAvatars() {
+      document.querySelectorAll(".avatar img:not([data-smoothed])").forEach(img => img.complete && smoothAvatar(img));
     }
 
     // Staggers a tab's cards in on its first visit only; later switches just crossfade.
@@ -772,7 +833,7 @@
     }
 
     $("retryStatus").addEventListener("click", loadPublicStatus);
-    $("accountBtn").addEventListener("click", () => $("accountModal").showModal());
+    $("accountBtn").addEventListener("click", () => { $("accountModal").showModal(); smoothVisibleAvatars(); });
     document.querySelectorAll(".nav-btn").forEach(button => {
       button.addEventListener("click", () => setTab(button.dataset.tab));
     });
@@ -1257,6 +1318,7 @@
       }).join("");
       revealOnChange($("usersList"), state.userFilter + "|" + state.users.map(u =>
         [u.id, u.role, u.is_active, u.subscription_tier, u.app_version].join(":")).join(","));
+      smoothVisibleAvatars();
       if (focused.plan || focused.actions) {
         const attr = focused.plan ? "plan" : "actions";
         const target = $("usersList").querySelector(`[data-${attr}="${CSS.escape(focused[attr])}"]`);
