@@ -990,4 +990,56 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(lightA, lightB)
         XCTAssertNotEqual(lightA, dark)
     }
+
+    func testLocationRefreshIndoorFallbackAndOptOutPersistence() {
+        let now = Date()
+        let indoorStill = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 14.5547, longitude: 121.0244),
+            altitude: 10,
+            horizontalAccuracy: 165,
+            verticalAccuracy: 20,
+            course: 0,
+            speed: 0.2,
+            timestamp: now.addingTimeInterval(-2)
+        )
+        let indoorFast = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 14.5547, longitude: 121.0244),
+            altitude: 10,
+            horizontalAccuracy: 165,
+            verticalAccuracy: 20,
+            course: 0,
+            speed: 5.0,
+            timestamp: now.addingTimeInterval(-2)
+        )
+        let tooCoarse = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 14.5547, longitude: 121.0244),
+            altitude: 10,
+            horizontalAccuracy: 240,
+            verticalAccuracy: 20,
+            course: 0,
+            speed: 0,
+            timestamp: now.addingTimeInterval(-2)
+        )
+        XCTAssertFalse(LocationRefresh.valid(indoorStill, since: now, now: now))
+        XCTAssertTrue(LocationRefresh.validIndoorFallback(indoorStill, since: now, now: now))
+        XCTAssertFalse(LocationRefresh.validIndoorFallback(indoorFast, since: now, now: now))
+        XCTAssertFalse(LocationRefresh.validIndoorFallback(tooCoarse, since: now, now: now))
+
+        let defaults = UserDefaults.standard
+        let savedOptOut = defaults.object(forKey: "sanka_location_requests_opted_out")
+        defer {
+            if let savedOptOut {
+                defaults.set(savedOptOut, forKey: "sanka_location_requests_opted_out")
+            } else {
+                defaults.removeObject(forKey: "sanka_location_requests_opted_out")
+            }
+        }
+        defaults.removeObject(forKey: "sanka_location_requests_opted_out")
+        let store = SessionStore(keychainService: "com.sanka.tests.optout.\(UUID().uuidString)")
+        XCTAssertFalse(store.locationRequestsOptedOut)
+        store.locationRequestsOptedOut = true
+        XCTAssertTrue(store.locationRequestsOptedOut)
+        store.clearSession()
+        XCTAssertFalse(store.locationRequestsOptedOut)
+    }
 }

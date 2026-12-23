@@ -17,6 +17,12 @@ func TestRefreshRequiresFreshMeasuredFields(t *testing.T) {
 	if err := (RefreshReport{Point: &skewed}).validate(start, now); err != nil {
 		t.Fatalf("minor device clock skew should be accepted: %v", err)
 	}
+	indoor := point
+	indoor.AccuracyM = 165
+	indoor.ActivityType = "stationary"
+	if err := (RefreshReport{Point: &indoor}).validate(start, now); err != nil {
+		t.Fatalf("indoor stationary Wi-Fi/cell fix up to 200m should be accepted: %v", err)
+	}
 	level := 80
 	for _, report := range []RefreshReport{
 		{},
@@ -24,7 +30,8 @@ func TestRefreshRequiresFreshMeasuredFields(t *testing.T) {
 		{Point: &PointInput{AccuracyM: 5, ActivityType: "walking"}},
 		{Point: &PointInput{AccuracyM: 5, ActivityType: "walking", RecordedAt: start.Add(-16 * time.Second)}},
 		{Point: &PointInput{AccuracyM: 5, ActivityType: "walking", RecordedAt: now.Add(11 * time.Second)}},
-		{Point: &PointInput{AccuracyM: 121, ActivityType: "stationary", RecordedAt: now}},
+		{Point: &PointInput{AccuracyM: 121, ActivityType: "walking", RecordedAt: now}},
+		{Point: &PointInput{AccuracyM: 201, ActivityType: "stationary", RecordedAt: now}},
 		{Point: &PointInput{AccuracyM: 5, Latitude: 95, ActivityType: "driving", RecordedAt: now}},
 	} {
 		if err := report.validate(start, now); err != ErrInvalid {

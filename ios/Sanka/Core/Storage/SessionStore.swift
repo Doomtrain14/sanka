@@ -43,6 +43,12 @@ final class SessionStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: "sanka_pending_location_opt_out") }
     }
 
+    /// True only when the user explicitly turned "Allow one-time location requests" off in Settings.
+    var locationRequestsOptedOut: Bool {
+        get { defaults.bool(forKey: "sanka_location_requests_opted_out") }
+        set { defaults.set(newValue, forKey: "sanka_location_requests_opted_out") }
+    }
+
     /// Draw bubble circles on the map (default on); the bubble icons show either way.
     var showBubbleRadius: Bool {
         get { defaults.object(forKey: "sanka_show_bubble_radius") as? Bool ?? true }
@@ -161,6 +167,7 @@ final class SessionStore: @unchecked Sendable {
         defaults.removeObject(forKey: "sanka_user_dto")
         trackingEnabled = false
         pendingLocationOptOut = false
+        locationRequestsOptedOut = false
     }
 
     @discardableResult

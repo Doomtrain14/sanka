@@ -68,16 +68,18 @@ func (s *Server) handleRequestLocationRefresh(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var minAge time.Duration
+	manual := false
 	switch body.Trigger {
 	case "map":
 		minAge = 2 * time.Minute
 	case "member", "manual":
 		minAge = 30 * time.Second
+		manual = true
 	default:
 		refreshError(w, locations.ErrInvalid)
 		return
 	}
-	targets, err := s.locations.RequestRefresh(r.Context(), claims.UserID, group, body.Member, minAge)
+	targets, err := s.locations.RequestRefresh(r.Context(), claims.UserID, group, body.Member, minAge, manual)
 	if err != nil {
 		refreshError(w, err)
 		return
@@ -94,11 +96,13 @@ func (s *Server) sendLocationRequest(target locations.RefreshTarget) {
 	if target.Token != "" && s.notifier.APNsEnabled() {
 		err := s.notifier.RequestLocation(ctx, target.Token, target.RequestID)
 		if err == nil {
+			s.hub.RequestLocation(ctx, target.UserID, target.DeviceID, target.RequestID)
 			return
 		}
 		slog.Warn("location push failed", "error", err)
 		if !errors.Is(err, notify.ErrLocationPushRejected) {
-			// A transport failure doesn't tell us whether APNs delivered the request.
+			// Still publish over live WebSocket if connected.
+			s.hub.RequestLocation(ctx, target.UserID, target.DeviceID, target.RequestID)
 			return
 		}
 		if errors.Is(err, notify.ErrInvalidLocationToken) {
@@ -115,6 +119,11 @@ func (s *Server) sendLocationRequest(target locations.RefreshTarget) {
 			if s.notifier.APNsEnabled() {
 				if err := s.notifier.RequestLocationBackground(ctx, target.PushToken, target.RequestID); err != nil {
 					slog.Warn("silent APNs location refresh push failed", "error", err)
+					if errors.Is(err, notify.ErrInvalidPushToken) {
+						if clearErr := s.locations.InvalidatePushToken(ctx, target); clearErr != nil {
+							slog.Error("could not clear invalid push token", "error", clearErr)
+						}
+					}
 				}
 			}
 		case "android":

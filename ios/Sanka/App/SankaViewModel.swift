@@ -861,7 +861,9 @@ final class SankaViewModel: ObservableObject {
         preciseLocationOff = locationTracker.isApproximateOnly
         canPromptForAlwaysInApp = locationTracker.canPromptForAlwaysInApp
         if allowLocationRequests && !canAnswerLocationRequests {
-            setLocationRequests(false)
+            suspendLocationRequestsForPermissions()
+        } else if canAnswerLocationRequests {
+            ensureDefaultLocationRequestsIfEligible()
         }
     }
 
@@ -877,11 +879,17 @@ final class SankaViewModel: ObservableObject {
         }
     }
 
-    /// Background App Refresh check-in: flushes queued points and refreshes location if sharing is on.
+    /// Background App Refresh check-in: waits for the one-shot GPS/Wi-Fi fix before flushing so iOS
+    /// does not suspend Sanka before CoreLocation delivers the sample.
     func performBackgroundRefresh() async {
         guard isAuthenticated else { return }
         if trackingEnabled {
+            let prevRecorded = ownLocation?.recordedAt
             locationTracker.requestOneShotFix()
+            for _ in 0..<12 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if ownLocation?.recordedAt != prevRecorded { break }
+            }
         }
         await flushLocations()
         await pushDeviceStatus()
@@ -937,6 +945,7 @@ final class SankaViewModel: ObservableObject {
                 }
             }
         }
+        ensureDefaultLocationRequestsIfEligible()
         if allowLocationRequests {
             registerLocationRequests()
         } else if store.pendingLocationOptOut {
@@ -1094,6 +1103,7 @@ final class SankaViewModel: ObservableObject {
         if let token = pendingAPNsToken {
             uploadAPNsToken(token)
         }
+        ensureDefaultLocationRequestsIfEligible()
         if allowLocationRequests {
             registerLocationRequests()
         } else if store.pendingLocationOptOut {

@@ -973,7 +973,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         loadBubbleEvents()
         pushCurrentDeviceStatus()
         fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
-        if (repo.store.allowLocationRequests) {
+        if ((repo.store.allowLocationRequests || !repo.store.locationRequestsOptedOut) && repo.canAnswerLocationRequests()) {
             viewModelScope.launch {
                 val ok = repo.syncLocationRefreshRegistration(true)
                 _state.update { it.copy(allowLocationRequests = ok) }
@@ -1064,16 +1064,27 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             LocationForegroundService.start(app)
             fetchOwnLocationOnce(centerCamera = true, uploadToServer = true)
             pushCurrentDeviceStatus()
+            if (!repo.store.locationRequestsOptedOut && repo.canAnswerLocationRequests()) {
+                viewModelScope.launch {
+                    val ok = repo.syncLocationRefreshRegistration(true)
+                    _state.update { it.copy(allowLocationRequests = ok) }
+                }
+            }
         } else {
             LocationForegroundService.stop(app)
-            if (_state.value.allowLocationRequests) setAllowLocationRequests(false)
+            if (_state.value.allowLocationRequests) {
+                _state.update { it.copy(allowLocationRequests = false) }
+                viewModelScope.launch { repo.syncLocationRefreshRegistration(false) }
+            }
         }
     }
 
     fun canAnswerLocationRequests(): Boolean = repo.canAnswerLocationRequests()
 
     fun setAllowLocationRequests(enabled: Boolean) {
-        if (enabled && !repo.canAnswerLocationRequests()) {
+        if (!enabled) {
+            repo.store.locationRequestsOptedOut = true
+        } else if (!repo.canAnswerLocationRequests()) {
             _state.update {
                 it.copy(
                     allowLocationRequests = false,
@@ -1081,6 +1092,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             return
+        } else {
+            repo.store.locationRequestsOptedOut = false
         }
         _state.update { it.copy(allowLocationRequests = enabled) }
         viewModelScope.launch {

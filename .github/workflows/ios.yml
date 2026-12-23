@@ -23,24 +23,36 @@ on:
 jobs:
   build-ipa:
     runs-on: ${{ inputs.runner || 'xcode-27' }}
+    concurrency:
+      group: xcode-27-macos
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
-      # Prefer Xcode 27 (iOS 27 SDK), falling back to Xcode 26 on older runner pools.
-      - name: Select latest Xcode 27 (or Xcode 26 fallback)
+      - name: Select and verify Xcode 27 & iOS SDK 27
         run: |
           major=$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)
           if [ "$major" -lt 27 ]; then
-            pick=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
-            if [ -z "$pick" ] && [ "$major" -lt 26 ]; then
-              pick=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+            pick=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+            if [ -z "$pick" ]; then
+              pick=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1 || true)
             fi
             if [ -n "$pick" ]; then sudo xcode-select -s "$pick"; fi
+          fi
+          xcode_ver=$(xcodebuild -version | head -1)
+          xcode_major=$(echo "$xcode_ver" | awk '{print $2}' | cut -d. -f1)
+          sdk_ver=$(xcrun --sdk iphoneos --show-sdk-version)
+          sdk_major=$(echo "$sdk_ver" | cut -d. -f1)
+          echo "Selected ${xcode_ver} with iOS SDK ${sdk_ver}"
+          if [ "$xcode_major" -lt 27 ] || [ "$sdk_major" -lt 27 ]; then
+            echo "::error::Xcode 27+ and iOS SDK 27+ are required (found ${xcode_ver}, SDK ${sdk_ver})"
+            exit 1
           fi
 
       - name: Print Xcode & Swift version
         run: |
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
           swift --version
 
       - name: Install XcodeGen

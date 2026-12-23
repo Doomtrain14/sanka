@@ -105,9 +105,9 @@ extension SankaViewModel {
 
         do {
             try await api.requestVoid("POST", path: "/api/v1/groups/\(group)/refresh", body: trigger.body)
-            // Quiet follow-up reads pick up fixes even if a realtime event was missed; the visual
-            // spinner still ends promptly at MemberCheck.spinnerTimeout (8 s).
-            for delaySec in [4, 10, 18] {
+            // Quiet follow-up reads pick up fixes even if APNs coalesced a silent wake or a realtime
+            // event was missed; the visual spinner still ends promptly at MemberCheck.spinnerTimeout (8 s).
+            for delaySec in [4, 10, 18, 30] {
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(delaySec) * 1_000_000_000)
                     guard let self, self.selectedGroupId == group, UIApplication.shared.applicationState == .active else { return }
@@ -141,19 +141,23 @@ extension SankaViewModel {
     }
 
     func restoreLocationRequests() {
-        guard !store.pendingLocationOptOut else {
+        guard !store.pendingLocationOptOut && !store.locationRequestsOptedOut else {
             clearLocationRequests()
             return
         }
         do {
-            guard let registration = try RefreshRegistration.load() else { return }
+            guard let registration = try RefreshRegistration.load() else {
+                ensureDefaultLocationRequestsIfEligible()
+                return
+            }
             guard isAuthenticated, registration.server == serverURL, registration.userID == currentUser?.id,
                   registration.deviceID == store.deviceID else {
                 clearLocationRequests()
+                ensureDefaultLocationRequestsIfEligible()
                 return
             }
             guard canAnswerLocationRequests else {
-                setLocationRequests(false)
+                suspendLocationRequestsForPermissions()
                 return
             }
             allowLocationRequests = true
@@ -163,6 +167,30 @@ extension SankaViewModel {
         } catch {
             errorMessage = "Could not read location request settings."
         }
+    }
+
+    func ensureDefaultLocationRequestsIfEligible() {
+        guard canAnswerLocationRequests,
+              !allowLocationRequests,
+              !store.locationRequestsOptedOut,
+              let userID = currentUser?.id else { return }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return }
+        do {
+            let credential = bytes.map { String(format: "%02x", $0) }.joined()
+            try RefreshRegistration(server: serverURL, userID: userID, deviceID: store.deviceID, credential: credential).save()
+            store.pendingLocationOptOut = false
+            allowLocationRequests = true
+            registerLocationRequests(userInitiated: false)
+        } catch {
+            clearLocationRequests()
+        }
+    }
+
+    func suspendLocationRequestsForPermissions() {
+        store.pendingLocationOptOut = true
+        clearLocationRequests()
+        unregisterLocationRequests()
     }
 
     func clearLocationRequests() {
@@ -182,6 +210,7 @@ extension SankaViewModel {
 
     func setLocationRequests(_ enabled: Bool) {
         if !enabled {
+            store.locationRequestsOptedOut = true
             store.pendingLocationOptOut = true
             clearLocationRequests()
             unregisterLocationRequests()
@@ -199,6 +228,7 @@ extension SankaViewModel {
         do {
             let credential = bytes.map { String(format: "%02x", $0) }.joined()
             try RefreshRegistration(server: serverURL, userID: userID, deviceID: store.deviceID, credential: credential).save()
+            store.locationRequestsOptedOut = false
             store.pendingLocationOptOut = false
             allowLocationRequests = true
             registerLocationRequests(userInitiated: true)
@@ -326,18 +356,44 @@ extension SankaViewModel {
 
     func handleBackgroundLocationRequest(_ id: String) async -> Bool {
         guard UUID(uuidString: id) != nil,
-              !store.pendingLocationOptOut else { return false }
+              !store.pendingLocationOptOut,
+              !store.locationRequestsOptedOut else { return false }
         let user = currentUser ?? store.loadUser()
         guard user?.globalSharingEnabled != false,
-              (SankaFormatting.parseISO(user?.sharingPausedUntil) ?? .distantPast) <= Date(),
-              (try? RefreshRegistration.load()) != nil else { return false }
+              (SankaFormatting.parseISO(user?.sharingPausedUntil) ?? .distantPast) <= Date() else { return false }
+        if (try? RefreshRegistration.load()) == nil {
+            ensureDefaultLocationRequestsIfEligible()
+        }
         guard handlingLocationRequests.insert(id).inserted else { return false }
         defer { handlingLocationRequests.remove(id) }
-        do {
-            return try await LocationRefresh().respond(to: id)
-        } catch {
-            if !Task.isCancelled { NSLog("Background location request could not be completed.") }
-            return false
+
+        // Hold an active background activity session during the silent APNs wake so iOS 17–27
+        // locationd delivers fresh GNSS/Wi-Fi fixes even while stationary in the background.
+        let bgSession: CLBackgroundActivitySession? =
+            locationTracker.authorizationStatus == .authorizedAlways ? CLBackgroundActivitySession() : nil
+        defer { bgSession?.invalidate() }
+
+        var responded = false
+        if (try? RefreshRegistration.load()) != nil {
+            do {
+                responded = try await LocationRefresh().respond(to: id)
+            } catch {
+                if !Task.isCancelled { NSLog("Background location request could not be completed.") }
+            }
         }
+        // If LocationRefresh could not answer (e.g. credential still registering or rotated),
+        // fall back to uploading a fresh one-shot point + device status via the main session.
+        if !responded && isAuthenticated && trackingEnabled && locationTracker.authorizationStatus == .authorizedAlways {
+            let prevRecorded = ownLocation?.recordedAt
+            locationTracker.requestOneShotFix()
+            for _ in 0..<12 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if ownLocation?.recordedAt != prevRecorded { break }
+            }
+            await flushLocations()
+            await pushDeviceStatus()
+            responded = ownLocation?.recordedAt != prevRecorded
+        }
+        return responded
     }
 }

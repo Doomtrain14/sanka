@@ -42,6 +42,10 @@ class SessionStore(context: Context) {
         get() = prefs.getBoolean("allow_location_requests", false)
         set(value) = prefs.edit().putBoolean("allow_location_requests", value).apply()
 
+    var locationRequestsOptedOut: Boolean
+        get() = prefs.getBoolean("location_requests_opted_out", false)
+        set(value) = prefs.edit().putBoolean("location_requests_opted_out", value).apply()
+
     var locationRefreshCredential: String?
         get() = prefs.getString("location_refresh_credential", null)
         set(value) = prefs.edit().putString("location_refresh_credential", value).apply()
@@ -85,6 +89,7 @@ class SessionStore(context: Context) {
             .remove("location_refresh_credential")
             .putBoolean("tracking_enabled", false)
             .putBoolean("allow_location_requests", false)
+            .putBoolean("location_requests_opted_out", false)
             .apply()
     }
 }

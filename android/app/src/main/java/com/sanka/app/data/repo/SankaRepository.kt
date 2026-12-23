@@ -384,7 +384,8 @@ class SankaRepository(context: Context) {
             }
             val nowMs = System.currentTimeMillis()
             val point = loc?.takeIf {
-                it.accuracy in 0.1f..120f && it.time >= nowMs - 14_000L && it.time <= nowMs + 5_000L
+                val maxAcc = if (!it.hasSpeed() || it.speed < 1.2f) 200f else 120f
+                it.accuracy in 0.1f..maxAcc && it.time >= nowMs - 14_000L && it.time <= nowMs + 5_000L
             }?.let { fix ->
                 val speed = if (fix.hasSpeed()) fix.speed.toDouble().coerceAtLeast(0.0) else 0.0
                 val act = if (fix.hasSpeed()) LocationForegroundService.classifyActivityFromSpeed(speed) else "unknown"

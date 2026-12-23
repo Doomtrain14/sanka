@@ -142,51 +142,52 @@ select:not(.appearance) { padding: 0 28px 0 10px; font-size: .84rem; }
 #loadStatus { padding: 14px 18px; margin-bottom: 12px; font-size: .88rem; }
 .app-shell .card { padding: clamp(14px, 1.6vw, 20px); min-width: 0; }
 .tab-panel { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
-.tab-panel:not(.hidden) { animation: panelIn .28s cubic-bezier(.22, 1, .36, 1) both; }
-.tab-panel:not(.hidden) > .card,
-.tab-panel:not(.hidden) > .grid-2 > .card { animation: cardIn .36s cubic-bezier(.22, 1, .36, 1) both; }
-.tab-panel:not(.hidden) > :nth-child(2) { animation-delay: .04s; }
-.tab-panel:not(.hidden) > :nth-child(3) { animation-delay: .08s; }
-.tab-panel:not(.hidden) > :nth-child(4) { animation-delay: .12s; }
-.tab-panel:not(.hidden) > :nth-child(5) { animation-delay: .16s; }
+.tab-panel:not(.hidden) { animation: panelIn .15s cubic-bezier(.22, 1, .36, 1); }
 
-.chart-bar-anim {
-  transform-box: fill-box;
-  transform-origin: bottom;
-  transition: opacity .16s ease, fill .16s ease;
-  animation: barGrow .52s cubic-bezier(.22, 1, .36, 1) both;
+.chart-svg.is-fresh .chart-bars-group {
+  transform-origin: 0 var(--plot-bottom, 160px);
+  will-change: transform, opacity;
+  animation: barGroupGrow .38s cubic-bezier(.22, 1, .36, 1) both;
 }
-.chart-dot-anim {
+.chart-svg.is-fresh .chart-trace-group {
+  will-change: transform, opacity;
+  animation: traceReveal .42s cubic-bezier(.22, 1, .36, 1) .04s both;
+}
+.chart-bar { transition: opacity .12s ease; }
+.chart-dot {
   transform-box: fill-box;
   transform-origin: center;
-  transition: r .16s cubic-bezier(.34, 1.56, .64, 1), stroke-width .16s ease;
-  animation: dotPop .36s cubic-bezier(.34, 1.56, .64, 1) both;
+  transition: transform .14s cubic-bezier(.22, 1, .36, 1);
 }
 .chart-col { cursor: crosshair; }
-.chart-col:hover .chart-bar-anim { opacity: .48 !important; }
-.chart-col:hover .chart-dot-anim { r: 5.2px; stroke: var(--surface); stroke-width: 2px; }
-.chart-area-anim { animation: areaFade .6s ease-out .08s both; }
-.chart-line-anim {
-  stroke-dasharray: 1200;
-  stroke-dashoffset: 1200;
-  animation: lineDraw .85s cubic-bezier(.22, 1, .36, 1) .08s forwards;
+.chart-col:hover .chart-bar { opacity: .46 !important; }
+.chart-col:hover .chart-dot { transform: scale(1.5); }
+.donut-svg.is-fresh {
+  will-change: transform, opacity;
+  animation: donutWrapIn .38s cubic-bezier(.22, 1, .36, 1) both;
 }
-.donut-arc-anim {
+.donut-arc {
   transform-origin: 60px 60px;
-  animation: donutIn .64s cubic-bezier(.22, 1, .36, 1) both;
-  transition: stroke-width .18s ease, opacity .18s ease;
+  transform: rotate(-90deg);
+  transition: opacity .15s ease;
 }
-.donut-arc-anim:hover { stroke-width: 16px; }
-.seg-bar > div {
+.donut-arc:hover { opacity: .82; }
+.seg-bar.is-fresh > div {
   transform-origin: left;
-  animation: segGrow .58s cubic-bezier(.22, 1, .36, 1) .08s both;
-  transition: width .35s cubic-bezier(.22, 1, .36, 1);
+  will-change: transform;
+  animation: segGrow .38s cubic-bezier(.22, 1, .36, 1) both;
+}
+.seg-bar > div {
+  transition: width .28s cubic-bezier(.22, 1, .36, 1);
 }
 .user-row, .log-table tbody tr, .row-card, .health-item {
-  transition: background-color .16s ease, transform .16s cubic-bezier(.22, 1, .36, 1);
-  animation: rowSlideIn .28s cubic-bezier(.22, 1, .36, 1) calc(var(--i, 0) * 22ms) both;
+  transition: background-color .12s ease;
 }
-.invite-result:not([hidden]) { animation: formReveal .28s cubic-bezier(.22, 1, .36, 1) both; }
+.user-row, .log-table tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
+}
+.invite-result:not([hidden]) { animation: formReveal .22s cubic-bezier(.22, 1, .36, 1) both; }
 
 .grid-2, .config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .split, .card-header, .health-item, .legend-row, .kv-row, .row-card {
@@ -238,8 +239,7 @@ select:not(.appearance) { padding: 0 28px 0 10px; font-size: .84rem; }
   height: 8px;
   border-radius: 50%;
   background: var(--ok);
-  box-shadow: 0 0 0 0 rgb(16 185 129 / 55%);
-  animation: livePulse 2s ease-out infinite;
+  box-shadow: 0 0 0 3px rgb(16 185 129 / 20%);
 }
 
 .chart-box { display: grid; align-items: center; min-height: 164px; }
@@ -519,19 +519,11 @@ dialog[open]::backdrop { animation: backdropIn .2s ease-out both; }
 }
 
 @keyframes panelIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
-}
-@keyframes cardIn {
-  from { opacity: 0; transform: translateY(10px) scale(.992); }
-  to { opacity: 1; transform: none; }
-}
-@keyframes rowSlideIn {
-  from { opacity: 0; transform: translateY(5px); }
+  from { opacity: 0; transform: translate3d(0, 4px, 0); }
   to { opacity: 1; transform: none; }
 }
 @keyframes dialogIn {
-  from { opacity: 0; transform: translateY(10px) scale(.94); }
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(.96); }
   to { opacity: 1; transform: none; }
 }
 @keyframes backdropIn {
@@ -539,36 +531,28 @@ dialog[open]::backdrop { animation: backdropIn .2s ease-out both; }
   to { opacity: 1; }
 }
 @keyframes toastIn {
-  from { opacity: 0; transform: translate(-50%, 14px) scale(.94); }
-  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  from { opacity: 0; transform: translate3d(-50%, 10px, 0) scale(.96); }
+  to { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
 }
-@keyframes barGrow {
-  from { transform: scaleY(0); opacity: 0; }
-  to { transform: scaleY(1); opacity: .24; }
+@keyframes barGroupGrow {
+  from { opacity: 0; transform: scaleY(.15); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+@keyframes traceReveal {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes donutWrapIn {
+  from { opacity: 0; transform: rotate(-14deg) scale(.94); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes dotPop {
   from { opacity: 0; transform: scale(0); }
   to { opacity: 1; transform: scale(1); }
 }
-@keyframes lineDraw {
-  to { stroke-dashoffset: 0; }
-}
-@keyframes areaFade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes donutIn {
-  from { opacity: 0; transform: rotate(-118deg) scale(.92); }
-  to { opacity: 1; transform: rotate(-90deg) scale(1); }
-}
 @keyframes segGrow {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
-}
-@keyframes livePulse {
-  0% { box-shadow: 0 0 0 0 rgb(16 185 129 / 55%); }
-  70% { box-shadow: 0 0 0 6px rgb(16 185 129 / 0%); }
-  100% { box-shadow: 0 0 0 0 rgb(16 185 129 / 0%); }
 }
 @keyframes spin {
   to { transform: rotate(360deg); }

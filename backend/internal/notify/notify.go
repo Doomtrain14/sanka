@@ -176,6 +176,7 @@ func (d *Dispatcher) sendAPNs(ctx context.Context, deviceToken string, msg PushM
 var (
 	ErrLocationPushRejected = errors.New("APNs location push rejected")
 	ErrInvalidLocationToken = fmt.Errorf("%w: invalid token", ErrLocationPushRejected)
+	ErrInvalidPushToken     = errors.New("APNs device push token invalid")
 )
 
 func (d *Dispatcher) RequestLocation(ctx context.Context, token string, requestID uuid.UUID) error {
@@ -215,8 +216,11 @@ func (d *Dispatcher) postAPNs(ctx context.Context, deviceToken, pushType, topic 
 		req.Header.Set("apns-expiration", "0")
 		req.Header.Set("apns-priority", "10")
 	case "background":
-		req.Header.Set("apns-expiration", strconv.FormatInt(time.Now().Add(30*time.Second).Unix(), 10))
+		// Priority 5 background wakes are power-coalesced across cellular/Wi-Fi sleep cycles;
+		// keep the latest collapsed wake alive for 5 minutes so APNs does not drop it mid-sleep.
+		req.Header.Set("apns-expiration", strconv.FormatInt(time.Now().Add(5*time.Minute).Unix(), 10))
 		req.Header.Set("apns-priority", "5")
+		req.Header.Set("apns-collapse-id", "sanka-location-refresh")
 	default:
 		req.Header.Set("apns-priority", "10")
 	}
@@ -227,15 +231,22 @@ func (d *Dispatcher) postAPNs(ctx context.Context, deviceToken, pushType, topic 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
+		var rejection struct{ Reason string }
+		_ = json.NewDecoder(resp.Body).Decode(&rejection)
+		invalidTok := resp.StatusCode == http.StatusGone ||
+			rejection.Reason == "BadDeviceToken" ||
+			rejection.Reason == "Unregistered" ||
+			rejection.Reason == "DeviceTokenNotForTopic"
 		if pushType == "location" {
-			var rejection struct{ Reason string }
-			if resp.StatusCode == http.StatusGone || (json.NewDecoder(resp.Body).Decode(&rejection) == nil &&
-				(rejection.Reason == "BadDeviceToken" || rejection.Reason == "DeviceTokenNotForTopic")) {
+			if invalidTok {
 				return ErrInvalidLocationToken
 			}
-			return fmt.Errorf("%w: status %d", ErrLocationPushRejected, resp.StatusCode)
+			return fmt.Errorf("%w: status %d (%s)", ErrLocationPushRejected, resp.StatusCode, rejection.Reason)
 		}
-		return fmt.Errorf("apns status %d", resp.StatusCode)
+		if invalidTok {
+			return fmt.Errorf("%w: status %d (%s)", ErrInvalidPushToken, resp.StatusCode, rejection.Reason)
+		}
+		return fmt.Errorf("apns status %d (%s)", resp.StatusCode, rejection.Reason)
 	}
 	return nil
 }

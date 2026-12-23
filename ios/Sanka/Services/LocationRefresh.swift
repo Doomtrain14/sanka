@@ -56,6 +56,7 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
     private var pending: CheckedContinuation<CLLocation?, Never>?
     private var timeout: Task<Void, Never>?
     private var samplingSince = Date.distantFuture
+    private var bestFallbackFix: CLLocation?
     private var session: AnyObject?
 
     struct Point: Encodable {
@@ -86,6 +87,14 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
             location.timestamp <= now.addingTimeInterval(5)
     }
 
+    nonisolated static func validIndoorFallback(_ location: CLLocation, since: Date, now: Date) -> Bool {
+        CLLocationCoordinate2DIsValid(location.coordinate) && location.horizontalAccuracy > 0 &&
+            location.horizontalAccuracy <= 200 &&
+            max(0, location.speed) < 1.5 &&
+            location.timestamp >= since.addingTimeInterval(-10) &&
+            location.timestamp <= now.addingTimeInterval(5)
+    }
+
     nonisolated static func activityType(motion: CMMotionActivity?, speed: Double, accuracy: Double) -> String {
         if let motion, motion.confidence != .low {
             if motion.automotive || motion.cycling { return "driving" }
@@ -100,7 +109,9 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
     @discardableResult
     func respond(to id: String) async throws -> Bool {
         guard UUID(uuidString: id) != nil, allowed, let registration = try RefreshRegistration.load() else { return false }
-        if #available(iOS 18, *), RefreshRegistration.group != nil { session = CLServiceSession(authorization: .always) }
+        // Always hold a CLServiceSession on iOS 18+ even when the appex App Group is absent,
+        // otherwise locationd withholds background GNSS fixes on silent APNs wakes.
+        if #available(iOS 18, *) { session = CLServiceSession(authorization: .always) }
         defer { session = nil }
         var report = Report(request_id: id)
         try await send(report, to: registration, check: true)
@@ -151,6 +162,7 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
 
     private func sample() async -> CLLocation? {
         samplingSince = Date()
+        bestFallbackFix = nil
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         if !Bundle.main.bundlePath.hasSuffix(".appex") {
@@ -158,6 +170,9 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
         }
         if let existing = manager.location, Self.valid(existing, since: samplingSince, now: Date()) {
             return existing
+        }
+        if let existing = manager.location, Self.validIndoorFallback(existing, since: samplingSince, now: Date()) {
+            bestFallbackFix = existing
         }
         if CMMotionActivityManager.authorizationStatus() == .authorized && CMMotionActivityManager.isActivityAvailable() {
             motion.startActivityUpdates(to: .main) { [weak self] activity in
@@ -168,11 +183,13 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
             await withCheckedContinuation { continuation in
                 pending = continuation
                 timeout = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(12))
-                    if !Task.isCancelled { self?.finish(nil) }
+                    try? await Task.sleep(for: .seconds(9))
+                    guard let self, !Task.isCancelled else { return }
+                    self.finish(self.bestFallbackFix)
                 }
-                // A cached first callback is common. Stop at the first fresh fix or the deadline.
+                // Request both continuous updates and an immediate Wi-Fi/cell fix for indoor wakes.
                 manager.startUpdatingLocation()
+                manager.requestLocation()
             }
         } onCancel: {
             Task { @MainActor in self.finish(nil) }
@@ -182,6 +199,7 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
     private func finish(_ fix: CLLocation?) {
         guard let continuation = pending else { return }
         pending = nil
+        bestFallbackFix = nil
         timeout?.cancel()
         manager.stopUpdatingLocation()
         motion.stopActivityUpdates()
@@ -189,8 +207,19 @@ final class LocationRefresh: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        if let fix = locations.last(where: { Self.valid($0, since: samplingSince, now: Date()) }) {
+        let now = Date()
+        if let fix = locations.last(where: { Self.valid($0, since: samplingSince, now: now) }) {
             finish(fix)
+            return
+        }
+        for candidate in locations where Self.validIndoorFallback(candidate, since: samplingSince, now: now) {
+            if let prev = bestFallbackFix {
+                if candidate.horizontalAccuracy <= prev.horizontalAccuracy || candidate.timestamp > prev.timestamp {
+                    bestFallbackFix = candidate
+                }
+            } else {
+                bestFallbackFix = candidate
+            }
         }
     }
 

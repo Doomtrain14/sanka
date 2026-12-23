@@ -53,13 +53,14 @@ func TestLocationPushUsesSeparateTopicWithoutAlert(t *testing.T) {
 
 func TestLocationBackgroundPushUsesBackgroundHeaders(t *testing.T) {
 	id := uuid.New()
-	var gotType, gotPriority, gotTopic, gotExpiry string
+	var gotType, gotPriority, gotTopic, gotExpiry, gotCollapse string
 	var gotBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotType = r.Header.Get("apns-push-type")
 		gotPriority = r.Header.Get("apns-priority")
 		gotTopic = r.Header.Get("apns-topic")
 		gotExpiry = r.Header.Get("apns-expiration")
+		gotCollapse = r.Header.Get("apns-collapse-id")
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -71,7 +72,8 @@ func TestLocationBackgroundPushUsesBackgroundHeaders(t *testing.T) {
 	}
 	aps, _ := gotBody["aps"].(map[string]any)
 	if gotType != "background" || gotPriority != "5" || gotTopic != "app.test" || gotExpiry == "" ||
+		gotCollapse != "sanka-location-refresh" ||
 		aps["content-available"] != float64(1) || gotBody["type"] != "location.request" || gotBody["request_id"] != id.String() {
-		t.Fatalf("unexpected silent push: type=%q prio=%q topic=%q exp=%q body=%+v", gotType, gotPriority, gotTopic, gotExpiry, gotBody)
+		t.Fatalf("unexpected silent push: type=%q prio=%q topic=%q exp=%q collapse=%q body=%+v", gotType, gotPriority, gotTopic, gotExpiry, gotCollapse, gotBody)
 	}
 }

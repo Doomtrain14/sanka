@@ -49,7 +49,12 @@ func (s *Service) InvalidateLocationToken(ctx context.Context, target RefreshTar
 	return err
 }
 
-func (s *Service) RequestRefresh(ctx context.Context, viewer, group uuid.UUID, member *uuid.UUID, minAge time.Duration) ([]RefreshTarget, error) {
+func (s *Service) InvalidatePushToken(ctx context.Context, target RefreshTarget) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM push_tokens WHERE user_id=$1 AND token=$2`, target.UserID, target.PushToken)
+	return err
+}
+
+func (s *Service) RequestRefresh(ctx context.Context, viewer, group uuid.UUID, member *uuid.UUID, minAge time.Duration, manual bool) ([]RefreshTarget, error) {
 	ok, err := s.privacy.IsGroupMember(ctx, viewer, group)
 	if err != nil {
 		return nil, err
@@ -57,23 +62,40 @@ func (s *Service) RequestRefresh(ctx context.Context, viewer, group uuid.UUID, m
 	if !ok {
 		return nil, ErrForbidden
 	}
+	unansweredCooldown := 2 * time.Minute
+	answeredCooldown := 3 * time.Minute
+	if manual {
+		unansweredCooldown = 45 * time.Second
+		answeredCooldown = 90 * time.Second
+	}
 	// A single conditional update coalesces viewers across nodes and reserves
 	// only the installation currently reporting each member's device status.
 	rows, err := s.pool.Query(ctx, `
 		UPDATE location_refresh_devices r
 		SET requested_at=NOW(), request_id=gen_random_uuid(), viewer_id=$1, group_id=$2
 		FROM device_status d
-		LEFT JOIN push_tokens pt ON pt.user_id=d.user_id AND pt.device_id=d.device_id
+		LEFT JOIN LATERAL (
+			SELECT p.token, p.platform
+			FROM push_tokens p
+			WHERE p.user_id = d.user_id
+			  AND lower(p.platform) = CASE WHEN lower(d.os_name) = 'android' THEN 'android' ELSE 'ios' END
+			ORDER BY (p.device_id = d.device_id) DESC, p.updated_at DESC
+			LIMIT 1
+		) pt ON TRUE
 		WHERE r.user_id IN (`+privacy.SharingSubjectsSQL+`)
 		  AND r.user_id<>$1 AND ($3::uuid IS NULL OR r.user_id=$3)
 		  AND d.user_id=r.user_id AND d.device_id=r.device_id
 		  AND lower(d.os_name) IN ('ios','ipados','iphone os','android')
 		  AND r.credential_hash IS NOT NULL AND d.location_permission='always'
-		  AND (r.requested_at IS NULL OR r.requested_at<=NOW()-INTERVAL '5 minutes')
+		  AND (
+		    r.requested_at IS NULL
+		    OR (r.request_id IS NOT NULL AND r.requested_at<=NOW()-$5::interval)
+		    OR r.requested_at<=NOW()-$6::interval
+		  )
 		  AND NOT EXISTS (SELECT 1 FROM user_latest_locations WHERE user_id=r.user_id AND recorded_at>NOW()-$4::interval)
 		  AND EXISTS (SELECT 1 FROM refresh_tokens WHERE user_id=r.user_id AND device_id=r.device_id AND revoked_at IS NULL AND expires_at>NOW())
 		RETURNING r.user_id, r.device_id, COALESCE(r.location_token,''), COALESCE(pt.token,''), COALESCE(pt.platform,''), r.request_id`,
-		viewer, group, member, minAge)
+		viewer, group, member, minAge, unansweredCooldown, answeredCooldown)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +114,8 @@ type RefreshReport struct {
 	Battery   *BatterySample
 }
 
-const refreshTTL = 30 * time.Second
+// Allow coalesced APNs priority-5 background wakes plus GNSS/Wi-Fi lock time.
+const refreshTTL = 2 * time.Minute
 
 func (report RefreshReport) validate(requested, now time.Time) error {
 	// Allow minor device clock drift and recent CoreLocation timestamps while still rejecting stale fixes.
@@ -103,14 +126,24 @@ func (report RefreshReport) validate(requested, now time.Time) error {
 		return ErrInvalid
 	}
 	if p := report.Point; p != nil {
-		if !fresh(p.RecordedAt) || p.AccuracyM <= 0 || p.AccuracyM > 120 || p.SpeedMPS < 0 || p.SpeedMPS > 110 ||
-			len(FilterLocationBatch([]PointInput{*p})) != 1 {
-			return ErrInvalid
-		}
 		switch p.ActivityType {
 		case "stationary", "walking", "running", "driving", "unknown":
 			p.ActivityConfidence = NormalizeConfidence(p.ActivityConfidence)
 		default:
+			return ErrInvalid
+		}
+		maxAcc := 120.0
+		if p.ActivityType == "stationary" || p.ActivityType == "unknown" {
+			maxAcc = 200.0
+		}
+		if !fresh(p.RecordedAt) || p.AccuracyM <= 0 || p.AccuracyM > maxAcc || p.SpeedMPS < 0 || p.SpeedMPS > 110 {
+			return ErrInvalid
+		}
+		checkPt := *p
+		if checkPt.ActivityType == "unknown" {
+			checkPt.ActivityType = "stationary"
+		}
+		if len(FilterLocationBatch([]PointInput{checkPt})) != 1 {
 			return ErrInvalid
 		}
 	}
@@ -133,7 +166,7 @@ func (s *Service) AnswerRefresh(ctx context.Context, hash string, report Refresh
 	err = tx.QueryRow(ctx, `
 		SELECT r.user_id, r.device_id, r.viewer_id, r.group_id, r.requested_at
 		FROM location_refresh_devices r JOIN device_status d ON d.user_id=r.user_id AND d.device_id=r.device_id
-		WHERE r.request_id=$1 AND r.credential_hash=$2 AND r.requested_at>NOW()-INTERVAL '30 seconds'
+		WHERE r.request_id=$1 AND r.credential_hash=$2 AND r.requested_at>NOW()-INTERVAL '2 minutes'
 		  AND r.viewer_id IS NOT NULL AND r.group_id IS NOT NULL AND d.location_permission='always'
 		  AND lower(d.os_name) IN ('ios','ipados','iphone os','android')
 		  AND EXISTS (SELECT 1 FROM refresh_tokens WHERE user_id=r.user_id AND device_id=r.device_id AND revoked_at IS NULL AND expires_at>NOW() FOR SHARE)
