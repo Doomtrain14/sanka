@@ -237,7 +237,7 @@ final class ReplaySegmentTracker: ObservableObject {
 }
 
 enum ReplayIntroStage: Equatable {
-    case none
+    case idle
     case overview
     case zoomingIn
 }
@@ -260,7 +260,7 @@ final class JourneyReplayController: NSObject, ObservableObject {
     @Published private(set) var progress: Double = 0
     @Published private(set) var playing = false
     @Published private(set) var speed: Double = 1
-    @Published private(set) var introStage: ReplayIntroStage = .none
+    @Published private(set) var introStage: ReplayIntroStage = .idle
     @Published private(set) var introSeq: Int = 0
     /// Monotonic timestamp when auto-follow was last activated, so leftover map drift from earlier touches cannot cancel it.
     private(set) var followActivatedAt: CFTimeInterval = 0
@@ -275,7 +275,8 @@ final class JourneyReplayController: NSObject, ObservableObject {
     private var lastTimestamp: CFTimeInterval?
     private var introTask: Task<Void, Never>?
 
-    var active: Bool { track != nil && (playing || progress > 0 || introStage != .none) }
+    var isInIntro: Bool { introStage != .idle }
+    var active: Bool { track != nil && (playing || progress > 0 || isInIntro) }
     var currentFrame: ReplayFrame? { active ? track?.frame(at: progress) : nil }
 
     func load(_ newTrack: ReplayTrack?) {
@@ -306,7 +307,7 @@ final class JourneyReplayController: NSObject, ObservableObject {
         if startingFresh {
             startIntroSequence(for: track)
         } else {
-            introStage = .none
+            introStage = .idle
             cameraSink?(.recenterFollow, track)
             startLink()
             push()
@@ -315,7 +316,7 @@ final class JourneyReplayController: NSObject, ObservableObject {
 
     /// Cancels auto-follow immediately when the user manually scrolls or zooms the map.
     func cancelFollowFromUserGesture() {
-        let wasInIntro = introStage != .none
+        let wasInIntro = isInIntro
         if wasInIntro {
             cancelIntro()
         }
@@ -331,7 +332,7 @@ final class JourneyReplayController: NSObject, ObservableObject {
     /// Re-activates auto-follow at the 200 m-radius map width zoom when the user taps the Auto-Follow button.
     func enableFollow() {
         followActivatedAt = CACurrentMediaTime()
-        let wasInIntro = introStage != .none
+        let wasInIntro = isInIntro
         if wasInIntro {
             cancelIntro()
             if playing && link == nil {
@@ -363,7 +364,7 @@ final class JourneyReplayController: NSObject, ObservableObject {
             self.cameraSink?(.zoomInToStart, currentTrack)
             try? await Task.sleep(nanoseconds: UInt64(Self.zoomInDurationSeconds * 1_000_000_000))
             guard !Task.isCancelled, self.playing, self.introSeq == seq else { return }
-            self.introStage = .none
+            self.introStage = .idle
             self.startLink()
             self.push()
         }
@@ -372,7 +373,7 @@ final class JourneyReplayController: NSObject, ObservableObject {
     private func cancelIntro() {
         introTask?.cancel()
         introTask = nil
-        introStage = .none
+        introStage = .idle
     }
 
     /// Ends the replay: the dot disappears and the journey shows normally again.

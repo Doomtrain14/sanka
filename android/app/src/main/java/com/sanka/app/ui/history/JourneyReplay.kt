@@ -323,7 +323,8 @@ class JourneyReplayController {
     /** Keeps the moving PhotoPin centered at a 200 m-radius width zoom; any manual pan or zoom cancels this. */
     var follow by mutableStateOf(true)
 
-    val active: Boolean get() = track != null && (playing || progress > 0f || introStage != ReplayIntroStage.NONE)
+    val isInIntro: Boolean get() = introStage != ReplayIntroStage.NONE
+    val active: Boolean get() = track != null && (playing || progress > 0f || isInIntro)
     val frame: ReplayFrame? get() = if (active) track?.frameAt(progress) else null
 
     /** History segment (activity) being replayed, for highlighting it in the list. */

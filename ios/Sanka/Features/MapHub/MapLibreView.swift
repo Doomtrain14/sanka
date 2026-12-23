@@ -4,6 +4,37 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
+/// Abstracts camera mutations so Coordinator camera & replay follow behavior can be unit tested deterministically.
+protocol MapCameraControlling: AnyObject {
+    var currentCenter: CLLocationCoordinate2D { get }
+    var currentZoomLevel: Double { get }
+    var currentDirection: CLLocationDirection { get }
+    var viewSize: CGSize { get }
+    func setCamera(
+        center: CLLocationCoordinate2D,
+        zoomLevel: Double,
+        direction: CLLocationDirection,
+        animated: Bool,
+        completion: (() -> Void)?
+    )
+}
+
+extension MLNMapView: MapCameraControlling {
+    var currentCenter: CLLocationCoordinate2D { centerCoordinate }
+    var currentZoomLevel: Double { zoomLevel }
+    var currentDirection: CLLocationDirection { direction }
+    var viewSize: CGSize { bounds.size }
+    func setCamera(
+        center: CLLocationCoordinate2D,
+        zoomLevel: Double,
+        direction: CLLocationDirection,
+        animated: Bool,
+        completion: (() -> Void)?
+    ) {
+        setCenter(center, zoomLevel: zoomLevel, direction: direction, animated: animated, completionHandler: completion)
+    }
+}
+
 /// Passive touch timestamp observer that never consumes or delays MLNMapView gestures.
 private final class MapTouchObserver: UIGestureRecognizer {
     var onTouchBegan: (() -> Void)?
@@ -653,7 +684,7 @@ struct MapLibreView: UIViewRepresentable {
             }
             replay.cameraSink = { [weak coordinator = context.coordinator, weak mapView] command, track in
                 guard let coordinator, let mapView else { return }
-                coordinator.applyReplayCamera(command: command, track: track, mapView: mapView)
+                coordinator.applyReplayCamera(command: command, track: track, driver: mapView)
             }
         }
 
@@ -676,19 +707,7 @@ struct MapLibreView: UIViewRepresentable {
             applyData(to: style, coordinator: context.coordinator)
         }
 
-        let replayBusy = replay?.playing == true || replay?.introStage != .none
-        if let target = cameraTarget, context.coordinator.lastCameraSeq != target.seq {
-            context.coordinator.lastCameraSeq = target.seq
-            if !replayBusy {
-                let center = SankaGeoMath.centerShowing(
-                    latitude: target.latitude,
-                    longitude: target.longitude,
-                    zoom: target.zoom,
-                    insets: cameraInsets
-                )
-                mapView.setCenter(center, zoomLevel: target.zoom, animated: true)
-            }
-        }
+        context.coordinator.applyCameraTarget(cameraTarget, driver: mapView)
     }
 
     /// The replay marker shows the replayed person's PhotoPin (their photo once it has loaded).
@@ -944,9 +963,11 @@ struct MapLibreView: UIViewRepresentable {
         /// Who the replay marker currently shows.
         var replayPinSignature: String?
         /// Brief window while re-enabling auto-follow animates back to the moving target.
-        private var recenterUntil: CFTimeInterval = 0
+        var recenterUntil: CFTimeInterval = 0
         /// Monotonic timestamp of the most recent physical touch on MLNMapView.
         var lastMapTouchAt: CFTimeInterval = 0
+        /// Monotonic timestamp of the most recent programmatic camera command, to filter stale MLNMapView gesture bits.
+        var lastProgrammaticCameraAt: CFTimeInterval = 0
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             true
@@ -1025,20 +1046,8 @@ struct MapLibreView: UIViewRepresentable {
                         currentSrc?.shape = nil
                     }
                 }
-                let (following, inIntro) = MainActor.assumeIsolated {
-                    (replay?.follow == true, replay?.introStage != .none)
-                }
-                if following && !inIntro && CACurrentMediaTime() >= recenterUntil {
-                    let visibleWidth = Double(max(120, mapView.bounds.width - cameraInsets.left - cameraInsets.right))
-                    let followZoom = SankaGeoMath.zoomForRadiusWidth(
-                        latitude: frame.lat,
-                        radiusMeters: JourneyReplayController.followRadiusMeters,
-                        mapWidthPoints: visibleWidth
-                    )
-                    let center = SankaGeoMath.centerShowing(latitude: frame.lat, longitude: frame.lng, zoom: followZoom, insets: cameraInsets)
-                    mapView.setCenter(center, zoomLevel: followZoom, direction: mapView.direction, animated: false)
-                }
                 replayAt = CLLocationCoordinate2D(latitude: frame.lat, longitude: frame.lng)
+                applyReplayFollowFrame(frame, driver: mapView)
                 let bucket = SankaColors.activityBucket(frame.activity)
                 let kmh = Int((frame.speedMPS * 3.6).rounded())
                 MainActor.assumeIsolated {
@@ -1101,9 +1110,48 @@ struct MapLibreView: UIViewRepresentable {
             pendingUpdate?(style)
         }
 
-        func applyReplayCamera(command: ReplayCameraCommand, track: ReplayTrack, mapView: MLNMapView) {
+        func applyCameraTarget(_ target: CameraTarget?, driver: MapCameraControlling) {
+            guard let target, lastCameraSeq != target.seq else { return }
+            lastCameraSeq = target.seq
+            if let replay {
+                MainActor.assumeIsolated {
+                    if replay.active && (replay.follow || replay.isInIntro) {
+                        replay.cancelFollowFromUserGesture()
+                    }
+                }
+            }
+            recenterUntil = 0
+            lastProgrammaticCameraAt = CACurrentMediaTime()
+            let center = SankaGeoMath.centerShowing(
+                latitude: target.latitude,
+                longitude: target.longitude,
+                zoom: target.zoom,
+                insets: cameraInsets
+            )
+            driver.setCamera(center: center, zoomLevel: target.zoom, direction: driver.currentDirection, animated: true, completion: nil)
+        }
+
+        func applyReplayFollowFrame(_ frame: ReplayFrame, driver: MapCameraControlling) {
+            let (following, inIntro) = MainActor.assumeIsolated {
+                (replay?.follow == true, replay?.isInIntro == true)
+            }
+            guard following && !inIntro && CACurrentMediaTime() >= recenterUntil else { return }
+            let rawWidth = driver.viewSize.width > 0 ? driver.viewSize.width : UIScreen.main.bounds.width
+            let visibleWidth = Double(max(120, rawWidth - cameraInsets.left - cameraInsets.right))
+            let followZoom = SankaGeoMath.zoomForRadiusWidth(
+                latitude: frame.lat,
+                radiusMeters: JourneyReplayController.followRadiusMeters,
+                mapWidthPoints: visibleWidth
+            )
+            let center = SankaGeoMath.centerShowing(latitude: frame.lat, longitude: frame.lng, zoom: followZoom, insets: cameraInsets)
+            lastProgrammaticCameraAt = CACurrentMediaTime()
+            driver.setCamera(center: center, zoomLevel: followZoom, direction: driver.currentDirection, animated: false, completion: nil)
+        }
+
+        func applyReplayCamera(command: ReplayCameraCommand, track: ReplayTrack, driver: MapCameraControlling) {
             guard !track.points.isEmpty else { return }
-            let visibleWidth = Double(max(120, mapView.bounds.width - cameraInsets.left - cameraInsets.right))
+            let mapSize = driver.viewSize.width > 0 && driver.viewSize.height > 0 ? driver.viewSize : UIScreen.main.bounds.size
+            let visibleWidth = Double(max(120, mapSize.width - cameraInsets.left - cameraInsets.right))
             switch command {
             case .overview:
                 recenterUntil = 0
@@ -1115,12 +1163,13 @@ struct MapLibreView: UIViewRepresentable {
                 )
                 let overview = SankaGeoMath.overviewCamera(
                     track.points.map { ($0.lat, $0.lng) },
-                    mapSize: mapView.bounds.size,
+                    mapSize: mapSize,
                     insets: cameraInsets,
                     margin: 40,
                     maxZoom: max(3.0, followZoom - 0.7)
                 )
-                mapView.setCenter(overview.center, zoomLevel: overview.zoom, direction: mapView.direction, animated: true)
+                lastProgrammaticCameraAt = CACurrentMediaTime()
+                driver.setCamera(center: overview.center, zoomLevel: overview.zoom, direction: driver.currentDirection, animated: true, completion: nil)
 
             case .zoomInToStart:
                 recenterUntil = 0
@@ -1131,7 +1180,8 @@ struct MapLibreView: UIViewRepresentable {
                     mapWidthPoints: visibleWidth
                 )
                 let center = SankaGeoMath.centerShowing(latitude: first.lat, longitude: first.lng, zoom: zoom, insets: cameraInsets)
-                mapView.setCenter(center, zoomLevel: zoom, direction: mapView.direction, animated: true)
+                lastProgrammaticCameraAt = CACurrentMediaTime()
+                driver.setCamera(center: center, zoomLevel: zoom, direction: driver.currentDirection, animated: true, completion: nil)
 
             case .recenterFollow:
                 let progress = MainActor.assumeIsolated { replay?.progress ?? 0 }
@@ -1142,12 +1192,13 @@ struct MapLibreView: UIViewRepresentable {
                     mapWidthPoints: visibleWidth
                 )
                 let center = SankaGeoMath.centerShowing(latitude: cur.lat, longitude: cur.lng, zoom: zoom, insets: cameraInsets)
-                recenterUntil = CACurrentMediaTime() + 0.34
-                mapView.setCenter(center, zoomLevel: zoom, direction: mapView.direction, animated: true) { [weak self] in
+                lastProgrammaticCameraAt = CACurrentMediaTime()
+                recenterUntil = lastProgrammaticCameraAt + 0.34
+                driver.setCamera(center: center, zoomLevel: zoom, direction: driver.currentDirection, animated: true) { [weak self] in
                     guard let self else { return }
                     self.recenterUntil = 0
                     MainActor.assumeIsolated {
-                        if let r = self.replay, r.active, r.follow, r.introStage == .none {
+                        if let r = self.replay, r.active, r.follow, !r.isInIntro {
                             r.push()
                         }
                     }
@@ -1167,27 +1218,29 @@ struct MapLibreView: UIViewRepresentable {
             return false
         }
 
-        /// Any manual zoom or manual scroll during replay cancels auto-follow until the Auto-Follow button is pressed again.
-        /// Ignores programmatic camera changes where MLNMapView retained a stale gesture bit from an interrupted drift.
-        func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+        func handleCameraWillChange(reason: MLNCameraChangeReason, activeContinuousGesture: Bool) {
             let userGestures: MLNCameraChangeReason = [
                 .gesturePan, .gesturePinch, .gestureZoomIn, .gestureZoomOut,
                 .gestureOneFingerZoom, .gestureRotate, .gestureTilt
             ]
-            let activeFinger = hasActiveContinuousGesture(mapView)
-            if activeFinger {
+            if activeContinuousGesture {
                 lastMapTouchAt = CACurrentMediaTime()
             }
-            guard activeFinger || (!reason.contains(.programmatic) && !reason.intersection(userGestures).isEmpty) else {
-                return
-            }
+            let isRealUserGesture = activeContinuousGesture ||
+                (!reason.intersection(userGestures).isEmpty && lastMapTouchAt > lastProgrammaticCameraAt)
+            guard isRealUserGesture else { return }
             onUserMoving?(true)
             guard let replay else { return }
             MainActor.assumeIsolated {
-                guard replay.active, activeFinger || self.lastMapTouchAt > replay.followActivatedAt else { return }
+                guard replay.active, activeContinuousGesture || self.lastMapTouchAt > replay.followActivatedAt else { return }
                 self.recenterUntil = 0
                 replay.cancelFollowFromUserGesture()
             }
+        }
+
+        /// Any manual zoom or manual scroll during replay cancels auto-follow until the Auto-Follow button is pressed again.
+        func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+            handleCameraWillChange(reason: reason, activeContinuousGesture: hasActiveContinuousGesture(mapView))
         }
 
         func mapViewRegionIsChanging(_ mapView: MLNMapView) {

@@ -268,6 +268,15 @@ fun MapLibreMapView(
         if (url != null && cached == null) AvatarImageCache.load(url)?.let { replayMarker.pin = draw(it) }
     }
 
+    fun visibleMapWidthDp(insets: MapCameraInsets): Double {
+        val rawPx = if (mapView.width > 0) mapView.width else context.resources.displayMetrics.widthPixels
+        return ((rawPx - insets.left - insets.right) / density).toDouble().coerceAtLeast(120.0)
+    }
+    fun visibleMapHeightDp(insets: MapCameraInsets): Double {
+        val rawPx = if (mapView.height > 0) mapView.height else context.resources.displayMetrics.heightPixels
+        return ((rawPx - insets.top - insets.bottom) / density).toDouble().coerceAtLeast(120.0)
+    }
+
     // Replay intro camera choreography: frame the whole path first, then zoom in so 200 m radius fills the map width.
     LaunchedEffect(replay?.introStage, replay?.introSeq, mapRef.value, styleReady.value) {
         val controller = replay ?: return@LaunchedEffect
@@ -279,8 +288,8 @@ fun MapLibreMapView(
                 recenterUntilMs.value = 0L
                 delay(40L)
                 val insets = latestInsets.value()
-                val visibleWidthDp = ((mapView.width - insets.left - insets.right) / density).toDouble().coerceAtLeast(120.0)
-                val visibleHeightDp = ((mapView.height - insets.top - insets.bottom) / density).toDouble().coerceAtLeast(120.0)
+                val visibleWidthDp = visibleMapWidthDp(insets)
+                val visibleHeightDp = visibleMapHeightDp(insets)
                 val startLat = track.points.firstOrNull()?.lat ?: return@LaunchedEffect
                 val followZoom = com.sanka.app.ui.history.zoomForRadiusWidth(
                     latitude = startLat,
@@ -308,7 +317,7 @@ fun MapLibreMapView(
                 recenterUntilMs.value = 0L
                 val first = track.frameAt(0f, withTrail = false) ?: return@LaunchedEffect
                 val insets = latestInsets.value()
-                val visibleWidthDp = ((mapView.width - insets.left - insets.right) / density).toDouble().coerceAtLeast(120.0)
+                val visibleWidthDp = visibleMapWidthDp(insets)
                 val zoom = com.sanka.app.ui.history.zoomForRadiusWidth(
                     latitude = first.lat,
                     radiusMeters = JourneyReplayController.FOLLOW_RADIUS_METERS,
@@ -322,7 +331,7 @@ fun MapLibreMapView(
                             .padding(insets.left.toDouble(), insets.top.toDouble(), insets.right.toDouble(), insets.bottom.toDouble())
                             .build()
                     ),
-                    550
+                    450
                 )
             }
             ReplayIntroStage.NONE -> Unit
@@ -332,13 +341,13 @@ fun MapLibreMapView(
     // Re-centering when the Auto-Follow button is pressed after manual pan/zoom.
     LaunchedEffect(replay?.recenterSeq, mapRef.value, styleReady.value) {
         val controller = replay ?: return@LaunchedEffect
-        if (controller.recenterSeq == 0 || !controller.follow || controller.introStage != ReplayIntroStage.NONE) return@LaunchedEffect
+        if (controller.recenterSeq == 0 || !controller.follow || controller.isInIntro) return@LaunchedEffect
         val map = mapRef.value ?: return@LaunchedEffect
         if (!styleReady.value) return@LaunchedEffect
         val track = controller.track ?: return@LaunchedEffect
         val cur = track.frameAt(controller.progress, withTrail = false) ?: return@LaunchedEffect
         val insets = latestInsets.value()
-        val visibleWidthDp = ((mapView.width - insets.left - insets.right) / density).toDouble().coerceAtLeast(120.0)
+        val visibleWidthDp = visibleMapWidthDp(insets)
         val zoom = com.sanka.app.ui.history.zoomForRadiusWidth(
             latitude = cur.lat,
             radiusMeters = JourneyReplayController.FOLLOW_RADIUS_METERS,
@@ -408,11 +417,17 @@ fun MapLibreMapView(
                     style.getSourceAs<GeoJsonSource>(SRC_REPLAY_CURRENT)?.setGeoJson(FeatureCollection.fromFeatures(current))
                 }
 
+                if (frame != null) {
+                    replayMarker.activity = SankaColors.activityBucket(frame.activity)
+                    replayMarker.speedKmh = (frame.speedMps * 3.6).roundToInt().takeIf { it >= 1 }
+                    replayAt.value = LatLng(frame.lat, frame.lng)
+                }
+
                 if (frame != null && follow && introStage == ReplayIntroStage.NONE &&
                     SystemClock.uptimeMillis() >= recenterDeadline
                 ) {
                     val insets = latestInsets.value()
-                    val visibleWidthDp = ((mapView.width - insets.left - insets.right) / density).toDouble().coerceAtLeast(120.0)
+                    val visibleWidthDp = visibleMapWidthDp(insets)
                     val activeZoom = com.sanka.app.ui.history.zoomForRadiusWidth(
                         latitude = frame.lat,
                         radiusMeters = JourneyReplayController.FOLLOW_RADIUS_METERS,
@@ -430,9 +445,6 @@ fun MapLibreMapView(
                 }
 
                 if (frame != null) {
-                    replayMarker.activity = SankaColors.activityBucket(frame.activity)
-                    replayMarker.speedKmh = (frame.speedMps * 3.6).roundToInt().takeIf { it >= 1 }
-                    replayAt.value = LatLng(frame.lat, frame.lng)
                     placeReplayMarker(map)
                     replayMarker.visibility = View.VISIBLE
                 } else {
@@ -451,9 +463,10 @@ fun MapLibreMapView(
         val target = cameraTarget ?: return@LaunchedEffect
         val map = mapRef.value ?: return@LaunchedEffect
         val activeReplay = latestReplay.value
-        if (activeReplay?.playing == true || (activeReplay != null && activeReplay.introStage != ReplayIntroStage.NONE)) {
-            return@LaunchedEffect
+        if (activeReplay?.active == true && (activeReplay.follow || activeReplay.isInIntro)) {
+            activeReplay.cancelFollowFromUserGesture()
         }
+        recenterUntilMs.value = 0L
         val insets = latestInsets.value()
         val position = CameraPosition.Builder()
             .target(LatLng(target.latitude, target.longitude))

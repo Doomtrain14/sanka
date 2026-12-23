@@ -1,5 +1,6 @@
 import CoreLocation
 import CoreTelephony
+import MapLibre
 import UIKit
 import XCTest
 @testable import Sanka
@@ -960,11 +961,11 @@ final class SankaTests: XCTestCase {
             place: nil
         )
         let replay = JourneyReplayController()
-        var commands: [ReplayCameraCommand] = []
-        replay.cameraSink = { cmd, _ in commands.append(cmd) }
-        replay.load(ReplayTrack.fromSegments([seg]))
+        let track = try! XCTUnwrap(ReplayTrack.fromSegments([seg]))
+        replay.load(track)
         XCTAssertFalse(replay.active)
-        XCTAssertEqual(replay.introStage, .none)
+        XCTAssertEqual(replay.introStage, .idle)
+        XCTAssertFalse(replay.isInIntro)
 
         // 200 m radius (400 m diameter) fills the visible map width in points.
         let z200 = SankaGeoMath.zoomForRadiusWidth(latitude: 14.555, radiusMeters: 200, mapWidthPoints: 390)
@@ -981,28 +982,114 @@ final class SankaTests: XCTestCase {
         )
         XCTAssertLessThan(wideOverview.zoom, z200 - 1.5)
 
+        // End-to-end Coordinator verification with non-nil optional `replay` (guards against Optional.none regressions).
+        final class SpyCameraDriver: MapCameraControlling {
+            var currentCenter = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+            var currentZoomLevel: Double = 10
+            var currentDirection: CLLocationDirection = 0
+            var viewSize = CGSize(width: 390, height: 844)
+            var moveCount = 0
+
+            func setCamera(
+                center: CLLocationCoordinate2D,
+                zoomLevel: Double,
+                direction: CLLocationDirection,
+                animated: Bool,
+                completion: (() -> Void)?
+            ) {
+                currentCenter = center
+                currentZoomLevel = zoomLevel
+                currentDirection = direction
+                moveCount += 1
+                completion?()
+            }
+        }
+
+        let driver = SpyCameraDriver()
+        var userMovedCount = 0
+        let coordinator = MapLibreView.Coordinator(onCameraIdleCenter: nil)
+        coordinator.replay = replay
+        coordinator.cameraInsets = UIEdgeInsets(top: 100, left: 0, bottom: 176, right: 0)
+        coordinator.onUserMoving = { if $0 { userMovedCount += 1 } }
+
+        // 1. Show Me, Show All, Member tap, and Off-screen indicator tap must all move the camera when replay is idle.
+        let showMe = CameraTarget(latitude: 14.5995, longitude: 120.9842, zoom: 15.8)
+        coordinator.applyCameraTarget(showMe, driver: driver)
+        XCTAssertEqual(driver.moveCount, 1)
+        XCTAssertEqual(driver.currentZoomLevel, 15.8, accuracy: 1e-6)
+        XCTAssertEqual(driver.currentCenter.longitude, 120.9842, accuracy: 1e-6)
+
+        // Stale MapLibre gesture bit on a programmatic move must NOT trigger onUserMoving (preserves centeredOnMe for Show All).
+        coordinator.handleCameraWillChange(reason: [.gesturePan, .programmatic], activeContinuousGesture: false)
+        XCTAssertEqual(userMovedCount, 0)
+
+        let showAll = CameraTarget(latitude: 14.5700, longitude: 121.0200, zoom: 12.4)
+        coordinator.applyCameraTarget(showAll, driver: driver)
+        XCTAssertEqual(driver.moveCount, 2)
+        XCTAssertEqual(driver.currentZoomLevel, 12.4, accuracy: 1e-6)
+
+        let focusMember = CameraTarget(latitude: 14.5540, longitude: 121.0240, zoom: 15.5)
+        coordinator.applyCameraTarget(focusMember, driver: driver)
+        XCTAssertEqual(driver.moveCount, 3)
+        XCTAssertEqual(driver.currentZoomLevel, 15.5, accuracy: 1e-6)
+
+        // 2. Starting replay runs overview -> zoomInToStart -> per-frame auto-follow at 200 m-radius width zoom.
+        replay.cameraSink = { [weak coordinator] cmd, trk in
+            coordinator?.applyReplayCamera(command: cmd, track: trk, driver: driver)
+        }
         replay.togglePlay()
         XCTAssertTrue(replay.playing)
         XCTAssertTrue(replay.active)
         XCTAssertTrue(replay.follow)
         XCTAssertEqual(replay.introStage, .overview)
+        XCTAssertTrue(replay.isInIntro)
 
         let tPlay = replay.followActivatedAt
         XCTAssertGreaterThan(tPlay, 0)
 
-        // Manual zoom or scroll cancels auto-follow and exits intro; pressing Auto-Follow activates it again with a fresh guard timestamp.
-        replay.cancelFollowFromUserGesture()
-        XCTAssertFalse(replay.follow)
-        XCTAssertEqual(replay.introStage, .none)
-        XCTAssertTrue(replay.playing)
+        coordinator.applyReplayCamera(command: .overview, track: track, driver: driver)
+        XCTAssertLessThan(driver.currentZoomLevel, z200 - 0.5)
+        coordinator.applyReplayCamera(command: .zoomInToStart, track: track, driver: driver)
+        XCTAssertEqual(driver.currentZoomLevel, SankaGeoMath.zoomForRadiusWidth(latitude: 14.554, radiusMeters: 200, mapWidthPoints: 390), accuracy: 1e-4)
 
+        // Exit intro and verify per-frame auto-follow tracks the moving member along the route.
+        replay.seek(0.0)
+        XCTAssertFalse(replay.isInIntro)
+        XCTAssertTrue(replay.follow)
+        let fStart = try! XCTUnwrap(track.frame(at: 0.0))
+        let fMid = try! XCTUnwrap(track.frame(at: 0.5))
+        let fEnd = try! XCTUnwrap(track.frame(at: 1.0))
+
+        coordinator.applyReplayFollowFrame(fStart, driver: driver)
+        let lon0 = driver.currentCenter.longitude
+        coordinator.applyReplayFollowFrame(fMid, driver: driver)
+        let lonMid = driver.currentCenter.longitude
+        XCTAssertGreaterThan(lonMid, lon0, "per-frame auto-follow must move the camera east with the member")
+
+        // 3. Manual pan/zoom cancels auto-follow; frames stop moving the camera until Auto-Follow is pressed again.
+        Thread.sleep(forTimeInterval: 0.005)
+        coordinator.lastMapTouchAt = CACurrentMediaTime()
+        coordinator.handleCameraWillChange(reason: [.gesturePinch], activeContinuousGesture: true)
+        XCTAssertFalse(replay.follow)
+
+        let movesBeforeManualPause = driver.moveCount
+        coordinator.applyReplayFollowFrame(fEnd, driver: driver)
+        XCTAssertEqual(driver.moveCount, movesBeforeManualPause, "camera must stay put while auto-follow is cancelled")
+
+        // 4. Pressing Auto-Follow re-centers at 200 m radius and resumes per-frame tracking.
+        Thread.sleep(forTimeInterval: 0.005)
+        replay.seek(0.5)
         replay.enableFollow()
         XCTAssertTrue(replay.follow)
-        XCTAssertGreaterThanOrEqual(replay.followActivatedAt, tPlay)
-        XCTAssertEqual(commands.last, .recenterFollow)
+        XCTAssertGreaterThan(replay.followActivatedAt, coordinator.lastMapTouchAt)
+        XCTAssertEqual(driver.currentCenter.longitude, 121.025, accuracy: 1e-3)
 
-        replay.seek(0.5)
-        XCTAssertEqual(replay.introStage, .none)
+        // Leftover coasting inertia from before enableFollow() must NOT cancel follow.
+        coordinator.handleCameraWillChange(reason: [.gesturePan, .programmatic], activeContinuousGesture: false)
+        XCTAssertTrue(replay.follow)
+
+        coordinator.applyReplayFollowFrame(fEnd, driver: driver)
+        XCTAssertEqual(driver.currentCenter.longitude, 121.026, accuracy: 1e-3)
 
         replay.stop()
         XCTAssertFalse(replay.playing)

@@ -149,7 +149,7 @@ struct MapHubView: View {
         let mapTop = safe.top + 60
         let mapBottom = geo.size.height + safe.top - height
         let visible = CGRect(x: 0, y: mapTop, width: geo.size.width + safe.leading + safe.trailing, height: max(0, mapBottom - mapTop))
-        let replayCompact = replayFocus || (vm.replay.playing && vm.selectedJourneyId != nil)
+        let replayCompact = replayFocus || vm.replay.isInIntro
         let targetSheetBottom = replayCompact ? playerHeight : hts.value(for: detent)
         let targetSafeBottom = replayCompact ? min(safe.bottom, 36) : safe.bottom
 
