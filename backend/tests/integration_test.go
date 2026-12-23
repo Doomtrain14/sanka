@@ -398,12 +398,12 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 			t.Fatal("delayed history upload replaced the requested fix")
 		}
 		exec(`UPDATE user_latest_locations SET recorded_at=NOW()-INTERVAL '30 seconds' WHERE user_id=$1`)
-		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '299 seconds' WHERE user_id=$1`)
+		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '89 seconds' WHERE user_id=$1`)
 		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, manual, http.StatusAccepted, nil)
 		if pending() != "" {
 			t.Fatal("cooldown ended early")
 		}
-		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '300 seconds' WHERE user_id=$1`)
+		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '90 seconds' WHERE user_id=$1`)
 		doJSON(t, ts.Client(), http.MethodPost, refresh, bobPair.AccessToken, manual, http.StatusAccepted, nil)
 		if check["request_id"] = pending(); check["request_id"] == "" {
 			t.Fatal("cooldown did not end")
@@ -428,7 +428,7 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		exec(`UPDATE users SET sharing_paused_until=NOW()+INTERVAL '10 minutes' WHERE id=$1`)
 		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusForbidden, nil)
 		exec(`UPDATE users SET sharing_paused_until=NULL WHERE id=$1`)
-		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '30 seconds' WHERE user_id=$1`)
+		exec(`UPDATE location_refresh_devices SET requested_at=NOW()-INTERVAL '2 minutes' WHERE user_id=$1`)
 		doJSON(t, ts.Client(), http.MethodPost, answer+"check", credential, check, http.StatusForbidden, nil)
 
 		// A missing location and two simultaneous viewers in different shared groups
@@ -449,7 +449,7 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		}
 		results := make(chan []locations.RefreshTarget, 2)
 		request := func(viewerID, groupID uuid.UUID) {
-			targets, err := locSvc.RequestRefresh(ctx, viewerID, groupID, nil, 2*time.Minute)
+			targets, err := locSvc.RequestRefresh(ctx, viewerID, groupID, nil, 2*time.Minute, false)
 			if err != nil {
 				t.Error(err)
 			}
