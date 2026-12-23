@@ -1222,13 +1222,11 @@
         return;
       }
 
-      const myID = state.me ? state.me.id : "";
       const focused = document.activeElement.dataset;
       const headings = `<div class="user-grid user-head" aria-hidden="true">
         <span>Account</span><span>Role &amp; status</span><span>Plan</span><span>Sign-in</span><span>App</span><span>Actions</span>
       </div>`;
       $("usersList").innerHTML = headings + filtered.map((u, idx) => {
-        const isSelf = u.id === myID;
         const avatarInner = u.avatar_url
           ? `<img src="${esc(u.avatar_url)}" alt="" />`
           : esc((u.display_name || u.username || "?").slice(0, 1).toUpperCase());
@@ -1250,8 +1248,8 @@
             <div class="badges" role="group" aria-label="Installed app version">${appBadge(u)}</div>
             <div class="actions">
               <button class="btn btn-sm btn-secondary" data-plan="${esc(u.id)}" aria-haspopup="dialog" aria-label="Manage plan for @${esc(u.username)}">Manage plan</button>
-              <button class="btn btn-sm btn-secondary" data-actions="${esc(u.id)}" aria-haspopup="dialog" aria-label="${isSelf ? "My actions" : "Actions"} for @${esc(u.username)}">
-                ${isSelf ? "My actions" : "Actions"}
+              <button class="btn btn-sm btn-secondary" data-actions="${esc(u.id)}" aria-haspopup="dialog"               aria-label="Actions for @${esc(u.username)}">
+                              Actions
               </button>
             </div>
           </div>
