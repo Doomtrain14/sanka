@@ -289,8 +289,7 @@ button svg, .btn svg { width: 16px; height: 16px; flex: none; }
     transform: translateY(-1px);
   }
   .btn-primary:active:not(:disabled), .btn-danger-solid:active:not(:disabled) { transform: scale(.975); }
-  .wordmark:hover img { transform: translateY(-2px) scale(1.06) rotate(-3deg); }
-  .brand-pin-hero:hover img { transform: translateY(-3px) scale(1.05); }
+  .wordmark:hover img, .brand-pin-hero:hover img { animation: pinHop .5s cubic-bezier(.34, 1.56, .64, 1) forwards; }
   a:not(.btn):hover { text-decoration: underline; }
 }
 .error-banner { font-weight: 550; font-size: .84rem; }
@@ -497,6 +496,13 @@ select.appearance:focus { box-shadow: 0 0 0 2px var(--focus-ring); }
 @keyframes formReveal {
   from { opacity: 0; transform: translate3d(0, 6px, 0); }
   to { opacity: 1; transform: none; }
+}
+/* Whole-pixel translate only: scaling/rotating the 1x bitmap logo resamples it and blurs. */
+@keyframes pinHop {
+  0% { transform: translateY(0); }
+  40% { transform: translateY(-4px); }
+  70% { transform: translateY(0); }
+  100% { transform: translateY(-2px); }
 }
 
 .reading h1 { margin-bottom: 14px; }
