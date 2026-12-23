@@ -74,6 +74,9 @@ def main() -> None:
 
     resize(light, 180).save(WEB / "apple-touch-icon.png")
     resize(mark, 64).save(WEB / "favicon-64.png")
+    # Exact-size supersampled marks for 1x screens, where the SVG's ~1px outline rasterizes jaggy.
+    for size in (26, 30, 34, 52):
+        resize(mark, size).save(WEB / f"sanka-mark-{size}.png")
 
 
 if __name__ == "__main__":
