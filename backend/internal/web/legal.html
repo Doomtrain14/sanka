@@ -4,15 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>{{.Title}} — Sanka</title>
-  <link rel="icon" type="image/png" href="/static/favicon-64.png?pin" />
-  <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg?pin" />
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?pin" />
-  <script src="/static/appearance.js"></script>
-  <link rel="stylesheet" href="/static/web.css?anim" />
+  <link rel="icon" type="image/png" href="/static/favicon-64.png?v={{.AssetVer}}" />
+  <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg?v={{.AssetVer}}" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{.AssetVer}}" />
+  <script src="/static/appearance.js?v={{.AssetVer}}"></script>
+  <link rel="stylesheet" href="/static/web.css?v={{.AssetVer}}" />
 </head>
 <body class="public-page">
+  <div class="ambient-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
   <header class="public-header">
-    <div class="wordmark"><img src="/static/sanka-mark.svg?pin" alt="" />Sanka</div>
+    <div class="wordmark"><img src="/static/sanka-mark.svg?v={{.AssetVer}}" alt="" />Sanka</div>
     <label class="appearance-wrap glass">
       <select class="appearance" aria-label="Appearance">
         <option value="system">System</option>

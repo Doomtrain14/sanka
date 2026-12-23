@@ -27,10 +27,25 @@ func TestPageAssets(t *testing.T) {
 				t.Fatal("page is missing shared appearance assets before first paint")
 			}
 			for _, match := range asset.FindAllStringSubmatch(body, -1) {
+				if !strings.Contains(match[1], "?v=") {
+					t.Errorf("asset URL missing content hash query param: %s", match[1])
+				}
 				resp := httptest.NewRecorder()
 				r.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, match[1], nil))
 				if resp.Code != http.StatusOK || resp.Body.Len() == 0 {
 					t.Errorf("missing embedded asset: %s", match[1])
+				}
+				etag := resp.Header().Get("ETag")
+				if etag == "" {
+					t.Errorf("missing ETag header for %s", match[1])
+				} else {
+					cond := httptest.NewRequest(http.MethodGet, match[1], nil)
+					cond.Header.Set("If-None-Match", etag)
+					reval := httptest.NewRecorder()
+					r.ServeHTTP(reval, cond)
+					if reval.Code != http.StatusNotModified {
+						t.Errorf("expected 304 Not Modified for %s, got %d", match[1], reval.Code)
+					}
 				}
 			}
 		})

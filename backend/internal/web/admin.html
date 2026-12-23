@@ -4,17 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Sanka Admin Console</title>
-  <link rel="icon" type="image/png" href="/static/favicon-64.png?pin" />
-  <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg?pin" />
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?pin" />
-  <script src="/static/appearance.js"></script>
-  <link rel="stylesheet" href="/static/web.css?anim" />
-  <link rel="stylesheet" href="/static/admin.css?anim" />
+  <link rel="icon" type="image/png" href="/static/favicon-64.png?v=__ASSET_VER__" />
+  <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg?v=__ASSET_VER__" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=__ASSET_VER__" />
+  <script src="/static/appearance.js?v=__ASSET_VER__"></script>
+  <link rel="stylesheet" href="/static/web.css?v=__ASSET_VER__" />
+  <link rel="stylesheet" href="/static/admin.css?v=__ASSET_VER__" />
 </head>
 <body>
+  <div class="ambient-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
   <section id="loginView" class="public-page">
     <header class="public-header">
-      <div class="wordmark"><img src="/static/sanka-mark.svg?pin" alt="" />Sanka</div>
+      <div class="wordmark"><img src="/static/sanka-mark.svg?v=__ASSET_VER__" alt="" />Sanka</div>
       <label class="appearance-wrap glass">
         <select class="appearance" aria-label="Appearance">
           <option value="system">System</option>
@@ -25,10 +26,10 @@
     </header>
     <main class="card auth-card">
       <header>
-        <div class="auth-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2c2.7 1.9 5.6 3 9 3.5V11c0 5-4.2 9-9 11-4.8-2-9-6-9-11V5.5C6.4 5 9.3 3.9 12 2Z"/><path d="m8.5 12 2.5 2.5 5-5"/>
-          </svg>
+        <div class="brand-pin-hero" aria-hidden="true">
+          <span class="radar-ring"></span>
+          <span class="radar-ring radar-ring-2"></span>
+          <img src="/static/sanka-mark.svg?v=__ASSET_VER__" alt="" />
         </div>
         <h1 id="authHeroHeading">Admin sign in</h1>
         <p id="loginServerText" class="muted" role="status">Connecting to Sanka...</p>
@@ -81,7 +82,7 @@
   </section>
   <div id="appView" class="app-shell hidden">
     <aside class="sidebar glass">
-      <div class="wordmark"><img src="/static/sanka-mark.svg?pin" alt="" />Sanka</div>
+      <div class="wordmark"><img src="/static/sanka-mark.svg?v=__ASSET_VER__" alt="" />Sanka</div>
       <nav class="nav-list" aria-label="Admin" id="sideNav">
         <button class="nav-btn active" data-tab="overview" aria-current="page">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>
@@ -114,7 +115,7 @@
     </aside>
     <div class="main-area">
       <header class="topbar glass">
-        <img class="mobile-mark" src="/static/sanka-mark.svg?pin" alt="Sanka" />
+        <img class="mobile-mark" src="/static/sanka-mark.svg?v=__ASSET_VER__" alt="Sanka" />
         <h1 id="pageTitle" tabindex="-1">Overview</h1>
         <button type="button" class="btn btn-sm btn-secondary" id="refreshBtn" aria-label="Refresh">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>
@@ -173,7 +174,7 @@
             </div>
             <div class="stat-cell">
               <div class="stat-label"><span class="stat-icon-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49"/></svg></span> Online Now</div>
-              <div class="stat-val" id="statOnlineWS">–</div>
+              <div class="stat-val"><span id="statOnlineWS">–</span><span class="live-dot hidden" id="onlineLiveDot" aria-hidden="true"></span></div>
               <div class="stat-sub">Live connections</div>
             </div>
             <div class="stat-cell">
@@ -265,7 +266,7 @@
           <div class="card">
             <div class="toolbar">
               <div class="split">
-                <input id="userSearch" type="search" aria-label="Search users" placeholder="Search name or @username" />
+                <input id="userSearch" type="search" aria-label="Search users" placeholder="Search name or @username (press /)" />
                 <button class="btn btn-primary" id="openCreateUserBtn" aria-haspopup="dialog">Create user</button>
               </div>
               <div class="chip-group" id="userFilters">
@@ -590,6 +591,17 @@
       dialog.querySelector(".modal-card").append(error);
       dialog.addEventListener("close", () => error.textContent = "");
       dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+      dialog.addEventListener("click", event => {
+        if (event.target === dialog) dialog.close();
+      });
+    });
+
+    document.addEventListener("keydown", event => {
+      if (event.key === "/" && state.tab === "users" && !document.querySelector("dialog[open]") &&
+          !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "")) {
+        event.preventDefault();
+        $("userSearch").focus();
+      }
     });
 
     function esc(str) {
@@ -788,17 +800,19 @@
     function renderSignupsChart(series) {
       const data = Array.isArray(series) && series.length ? series : [];
       const total = data.reduce((acc, d) => acc + (d.count || 0), 0);
-      $("chart14dTotal").textContent = `${total} total`;
+      const defaultPill = `${total} total`;
+      $("chart14dTotal").textContent = defaultPill;
       if (!data.length) {
-        $("signupsChart").innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);font-size:13.5px">No signup data yet.</div>`;
+        $("signupsChart").innerHTML = `<div style="padding:28px;text-align:center;color:var(--muted);font-size:13px">No signup data yet.</div>`;
         return;
       }
-      const W = 540, H = 206, padL = 36, padR = 30, padT = 18, padB = 36;
+      const W = 540, H = 192, padL = 34, padR = 26, padT = 16, padB = 32;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
       const maxVal = Math.max(4, ...data.map((d) => d.count || 0));
       const stepX = plotW / Math.max(1, data.length - 1);
-      const barW = Math.max(10, Math.min(22, (plotW / data.length) * 0.56));
+      const barW = Math.max(10, Math.min(20, (plotW / data.length) * 0.56));
+      const hitW = Math.max(barW + 6, stepX);
 
       const pts = data.map((d, i) => {
         const x = padL + i * stepX;
@@ -821,17 +835,18 @@
         const h = Math.max(2, (padT + plotH) - p.y);
         const label = p.date ? p.date.slice(5) : "";
         const showLabel = i === 0 || i === pts.length - 1 || (i % 3 === 0 && i < pts.length - 2);
-        const barDelay = (i * 28).toFixed(0);
-        const dotDelay = (i * 28 + 160).toFixed(0);
+        const barDelay = (i * 26).toFixed(0);
+        const dotDelay = (i * 26 + 140).toFixed(0);
         return `
-          <g>
-            <rect class="chart-bar-anim" style="animation-delay:${barDelay}ms" x="${(p.x - barW / 2).toFixed(1)}" y="${p.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="5" fill="var(--brand)" opacity="0.22">
+          <g class="chart-col" data-date="${esc(p.date)}" data-count="${p.count || 0}">
+            <rect x="${(p.x - hitW / 2).toFixed(1)}" y="${padT}" width="${hitW.toFixed(1)}" height="${plotH}" fill="transparent" />
+            <rect class="chart-bar-anim" style="animation-delay:${barDelay}ms" x="${(p.x - barW / 2).toFixed(1)}" y="${p.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="var(--brand)" opacity="0.24">
               <title>${esc(p.date)}: ${p.count} signup(s)</title>
             </rect>
-            <circle class="chart-dot-anim" style="animation-delay:${dotDelay}ms" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.6" fill="var(--brand)">
+            <circle class="chart-dot-anim" style="animation-delay:${dotDelay}ms" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.4" fill="var(--brand)">
               <title>${esc(p.date)}: ${p.count} signup(s)</title>
             </circle>
-            ${showLabel ? `<text class="${i % 6 && i !== pts.length - 1 ? "minor-label" : ""}" x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--muted)">${esc(label)}</text>` : ""}
+            ${showLabel ? `<text class="${i % 6 && i !== pts.length - 1 ? "minor-label" : ""}" x="${p.x.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--muted)">${esc(label)}</text>` : ""}
           </g>
         `;
       }).join("");
@@ -846,10 +861,20 @@
           </defs>
           ${gridLines}
           <path class="chart-area-anim" d="${areaPath}" fill="url(#sankaAreaGrad)" />
-          <path class="chart-line-anim" d="${linePath}" fill="none" stroke="var(--brand)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+          <path class="chart-line-anim" d="${linePath}" fill="none" stroke="var(--brand)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
           ${bars}
         </svg>
       `;
+      const svg = $("signupsChart").querySelector("svg");
+      svg.addEventListener("mouseover", e => {
+        const col = e.target.closest(".chart-col");
+        if (!col) return;
+        const c = Number(col.dataset.count) || 0;
+        $("chart14dTotal").textContent = `${col.dataset.date.slice(5)} · ${c} ${c === 1 ? "signup" : "signups"}`;
+      });
+      svg.addEventListener("mouseleave", () => {
+        $("chart14dTotal").textContent = defaultPill;
+      });
     }
 
     function renderPlansAndAuth(s) {
@@ -862,24 +887,24 @@
       const R = 46, C = 2 * Math.PI * R;
       const segs = [
         { label: "Free Plan", count: free, color: "#94A3B8" },
-        { label: "Sanka Pro", count: pro, color: "#4F46E5" },
-        { label: "Circle Pass", count: circle, color: "#8B5CF6" }
+        { label: "Sanka Pro", count: pro, color: "#2563EB" },
+        { label: "Circle Pass", count: circle, color: "#7C3AED" }
       ];
       let offset = 0;
       const arcs = segs.map((seg, i) => {
         const len = (seg.count / denom) * C;
         const dash = `${len.toFixed(1)} ${(C - len).toFixed(1)}`;
-        const el = `<circle class="donut-arc-anim" style="animation-delay:${i * 90}ms" cx="60" cy="60" r="${R}" fill="none" stroke="${seg.color}" stroke-width="14" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 60 60)" />`;
+        const el = `<circle class="donut-arc-anim" style="animation-delay:${i * 80}ms" cx="60" cy="60" r="${R}" fill="none" stroke="${seg.color}" stroke-width="13" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(1)}" />`;
         offset += len;
         return el;
       }).join("");
 
       $("plansDonutWrap").innerHTML = `
-        <svg width="120" height="120" viewBox="0 0 120 120" style="flex-shrink:0">
-          <circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--elevated)" stroke-width="14" />
+        <svg width="112" height="112" viewBox="0 0 120 120" style="flex-shrink:0">
+          <circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--elevated)" stroke-width="13" />
           ${arcs}
-          <text x="60" y="57" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="700">${total}</text>
-          <text x="60" y="72" text-anchor="middle" fill="var(--muted)" font-size="10.5" font-weight="600">USERS</text>
+          <text x="60" y="57" text-anchor="middle" fill="var(--text)" font-size="19" font-weight="700">${total}</text>
+          <text x="60" y="72" text-anchor="middle" fill="var(--muted)" font-size="10" font-weight="600">USERS</text>
         </svg>
         <div class="donut-legend">
           ${segs.map((seg) => {
@@ -894,8 +919,8 @@
       const pw = s.password_users || 0;
       const aDen = Math.max(1, apple + google + pw);
       const authSegs = [
-        { label: "Apple ID", count: apple, color: "#0D9488" },
-        { label: "Google", count: google, color: "#0284C7" },
+        { label: "Apple ID", count: apple, color: "#10B981" },
+        { label: "Google", count: google, color: "#2563EB" },
         { label: "Password", count: pw, color: "#64748B" }
       ];
       $("authMixLegend").innerHTML = authSegs.map((x) =>
@@ -926,13 +951,13 @@
               <th scope="col">Date &amp; time</th>
             </tr>
           </thead>
-          <tbody>${entries.map(entry => {
+          <tbody>${entries.map((entry, idx) => {
             const { action, actor_username, target_label, details, created_at } = entry;
             const event = action.replace(/[._]/g, " ").replace(/\boauth\b/g, "OAuth").replace(/^./, c => c.toUpperCase());
             const date = fmtDate(created_at);
             const time = date && new Date(created_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
             return `
-              <tr>
+              <tr style="--i:${Math.min(idx, 12)}">
                 <td><span class="pill ${actionPillClass(action)}" title="${esc(action)}">${esc(event || "—")}</span></td>
                 <td class="log-actor" data-label="Actor">@${esc(actor_username || "system")}</td>
                 <td class="log-target" data-label="Target">${esc(target_label || "—")}</td>
@@ -968,13 +993,9 @@
         el.textContent = String(next);
         return;
       }
-      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        el.textContent = String(next);
-        return;
-      }
       const from = isNaN(prev) ? 0 : prev;
       const start = performance.now();
-      const duration = 380;
+      const duration = 420;
       function frame(now) {
         const t = Math.min(1, (now - start) / duration);
         const eased = 1 - Math.pow(1 - t, 3);
@@ -998,7 +1019,9 @@
 
       animateStat($("statTotalUsers"), s.total_users ?? 0);
       $("statUsersSub").textContent = `${s.active_users ?? 0} active • +${s.new_users_7d ?? 0} last 7d`;
-      animateStat($("statOnlineWS"), ov.online_ws_users ?? 0);
+      const onlineWS = ov.online_ws_users ?? 0;
+      animateStat($("statOnlineWS"), onlineWS);
+      $("onlineLiveDot").classList.toggle("hidden", onlineWS <= 0);
       animateStat($("statSubs"), s.total_active_subs ?? 0);
       $("statSubsSub").textContent = `${s.pro_individual_subs ?? 0} Pro • ${s.pro_circle_subs ?? 0} Circle`;
       animateStat($("statGroups"), s.total_groups ?? 0);
@@ -1020,13 +1043,13 @@
         ["Sign in with Google", hasGoogle ? "Enabled" : "Disabled", hasGoogle ? "pill-ok" : "pill-muted", "Google OIDC JWKS"],
         ["Billing & Plans", ov.billing_enabled ? "Enabled" : "Unlimited", ov.billing_enabled ? "pill-indigo" : "pill-teal", ov.registration_mode === "open" ? "Open Cloud signup" : "Invite-only mode"]
       ];
-      $("healthGrid").innerHTML = healthItems.map(([name, badge, cls, desc]) => `
-        <div class="health-item">
+      $("healthGrid").innerHTML = healthItems.map(([name, badge, cls, desc], idx) => `
+        <div class="health-item" style="--i:${idx}">
           <div>
             <div class="h-name">${esc(name)}</div>
             <div class="h-desc">${esc(desc)}</div>
           </div>
-          <span class="pill ${cls}">${esc(badge)}</span>
+          <span class="pill ${cls}">${cls === "pill-ok" ? '<span class="live-dot" style="width:6px;height:6px" aria-hidden="true"></span>' : ""}${esc(badge)}</span>
         </div>
       `).join("");
 
@@ -1107,7 +1130,7 @@
       const headings = `<div class="user-grid user-head" aria-hidden="true">
         <span>Account</span><span>Role &amp; status</span><span>Plan</span><span>Sign-in</span><span>Actions</span>
       </div>`;
-      $("usersList").innerHTML = headings + filtered.map((u) => {
+      $("usersList").innerHTML = headings + filtered.map((u, idx) => {
         const isSelf = u.id === myID;
         const avatarInner = u.avatar_url
           ? `<img src="${esc(u.avatar_url)}" alt="" />`
@@ -1116,7 +1139,7 @@
         const status = u.is_active ? userBadge("active", "Active") : userBadge("suspended", "Suspended");
 
         return `
-          <div class="user-grid user-row">
+          <div class="user-grid user-row" style="--i:${Math.min(idx, 12)}">
             <div class="row-left">
               <div class="avatar" style="background:${esc(u.avatar_color || "#0D9488")}">${avatarInner}</div>
               <div class="row-info">
@@ -1172,9 +1195,17 @@
       const path = `/api/v1/admin/users/${encodeURIComponent(user.id)}`;
       $("actionTitle").textContent = target;
       $("actionItems").replaceChildren();
-      function addAction(label, run, danger = false) {
+      const actionIcons = {
+        edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z",
+        key: "M14 4a6 6 0 1 1-2 10l-2 2v2H7v3H3v-4l7-7a6 6 0 0 1 4-6ZM17 8h.1",
+        shield: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6",
+        ban: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M5 5l14 14",
+        check: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7.5 12l3 3 6-6",
+        trash: "M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M10 11v6M14 11v6"
+      };
+      function addAction(label, icon, run, danger = false) {
         const item = document.createElement("button");
-        item.textContent = label;
+        item.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${actionIcons[icon]}"/></svg><span>${esc(label)}</span>`;
         if (danger) item.className = "err";
         item.addEventListener("click", () => {
           $("actionMenu").close();
@@ -1182,23 +1213,23 @@
         });
         $("actionItems").append(item);
       }
-      addAction("Change display name", () => openEditNameModal(user.id));
-      addAction("Reset password", () => openResetPwModal(user.id));
+      addAction("Change display name", "edit", () => openEditNameModal(user.id));
+      addAction("Reset password", "key", () => openResetPwModal(user.id));
       if (user.id !== state.me.id) {
         const admin = user.role === "admin";
         const roleLabel = admin ? "Remove admin role" : "Promote to admin";
-        addAction(roleLabel, () => confirmAction(`${roleLabel}?`,
+        addAction(roleLabel, "shield", () => confirmAction(`${roleLabel}?`,
           `${target} will ${admin ? "lose" : "gain"} access to the admin console.`, roleLabel, async () => {
             await api("PATCH", path, { role: admin ? "member" : "admin" });
             return `Role updated for ${target}`;
           }));
         const activeLabel = user.is_active ? "Suspend account" : "Reactivate account";
-        addAction(activeLabel, () => confirmAction(`${activeLabel}?`,
+        addAction(activeLabel, user.is_active ? "ban" : "check", () => confirmAction(`${activeLabel}?`,
           `${target} will ${user.is_active ? "lose access to Sanka" : "be able to sign in again"}.`, activeLabel, async () => {
             await api("PATCH", path, { is_active: !user.is_active });
             return user.is_active ? "Account suspended" : "Account reactivated";
           }), user.is_active);
-        addAction("Delete account", () => openDeleteModal(user.id), true);
+        addAction("Delete account", "trash", () => openDeleteModal(user.id), true);
       }
       $("actionMenu").showModal();
     });
@@ -1215,7 +1246,7 @@
         return;
       }
       const now = Date.now();
-      $("invitesList").innerHTML = state.invites.map((inv) => {
+      $("invitesList").innerHTML = state.invites.map((inv, idx) => {
         const expired = new Date(inv.expires_at).getTime() <= now;
         const usedUp = inv.use_count >= inv.max_uses;
         let badge = `<span class="pill pill-ok">Active</span>`;
@@ -1225,7 +1256,7 @@
 
         const canRevoke = isActiveInvite(inv);
         return `
-          <div class="row-card">
+          <div class="row-card" style="--i:${Math.min(idx, 12)}">
             <div class="row-info">
               <div class="row-title">
                 <span style="font-family:ui-monospace,monospace">${esc(inv.short_code)}</span>
@@ -1255,7 +1286,7 @@
       const button = event.target.closest("button");
       if (!button) return;
       const invite = state.invites.find(inv => inv.id === button.parentElement.dataset.invite);
-      if (button.dataset.action === "copy") return copyText(invite.short_code, "Short code copied");
+      if (button.dataset.action === "copy") return copyText(invite.short_code, "Short code copied", button);
       const revoke = button.dataset.action === "revoke";
       const label = revoke ? "Revoke invite" : "Delete invite";
       const path = `/api/v1/admin/invites/${encodeURIComponent(invite.id)}`;
@@ -1324,13 +1355,24 @@
     }
 
     $("endpointsTable").addEventListener("click", event => {
-      if (event.target.dataset.copy) copyText(event.target.dataset.copy, "Copied");
+      const btn = event.target.closest("[data-copy]");
+      if (btn) copyText(btn.dataset.copy, "Copied", btn);
     });
 
-    async function copyText(text, label) {
+    async function copyText(text, label, btn) {
       try {
         await navigator.clipboard.writeText(text);
         showToast(label);
+        if (btn && !btn.dataset.origLabel) {
+          btn.dataset.origLabel = btn.textContent;
+          btn.textContent = "✓ Copied";
+          btn.classList.add("is-copied");
+          setTimeout(() => {
+            btn.textContent = btn.dataset.origLabel;
+            delete btn.dataset.origLabel;
+            btn.classList.remove("is-copied");
+          }, 1600);
+        }
       } catch {
         showToast("Clipboard unavailable. Select the text and copy it manually.", true);
       }
@@ -1427,8 +1469,8 @@
       }
     });
 
-    $("copyInvURLBtn").addEventListener("click", () => state.lastInvite && copyText(state.lastInvite.invite_url, "Invite URL copied"));
-    $("copyInvCodeBtn").addEventListener("click", () => state.lastInvite && copyText(state.lastInvite.short_code, "Short code copied"));
+    $("copyInvURLBtn").addEventListener("click", (e) => state.lastInvite && copyText(state.lastInvite.invite_url, "Invite URL copied", e.currentTarget));
+    $("copyInvCodeBtn").addEventListener("click", (e) => state.lastInvite && copyText(state.lastInvite.short_code, "Short code copied", e.currentTarget));
 
     $("userSearch").addEventListener("input", (e) => {
       state.userQuery = e.target.value;
