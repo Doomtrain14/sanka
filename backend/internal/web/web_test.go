@@ -104,7 +104,12 @@ func TestLandingPage(t *testing.T) {
 			}
 		}
 
-		for _, shot := range []string{"/static/screen-ios.webp", "/static/screen-android.webp"} {
+		for _, shot := range []string{
+			"/static/screen-ios-1x.webp",
+			"/static/screen-ios.webp",
+			"/static/screen-android-1x.webp",
+			"/static/screen-android.webp",
+		} {
 			imgRec := httptest.NewRecorder()
 			r.ServeHTTP(imgRec, httptest.NewRequest(http.MethodGet, shot, nil))
 			if imgRec.Code != http.StatusOK || imgRec.Body.Len() == 0 {
