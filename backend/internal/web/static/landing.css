@@ -665,12 +665,38 @@ html:has(.landing-page) {
 
 /* Animated Route & Journey Replay Card */
 .route-viz {
+  --rm-land: #eef3f9;
+  --rm-park: #cfead8;
+  --rm-block: #dfe8f3;
+  --rm-water: #bfe0fa;
+  --rm-water-edge: #9fc9ef;
+  --rm-minor: #f9fbfe;
+  --rm-road: #ffffff;
+  --rm-road-edge: #d2deec;
+  --rm-arterial: #fff6dc;
+  --rm-arterial-edge: #e7cfa0;
+  --rm-casing: #ffffff;
+  --rm-label: #60758f;
   display: grid;
   gap: 10px;
   padding: 14px 15px;
   border-radius: 16px;
   background: var(--elevated);
   border: 1px solid var(--border);
+}
+[data-theme="dark"] .route-viz {
+  --rm-land: #0f1b2e;
+  --rm-park: #122d27;
+  --rm-block: #16263f;
+  --rm-water: #153152;
+  --rm-water-edge: #1c406a;
+  --rm-minor: #1d2e48;
+  --rm-road: #243857;
+  --rm-road-edge: #18273e;
+  --rm-arterial: #2d4366;
+  --rm-arterial-edge: #1d2e4a;
+  --rm-casing: #0f1b2e;
+  --rm-label: #88a1c0;
 }
 
 .route-viz-head {
@@ -697,11 +723,17 @@ html:has(.landing-page) {
   width: 100%;
   height: auto;
   display: block;
-  color: var(--text);
+  border-radius: 14px;
+  border: 1px solid var(--border);
+}
+.route-labels {
+  fill: var(--rm-label);
+  letter-spacing: .01em;
+  user-select: none;
 }
 
 .route-walk {
-  animation: dashFlow 1.4s linear infinite;
+  animation: dashFlow 1.25s linear infinite;
 }
 
 .activity-legend {

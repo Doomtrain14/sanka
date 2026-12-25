@@ -237,48 +237,92 @@
           Sanka uses native motion sensors on iOS and Android to separate walks, runs, drives, and stops into clean journeys named after your Bubbles and nearby places.
         </p>
 
-        <div class="route-viz" aria-label="Animated journey replay route illustration">
+        <div class="route-viz" aria-label="Animated journey replay route on street map">
           <div class="route-viz-head">
-            <span class="route-title">Home &rarr; Bonifacio High Street</span>
+            <span class="route-title">Ayala Triangle &rarr; Bonifacio High Street</span>
             <span class="route-pill">Time-lapse replay</span>
           </div>
-          <svg class="route-svg" viewBox="0 0 420 132" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Color-coded walk and drive route with stop pin and animated traveler beacon">
+          <svg class="route-svg" viewBox="0 0 460 196" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Street map showing color-coded walking and driving paths following real roads with a stop pin and animated live beacon">
             <defs>
-              <linearGradient id="routeBg" x1="0" y1="0" x2="420" y2="132" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="currentColor" stop-opacity="0.06"/>
-                <stop offset="100%" stop-color="currentColor" stop-opacity="0.02"/>
-              </linearGradient>
-              <path id="fullJourneyPath" d="M 30 98 C 68 96, 86 64, 128 60 C 186 54, 212 96, 268 74 C 316 56, 344 36, 388 34"/>
+              <clipPath id="routeMapClip">
+                <rect width="460" height="196" rx="14"/>
+              </clipPath>
+              <!-- Shared street centerlines so the animated route tracks the exact road geometry -->
+              <path id="roadWalk" d="M 16 150 L 80 150 Q 92 150 97 139 L 116 98 L 146 32"/>
+              <path id="roadArterial" d="M -8 148 L 116 98 L 186 70 Q 198 65 209 73 L 280 118 Q 292 126 303 117 L 365 65 Q 374 58 386 58 L 470 58"/>
+              <path id="roadSecondary" d="M 38 -8 L 80 150 L 94 206 M 160 -8 L 186 70 L 228 206 M -8 66 L 116 98 L 266 196 M 242 -8 L 292 122 L 324 206 M 342 -8 L 365 65 L 404 206 M 116 98 L 154 206 M 280 118 L 470 156"/>
+              <path id="roadMinor" d="M 60 36 L 166 10 M 22 108 L 178 156 M 196 34 L 348 16 M 220 82 L 336 44 M 332 104 L 468 96 M 388 18 L 440 160"/>
+              <path id="segWalk" d="M 36 150 L 80 150 Q 92 150 97 139 L 116 98"/>
+              <path id="segDrive" d="M 116 98 L 186 70 Q 198 65 209 73 L 280 118 Q 292 126 303 117 L 365 65 Q 374 58 386 58 L 416 58"/>
+              <path id="fullJourneyPath" d="M 36 150 L 80 150 Q 92 150 97 139 L 116 98 L 186 70 Q 198 65 209 73 L 280 118 Q 292 126 303 117 L 365 65 Q 374 58 386 58 L 416 58"/>
             </defs>
-            <rect width="420" height="132" rx="14" fill="url(#routeBg)"/>
-            <g stroke="currentColor" stroke-opacity="0.08" stroke-width="1">
-              <path d="M 0 36 H 420 M 0 72 H 420 M 0 108 H 420"/>
-              <path d="M 76 0 V 132 M 168 0 V 132 M 260 0 V 132 M 352 0 V 132"/>
-            </g>
-            <!-- Soft halo -->
-            <path d="M 128 60 C 186 54, 212 96, 268 74 C 316 56, 344 36, 388 34" stroke="#6366F1" stroke-opacity="0.2" stroke-width="14" stroke-linecap="round"/>
-            <!-- Walk segment (emerald animated dash) -->
-            <path class="route-walk" d="M 30 98 C 68 96, 86 64, 128 60" stroke="#10B981" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="8 7"/>
-            <!-- Drive segment (indigo) -->
-            <path class="route-drive" d="M 128 60 C 186 54, 212 96, 268 74 C 316 56, 344 36, 388 34" stroke="#6366F1" stroke-width="5" stroke-linecap="round"/>
-            <!-- Start marker -->
-            <circle cx="30" cy="98" r="8" fill="#10B981" stroke="#FFFFFF" stroke-width="3"/>
-            <!-- Dwell stop marker -->
-            <g transform="translate(128, 60)">
-              <circle r="11" fill="#64748B" stroke="#FFFFFF" stroke-width="2.5"/>
-              <rect x="-3.5" y="-4" width="2.4" height="8" rx="1" fill="#FFFFFF"/>
-              <rect x="1.1" y="-4" width="2.4" height="8" rx="1" fill="#FFFFFF"/>
-            </g>
-            <!-- Destination bubble -->
-            <circle cx="388" cy="34" r="18" fill="#F1403C" fill-opacity="0.14" stroke="#F1403C" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 3"/>
-            <circle cx="388" cy="34" r="7" fill="#F1403C" stroke="#FFFFFF" stroke-width="2.5"/>
-            <!-- Moving replay marker -->
-            <g class="route-traveler">
-              <circle r="11" fill="#2563EB" fill-opacity="0.22"/>
-              <circle r="6" fill="#2563EB" stroke="#FFFFFF" stroke-width="2.2"/>
-              <animateMotion dur="5.8s" repeatCount="indefinite" keyTimes="0;0.9;1" keyPoints="0;1;1" calcMode="linear">
-                <mpath href="#fullJourneyPath"/>
-              </animateMotion>
+            <g clip-path="url(#routeMapClip)">
+              <!-- Base land canvas -->
+              <rect width="460" height="196" fill="var(--rm-land)"/>
+              <!-- Parks & green spaces -->
+              <path d="M 14 114 L 74 128 L 84 166 L 20 176 Z" fill="var(--rm-park)"/>
+              <path d="M 254 24 L 332 14 L 348 56 L 284 74 Z" fill="var(--rm-park)"/>
+              <path d="M 382 40 L 448 38 L 452 78 L 382 78 Z" fill="var(--rm-park)"/>
+              <path d="M 144 148 L 210 132 L 222 182 L 154 190 Z" fill="var(--rm-park)" opacity=".75"/>
+              <!-- Urban building footprints -->
+              <g fill="var(--rm-block)">
+                <rect x="64" y="20" width="38" height="24" rx="4" transform="rotate(-14 64 20)"/>
+                <rect x="114" y="18" width="30" height="22" rx="4" transform="rotate(-14 114 18)"/>
+                <rect x="134" y="114" width="36" height="22" rx="4" transform="rotate(24 134 114)"/>
+                <rect x="202" y="24" width="38" height="24" rx="4" transform="rotate(-10 202 24)"/>
+                <rect x="210" y="96" width="34" height="20" rx="4" transform="rotate(32 210 96)"/>
+                <rect x="310" y="128" width="44" height="24" rx="4" transform="rotate(14 310 128)"/>
+                <rect x="394" y="96" width="36" height="26" rx="4" transform="rotate(8 394 96)"/>
+                <rect x="20" y="42" width="28" height="22" rx="4" transform="rotate(16 20 42)"/>
+              </g>
+              <!-- Creek / river crossing under Kalayaan bridge -->
+              <path d="M 224 -12 C 234 46, 260 72, 250 116 C 242 152, 258 176, 278 210" stroke="var(--rm-water-edge)" stroke-width="22" stroke-linecap="round"/>
+              <path d="M 224 -12 C 234 46, 260 72, 250 116 C 242 152, 258 176, 278 210" stroke="var(--rm-water)" stroke-width="18" stroke-linecap="round"/>
+              <!-- Minor streets -->
+              <use href="#roadMinor" stroke="var(--rm-minor)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Secondary streets with casing -->
+              <use href="#roadSecondary" stroke="var(--rm-road-edge)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+              <use href="#roadSecondary" stroke="var(--rm-road)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Walk road (footpath + Paseo de Roxas) -->
+              <use href="#roadWalk" stroke="var(--rm-road-edge)" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <use href="#roadWalk" stroke="var(--rm-road)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Main arterial (Ayala Ave -> Kalayaan -> 5th Ave -> High St) -->
+              <use href="#roadArterial" stroke="var(--rm-arterial-edge)" stroke-width="13.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <use href="#roadArterial" stroke="var(--rm-arterial)" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Subtle map labels -->
+              <g class="route-labels" font-family="Outfit, sans-serif" font-size="8.5" font-weight="600">
+                <text x="26" y="168">Ayala Triangle</text>
+                <text x="128" y="64" transform="rotate(-22 128 64)">Ayala Ave</text>
+                <text x="220" y="96" transform="rotate(32 220 96)">Kalayaan Ave</text>
+                <text x="320" y="114" transform="rotate(-38 320 114)">5th Ave</text>
+                <text x="382" y="34">High Street</text>
+              </g>
+              <!-- Route casing + indigo glow directly on the road centerlines -->
+              <use href="#segDrive" stroke="#6366F1" stroke-opacity="0.24" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+              <use href="#fullJourneyPath" stroke="var(--rm-casing)" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Walk segment (emerald animated dash along footpath + Paseo de Roxas) -->
+              <use href="#segWalk" class="route-walk" stroke="#10B981" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6"/>
+              <!-- Drive segment (indigo solid along Ayala -> Kalayaan -> 5th Ave -> High Street) -->
+              <use href="#segDrive" stroke="#6366F1" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Start marker -->
+              <circle cx="36" cy="150" r="7" fill="#10B981" stroke="#FFFFFF" stroke-width="2.5"/>
+              <!-- Dwell stop marker at Paseo / Ayala intersection -->
+              <g transform="translate(116, 98)">
+                <circle r="10.5" fill="#64748B" stroke="#FFFFFF" stroke-width="2.5"/>
+                <rect x="-3.2" y="-3.8" width="2.2" height="7.6" rx="1" fill="#FFFFFF"/>
+                <rect x="1" y="-3.8" width="2.2" height="7.6" rx="1" fill="#FFFFFF"/>
+              </g>
+              <!-- Destination Smart Bubble geofence -->
+              <circle cx="416" cy="58" r="20" fill="#F1403C" fill-opacity="0.15" stroke="#F1403C" stroke-opacity="0.6" stroke-width="1.5" stroke-dasharray="4 3"/>
+              <circle cx="416" cy="58" r="6.5" fill="#F1403C" stroke="#FFFFFF" stroke-width="2.5"/>
+              <!-- Animated live traveler beacon walking, pausing at stop, then driving along roads -->
+              <g class="route-traveler">
+                <circle r="11.5" fill="#2563EB" fill-opacity="0.24"/>
+                <circle r="5.8" fill="#2563EB" stroke="#FFFFFF" stroke-width="2.2"/>
+                <animateMotion dur="7.6s" repeatCount="indefinite" keyPoints="0;0.245;0.245;1;1" keyTimes="0;0.27;0.39;0.90;1" calcMode="linear">
+                  <mpath href="#fullJourneyPath"/>
+                </animateMotion>
+              </g>
             </g>
           </svg>
           <div class="activity-legend">

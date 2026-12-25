@@ -1195,15 +1195,10 @@
 
     const badgeIcons = {
       admin: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6",
-      member: "M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2",
-      active: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7.5 12l3 3 6-6",
       suspended: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M5 5l14 14",
-      free: "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
       pro: "M12 2l3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5L7 14.5l-5-5 7-1Z",
       circle: "M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M1 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 4a4 4 0 0 1 0 8M18 15q5 0 5 6",
-      password: "M14 4a6 6 0 1 1-2 10l-2 2v2H7v3H3v-4l7-7a6 6 0 0 1 4-6ZM17 8h.1",
-      signin: "M13 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6M3 12h12M10 7l5 5-5 5",
-      app: "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18h2"
+      outdated: "M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0ZM12 9v4M12 17h.01"
     };
 
     function userBadge(kind, label, extraClass = "", title = "") {
@@ -1223,12 +1218,14 @@
     }
 
     function appBadge(u) {
-      if (!u.app_version) return `<span class="muted" title="No app sign-in reported yet">—</span>`;
+      if (!u.app_version) return `<span class="cell-quiet cell-quiet-empty" title="No app sign-in reported yet">—</span>`;
       const latest = state.overview?.version || "";
       const outdated = latest && compareVersions(u.app_version, latest) < 0;
-      const title = outdated ? `Older than server v${latest}` : "Up to date";
-      return userBadge("app", u.app_platform ? `${u.app_platform} ${u.app_version}` : `v${u.app_version}`,
-        outdated ? "is-outdated" : "", title);
+      const label = u.app_platform ? `${u.app_platform} ${u.app_version}` : `v${u.app_version}`;
+      if (outdated) {
+        return userBadge("outdated", label, "badge-app", `Outdated — older than server v${latest}`);
+      }
+      return `<span class="cell-quiet cell-app" title="Up to date">${esc(label)}</span>`;
     }
 
     // Plays the one-shot row entrance only when the list's underlying data changes.
@@ -1255,7 +1252,7 @@
 
     function subBadge(u) {
       const circle = u.subscription_tier === "pro_circle";
-      if (!circle && u.subscription_tier !== "pro_individual") return userBadge("free", "Free");
+      if (!circle && u.subscription_tier !== "pro_individual") return `<span class="cell-quiet">Free</span>`;
       const manual = u.subscription_provider === "manual" ? " Manual" : "";
       const name = circle ? userBadge("circle", "Circle Pass" + manual) : userBadge("pro", "Pro" + manual);
       const info = [];
@@ -1264,10 +1261,11 @@
     }
 
     function providerBadges(u) {
-      return (u.auth_providers || []).map(provider => {
-        if (provider === "password") return userBadge("password", "Password");
-        return userBadge("signin", provider.replace(/^./, c => c.toUpperCase()));
-      }).join("") || "—";
+      const names = (u.auth_providers || []).map(provider =>
+        provider === "password" ? "Password" : provider.replace(/^./, c => c.toUpperCase())
+      );
+      if (!names.length) return `<span class="cell-quiet cell-quiet-empty">—</span>`;
+      return `<span class="cell-quiet">${esc(names.join(" · "))}</span>`;
     }
 
     function renderUsers() {
@@ -1294,8 +1292,10 @@
         const avatarInner = u.avatar_url
           ? `<img src="${esc(u.avatar_url)}" alt="" />`
           : esc((u.display_name || u.username || "?").slice(0, 1).toUpperCase());
-        const role = u.role === "admin" ? userBadge("admin", "Admin") : userBadge("member", "Member");
-        const status = u.is_active ? userBadge("active", "Active") : userBadge("suspended", "Suspended");
+        const flags = [];
+        if (u.role === "admin") flags.push(userBadge("admin", "Admin"));
+        if (!u.is_active) flags.push(userBadge("suspended", "Suspended"));
+        const statusCell = flags.length ? flags.join("") : `<span class="cell-quiet cell-quiet-empty" aria-label="Active member">—</span>`;
 
         return `
           <div class="user-grid user-row" style="--i:${Math.min(idx, 12)}">
@@ -1306,7 +1306,7 @@
                 <div class="row-meta">Joined ${esc(fmtDate(u.created_at))}</div>
               </div>
             </div>
-            <div class="badges" role="group" aria-label="Role and status">${role}${status}</div>
+            <div class="badges" role="group" aria-label="Role and status">${statusCell}</div>
             <div class="badges" role="group" aria-label="Plan">${subBadge(u)}</div>
             <div class="badges" role="group" aria-label="Sign-in">${providerBadges(u)}</div>
             <div class="badges" role="group" aria-label="Installed app version">${appBadge(u)}</div>

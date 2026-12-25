@@ -172,6 +172,33 @@ func TestLandingPage(t *testing.T) {
 		}
 	})
 
+	t.Run("admin users list flags only exceptions with distinct outdated badge", func(t *testing.T) {
+		r := chi.NewRouter()
+		RegisterRoutes(r, Options{})
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin", nil))
+		body := rec.Body.String()
+		for _, want := range []string{
+			`userBadge("admin", "Admin")`,
+			`userBadge("suspended", "Suspended")`,
+			`userBadge("outdated", label`,
+			`cell-quiet`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("/admin missing expected exception-badge logic %q", want)
+			}
+		}
+		for _, forbid := range []string{
+			`userBadge("member", "Member")`,
+			`userBadge("active", "Active")`,
+			`userBadge("free", "Free")`,
+		} {
+			if strings.Contains(body, forbid) {
+				t.Errorf("/admin should not render default-state badge %q", forbid)
+			}
+		}
+	})
+
 	t.Run("unsafe store URLs fall back to coming soon", func(t *testing.T) {
 		r := chi.NewRouter()
 		RegisterRoutes(r, Options{
