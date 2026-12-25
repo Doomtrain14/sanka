@@ -184,8 +184,8 @@ func TestLandingPage(t *testing.T) {
 		if strings.Contains(body, "javascript:") || strings.Contains(body, `href="none"`) {
 			t.Fatalf("unsafe store URL leaked into rendered HTML")
 		}
-		if strings.Count(body, `aria-disabled="true"`) != 2 {
-			t.Errorf("expected both store buttons disabled when URLs are invalid")
+		if strings.Contains(body, "store-btn-active") || strings.Count(body, `aria-disabled="true"`) != 4 {
+			t.Errorf("expected all hero and CTA store buttons disabled when URLs are invalid")
 		}
 	})
 }
