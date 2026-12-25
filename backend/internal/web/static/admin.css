@@ -43,7 +43,6 @@ select:not(.appearance), .select-btn:not(.appearance) { padding: 0 28px 0 10px; 
   overflow: auto;
   height: calc(100dvh - 2 * var(--gap));
   padding: 16px 10px;
-  animation: fadeUp .42s cubic-bezier(.22, 1, .36, 1) both;
 }
 .sidebar .wordmark { padding: 0 10px 20px; font-size: 1.24rem; }
 .sidebar .wordmark img { width: 30px; height: 30px; }
@@ -68,7 +67,7 @@ select:not(.appearance), .select-btn:not(.appearance) { padding: 0 28px 0 10px; 
   text-align: left;
   position: relative;
 }
-.nav-btn svg { width: 16px; height: 16px; transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), color .16s ease; }
+.nav-btn svg { width: 16px; height: 16px; transition: color .16s ease; }
 .nav-btn.active, .filter-chip.active {
   background: var(--tint);
   color: var(--brand);
@@ -84,7 +83,6 @@ select:not(.appearance), .select-btn:not(.appearance) { padding: 0 28px 0 10px; 
   width: 3px;
   border-radius: 3px;
   background: var(--brand);
-  animation: dotPop .24s cubic-bezier(.34, 1.56, .64, 1) both;
 }
 .nav-badge {
   padding: 1px 7px;
@@ -94,7 +92,7 @@ select:not(.appearance), .select-btn:not(.appearance) { padding: 0 28px 0 10px; 
   font-weight: 600;
   border-radius: 999px;
   margin-left: auto;
-  transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), background-color .16s ease;
+  transition: background-color .16s ease;
 }
 .nav-btn.active .nav-badge { background: rgb(37 99 235 / 14%); color: var(--brand); border-color: transparent; }
 
@@ -107,7 +105,6 @@ select:not(.appearance), .select-btn:not(.appearance) { padding: 0 28px 0 10px; 
   z-index: 3;
   padding: 8px 14px;
   margin-bottom: var(--gap);
-  animation: fadeDown .38s cubic-bezier(.22, 1, .36, 1) .03s both;
 }
 #refreshBtn:disabled svg { animation: spin .72s linear infinite; }
 .topbar h1 { margin-right: auto; font-size: 1.18rem; outline: none; }
@@ -189,38 +186,15 @@ select:not(.appearance), .select-btn:not(.appearance) { padding: 0 28px 0 10px; 
 }
 .invite-result:not([hidden]) { animation: formReveal .22s cubic-bezier(.22, 1, .36, 1) both; }
 
-/* Entrances run once per data change or first tab visit (classes are removed by JS afterwards),
-   never on routine tab switches; transform/opacity only with backwards fill so hover transforms keep working. */
+/* List updates animate once when underlying rows change. */
 .rows-fresh > .user-row, .rows-fresh > .row-card, .rows-fresh tbody tr {
-  animation: rowIn .3s cubic-bezier(.22, 1, .36, 1) backwards;
-  animation-delay: calc(var(--i, 0) * 22ms);
+  animation: rowIn .24s cubic-bezier(.22, 1, .36, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 16ms);
 }
-.tab-panel.is-entering > *, .tab-panel.is-entering .stat-cell {
-  animation: fadeUp .4s cubic-bezier(.22, 1, .36, 1) backwards;
-  animation-delay: calc(var(--d, 5) * 50ms);
-}
-.tab-panel.is-entering .stat-cell { animation-delay: calc(60ms + var(--d, 5) * 35ms); }
-.nav-list > .nav-btn { animation: fadeUp .36s cubic-bezier(.22, 1, .36, 1) backwards; animation-delay: calc(80ms + var(--d, 4) * 35ms); }
-:is(.tab-panel > *, .stat-row > .stat-cell, .nav-list > .nav-btn):nth-child(1) { --d: 0; }
-:is(.tab-panel > *, .stat-row > .stat-cell, .nav-list > .nav-btn):nth-child(2) { --d: 1; }
-:is(.tab-panel > *, .stat-row > .stat-cell, .nav-list > .nav-btn):nth-child(3) { --d: 2; }
-:is(.tab-panel > *, .stat-row > .stat-cell, .nav-list > .nav-btn):nth-child(4) { --d: 3; }
-:is(.tab-panel > *, .stat-row > .stat-cell, .nav-list > .nav-btn):nth-child(5) { --d: 4; }
-.stat-row > .stat-cell:nth-child(6) { --d: 5; }
-.user-badge.badge-app { transition: transform .18s cubic-bezier(.34, 1.56, .64, 1); }
-/* Selection feedback: replays whenever an item becomes active (tab tap, filter change). */
-.nav-btn.active svg { animation: iconPop .42s cubic-bezier(.34, 1.56, .64, 1); }
-.filter-chip.active { animation: chipIn .3s cubic-bezier(.34, 1.56, .64, 1); }
-.user-row .avatar, .account-btn .avatar { transition: transform .2s cubic-bezier(.34, 1.56, .64, 1); }
 .account-btn svg { transition: transform .2s cubic-bezier(.22, 1, .36, 1); }
 .account-btn[aria-expanded="true"] svg, body:has(#accountModal[open]) .account-btn svg { transform: rotate(180deg); }
 @media (hover: none) {
   .user-row:active, .row-card:active, .health-item:active, .log-table tbody tr:active { background: rgb(120 155 200 / 10%); }
-  .nav-btn:active svg { transform: scale(.88); }
-}
-@media (hover: hover) {
-  .user-row:hover .badge-app { transform: translateY(-1px); }
-  .user-row:hover .avatar, .account-btn:hover .avatar { transform: translateY(-1px); }
 }
 
 .grid-2, .config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
@@ -699,7 +673,7 @@ dialog[open]::backdrop { animation: backdropIn .2s ease-out both; }
 
 @media (hover: hover) {
   .filter-chip:not(.active):hover, .nav-btn:not(.active):hover, #actionItems button:hover { background: var(--elevated); color: var(--text); }
-  .nav-btn:hover svg { transform: translateX(1px) scale(1.08); color: var(--brand); }
+  .nav-btn:hover svg { color: var(--brand); }
   .account-btn:hover { border-color: var(--outline); background: var(--surface); }
   .stat-cell:hover { background: rgb(120 155 200 / 7%); }
   .user-row:hover, .log-table tbody tr:hover, .row-card:hover, .health-item:hover {
@@ -738,10 +712,6 @@ dialog[open]::backdrop { animation: backdropIn .2s ease-out both; }
 @keyframes donutWrapIn {
   from { opacity: 0; transform: rotate(-14deg) scale(.94); }
   to { opacity: 1; transform: none; }
-}
-@keyframes dotPop {
-  from { opacity: 0; transform: scale(0); }
-  to { opacity: 1; transform: scale(1); }
 }
 @keyframes segGrow {
   from { transform: scaleX(0); }

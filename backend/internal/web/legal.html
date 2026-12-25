@@ -18,48 +18,66 @@
   </header>
   <main class="card reading">
     <h1>{{.Title}}</h1>
+    <p class="reading-meta">Last updated: <time datetime="2026-12-26">December 26, 2026</time></p>
     {{if eq .Page "privacy"}}
+    <nav class="reading-toc" aria-label="On this page">
+      <a href="#data-collected">1. Data We Collect</a>
+      <a href="#privacy-controls">2. Privacy Controls</a>
+      <a href="#retention">3. Retention &amp; Deletion</a>
+      <a href="#place-naming">4. Map &amp; Place Naming</a>
+      <a href="#contact">5. Contact</a>
+    </nav>
     <p>Sanka is built for private, consent-based location sharing between friends and family.</p>
-    <h2>1. Data We Collect</h2>
+    <h2 id="data-collected">1. Data We Collect</h2>
     <ul>
       <li><strong>Account information</strong>: Username, display name, password hash (Argon2id), and optional profile photo.</li>
       <li><strong>Location &amp; motion activity</strong>: GPS coordinates, speed, accuracy, and detected activity (walking, running, driving, stationary) solely to display live pins, path history, and Bubble arrival/departure alerts for groups you explicitly join and enable.</li>
       <li><strong>Device status</strong>: Battery level, charging state, network type, device model, OS version, and app version. Battery, network, and device details are shared only when sharing is active; your Sanka app version is visible in your private group member lists. Push notification tokens (APNs/FCM) are used to deliver alerts.</li>
       <li><strong>Messages &amp; notifications</strong>: Direct messages, private group chats, reactions, mute preferences, and inbox alerts. Group chat access follows membership: you can see messages sent after you join and lose access when you leave.</li>
     </ul>
-    <h2>2. Privacy Controls &amp; Zero-Trust Visibility</h2>
+    <h2 id="privacy-controls">2. Privacy Controls &amp; Zero-Trust Visibility</h2>
     <p>Your location is only visible to members of private groups where you have enabled location sharing. You can toggle sharing per group, pause globally using Ghost Mode, clear your location history at any time, or permanently delete your account inside <strong>Settings &rarr; Delete Account</strong>.</p>
-    <h2>3. Data Retention &amp; Deletion</h2>
+    <h2 id="retention">3. Data Retention &amp; Deletion</h2>
     <p>Location history is automatically purged after your plan's retention window (3 days on Free, 30 days on Pro, or the server administrator's setting on self-hosted instances). Deleting your account permanently removes your profile, location points, segments, bubbles, messages, push tokens, and notifications.</p>
-    <h2>4. Map &amp; Place Naming Services</h2>
+    <h2 id="place-naming">4. Map &amp; Place Naming Services</h2>
     <p>To name stops along your routes (e.g., nearby landmarks or neighborhoods), coordinates without user identities may be resolved via OpenStreetMap-based geocoding/routing services and cached by area.</p>
-    <h2>5. Contact</h2>
+    <h2 id="contact">5. Contact</h2>
     <p>Privacy questions or data requests: <a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a>.</p>
     {{else if eq .Page "terms"}}
+    <nav class="reading-toc" aria-label="On this page">
+      <a href="#consent">1. Consent-Based Sharing</a>
+      <a href="#billing">2. Subscriptions &amp; Billing</a>
+      <a href="#termination">3. Account Termination</a>
+      <a href="#contact">4. Contact</a>
+    </nav>
     <p>By using Sanka, you agree to these Terms of Service.</p>
-    <h2>1. Consent-Based Location Sharing</h2>
+    <h2 id="consent">1. Consent-Based Location Sharing</h2>
     <p>Sanka may only be used with the knowledge and explicit consent of every person sharing their location. Secret tracking, stalking, or unauthorized monitoring is strictly prohibited and will result in account termination.</p>
-    <h2>2. Subscriptions &amp; Billing</h2>
+    <h2 id="billing">2. Subscriptions &amp; Billing</h2>
     <ul>
       <li>Sanka offers optional auto-renewable subscriptions (<strong>Sanka Pro Individual</strong> and <strong>Sanka Circle Pass</strong>) billed through your Apple App Store or Google Play account.</li>
       <li>Subscriptions automatically renew unless canceled at least 24 hours before the end of the current billing period.</li>
-      <li>You can manage or cancel your subscription anytime in your device's App Store / Play Store Account Settings.</li>
+      <li>You can manage or cancel your subscription anytime in your device's App Store or Google Play account settings.</li>
       <li>Circle Pass unlocks Pro benefits for all members of one selected private group (up to 6 members) while the pass remains active.</li>
     </ul>
-    <h2>3. Account Termination</h2>
+    <h2 id="termination">3. Account Termination</h2>
     <p>You may permanently delete your account at any time inside the app under <strong>Settings &rarr; Delete Account</strong>.</p>
-    <h2>4. Contact</h2>
+    <h2 id="contact">4. Contact</h2>
     <p>Support and billing inquiries: <a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a>.</p>
     {{else}}
+    <nav class="reading-toc" aria-label="On this page">
+      <a href="#contact-support">Contact Support</a>
+      <a href="#common-topics">Common Topics</a>
+    </nav>
     <p>Need help with Sanka Cloud, subscriptions, self-hosting, or account issues?</p>
-    <h2>Contact Support</h2>
-    <p>Email us at <a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a> and include your username and app version (found in <strong>Settings &rarr; Server &amp; Build</strong>).</p>
-    <h2>Common Topics</h2>
+    <h2 id="contact-support">Contact Support</h2>
+    <p>Email us at <a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a> and include your username and app version (shown at the bottom of <strong>Settings</strong>, under <strong>Server &amp; Account</strong> on iOS or <strong>Server &amp; Build</strong> on Android).</p>
+    <h2 id="common-topics">Common Topics</h2>
     <ul>
-      <li><strong>Manage or Cancel Subscription</strong>: Open iOS <em>Settings &rarr; Apple Account &rarr; Subscriptions &rarr; Sanka</em>.</li>
-      <li><strong>Restore Purchases</strong>: Open Sanka &rarr; <em>Settings &rarr; Sanka Pro &rarr; Restore Purchases</em>.</li>
+      <li><strong>Manage or Cancel Subscription</strong>: On iOS, open <em>Settings &rarr; Apple Account &rarr; Subscriptions &rarr; Sanka</em>. On Android, open <em>Google Play &rarr; Payments &amp; subscriptions &rarr; Subscriptions</em>.</li>
+      <li><strong>Restore Purchases</strong>: Open Sanka &rarr; <em>Settings</em> &rarr; tap <em>Upgrade to Sanka Pro</em> (or <em>Sanka Pro Active</em>) &rarr; <em>Restore Purchases</em>.</li>
       <li><strong>Delete Account &amp; Data</strong>: Open Sanka &rarr; <em>Settings &rarr; Delete Account</em> to permanently erase your account and location history.</li>
-      <li><strong>Background Location</strong>: Set iOS <em>Settings &rarr; Sanka &rarr; Location</em> to <em>Always</em> and enable <em>Precise Location</em>.</li>
+      <li><strong>Background Location</strong>: On iOS, set <em>Settings &rarr; Sanka &rarr; Location</em> to <em>Always</em> and enable <em>Precise Location</em>. On Android, allow location <em>All the time</em> and disable battery restrictions for Sanka.</li>
     </ul>
     {{end}}
   </main>

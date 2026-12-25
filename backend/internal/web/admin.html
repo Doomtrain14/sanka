@@ -744,7 +744,6 @@
       state.overview = null;
       state.lastInvite = null;
       state.dirtyTabs.clear();
-      document.querySelectorAll(".tab-panel").forEach(panel => delete panel.dataset.seen);
       document.querySelectorAll("[data-sig]").forEach(list => delete list.dataset.sig);
       state.chartSig = "";
       state.planSig = "";
@@ -805,7 +804,7 @@
         if (typeof st.initialized !== "boolean") throw new Error("Missing server status");
         const mode = st.registration_mode === "open" ? "Sanka Cloud" : "Self-hosted";
         $("loginServerText").textContent = st.initialized
-          ? `${mode} · v${st.version}` : "Create the first admin for this server.";
+          ? `${mode} · Admin console` : "Create the first admin for this server.";
         $("loginForm").classList.toggle("hidden", !st.initialized);
         $("bootstrapForm").classList.toggle("hidden", st.initialized);
         $("authHeroHeading").textContent = st.initialized ? "Admin sign in" : "Set up Sanka";
@@ -857,21 +856,11 @@
       $("pageTitle").textContent = tabs[tab];
       $("pageTitle").focus({ preventScroll: true });
       window.scrollTo(0, 0);
-      enterPanel(tab);
       smoothVisibleAvatars();
     }
 
     function smoothVisibleAvatars() {
       document.querySelectorAll(".avatar img:not([data-smoothed])").forEach(img => img.complete && smoothAvatar(img));
-    }
-
-    // Staggers a tab's cards in on its first visit only; later switches just crossfade.
-    function enterPanel(tab) {
-      const panel = $(`tab-${tab}`);
-      if (content.hidden || panel.dataset.seen) return;
-      panel.dataset.seen = "1";
-      panel.classList.add("is-entering");
-      setTimeout(() => panel.classList.remove("is-entering"), 700);
     }
 
     $("retryStatus").addEventListener("click", loadPublicStatus);
@@ -922,9 +911,7 @@
         state.dirtyTabs = new Set(["overview", "users", "invites", "logs", "system"]);
         renderTab(state.tab);
         $("loadStatus").hidden = true;
-        const firstShow = content.hidden;
         content.hidden = false;
-        if (firstShow) enterPanel(state.tab);
         $("lastUpdated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
       } catch (err) {
         if (id !== refreshId) return;
@@ -1302,17 +1289,10 @@
       el._revealTimer = setTimeout(() => el.classList.remove("rows-fresh"), 700);
     }
 
-    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     function setCount(id, value) {
       const el = $(id);
       const next = String(value);
-      if (el.textContent === next) return;
-      const hadValue = el.textContent !== "";
-      el.textContent = next;
-      if (hadValue && !reducedMotion.matches && el.animate) {
-        el.animate([{ transform: "none" }, { transform: "scale(1.22)", offset: .4 }, { transform: "none" }],
-          { duration: 360, easing: "cubic-bezier(.34, 1.56, .64, 1)" });
-      }
+      if (el.textContent !== next) el.textContent = next;
     }
 
     function subBadge(u) {

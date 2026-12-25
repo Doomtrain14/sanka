@@ -99,7 +99,7 @@ body::after {
   z-index: -2;
   background: var(--map-wash);
 }
-[data-theme="dark"] body::before { filter: invert(1) hue-rotate(188deg) brightness(1.18) saturate(.82); }
+[data-theme="dark"] body::before { background-image: url("/static/map-dark.svg"); }
 
 .ambient-orbs {
   position: fixed;
@@ -289,7 +289,6 @@ button svg, .btn svg { width: 16px; height: 16px; flex: none; }
     transform: translateY(-1px);
   }
   .btn-primary:active:not(:disabled), .btn-danger-solid:active:not(:disabled) { transform: scale(.975); }
-  .wordmark:hover img, .brand-pin-hero:hover img { animation: pinHop .5s cubic-bezier(.34, 1.56, .64, 1) forwards; }
   a:not(.btn, .store-btn, .wordmark):hover { text-decoration: underline; }
 }
 .error-banner { font-weight: 550; font-size: .84rem; }
@@ -729,31 +728,28 @@ select.appearance:focus, .select-btn.appearance:focus-visible, .select-btn.appea
   from { opacity: 0; transform: translate3d(0, 6px, 0); }
   to { opacity: 1; transform: none; }
 }
-@keyframes chipIn {
-  0% { transform: scale(.92); }
-  60% { transform: scale(1.03); }
-  100% { transform: none; }
-}
-@keyframes iconPop {
-  0% { transform: none; }
-  45% { transform: translateY(-2px) scale(1.18); }
-  100% { transform: none; }
-}
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .28s; animation-timing-function: ease; }
-.public-nav a[aria-current] { animation: chipIn .32s cubic-bezier(.34, 1.56, .64, 1) backwards; }
 @media (hover: none) {
   .public-nav a:active { background: var(--tint); }
 }
-/* Whole-pixel translate only: scaling/rotating the 1x bitmap logo resamples it and blurs. */
-@keyframes pinHop {
-  0% { transform: translateY(0); }
-  40% { transform: translateY(-4px); }
-  70% { transform: translateY(0); }
-  100% { transform: translateY(-2px); }
-}
 
-.reading h1 { margin-bottom: 14px; }
-.reading h2 { margin: 22px 0 6px; }
+.reading h1 { margin-bottom: 4px; }
+.reading-meta { font-size: .82rem; color: var(--muted); margin-bottom: 16px; }
+.reading-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 10px 14px;
+  margin: 0 0 18px;
+  border-radius: 12px;
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  font-size: .83rem;
+  font-weight: 560;
+}
+.reading-toc a { text-decoration: none; color: var(--brand); }
+.reading-toc a:hover { text-decoration: underline; }
+.reading h2 { margin: 22px 0 6px; scroll-margin-top: 24px; }
 .reading ul { padding-left: 20px; }
 .reading li + li { margin-top: 6px; }
 .reading li::marker { color: var(--brand); }

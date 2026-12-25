@@ -19,7 +19,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB_STATIC = REPO_ROOT / "backend" / "internal" / "web" / "static"
 SHOTS_DIR = REPO_ROOT / "assets" / "screenshots"
 FONT_PATH = WEB_STATIC / "outfit_variable.ttf"
-MAP_SVG_PATH = WEB_STATIC / "map.svg"
+MAP_SVG_PATH = WEB_STATIC / "map-dark.svg"
 MARK_SVG_PATH = WEB_STATIC / "sanka-mark.svg"
 OUT_PATH = WEB_STATIC / "og-image.png"
 
@@ -82,8 +82,7 @@ def build_html() -> str:
     position: absolute;
     inset: 0;
     background: url("{map_uri}") center / cover no-repeat;
-    filter: invert(1) hue-rotate(188deg) brightness(1.14) saturate(.82);
-    opacity: .85;
+    opacity: .92;
   }}
   .wash {{
     position: absolute;

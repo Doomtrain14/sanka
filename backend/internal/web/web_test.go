@@ -73,6 +73,12 @@ func TestInformationNavigation(t *testing.T) {
 		if !strings.Contains(body, `href="mailto:help@example.org"`) {
 			t.Errorf("missing configured support link at %s", path)
 		}
+		if !strings.Contains(body, "Last updated:") {
+			t.Errorf("missing last-updated date at %s", path)
+		}
+		if !strings.Contains(body, `class="reading-toc"`) {
+			t.Errorf("missing section table of contents at %s", path)
+		}
 	}
 }
 
@@ -200,10 +206,28 @@ func TestLandingPage(t *testing.T) {
 			`userBadge("active", "Active")`,
 			`userBadge("free", "Free")`,
 			`Search name or @username`,
+			`${mode} · v${st.version}`,
+			`function enterPanel`,
 		} {
 			if strings.Contains(body, forbid) {
 				t.Errorf("/admin should not render %q", forbid)
 			}
+		}
+
+		// Dedicated dark map asset instead of CSS invert/hue-rotate filter.
+		darkMapRec := httptest.NewRecorder()
+		r.ServeHTTP(darkMapRec, httptest.NewRequest(http.MethodGet, "/static/map-dark.svg", nil))
+		if darkMapRec.Code != http.StatusOK || darkMapRec.Body.Len() == 0 {
+			t.Fatalf("missing /static/map-dark.svg asset: status %d", darkMapRec.Code)
+		}
+		webCSSRec := httptest.NewRecorder()
+		r.ServeHTTP(webCSSRec, httptest.NewRequest(http.MethodGet, "/static/web.css", nil))
+		webCSS := webCSSRec.Body.String()
+		if !strings.Contains(webCSS, "/static/map-dark.svg") || strings.Contains(webCSS, "hue-rotate") {
+			t.Errorf("web.css should use /static/map-dark.svg instead of hue-rotate filter")
+		}
+		if strings.Contains(webCSS, "pinHop") {
+			t.Errorf("web.css should not include logo pinHop animation")
 		}
 	})
 
