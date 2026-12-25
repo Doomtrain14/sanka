@@ -113,7 +113,18 @@
     select.classList.add("select-native");
     select.tabIndex = -1;
     select.setAttribute("aria-hidden", "true");
-    select.after(button, menu);
+    select.after(button);
+    const wrapLabel = select.closest("label");
+    (select.closest("dialog") || document.body).append(menu);
+    const associatedLabel = label || wrapLabel;
+    if (associatedLabel) {
+      associatedLabel.addEventListener("click", event => {
+        if (button.contains(event.target) || menu.contains(event.target)) return;
+        event.preventDefault();
+        button.focus();
+        if (!isOpen()) open();
+      });
+    }
 
     let active = -1;
     let typed = "";
@@ -317,6 +328,8 @@
       if (item && Number(item.dataset.index) !== active) setActive(Number(item.dataset.index));
     });
     menu.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
       const item = event.target.closest('[role="option"]');
       if (item) choose(Number(item.dataset.index));
     });
