@@ -67,7 +67,7 @@ Activity badges draw the activity's glyph (walk, run, car, pause) in white on it
 
 ## Web appearance
 
-The admin console, invitation form, privacy policy, terms and support pages share `backend/internal/web/static/web.css` and `appearance.js`. They default to **System**, including on the first visit after the redesign. The previous toggle saved Light automatically, so its value is not imported. An explicit System, Light or Dark choice applies across pages on the same server. Only System follows device appearance changes.
+The public landing page, admin console, invitation form, privacy policy, terms and support pages share `backend/internal/web/static/web.css` and `appearance.js`. They default to **System**, including on the first visit after the redesign. The previous toggle saved Light automatically, so its value is not imported. An explicit System, Light or Dark choice applies across pages on the same server. Only System follows device appearance changes.
 
 Use the coral S-pin web mark and a locally drawn street map. The map is decorative: it uses no live locations or external map services. Apply backdrop blur to navigation, panels and dialogs, not individual rows or fields. Keep text legible in both palettes and use opaque surfaces when blur is unavailable or transparency is reduced.
 

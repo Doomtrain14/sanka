@@ -126,6 +126,8 @@ func main() {
 		LegalTermsURL:    cfg.LegalTermsURL,
 		SupportURL:       cfg.SupportURL,
 		SupportEmail:     cfg.SupportEmail,
+		AppStoreURL:      cfg.AppStoreURL,
+		PlayStoreURL:     cfg.PlayStoreURL,
 	})
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,

@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Sanka — Private circle location sharing</title>
+  <meta name="description" content="Sanka (&quot;Saan ka?&quot;) is private, consent-based location sharing for friends and family on iOS and Android—with live maps, journey replay, smart Bubbles, and zero-trust privacy." />
+  <meta property="og:title" content="Sanka — Private circle location sharing" />
+  <meta property="og:description" content="Live maps, journey replay, smart Bubbles, and group chat for friends and family—with zero-trust privacy on iOS and Android." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/png" href="/static/favicon-64.png?v={{.AssetVer}}" />
+  <link rel="icon" type="image/svg+xml" href="/static/sanka-mark.svg?v={{.AssetVer}}" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{.AssetVer}}" />
+  <script src="/static/appearance.js?v={{.AssetVer}}"></script>
+  <link rel="stylesheet" href="/static/web.css?v={{.AssetVer}}" />
+  <link rel="stylesheet" href="/static/landing.css?v={{.AssetVer}}" />
+</head>
+<body class="public-page landing-page">
+  <div class="ambient-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="public-header">
+    <a class="wordmark" href="/"><img src="/static/sanka-mark-34.png?v={{.AssetVer}}" srcset="/static/sanka-mark-34.png?v={{.AssetVer}} 1x, /static/sanka-mark.svg?v={{.AssetVer}} 2x" width="34" height="34" alt="" />Sanka</a>
+    <label class="appearance-wrap glass">
+      <select class="appearance" aria-label="Appearance">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </header>
+
+  <main class="landing-main">
+    <section class="hero" aria-labelledby="heroHeading">
+      <div class="hero-copy">
+        <div class="hero-eyebrow glass">
+          <span class="live-dot" aria-hidden="true"></span>
+          Private location sharing · iOS &amp; Android
+        </div>
+        <h1 id="heroHeading">Know where your circle is, <span class="hero-accent">privately.</span></h1>
+        <p class="hero-lead">
+          <strong>Sanka</strong> (<em>&ldquo;Saan ka?&rdquo;</em>) keeps friends and family connected with live maps, journey replay, smart Bubbles, and group chat—without handing your location to advertisers or server admins.
+        </p>
+
+        <div class="store-badges">
+          {{if .AppStoreURL}}
+          <a class="store-btn store-btn-active" href="{{.AppStoreURL}}" target="_blank" rel="noopener noreferrer">
+            <svg class="store-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-1 2.96 1.07.08 2.16-.54 2.82-1.34Z"/>
+            </svg>
+            <span class="store-text">
+              {{if .AppStoreIsTestFlight}}
+              <span class="store-kicker">Join the iOS beta</span>
+              <span class="store-name">TestFlight</span>
+              {{else}}
+              <span class="store-kicker">Download on the</span>
+              <span class="store-name">App Store</span>
+              {{end}}
+            </span>
+          </a>
+          {{else}}
+          <span class="store-btn store-btn-soon glass" aria-disabled="true">
+            <svg class="store-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-1 2.96 1.07.08 2.16-.54 2.82-1.34Z"/>
+            </svg>
+            <span class="store-text">
+              <span class="store-kicker">Coming soon</span>
+              <span class="store-name">App Store</span>
+            </span>
+          </span>
+          {{end}}
+
+          {{if .PlayStoreURL}}
+          <a class="store-btn store-btn-active" href="{{.PlayStoreURL}}" target="_blank" rel="noopener noreferrer">
+            <svg class="store-icon store-icon-play" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#34A853" d="M3.61 1.814L13.793 12 3.61 22.186a1.75 1.75 0 0 1-.61-1.335V3.149c0-.517.224-.995.61-1.335Z"/>
+              <path fill="#4285F4" d="M17.264 8.53L13.793 12l3.471 3.47 3.92-2.226c.794-.45.794-1.595 0-2.045L17.264 8.53Z"/>
+              <path fill="#FBBC05" d="M3.61 22.186L13.793 12l3.471 3.47-11.96 6.79c-.626.356-1.26.26-1.694-.074Z"/>
+              <path fill="#EA4335" d="M17.264 8.53L5.304 1.74c-.626-.356-1.26-.26-1.694.074L13.793 12l3.471-3.47Z"/>
+            </svg>
+            <span class="store-text">
+              <span class="store-kicker">Get it on</span>
+              <span class="store-name">Google Play</span>
+            </span>
+          </a>
+          {{else}}
+          <span class="store-btn store-btn-soon glass" aria-disabled="true">
+            <svg class="store-icon store-icon-play" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#34A853" d="M3.61 1.814L13.793 12 3.61 22.186a1.75 1.75 0 0 1-.61-1.335V3.149c0-.517.224-.995.61-1.335Z"/>
+              <path fill="#4285F4" d="M17.264 8.53L13.793 12l3.471 3.47 3.92-2.226c.794-.45.794-1.595 0-2.045L17.264 8.53Z"/>
+              <path fill="#FBBC05" d="M3.61 22.186L13.793 12l3.471 3.47-11.96 6.79c-.626.356-1.26.26-1.694-.074Z"/>
+              <path fill="#EA4335" d="M17.264 8.53L5.304 1.74c-.626-.356-1.26-.26-1.694.074L13.793 12l3.471-3.47Z"/>
+            </svg>
+            <span class="store-text">
+              <span class="store-kicker">Coming soon</span>
+              <span class="store-name">Google Play</span>
+            </span>
+          </span>
+          {{end}}
+        </div>
+
+        <ul class="trust-row" aria-label="Privacy guarantees">
+          <li>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+            Zero-trust servers
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M1 1l22 22"/></svg>
+            Ghost Mode anytime
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            Consent-based groups
+          </li>
+        </ul>
+      </div>
+
+      <div class="hero-stage" aria-label="Sanka mobile app screenshots">
+        <div class="stage-glow" aria-hidden="true"></div>
+        <div class="phone-pair">
+          <figure class="device-wrap device-wrap-ios">
+            <div class="device device-iphone">
+              <span class="hw-btn hw-action" aria-hidden="true"></span>
+              <span class="hw-btn hw-vol-up" aria-hidden="true"></span>
+              <span class="hw-btn hw-vol-down" aria-hidden="true"></span>
+              <span class="hw-btn hw-power" aria-hidden="true"></span>
+              <span class="antenna antenna-tl" aria-hidden="true"></span>
+              <span class="antenna antenna-tr" aria-hidden="true"></span>
+              <span class="antenna antenna-bl" aria-hidden="true"></span>
+              <span class="antenna antenna-br" aria-hidden="true"></span>
+              <div class="device-chassis">
+                <div class="device-bezel">
+                  <div class="device-screen">
+                    <img src="/static/screen-ios.webp?v={{.AssetVer}}" width="768" height="1664" alt="Sanka live group map on iPhone showing real-time member pin and People sheet" decoding="async" fetchpriority="high" />
+                    <div class="iphone-island" aria-hidden="true"><span class="camera-lens"></span></div>
+                    <div class="screen-glare" aria-hidden="true"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="device-caption glass">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-1 2.96 1.07.08 2.16-.54 2.82-1.34Z"/></svg>
+              iOS · Live Map
+            </figcaption>
+          </figure>
+
+          <figure class="device-wrap device-wrap-android">
+            <div class="device device-android">
+              <span class="hw-btn hw-a-power" aria-hidden="true"></span>
+              <span class="hw-btn hw-a-vol" aria-hidden="true"></span>
+              <span class="antenna antenna-tl" aria-hidden="true"></span>
+              <span class="antenna antenna-tr" aria-hidden="true"></span>
+              <div class="device-chassis">
+                <div class="device-bezel">
+                  <span class="android-earpiece" aria-hidden="true"></span>
+                  <div class="device-screen">
+                    <img src="/static/screen-android.webp?v={{.AssetVer}}" width="780" height="1740" alt="Sanka live driving telemetry, stats, and hangouts on Android" decoding="async" />
+                    <div class="android-punchhole" aria-hidden="true"><span class="camera-lens"></span></div>
+                    <div class="screen-glare" aria-hidden="true"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="device-caption glass">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.523 15.341a.999.999 0 1 1 0-1.998.999.999 0 0 1 0 1.998Zm-11.046 0a.999.999 0 1 1 0-1.998.999.999 0 0 1 0 1.998Zm11.405-6.02 1.997-3.46a.416.416 0 0 0-.152-.567.416.416 0 0 0-.568.152L17.137 8.95a12.14 12.14 0 0 0-10.274 0L4.841 5.446a.416.416 0 0 0-.568-.152.416.416 0 0 0-.152.567l1.997 3.46C2.688 11.186.343 14.658 0 18.761h24c-.344-4.103-2.688-7.575-6.118-9.44Z"/></svg>
+              Android · Insights
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="highlights" aria-label="Key features">
+      <article class="card highlight-card">
+        <div class="hi-icon hi-coral" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.6"/></svg>
+        </div>
+        <h2>Live Map &amp; PhotoPins</h2>
+        <p>See live locations, merging pins, moving speeds, and off-screen radar arrows across your private groups.</p>
+      </article>
+
+      <article class="card highlight-card">
+        <div class="hi-icon hi-indigo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H13a3 3 0 0 0 3-3V9a3 3 0 0 1 3-3"/><path d="M6 15.5V9a3 3 0 0 1 3-3h6.5"/></svg>
+        </div>
+        <h2>Journey Replay</h2>
+        <p>Walk, run, drive, and stop routes grouped into journeys you can highlight and replay as a smooth time-lapse.</p>
+      </article>
+
+      <article class="card highlight-card">
+        <div class="hi-icon hi-emerald" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="10.5" opacity=".45"/></svg>
+        </div>
+        <h2>Smart Bubbles</h2>
+        <p>Place private or group-shared geofences directly on the map for instant arrival and departure alerts.</p>
+      </article>
+
+      <article class="card highlight-card">
+        <div class="hi-icon hi-blue" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+        </div>
+        <h2>Zero-Trust Privacy</h2>
+        <p>Toggle sharing per group, pause with Ghost Mode, and know that server admins can never view your location.</p>
+      </article>
+    </section>
+  </main>
+
+  <nav class="public-nav glass landing-footer" aria-label="Information">
+    <a href="/privacy">Privacy</a>
+    <a href="/terms">Terms</a>
+    <a href="/support">Support</a>
+    <span class="nav-sep" aria-hidden="true"></span>
+    <a href="/admin" class="nav-quiet">Admin</a>
+  </nav>
+</body>
+</html>

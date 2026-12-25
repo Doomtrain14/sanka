@@ -9,6 +9,8 @@ services:
     environment:
       PORT: "8080"
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://127.0.0.1:8090}
+      APP_STORE_URL: ${APP_STORE_URL:-https://testflight.apple.com/join/2hNzeQCY}
+      PLAY_STORE_URL: ${PLAY_STORE_URL:-}
       DATABASE_URL: postgres://${POSTGRES_USER:-sanka}:${POSTGRES_PASSWORD:-change_me_pg}@postgres:5432/${POSTGRES_DB:-sanka}?sslmode=disable
       REDIS_URL: redis://:${REDIS_PASSWORD:-change_me_redis}@redis:6379/0
       JWT_SECRET: ${JWT_SECRET:-change_me_to_a_64_char_random_hex_secret}

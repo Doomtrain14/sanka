@@ -43,6 +43,8 @@ type ServerOptions struct {
 	LegalTermsURL    string
 	SupportURL       string
 	SupportEmail     string
+	AppStoreURL      string
+	PlayStoreURL     string
 }
 
 type Server struct {
@@ -132,8 +134,12 @@ func (s *Server) Router() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version.Version})
 	})
 
-	// Embedded responsive web invite signup, legal pages & static icons
-	web.RegisterRoutes(r, s.opts.SupportEmail)
+	// Embedded public landing page, admin console, invite signup, legal pages & static assets
+	web.RegisterRoutes(r, web.Options{
+		SupportEmail: s.opts.SupportEmail,
+		AppStoreURL:  s.opts.AppStoreURL,
+		PlayStoreURL: s.opts.PlayStoreURL,
+	})
 
 	authLimiter := newRateLimiter(s.rdb, "auth", 30, time.Minute)
 

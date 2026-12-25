@@ -83,7 +83,7 @@ curl -s https://sanka.yourdomain.com/api/v1/system/status
 ## Step 5 — Create the First Admin Account & Open `/admin`
 
 ### Option A — In Your Browser (Recommended)
-1. Open **`https://sanka.yourdomain.com/`** (or **`https://sanka.yourdomain.com/admin`**) in any browser.
+1. Open **`https://sanka.yourdomain.com/admin`** in any browser (or click the quiet **Admin** link in the footer of the landing page at **`https://sanka.yourdomain.com/`**).
 2. Because the server is fresh (`initialized: false`), Sanka automatically shows **Set up Sanka**.
 3. Submit your Admin username, display name, and password — you are **automatically signed in and redirected to `/admin`**.
 4. From the **`/admin`** dashboard, you can:

@@ -46,6 +46,8 @@ services:
       GOOGLE_OAUTH_CLIENT_IDS: ${GOOGLE_OAUTH_CLIENT_IDS:-}
       GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
       SUPPORT_EMAIL: ${SUPPORT_EMAIL:-support@sanka.app}
+      APP_STORE_URL: ${APP_STORE_URL:-https://testflight.apple.com/join/2hNzeQCY}
+      PLAY_STORE_URL: ${PLAY_STORE_URL:-}
       DATABASE_URL: postgres://${POSTGRES_USER:-sanka}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-sanka}?sslmode=disable
       DB_MAX_CONNS: ${DB_MAX_CONNS:-20}
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0

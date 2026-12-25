@@ -15,13 +15,14 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-//go:embed invite.html legal.html static/*
+//go:embed landing.html invite.html legal.html static/*
 var assets embed.FS
 
 //go:embed admin.html
 var rawAdminHTML []byte
 
 var (
+	landingTmpl   = template.Must(template.ParseFS(assets, "landing.html"))
 	inviteTmpl    = template.Must(template.ParseFS(assets, "invite.html"))
 	legalTmpl     = template.Must(template.ParseFS(assets, "legal.html"))
 	assetVersion  string
@@ -58,6 +59,20 @@ func init() {
 	renderedAdmin = bytes.ReplaceAll(rawAdminHTML, []byte("__ASSET_VER__"), []byte(assetVersion))
 }
 
+type Options struct {
+	SupportEmail string
+	AppStoreURL  string
+	PlayStoreURL string
+}
+
+type landingPageData struct {
+	AssetVer             string
+	AppStoreURL          string
+	AppStoreIsTestFlight bool
+	PlayStoreURL         string
+	SupportEmail         string
+}
+
 type invitePageData struct {
 	Token    string
 	DeepLink template.URL
@@ -71,10 +86,33 @@ type legalPageData struct {
 	AssetVer     string
 }
 
-func RegisterRoutes(r chi.Router, supportEmail string) {
-	if strings.TrimSpace(supportEmail) == "" {
+func sanitizeHTTPURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.TrimSpace(u.Host) == "" {
+		return ""
+	}
+	return u.String()
+}
+
+func isTestFlightURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "testflight.apple.com")
+}
+
+func RegisterRoutes(r chi.Router, opts Options) {
+	supportEmail := strings.TrimSpace(opts.SupportEmail)
+	if supportEmail == "" {
 		supportEmail = "support@sanka.app"
 	}
+	appStoreURL := sanitizeHTTPURL(opts.AppStoreURL)
+	playStoreURL := sanitizeHTTPURL(opts.PlayStoreURL)
 	staticSub, err := fs.Sub(assets, "static")
 	if err == nil {
 		fsHandler := http.StripPrefix("/static/", http.FileServer(http.FS(staticSub)))
@@ -120,7 +158,15 @@ func RegisterRoutes(r chi.Router, supportEmail string) {
 		_, _ = w.Write(renderedAdmin)
 	}
 	r.Get("/", func(w http.ResponseWriter, req *http.Request) {
-		http.Redirect(w, req, "/admin", http.StatusFound)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = landingTmpl.Execute(w, landingPageData{
+			AssetVer:             assetVersion,
+			AppStoreURL:          appStoreURL,
+			AppStoreIsTestFlight: isTestFlightURL(appStoreURL),
+			PlayStoreURL:         playStoreURL,
+			SupportEmail:         supportEmail,
+		})
 	})
 	r.Get("/admin", renderAdmin)
 	r.Get("/admin/", renderAdmin)

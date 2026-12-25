@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -958,15 +959,16 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	}
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/places/lookup", "", map[string]any{"points": []any{}}, http.StatusUnauthorized, nil)
 
-	// 16. Admin web dashboard (/admin), root redirect, zero-trust admin controls, audit logs & one-time username change
+	// 16. Public landing page (/), Admin web dashboard (/admin), zero-trust admin controls, audit logs & one-time username change
 	noRedirectClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	rootResp, err := noRedirectClient.Get(ts.URL + "/")
 	if err != nil {
 		t.Fatalf("GET / failed: %v", err)
 	}
+	rootBodyBytes, _ := io.ReadAll(rootResp.Body)
 	rootResp.Body.Close()
-	if rootResp.StatusCode != http.StatusFound || rootResp.Header.Get("Location") != "/admin" {
-		t.Fatalf("expected 302 redirect to /admin, got %d (%q)", rootResp.StatusCode, rootResp.Header.Get("Location"))
+	if rootResp.StatusCode != http.StatusOK || !strings.Contains(string(rootBodyBytes), `href="/admin"`) {
+		t.Fatalf("expected 200 landing page with /admin link at /, got %d", rootResp.StatusCode)
 	}
 
 	adminPageResp, err := ts.Client().Get(ts.URL + "/admin")

@@ -36,6 +36,8 @@ type Config struct {
 	LegalTermsURL          string
 	SupportURL             string
 	SupportEmail           string
+	AppStoreURL            string
+	PlayStoreURL           string
 	APNsTeamID             string
 	APNsKeyID              string
 	APNsBundleID           string
@@ -121,6 +123,8 @@ func Load() (*Config, error) {
 		LegalTermsURL:          getEnv("LEGAL_TERMS_URL", publicBase+"/terms"),
 		SupportURL:             getEnv("SUPPORT_URL", publicBase+"/support"),
 		SupportEmail:           getEnv("SUPPORT_EMAIL", "support@sanka.app"),
+		AppStoreURL:            getEnv("APP_STORE_URL", "https://testflight.apple.com/join/2hNzeQCY"),
+		PlayStoreURL:           getEnv("PLAY_STORE_URL", ""),
 		APNsTeamID:             getEnv("APNS_TEAM_ID", ""),
 		APNsKeyID:              getEnv("APNS_KEY_ID", ""),
 		APNsBundleID:           apnsBundle,
