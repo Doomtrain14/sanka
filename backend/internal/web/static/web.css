@@ -621,6 +621,24 @@ select.appearance:focus, .select-btn.appearance:focus-visible, .select-btn.appea
 @media (max-width: 380px) {
   .store-badges-compact { grid-template-columns: 1fr; }
 }
+.public-footer {
+  width: 100%;
+  max-width: 1120px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 14px;
+  margin-top: auto;
+  animation: fadeUp .46s cubic-bezier(.22, 1, .36, 1) .1s both;
+}
+.public-footer .public-nav { animation: none; }
+.public-footer .appearance-wrap {
+  opacity: .84;
+  transition: opacity .16s ease;
+}
+.public-footer .appearance-wrap:hover,
+.public-footer .appearance-wrap:focus-within { opacity: 1; }
 .public-nav {
   display: flex;
   flex-wrap: wrap;

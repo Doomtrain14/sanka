@@ -15,13 +15,6 @@
   <div class="ambient-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
   <header class="public-header">
     <a class="wordmark" href="/"><img src="/static/sanka-mark-34.png?v={{.AssetVer}}" srcset="/static/sanka-mark-34.png?v={{.AssetVer}} 1x, /static/sanka-mark.svg?v={{.AssetVer}} 2x" width="34" height="34" alt="" />Sanka</a>
-    <label class="appearance-wrap glass">
-      <select class="appearance" aria-label="Appearance">
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </label>
   </header>
   <main class="card reading">
     <h1>{{.Title}}</h1>
@@ -70,10 +63,19 @@
     </ul>
     {{end}}
   </main>
-  <nav class="public-nav glass" aria-label="Information">
-    <a href="/privacy"{{if eq .Page "privacy"}} aria-current="page"{{end}}>Privacy</a>
-    <a href="/terms"{{if eq .Page "terms"}} aria-current="page"{{end}}>Terms</a>
-    <a href="/support"{{if eq .Page "support"}} aria-current="page"{{end}}>Support</a>
-  </nav>
+  <footer class="public-footer">
+    <nav class="public-nav glass" aria-label="Information">
+      <a href="/privacy"{{if eq .Page "privacy"}} aria-current="page"{{end}}>Privacy</a>
+      <a href="/terms"{{if eq .Page "terms"}} aria-current="page"{{end}}>Terms</a>
+      <a href="/support"{{if eq .Page "support"}} aria-current="page"{{end}}>Support</a>
+    </nav>
+    <label class="appearance-wrap glass">
+      <select class="appearance" aria-label="Appearance">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </footer>
 </body>
 </html>

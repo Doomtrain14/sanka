@@ -16,14 +16,7 @@
   <div class="ambient-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
   <section id="loginView" class="public-page">
     <header class="public-header">
-      <div class="wordmark"><img src="/static/sanka-mark-34.png?v=__ASSET_VER__" srcset="/static/sanka-mark-34.png?v=__ASSET_VER__ 1x, /static/sanka-mark.svg?v=__ASSET_VER__ 2x" width="34" height="34" alt="" />Sanka</div>
-      <label class="appearance-wrap glass">
-        <select class="appearance" aria-label="Appearance">
-          <option value="system">System</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </label>
+      <a class="wordmark" href="/"><img src="/static/sanka-mark-34.png?v=__ASSET_VER__" srcset="/static/sanka-mark-34.png?v=__ASSET_VER__ 1x, /static/sanka-mark.svg?v=__ASSET_VER__ 2x" width="34" height="34" alt="" />Sanka</a>
     </header>
     <main class="card auth-card">
       <header>
@@ -75,11 +68,20 @@
         Admins can manage accounts and invites, but can't see locations, travel history or device data here.
       </p>
     </main>
-    <nav class="public-nav glass" aria-label="Information">
-      <a href="/privacy">Privacy</a>
-      <a href="/terms">Terms</a>
-      <a href="/support">Support</a>
-    </nav>
+    <footer class="public-footer">
+      <nav class="public-nav glass" aria-label="Information">
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+        <a href="/support">Support</a>
+      </nav>
+      <label class="appearance-wrap glass">
+        <select class="appearance" aria-label="Appearance">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </footer>
   </section>
   <div id="appView" class="app-shell hidden">
     <aside class="sidebar glass">

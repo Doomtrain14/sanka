@@ -111,6 +111,10 @@ func TestLandingPage(t *testing.T) {
 			"/static/screen-ios.webp",
 			"/static/screen-android-1x.webp",
 			"/static/screen-android.webp",
+			"/static/screen-ios-privacy-1x.webp",
+			"/static/screen-ios-privacy.webp",
+			"/static/screen-android-map-1x.webp",
+			"/static/screen-android-map.webp",
 		} {
 			imgRec := httptest.NewRecorder()
 			r.ServeHTTP(imgRec, httptest.NewRequest(http.MethodGet, shot, nil))
@@ -142,6 +146,28 @@ func TestLandingPage(t *testing.T) {
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("configured landing page missing %q", want)
+			}
+		}
+	})
+
+	t.Run("public headers omit theme picker and place it in footer", func(t *testing.T) {
+		r := chi.NewRouter()
+		RegisterRoutes(r, Options{SupportEmail: "help@example.org"})
+		headerRe := regexp.MustCompile(`(?s)<header class="public-header[^"]*">.*?</header>`)
+		footerRe := regexp.MustCompile(`(?s)<footer class="public-footer">.*?</footer>`)
+		for _, path := range []string{"/", "/admin", "/invite/sample", "/privacy", "/terms", "/support"} {
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			body := rec.Body.String()
+			header := headerRe.FindString(body)
+			if header == "" {
+				t.Errorf("%s missing public-header", path)
+			} else if strings.Contains(header, `class="appearance"`) {
+				t.Errorf("%s should not render theme picker inside public header", path)
+			}
+			footer := footerRe.FindString(body)
+			if !strings.Contains(footer, `class="appearance"`) {
+				t.Errorf("%s missing theme picker inside public footer", path)
 			}
 		}
 	})

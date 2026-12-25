@@ -2,15 +2,8 @@
 """
 Prepare real iOS and Android screenshots for the embedded Sanka landing page.
 
-Reads:
-  assets/screenshots/ios.{png,webp,jpg,jpeg}
-  assets/screenshots/android.{png,webp,jpg,jpeg}
-
-Writes crisp, pre-downscaled 1x and HiDPI 2x WebP assets to:
-  backend/internal/web/static/screen-ios-1x.webp
-  backend/internal/web/static/screen-ios.webp
-  backend/internal/web/static/screen-android-1x.webp
-  backend/internal/web/static/screen-android.webp
+Reads hero & showcase source screenshots under assets/screenshots/ and writes
+crisp, pre-downscaled 1x and HiDPI 2x WebP assets into backend/internal/web/static/.
 """
 
 from __future__ import annotations
@@ -27,6 +20,13 @@ TARGETS = (
     ("-1x", 280, 0.55, 55, 96),
     ("", 780, 0.65, 35, 94),
 )
+SCREENS = (
+    # (relative_source_stem, output_prefix)
+    ("ios", "screen-ios"),
+    ("android", "screen-android"),
+    ("ios/02-settings-privacy", "screen-ios-privacy"),
+    ("android/01-live-map", "screen-android-map"),
+)
 EXTENSIONS = (".png", ".webp", ".jpg", ".jpeg")
 
 
@@ -40,8 +40,8 @@ def find_source(stem: str) -> pathlib.Path:
     )
 
 
-def process(stem: str) -> None:
-    src = find_source(stem)
+def process(src_stem: str, out_prefix: str) -> None:
+    src = find_source(src_stem)
     with Image.open(src) as orig:
         rgb = orig.convert("RGB")
         w, h = rgb.size
@@ -54,15 +54,15 @@ def process(stem: str) -> None:
                 new_h = round(h * (max_w / w))
                 img = rgb.resize((max_w, new_h), Image.Resampling.LANCZOS)
                 img = img.filter(ImageFilter.UnsharpMask(radius=radius, percent=percent, threshold=2))
-            out_path = OUT_DIR / f"screen-{stem}{suffix}.webp"
+            out_path = OUT_DIR / f"{out_prefix}{suffix}.webp"
             img.save(out_path, format="WEBP", quality=quality, method=6)
             kb = out_path.stat().st_size / 1024
-            print(f"wrote {out_path.relative_to(REPO_ROOT)} ({img.size[0]}x{img.size[1]}, {kb:.1f} KB) from {src.name}")
+            print(f"wrote {out_path.relative_to(REPO_ROOT)} ({img.size[0]}x{img.size[1]}, {kb:.1f} KB) from {src.relative_to(SRC_DIR)}")
 
 
 def main() -> int:
-    process("ios")
-    process("android")
+    for src_stem, out_prefix in SCREENS:
+        process(src_stem, out_prefix)
     return 0
 
 

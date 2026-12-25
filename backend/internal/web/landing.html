@@ -31,15 +31,15 @@
 <body class="public-page landing-page">
   <div class="ambient-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
 
-  <header class="public-header">
+  <header class="public-header landing-header">
     <a class="wordmark" href="/"><img src="/static/sanka-mark-34.png?v={{.AssetVer}}" srcset="/static/sanka-mark-34.png?v={{.AssetVer}} 1x, /static/sanka-mark.svg?v={{.AssetVer}} 2x" width="34" height="34" alt="" />Sanka</a>
-    <label class="appearance-wrap glass">
-      <select class="appearance" aria-label="Appearance">
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </label>
+    <nav class="header-links glass" aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#journeys">Journeys</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#how-it-works">How it works</a>
+    </nav>
+    <a class="btn btn-primary btn-sm header-cta" href="#download">Get Sanka</a>
   </header>
 
   <main class="landing-main">
@@ -129,6 +129,19 @@
 
       <div class="hero-stage" aria-label="Sanka mobile app screenshots">
         <div class="stage-glow" aria-hidden="true"></div>
+        <div class="stage-radar" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+
+        <div class="float-chip float-chip-top glass" aria-hidden="true">
+          <span class="chip-dot chip-emerald"></span>
+          <span><strong>Greenbelt</strong> · Arrived just now</span>
+        </div>
+        <div class="float-chip float-chip-bottom glass" aria-hidden="true">
+          <span class="chip-dot chip-indigo"></span>
+          <span><strong>Chloe</strong> · Driving 41 km/h</span>
+        </div>
+
         <div class="phone-pair">
           <figure class="device-wrap device-wrap-ios">
             <div class="device device-iphone">
@@ -182,8 +195,8 @@
       </div>
     </section>
 
-    <section class="highlights" aria-label="Key features">
-      <article class="card highlight-card">
+    <section class="highlights" id="features" aria-label="Key features">
+      <article class="card highlight-card lp-reveal">
         <div class="hi-icon hi-coral" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.6"/></svg>
         </div>
@@ -191,7 +204,7 @@
         <p>See live locations, merging pins, moving speeds, and off-screen radar arrows across your private groups.</p>
       </article>
 
-      <article class="card highlight-card">
+      <article class="card highlight-card lp-reveal">
         <div class="hi-icon hi-indigo" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H13a3 3 0 0 0 3-3V9a3 3 0 0 1 3-3"/><path d="M6 15.5V9a3 3 0 0 1 3-3h6.5"/></svg>
         </div>
@@ -199,7 +212,7 @@
         <p>Walk, run, drive, and stop routes grouped into journeys you can highlight and replay as a smooth time-lapse.</p>
       </article>
 
-      <article class="card highlight-card">
+      <article class="card highlight-card lp-reveal">
         <div class="hi-icon hi-emerald" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="10.5" opacity=".45"/></svg>
         </div>
@@ -207,7 +220,7 @@
         <p>Place private or group-shared geofences directly on the map for instant arrival and departure alerts.</p>
       </article>
 
-      <article class="card highlight-card">
+      <article class="card highlight-card lp-reveal">
         <div class="hi-icon hi-blue" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
         </div>
@@ -215,14 +228,298 @@
         <p>Toggle sharing per group, pause with Ghost Mode, and know that server admins can never view your location.</p>
       </article>
     </section>
+
+    <section class="showcase card lp-reveal" id="journeys" aria-labelledby="journeysHeading">
+      <div class="showcase-copy">
+        <span class="section-tag">Activity Recognition &amp; Live Map</span>
+        <h2 id="journeysHeading">Every walk, drive, and stop—clear at a glance.</h2>
+        <p class="section-lead">
+          Sanka uses native motion sensors on iOS and Android to separate walks, runs, drives, and stops into clean journeys named after your Bubbles and nearby places.
+        </p>
+
+        <div class="route-viz" aria-label="Animated journey replay route illustration">
+          <div class="route-viz-head">
+            <span class="route-title">Home &rarr; Bonifacio High Street</span>
+            <span class="route-pill">Time-lapse replay</span>
+          </div>
+          <svg class="route-svg" viewBox="0 0 420 132" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Color-coded walk and drive route with stop pin and animated traveler beacon">
+            <defs>
+              <linearGradient id="routeBg" x1="0" y1="0" x2="420" y2="132" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="currentColor" stop-opacity="0.06"/>
+                <stop offset="100%" stop-color="currentColor" stop-opacity="0.02"/>
+              </linearGradient>
+              <path id="fullJourneyPath" d="M 30 98 C 68 96, 86 64, 128 60 C 186 54, 212 96, 268 74 C 316 56, 344 36, 388 34"/>
+            </defs>
+            <rect width="420" height="132" rx="14" fill="url(#routeBg)"/>
+            <g stroke="currentColor" stroke-opacity="0.08" stroke-width="1">
+              <path d="M 0 36 H 420 M 0 72 H 420 M 0 108 H 420"/>
+              <path d="M 76 0 V 132 M 168 0 V 132 M 260 0 V 132 M 352 0 V 132"/>
+            </g>
+            <!-- Soft halo -->
+            <path d="M 128 60 C 186 54, 212 96, 268 74 C 316 56, 344 36, 388 34" stroke="#6366F1" stroke-opacity="0.2" stroke-width="14" stroke-linecap="round"/>
+            <!-- Walk segment (emerald animated dash) -->
+            <path class="route-walk" d="M 30 98 C 68 96, 86 64, 128 60" stroke="#10B981" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="8 7"/>
+            <!-- Drive segment (indigo) -->
+            <path class="route-drive" d="M 128 60 C 186 54, 212 96, 268 74 C 316 56, 344 36, 388 34" stroke="#6366F1" stroke-width="5" stroke-linecap="round"/>
+            <!-- Start marker -->
+            <circle cx="30" cy="98" r="8" fill="#10B981" stroke="#FFFFFF" stroke-width="3"/>
+            <!-- Dwell stop marker -->
+            <g transform="translate(128, 60)">
+              <circle r="11" fill="#64748B" stroke="#FFFFFF" stroke-width="2.5"/>
+              <rect x="-3.5" y="-4" width="2.4" height="8" rx="1" fill="#FFFFFF"/>
+              <rect x="1.1" y="-4" width="2.4" height="8" rx="1" fill="#FFFFFF"/>
+            </g>
+            <!-- Destination bubble -->
+            <circle cx="388" cy="34" r="18" fill="#F1403C" fill-opacity="0.14" stroke="#F1403C" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <circle cx="388" cy="34" r="7" fill="#F1403C" stroke="#FFFFFF" stroke-width="2.5"/>
+            <!-- Moving replay marker -->
+            <g class="route-traveler">
+              <circle r="11" fill="#2563EB" fill-opacity="0.22"/>
+              <circle r="6" fill="#2563EB" stroke="#FFFFFF" stroke-width="2.2"/>
+              <animateMotion dur="5.8s" repeatCount="indefinite" keyTimes="0;0.9;1" keyPoints="0;1;1" calcMode="linear">
+                <mpath href="#fullJourneyPath"/>
+              </animateMotion>
+            </g>
+          </svg>
+          <div class="activity-legend">
+            <span><i class="swatch swatch-walk"></i>Walk</span>
+            <span><i class="swatch swatch-run"></i>Run</span>
+            <span><i class="swatch swatch-drive"></i>Drive</span>
+            <span><i class="swatch swatch-stop"></i>Stop</span>
+          </div>
+        </div>
+
+        <ul class="feature-points">
+          <li><strong>3D live map &amp; radar chips:</strong> Overlapping pins merge smoothly as you zoom out, while off-screen friends show directional edge arrows.</li>
+          <li><strong>Device telemetry &amp; hangouts:</strong> Tap any member to see battery, charging state, network, ETA directions, monthly distance, and hangouts together.</li>
+          <li><strong>Private group &amp; direct chat:</strong> Message the group or send a 1-to-1 pin with reactions, replies, and per-chat mute controls.</li>
+        </ul>
+      </div>
+
+      <div class="showcase-media">
+        <figure class="device-wrap device-wrap-single">
+          <div class="device device-android">
+            <span class="hw-btn hw-a-power" aria-hidden="true"></span>
+            <span class="hw-btn hw-a-vol" aria-hidden="true"></span>
+            <span class="antenna antenna-tl" aria-hidden="true"></span>
+            <span class="antenna antenna-tr" aria-hidden="true"></span>
+            <div class="device-chassis">
+              <div class="device-bezel">
+                <span class="android-earpiece" aria-hidden="true"></span>
+                <div class="device-screen">
+                  <img src="/static/screen-android-map-1x.webp?v={{.AssetVer}}" srcset="/static/screen-android-map-1x.webp?v={{.AssetVer}} 280w, /static/screen-android-map.webp?v={{.AssetVer}} 780w" sizes="(max-width: 720px) 62vw, 260px" width="780" height="1740" alt="Sanka Android 3D live group map with multiple members and off-screen radar arrow" decoding="async" />
+                  <div class="android-punchhole" aria-hidden="true"><span class="camera-lens"></span></div>
+                  <div class="screen-glare" aria-hidden="true"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figcaption class="device-caption glass">3D Live Map · 3 Active Members</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="showcase showcase-reverse card lp-reveal" id="privacy" aria-labelledby="privacyHeading">
+      <div class="showcase-media">
+        <figure class="device-wrap device-wrap-single">
+          <div class="device device-iphone">
+            <span class="hw-btn hw-action" aria-hidden="true"></span>
+            <span class="hw-btn hw-vol-up" aria-hidden="true"></span>
+            <span class="hw-btn hw-vol-down" aria-hidden="true"></span>
+            <span class="hw-btn hw-power" aria-hidden="true"></span>
+            <span class="antenna antenna-tl" aria-hidden="true"></span>
+            <span class="antenna antenna-tr" aria-hidden="true"></span>
+            <span class="antenna antenna-bl" aria-hidden="true"></span>
+            <span class="antenna antenna-br" aria-hidden="true"></span>
+            <div class="device-chassis">
+              <div class="device-bezel">
+                <div class="device-screen">
+                  <img src="/static/screen-ios-privacy-1x.webp?v={{.AssetVer}}" srcset="/static/screen-ios-privacy-1x.webp?v={{.AssetVer}} 280w, /static/screen-ios-privacy.webp?v={{.AssetVer}} 768w" sizes="(max-width: 720px) 62vw, 260px" width="768" height="1664" alt="Sanka iOS Settings and Privacy screen showing Global Location Sharing, Quick Ghost Timer, and theme accents" decoding="async" />
+                  <div class="iphone-island" aria-hidden="true"><span class="camera-lens"></span></div>
+                  <div class="screen-glare" aria-hidden="true"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figcaption class="device-caption glass">iOS · Settings &amp; Ghost Mode</figcaption>
+        </figure>
+      </div>
+
+      <div class="showcase-copy">
+        <span class="section-tag section-tag-emerald">Built for Trust</span>
+        <h2 id="privacyHeading">Privacy you control down to the minute.</h2>
+        <p class="section-lead">
+          Location sharing should feel comfortable, never invasive. Every group is opt-in, every toggle is instant, and nobody—not even the server admin—can peek at your map.
+        </p>
+
+        <div class="privacy-list">
+          <div class="privacy-item">
+            <span class="pi-badge pi-violet" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            </span>
+            <div>
+              <h3>Quick Ghost Timer &amp; per-group switches</h3>
+              <p>Pause sharing globally for 1 hour or 4 hours in one tap, or stay visible to Family while pausing another circle.</p>
+            </div>
+          </div>
+
+          <div class="privacy-item">
+            <span class="pi-badge pi-blue" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+            </span>
+            <div>
+              <h3>Strict zero-trust admin isolation</h3>
+              <p>Admin tools only manage accounts and invites. Location points, travel history, and device status are strictly blocked unless explicitly shared in a mutual group.</p>
+            </div>
+          </div>
+
+          <div class="privacy-item">
+            <span class="pi-badge pi-emerald" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+            </span>
+            <div>
+              <h3>Your data, your retention</h3>
+              <p>History auto-expires after the retention window—and you can clear your timeline or permanently erase your account anytime inside Settings.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="steps-section lp-reveal" id="how-it-works" aria-labelledby="stepsHeading">
+      <div class="section-head">
+        <span class="section-tag">Get Started in Seconds</span>
+        <h2 id="stepsHeading">How Sanka works</h2>
+      </div>
+      <div class="steps-grid">
+        <article class="card step-card">
+          <span class="step-num">01</span>
+          <h3>Install Sanka</h3>
+          <p>Grab the app on iOS or Android and sign in with Sanka Cloud—or connect to your own self-hosted server.</p>
+        </article>
+        <article class="card step-card">
+          <span class="step-num">02</span>
+          <h3>Create a private circle</h3>
+          <p>Start separate groups for family, friends, or road trips and invite members by QR code, link, or username.</p>
+        </article>
+        <article class="card step-card">
+          <span class="step-num">03</span>
+          <h3>Stay connected calmly</h3>
+          <p>Check live pins, replay journeys, get Bubble arrival alerts, and chat—with Ghost Mode always one tap away.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="cta-banner glass lp-reveal" id="download" aria-labelledby="ctaHeading">
+      <div class="cta-radar" aria-hidden="true"><span></span><span></span></div>
+      <div class="cta-content">
+        <h2 id="ctaHeading">Ready to bring your circle onto Sanka?</h2>
+        <p>Works seamlessly across iPhone, iPad, Android phones, and tablets—on Sanka Cloud or your own Docker VPS.</p>
+        <div class="store-badges cta-badges">
+          {{if .AppStoreURL}}
+          <a class="store-btn store-btn-active" href="{{.AppStoreURL}}" target="_blank" rel="noopener noreferrer">
+            <svg class="store-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-1 2.96 1.07.08 2.16-.54 2.82-1.34Z"/>
+            </svg>
+            <span class="store-text">
+              {{if .AppStoreIsTestFlight}}
+              <span class="store-kicker">Join the iOS beta</span>
+              <span class="store-name">TestFlight</span>
+              {{else}}
+              <span class="store-kicker">Download on the</span>
+              <span class="store-name">App Store</span>
+              {{end}}
+            </span>
+          </a>
+          {{else}}
+          <span class="store-btn store-btn-soon glass" aria-disabled="true">
+            <svg class="store-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-1 2.96 1.07.08 2.16-.54 2.82-1.34Z"/>
+            </svg>
+            <span class="store-text">
+              <span class="store-kicker">Coming soon</span>
+              <span class="store-name">App Store</span>
+            </span>
+          </span>
+          {{end}}
+
+          {{if .PlayStoreURL}}
+          <a class="store-btn store-btn-active" href="{{.PlayStoreURL}}" target="_blank" rel="noopener noreferrer">
+            <svg class="store-icon store-icon-play" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#34A853" d="M3.61 1.814L13.793 12 3.61 22.186a1.75 1.75 0 0 1-.61-1.335V3.149c0-.517.224-.995.61-1.335Z"/>
+              <path fill="#4285F4" d="M17.264 8.53L13.793 12l3.471 3.47 3.92-2.226c.794-.45.794-1.595 0-2.045L17.264 8.53Z"/>
+              <path fill="#FBBC05" d="M3.61 22.186L13.793 12l3.471 3.47-11.96 6.79c-.626.356-1.26.26-1.694-.074Z"/>
+              <path fill="#EA4335" d="M17.264 8.53L5.304 1.74c-.626-.356-1.26-.26-1.694.074L13.793 12l3.471-3.47Z"/>
+            </svg>
+            <span class="store-text">
+              <span class="store-kicker">Get it on</span>
+              <span class="store-name">Google Play</span>
+            </span>
+          </a>
+          {{else}}
+          <span class="store-btn store-btn-soon glass" aria-disabled="true">
+            <svg class="store-icon store-icon-play" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#34A853" d="M3.61 1.814L13.793 12 3.61 22.186a1.75 1.75 0 0 1-.61-1.335V3.149c0-.517.224-.995.61-1.335Z"/>
+              <path fill="#4285F4" d="M17.264 8.53L13.793 12l3.471 3.47 3.92-2.226c.794-.45.794-1.595 0-2.045L17.264 8.53Z"/>
+              <path fill="#FBBC05" d="M3.61 22.186L13.793 12l3.471 3.47-11.96 6.79c-.626.356-1.26.26-1.694-.074Z"/>
+              <path fill="#EA4335" d="M17.264 8.53L5.304 1.74c-.626-.356-1.26-.26-1.694.074L13.793 12l3.471-3.47Z"/>
+            </svg>
+            <span class="store-text">
+              <span class="store-kicker">Coming soon</span>
+              <span class="store-name">Google Play</span>
+            </span>
+          </span>
+          {{end}}
+        </div>
+      </div>
+    </section>
   </main>
 
-  <nav class="public-nav glass landing-footer" aria-label="Information">
-    <a href="/privacy">Privacy</a>
-    <a href="/terms">Terms</a>
-    <a href="/support">Support</a>
-    <span class="nav-sep" aria-hidden="true"></span>
-    <a href="/admin" class="nav-quiet">Admin</a>
-  </nav>
+  <footer class="public-footer">
+    <nav class="public-nav glass landing-footer" aria-label="Information">
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/support">Support</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a href="/admin" class="nav-quiet">Admin</a>
+    </nav>
+    <label class="appearance-wrap glass">
+      <select class="appearance" aria-label="Appearance">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </footer>
+
+  <script>
+    (() => {
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches || !("IntersectionObserver" in window)) return;
+      const nodes = [...document.querySelectorAll(".lp-reveal")];
+      const reveal = el => {
+        el.classList.add("is-visible");
+        io.unobserve(el);
+      };
+      const io = new IntersectionObserver(entries => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting || entry.boundingClientRect.top < innerHeight) reveal(entry.target);
+        });
+      }, { rootMargin: "0px 0px 80px 0px", threshold: 0.01 });
+      nodes.forEach(el => {
+        if (el.getBoundingClientRect().top > innerHeight * 0.96) {
+          el.classList.add("lp-pending");
+          io.observe(el);
+        }
+      });
+      const sweep = () => {
+        nodes.forEach(el => {
+          if (el.classList.contains("lp-pending") && !el.classList.contains("is-visible") && el.getBoundingClientRect().top < innerHeight + 40) {
+            reveal(el);
+          }
+        });
+      };
+      addEventListener("scroll", sweep, { passive: true });
+    })();
+  </script>
 </body>
 </html>
