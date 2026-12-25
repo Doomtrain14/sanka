@@ -1052,8 +1052,13 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		t.Fatalf("expected 5 users in admin list, got %d", len(adminUsers.Users))
 	}
 	for _, u := range adminUsers.Users {
-		if u.ID == alicePair.User.ID && (u.AppVersion != "0.1.43" || u.AppPlatform != "iOS") {
-			t.Fatalf("expected Alice's installed app version 0.1.43 on iOS in admin list, got %q %q", u.AppVersion, u.AppPlatform)
+		if u.ID == alicePair.User.ID {
+			if u.AppVersion != "0.1.43" || u.AppPlatform != "iOS" {
+				t.Fatalf("expected Alice's installed app version 0.1.43 on iOS in admin list, got %q %q", u.AppVersion, u.AppPlatform)
+			}
+			if u.LastActiveAt == nil || u.LastActiveAt.IsZero() {
+				t.Fatalf("expected Alice's last_active_at to be populated in admin list")
+			}
 		}
 	}
 

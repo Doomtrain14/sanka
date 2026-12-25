@@ -43,6 +43,9 @@
       <p id="statusBadge" class="muted" role="status">Checking your invitation...</p>
     </header>
     <button type="button" class="btn btn-secondary" id="retry" hidden>Try again</button>
+    <div class="stack" id="mobileInviteFlow" hidden>
+      <a class="btn btn-primary" id="openInviteAppBtn" href="{{.DeepLink}}">Open in Sanka</a>
+    </div>
     <form id="signupForm" class="stack" hidden>
       <div class="field">
         <label for="username">Username</label>
@@ -60,16 +63,16 @@
       </div>
       <p id="formMsg" class="error-banner" role="alert" hidden></p>
       <button class="btn btn-primary" id="submitBtn" type="submit">Create account</button>
-      <a class="btn btn-secondary" href="{{.DeepLink}}">Open invite in Sanka</a>
+      <button type="button" class="text-link-btn" id="backToAppBtn" hidden>Back to app option</button>
     </form>
     <div class="stack" id="successBox" hidden>
       <a class="btn btn-primary" href="{{.OpenAppLink}}">Open Sanka</a>
     </div>
     <div class="download-section" id="downloadSection" hidden>
       <p class="download-label" id="downloadLabel">Get Sanka on your phone</p>
-      <div class="store-badges store-badges-compact">
+      <div class="store-badges store-badges-compact" id="storeBadges">
         {{if .AppStoreURL}}
-        <a class="store-btn store-btn-active" href="{{.AppStoreURL}}" target="_blank" rel="noopener noreferrer">
+        <a class="store-btn store-btn-active" data-platform="ios" href="{{.AppStoreURL}}" target="_blank" rel="noopener noreferrer">
           <svg class="store-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-1 2.96 1.07.08 2.16-.54 2.82-1.34Z"/>
           </svg>
@@ -84,7 +87,7 @@
           </span>
         </a>
         {{else}}
-        <span class="store-btn store-btn-soon glass" aria-disabled="true">
+        <span class="store-btn store-btn-soon glass" data-platform="ios" aria-disabled="true">
           <svg class="store-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-1 2.96 1.07.08 2.16-.54 2.82-1.34Z"/>
           </svg>
@@ -96,7 +99,7 @@
         {{end}}
 
         {{if .PlayStoreURL}}
-        <a class="store-btn store-btn-active" href="{{.PlayStoreURL}}" target="_blank" rel="noopener noreferrer">
+        <a class="store-btn store-btn-active" data-platform="android" href="{{.PlayStoreURL}}" target="_blank" rel="noopener noreferrer">
           <svg class="store-icon store-icon-play" viewBox="0 0 24 24" aria-hidden="true">
             <path fill="#34A853" d="M3.61 1.814L13.793 12 3.61 22.186a1.75 1.75 0 0 1-.61-1.335V3.149c0-.517.224-.995.61-1.335Z"/>
             <path fill="#4285F4" d="M17.264 8.53L13.793 12l3.471 3.47 3.92-2.226c.794-.45.794-1.595 0-2.045L17.264 8.53Z"/>
@@ -109,7 +112,7 @@
           </span>
         </a>
         {{else}}
-        <span class="store-btn store-btn-soon glass" aria-disabled="true">
+        <span class="store-btn store-btn-soon glass" data-platform="android" aria-disabled="true">
           <svg class="store-icon store-icon-play" viewBox="0 0 24 24" aria-hidden="true">
             <path fill="#34A853" d="M3.61 1.814L13.793 12 3.61 22.186a1.75 1.75 0 0 1-.61-1.335V3.149c0-.517.224-.995.61-1.335Z"/>
             <path fill="#4285F4" d="M17.264 8.53L13.793 12l3.471 3.47 3.92-2.226c.794-.45.794-1.595 0-2.045L17.264 8.53Z"/>
@@ -124,6 +127,7 @@
         {{end}}
       </div>
     </div>
+    <button type="button" class="text-link-btn" id="showWebFallbackBtn" hidden>Or create an account in this browser</button>
     <p class="auth-note">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v3"/></svg>
       Only members of groups you choose to share with can see your location and device status. Server admins have no special access.
@@ -148,16 +152,64 @@
     const heading = document.getElementById("title");
     const statusBadge = document.getElementById("statusBadge");
     const retry = document.getElementById("retry");
+    const mobileInviteFlow = document.getElementById("mobileInviteFlow");
     const signupForm = document.getElementById("signupForm");
     const submitBtn = document.getElementById("submitBtn");
     const formMsg = document.getElementById("formMsg");
     const successBox = document.getElementById("successBox");
     const downloadSection = document.getElementById("downloadSection");
     const downloadLabel = document.getElementById("downloadLabel");
+    const storeBadges = document.getElementById("storeBadges");
+    const showWebFallbackBtn = document.getElementById("showWebFallbackBtn");
+    const backToAppBtn = document.getElementById("backToAppBtn");
+
+    function detectPlatform() {
+      const ua = navigator.userAgent || "";
+      if (/Android/i.test(ua)) return "android";
+      if (/iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "ios";
+      return "desktop";
+    }
+    const platform = detectPlatform();
+    const isPhone = platform === "ios" || platform === "android";
+
+    function syncStoreBadges() {
+      const buttons = storeBadges.querySelectorAll("[data-platform]");
+      let visibleCount = 0;
+      buttons.forEach(btn => {
+        const show = !isPhone || btn.dataset.platform === platform;
+        btn.hidden = !show;
+        if (show) visibleCount++;
+      });
+      storeBadges.classList.toggle("is-single", visibleCount === 1);
+    }
+    syncStoreBadges();
+
+    function showMobilePrimary() {
+      signupForm.hidden = true;
+      backToAppBtn.hidden = true;
+      mobileInviteFlow.hidden = false;
+      downloadLabel.textContent = "Need the app first?";
+      downloadSection.hidden = false;
+      showWebFallbackBtn.hidden = false;
+    }
+
+    function showWebSignup(asFallback = false) {
+      mobileInviteFlow.hidden = true;
+      downloadSection.hidden = true;
+      showWebFallbackBtn.hidden = true;
+      signupForm.hidden = false;
+      backToAppBtn.hidden = !asFallback;
+      if (asFallback) document.getElementById("username").focus();
+    }
+
+    showWebFallbackBtn.addEventListener("click", () => showWebSignup(true));
+    backToAppBtn.addEventListener("click", showMobilePrimary);
 
     function unavailable() {
+      mobileInviteFlow.hidden = true;
       signupForm.hidden = true;
       successBox.hidden = true;
+      showWebFallbackBtn.hidden = true;
       heading.textContent = "Invite unavailable";
       statusBadge.textContent = "This link is invalid, expired, or already used. Ask the person who invited you for a new link.";
       downloadLabel.textContent = "Get Sanka on your phone";
@@ -166,7 +218,10 @@
 
     async function checkInvite() {
       retry.hidden = true;
+      mobileInviteFlow.hidden = true;
+      signupForm.hidden = true;
       downloadSection.hidden = true;
+      showWebFallbackBtn.hidden = true;
       statusBadge.textContent = "Checking your invitation...";
       try {
         const res = await fetch(`/api/v1/invites/${encodeURIComponent(inviteToken)}/preview`);
@@ -175,8 +230,15 @@
         if (data.valid === false) return unavailable();
         if (data.valid !== true) throw new Error("Missing invitation status.");
         if (data.invited_by) heading.textContent = `${data.invited_by} invited you`;
-        statusBadge.textContent = data.label ? `Invitation: ${data.label}` : "Create your private Sanka account.";
-        signupForm.hidden = false;
+        if (isPhone) {
+          statusBadge.textContent = data.label
+            ? `Invitation: ${data.label} — Open Sanka to accept this invite.`
+            : "Open Sanka to accept this invite and create your account.";
+          showMobilePrimary();
+        } else {
+          statusBadge.textContent = data.label ? `Invitation: ${data.label}` : "Create your private Sanka account.";
+          showWebSignup(false);
+        }
       } catch {
         statusBadge.textContent = "We couldn't check your invitation. Check your connection and try again.";
         retry.hidden = false;
@@ -213,6 +275,8 @@
         }
         signupForm.reset();
         signupForm.hidden = true;
+        mobileInviteFlow.hidden = true;
+        showWebFallbackBtn.hidden = true;
         heading.textContent = "Account created";
         statusBadge.textContent = "You're all set. Open Sanka on your phone and sign in to get started.";
         successBox.hidden = false;

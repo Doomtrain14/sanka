@@ -268,16 +268,31 @@
         <section id="tab-users" class="tab-panel hidden">
           <div class="card">
             <div class="toolbar">
-              <div class="split">
-                <input id="userSearch" type="search" aria-label="Search users" placeholder="Search name or @username (press /)" />
+              <div class="split toolbar-top">
+                <input id="userSearch" type="search" aria-label="Search users" placeholder="Search users" title="Search name, @handle, plan, sign-in, or app version (press /)" />
                 <button class="btn btn-primary" id="openCreateUserBtn" aria-haspopup="dialog">Create user</button>
               </div>
-              <div class="chip-group" id="userFilters">
-                <button class="filter-chip active" data-filter="all">All</button>
-                <button class="filter-chip" data-filter="active">Active</button>
-                <button class="filter-chip" data-filter="disabled">Suspended</button>
-                <button class="filter-chip" data-filter="pro">Pro / Circle</button>
-                <button class="filter-chip" data-filter="admin">Admins</button>
+              <div class="toolbar-sub">
+                <div class="chip-group" id="userFilters" role="group" aria-label="Filter users">
+                  <button class="filter-chip active" data-filter="all">All</button>
+                  <button class="filter-chip" data-filter="active">Active</button>
+                  <button class="filter-chip" data-filter="disabled">Suspended</button>
+                  <button class="filter-chip" data-filter="pro">Pro / Circle</button>
+                  <button class="filter-chip" data-filter="admin">Admins</button>
+                  <button class="filter-chip" data-filter="outdated">Outdated</button>
+                </div>
+                <label class="mobile-sort" aria-label="Sort users">
+                  <span class="muted">Sort</span>
+                  <select id="userSortSelect" aria-label="Sort users">
+                    <option value="joined:desc">Joined · Newest</option>
+                    <option value="joined:asc">Joined · Oldest</option>
+                    <option value="last_active:desc">Last active · Recent</option>
+                    <option value="last_active:asc">Last active · Oldest</option>
+                    <option value="version:desc">Version · Newest</option>
+                    <option value="version:asc">Version · Oldest</option>
+                    <option value="name:asc">Name · A–Z</option>
+                  </select>
+                </label>
               </div>
             </div>
 
@@ -531,6 +546,26 @@
     </div>
   </dialog>
 
+  <dialog id="userDetailModal" class="detail-drawer" aria-labelledby="detailName">
+    <div class="modal-card">
+      <div class="detail-head">
+        <div class="row-left">
+          <div class="avatar detail-avatar" id="detailAvatar"></div>
+          <div class="row-info">
+            <h2 id="detailName"></h2>
+            <p class="muted" id="detailHandle"></p>
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary icon-only-btn" data-close aria-label="Close user details">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="badges" id="detailBadges"></div>
+      <div class="detail-kv" id="detailFields"></div>
+      <div class="detail-actions" id="detailActions"></div>
+    </div>
+  </dialog>
+
   <dialog id="actionMenu" aria-labelledby="actionTitle">
     <div class="modal-card">
       <h2 id="actionTitle"></h2>
@@ -568,6 +603,10 @@
       logFilter: "",
       userFilter: "all",
       userQuery: "",
+      userSortBy: "joined",
+      userSortDir: "desc",
+      userPage: 1,
+      detailUserId: null,
       lastInvite: null,
       planTarget: null,
       resetPwTarget: null,
@@ -1193,6 +1232,27 @@
       return isNaN(d) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
     }
 
+    function fmtDateTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      return isNaN(d) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    }
+
+    function fmtRelative(iso) {
+      if (!iso) return "Never";
+      const ts = Date.parse(iso);
+      if (isNaN(ts)) return "Never";
+      const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (sec < 60) return "Just now";
+      const min = Math.floor(sec / 60);
+      if (min < 60) return `${min}m ago`;
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return `${hr}h ago`;
+      const days = Math.floor(hr / 24);
+      if (days < 30) return `${days}d ago`;
+      return fmtDate(iso);
+    }
+
     const badgeIcons = {
       admin: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6",
       suspended: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M5 5l14 14",
@@ -1217,10 +1277,15 @@
       return 0;
     }
 
+    function isOutdatedApp(u) {
+      const latest = state.overview?.version || "";
+      return Boolean(u.app_version && latest && compareVersions(u.app_version, latest) < 0);
+    }
+
     function appBadge(u) {
       if (!u.app_version) return `<span class="cell-quiet cell-quiet-empty" title="No app sign-in reported yet">—</span>`;
       const latest = state.overview?.version || "";
-      const outdated = latest && compareVersions(u.app_version, latest) < 0;
+      const outdated = isOutdatedApp(u);
       const label = u.app_platform ? `${u.app_platform} ${u.app_version}` : `v${u.app_version}`;
       if (outdated) {
         return userBadge("outdated", label, "badge-app", `Outdated — older than server v${latest}`);
@@ -1260,71 +1325,175 @@
       return name + (info.length ? `<span class="plan-info">${esc(info.join(" · "))}</span>` : "");
     }
 
-    function providerBadges(u) {
+    function providerText(u) {
       const names = (u.auth_providers || []).map(provider =>
         provider === "password" ? "Password" : provider.replace(/^./, c => c.toUpperCase())
       );
-      if (!names.length) return `<span class="cell-quiet cell-quiet-empty">—</span>`;
-      return `<span class="cell-quiet">${esc(names.join(" · "))}</span>`;
+      return names.join(" · ");
+    }
+
+    function userSearchHaystack(u) {
+      const plan = u.subscription_tier === "pro_circle" ? "circle pass paid pro"
+        : u.subscription_tier === "pro_individual" ? "pro paid individual" : "free";
+      return [
+        u.username,
+        "@" + u.username,
+        u.display_name || "",
+        u.role,
+        u.is_active ? "active" : "suspended disabled",
+        plan,
+        u.subscription_provider || "",
+        ...(u.auth_providers || []),
+        u.app_platform || "",
+        u.app_version ? `v${u.app_version} ${u.app_version}` : "",
+        isOutdatedApp(u) ? "outdated" : ""
+      ].join(" ").toLowerCase();
+    }
+
+    function sortUsers(list) {
+      const dir = state.userSortDir === "asc" ? 1 : -1;
+      const by = state.userSortBy;
+      return [...list].sort((a, b) => {
+        if (by === "last_active") {
+          const ta = a.last_active_at ? Date.parse(a.last_active_at) : NaN;
+          const tb = b.last_active_at ? Date.parse(b.last_active_at) : NaN;
+          if (isNaN(ta) && isNaN(tb)) return 0;
+          if (isNaN(ta)) return 1;
+          if (isNaN(tb)) return -1;
+          return (ta - tb) * dir;
+        }
+        if (by === "version") {
+          if (!a.app_version && !b.app_version) return 0;
+          if (!a.app_version) return 1;
+          if (!b.app_version) return -1;
+          const cmp = compareVersions(a.app_version, b.app_version);
+          if (cmp !== 0) return cmp * dir;
+          return (a.app_platform || "").localeCompare(b.app_platform || "") * dir;
+        }
+        if (by === "name") {
+          return (a.display_name || a.username).localeCompare(b.display_name || b.username, undefined, { sensitivity: "base" }) * dir;
+        }
+        return ((Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0)) * dir;
+      });
+    }
+
+    const USERS_PER_PAGE = 25;
+
+    function sortButton(key, label) {
+      const active = state.userSortBy === key;
+      const arrow = active ? (state.userSortDir === "asc" ? "↑" : "↓") : "↕";
+      const ariaSort = active ? (state.userSortDir === "asc" ? "ascending" : "descending") : "none";
+      return `<button type="button" class="sort-btn${active ? " is-sorted" : ""}" data-sort="${key}" aria-sort="${ariaSort}">
+        <span>${label}</span><span class="sort-arrow" aria-hidden="true">${arrow}</span>
+      </button>`;
     }
 
     function renderUsers() {
-      const q = state.userQuery.trim().replace(/^@/, "").toLowerCase();
+      const terms = state.userQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const filtered = state.users.filter((u) => {
         if (state.userFilter === "active" && !u.is_active) return false;
         if (state.userFilter === "disabled" && u.is_active) return false;
         if (state.userFilter === "pro" && u.subscription_tier !== "pro_individual" && u.subscription_tier !== "pro_circle") return false;
         if (state.userFilter === "admin" && u.role !== "admin") return false;
-        if (q && !u.username.toLowerCase().includes(q) && !(u.display_name || "").toLowerCase().includes(q)) return false;
+        if (state.userFilter === "outdated" && !isOutdatedApp(u)) return false;
+        if (terms.length) {
+          const hay = userSearchHaystack(u);
+          for (const term of terms) {
+            if (!hay.includes(term)) return false;
+          }
+        }
         return true;
       });
+
+      const sortVal = `${state.userSortBy}:${state.userSortDir}`;
+      if ($("userSortSelect") && $("userSortSelect").value !== sortVal) {
+        $("userSortSelect").value = sortVal;
+      }
 
       if (filtered.length === 0) {
         $("usersList").innerHTML = `<p class="empty">${state.users.length ? "No matching users. Try another search or filter." : "No users yet."}</p>`;
         return;
       }
 
-      const focused = document.activeElement.dataset;
-      const headings = `<div class="user-grid user-head" aria-hidden="true">
-        <span>Account</span><span>Role &amp; status</span><span>Plan</span><span>Sign-in</span><span>App</span><span>Actions</span>
+      const sorted = sortUsers(filtered);
+      const total = sorted.length;
+      const totalPages = Math.max(1, Math.ceil(total / USERS_PER_PAGE));
+      if (state.userPage > totalPages) state.userPage = totalPages;
+      if (state.userPage < 1) state.userPage = 1;
+      const start = (state.userPage - 1) * USERS_PER_PAGE;
+      const pageItems = sorted.slice(start, start + USERS_PER_PAGE);
+
+      const focused = document.activeElement?.dataset || {};
+      const headings = `<div class="user-grid user-head">
+        <span>${sortButton("name", "Account")}</span>
+        <span>Plan</span>
+        <span>${sortButton("joined", "Joined")}</span>
+        <span>${sortButton("last_active", "Last active")}</span>
+        <span>${sortButton("version", "Version")}</span>
+        <span class="sr-only">Actions</span>
       </div>`;
-      $("usersList").innerHTML = headings + filtered.map((u, idx) => {
+
+      const rowsHtml = pageItems.map((u, idx) => {
         const avatarInner = u.avatar_url
           ? `<img src="${esc(u.avatar_url)}" alt="" />`
           : esc((u.display_name || u.username || "?").slice(0, 1).toUpperCase());
         const flags = [];
         if (u.role === "admin") flags.push(userBadge("admin", "Admin"));
         if (!u.is_active) flags.push(userBadge("suspended", "Suspended"));
-        const statusCell = flags.length ? flags.join("") : `<span class="cell-quiet cell-quiet-empty" aria-label="Active member">—</span>`;
+        const providers = providerText(u);
+        const lastActiveTitle = u.last_active_at ? fmtDateTime(u.last_active_at) : "No sign-in recorded";
 
         return `
-          <div class="user-grid user-row" style="--i:${Math.min(idx, 12)}">
+          <div class="user-grid user-row is-clickable" tabindex="0" role="button" data-user-detail="${esc(u.id)}" aria-label="View details for ${esc(u.display_name || u.username)} (@${esc(u.username)})" style="--i:${Math.min(idx, 12)}">
             <div class="row-left">
               <div class="avatar" style="background:${esc(u.avatar_color || "#0D9488")}">${avatarInner}</div>
               <div class="row-info">
-                <div class="row-title">${esc(u.display_name || u.username)} <span class="muted">@${esc(u.username)}</span></div>
-                <div class="row-meta">Joined ${esc(fmtDate(u.created_at))}</div>
+                <div class="row-title">
+                  <span>${esc(u.display_name || u.username)}</span>
+                  <span class="muted">@${esc(u.username)}</span>
+                  ${flags.join("")}
+                </div>
+                <div class="row-meta">${providers ? esc(providers) : "No sign-in linked"}</div>
               </div>
             </div>
-            <div class="badges" role="group" aria-label="Role and status">${statusCell}</div>
-            <div class="badges" role="group" aria-label="Plan">${subBadge(u)}</div>
-            <div class="badges" role="group" aria-label="Sign-in">${providerBadges(u)}</div>
-            <div class="badges" role="group" aria-label="Installed app version">${appBadge(u)}</div>
+            <div class="badges cell-plan" role="group" aria-label="Plan">${subBadge(u)}</div>
+            <div class="cell-quiet cell-joined" title="${esc(fmtDateTime(u.created_at))}">${esc(fmtDate(u.created_at))}</div>
+            <div class="cell-quiet cell-active" title="${esc(lastActiveTitle)}">
+              <span class="mobile-col-label">Active </span>${esc(fmtRelative(u.last_active_at))}
+            </div>
+            <div class="badges cell-version" role="group" aria-label="Installed app version">${appBadge(u)}</div>
             <div class="actions">
-              <button class="btn btn-sm btn-secondary" data-plan="${esc(u.id)}" aria-haspopup="dialog" aria-label="Manage plan for @${esc(u.username)}">Manage plan</button>
-              <button class="btn btn-sm btn-secondary" data-actions="${esc(u.id)}" aria-haspopup="dialog"               aria-label="Actions for @${esc(u.username)}">
-                              Actions
+              <button type="button" class="btn btn-sm btn-secondary row-more-btn" data-actions="${esc(u.id)}" aria-haspopup="dialog" aria-label="More actions for @${esc(u.username)}" title="Actions">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>
               </button>
             </div>
           </div>
         `;
       }).join("");
-      revealOnChange($("usersList"), state.userFilter + "|" + state.users.map(u =>
-        [u.id, u.role, u.is_active, u.subscription_tier, u.app_version].join(":")).join(","));
+
+      const rangeText = total > USERS_PER_PAGE
+        ? `Showing ${start + 1}–${start + pageItems.length} of ${total} users`
+        : `${total} ${total === 1 ? "user" : "users"}`;
+      const pagerHtml = `<div class="pager">
+        <span class="muted">${rangeText}</span>
+        ${totalPages > 1 ? `<div class="pager-controls">
+          <button type="button" class="btn btn-sm btn-secondary" data-page="${state.userPage - 1}"${state.userPage <= 1 ? " disabled" : ""}>Previous</button>
+          <span class="pager-num">Page ${state.userPage} of ${totalPages}</span>
+          <button type="button" class="btn btn-sm btn-secondary" data-page="${state.userPage + 1}"${state.userPage >= totalPages ? " disabled" : ""}>Next</button>
+        </div>` : ""}
+      </div>`;
+
+      $("usersList").innerHTML = headings + rowsHtml + pagerHtml;
+      revealOnChange($("usersList"), `${state.userFilter}|${state.userSortBy}:${state.userSortDir}|p${state.userPage}|` + pageItems.map(u =>
+        [u.id, u.role, u.is_active, u.subscription_tier, u.app_version, u.last_active_at || ""].join(":")).join(","));
       smoothVisibleAvatars();
-      if (focused.plan || focused.actions) {
-        const attr = focused.plan ? "plan" : "actions";
-        const target = $("usersList").querySelector(`[data-${attr}="${CSS.escape(focused[attr])}"]`);
+      if ($("userDetailModal").open && state.detailUserId) {
+        const refreshed = state.users.find(u => u.id === state.detailUserId);
+        if (refreshed) populateUserDetail(refreshed);
+        else $("userDetailModal").close();
+      }
+      if (focused.actions) {
+        const target = $("usersList").querySelector(`[data-actions="${CSS.escape(focused.actions)}"]`);
         (target || $("userSearch")).focus({ preventScroll: true });
       }
     }
@@ -1349,52 +1518,201 @@
       $("confirmModal").showModal();
     }
 
-    $("usersList").addEventListener("click", event => {
-      const button = event.target.closest("button");
-      if (!button) return;
-      if (button.dataset.plan) return openPlanModal(button.dataset.plan);
-      const user = state.users.find(u => u.id === button.dataset.actions);
+    const userActionIcons = {
+      detail: "M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20ZM12 16v-4M12 8h.01",
+      plan: "M12 2l3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5L7 14.5l-5-5 7-1Z",
+      edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z",
+      key: "M14 4a6 6 0 1 1-2 10l-2 2v2H7v3H3v-4l7-7a6 6 0 0 1 4-6ZM17 8h.1",
+      shield: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6",
+      ban: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M5 5l14 14",
+      check: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7.5 12l3 3 6-6",
+      trash: "M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M10 11v6M14 11v6"
+    };
+
+    function userActionDefinitions(user) {
       const target = `@${user.username}`;
       const path = `/api/v1/admin/users/${encodeURIComponent(user.id)}`;
-      $("actionTitle").textContent = target;
+      const list = [
+        { label: "Manage plan", icon: "plan", run: () => openPlanModal(user.id) },
+        { label: "Change display name", icon: "edit", run: () => openEditNameModal(user.id) },
+        { label: "Reset password", icon: "key", run: () => openResetPwModal(user.id) }
+      ];
+      if (user.id !== state.me.id) {
+        const admin = user.role === "admin";
+        const roleLabel = admin ? "Remove admin role" : "Promote to admin";
+        list.push({
+          label: roleLabel,
+          icon: "shield",
+          run: () => confirmAction(`${roleLabel}?`,
+            `${target} will ${admin ? "lose" : "gain"} access to the admin console.`, roleLabel, async () => {
+              await api("PATCH", path, { role: admin ? "member" : "admin" });
+              return `Role updated for ${target}`;
+            })
+        });
+        const activeLabel = user.is_active ? "Suspend account" : "Reactivate account";
+        list.push({
+          label: activeLabel,
+          icon: user.is_active ? "ban" : "check",
+          danger: user.is_active,
+          run: () => confirmAction(`${activeLabel}?`,
+            `${target} will ${user.is_active ? "lose access to Sanka" : "be able to sign in again"}.`, activeLabel, async () => {
+              await api("PATCH", path, { is_active: !user.is_active });
+              return user.is_active ? "Account suspended" : "Account reactivated";
+            })
+        });
+        list.push({
+          label: "Delete account",
+          icon: "trash",
+          danger: true,
+          run: () => openDeleteModal(user.id)
+        });
+      }
+      return list;
+    }
+
+    function openActionMenu(userId) {
+      const user = state.users.find(u => u.id === userId);
+      if (!user) return;
+      $("actionTitle").textContent = `@${user.username}`;
       $("actionItems").replaceChildren();
-      const actionIcons = {
-        edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z",
-        key: "M14 4a6 6 0 1 1-2 10l-2 2v2H7v3H3v-4l7-7a6 6 0 0 1 4-6ZM17 8h.1",
-        shield: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 12l3 3 5-6",
-        ban: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M5 5l14 14",
-        check: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7.5 12l3 3 6-6",
-        trash: "M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M10 11v6M14 11v6"
-      };
-      function addAction(label, icon, run, danger = false) {
+      const items = [
+        { label: "View details", icon: "detail", run: () => openUserDetail(user.id) },
+        ...userActionDefinitions(user)
+      ];
+      items.forEach(({ label, icon, run, danger }) => {
         const item = document.createElement("button");
-        item.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${actionIcons[icon]}"/></svg><span>${esc(label)}</span>`;
+        item.type = "button";
+        item.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${userActionIcons[icon]}"/></svg><span>${esc(label)}</span>`;
         if (danger) item.className = "err";
         item.addEventListener("click", () => {
           $("actionMenu").close();
           run();
         });
         $("actionItems").append(item);
-      }
-      addAction("Change display name", "edit", () => openEditNameModal(user.id));
-      addAction("Reset password", "key", () => openResetPwModal(user.id));
-      if (user.id !== state.me.id) {
-        const admin = user.role === "admin";
-        const roleLabel = admin ? "Remove admin role" : "Promote to admin";
-        addAction(roleLabel, "shield", () => confirmAction(`${roleLabel}?`,
-          `${target} will ${admin ? "lose" : "gain"} access to the admin console.`, roleLabel, async () => {
-            await api("PATCH", path, { role: admin ? "member" : "admin" });
-            return `Role updated for ${target}`;
-          }));
-        const activeLabel = user.is_active ? "Suspend account" : "Reactivate account";
-        addAction(activeLabel, user.is_active ? "ban" : "check", () => confirmAction(`${activeLabel}?`,
-          `${target} will ${user.is_active ? "lose access to Sanka" : "be able to sign in again"}.`, activeLabel, async () => {
-            await api("PATCH", path, { is_active: !user.is_active });
-            return user.is_active ? "Account suspended" : "Account reactivated";
-          }), user.is_active);
-        addAction("Delete account", "trash", () => openDeleteModal(user.id), true);
-      }
+      });
       $("actionMenu").showModal();
+    }
+
+    function populateUserDetail(user) {
+      state.detailUserId = user.id;
+      const avatarEl = $("detailAvatar");
+      avatarEl.style.background = user.avatar_color || "#0D9488";
+      avatarEl.innerHTML = user.avatar_url
+        ? `<img src="${esc(user.avatar_url)}" alt="" />`
+        : esc((user.display_name || user.username || "?").slice(0, 1).toUpperCase());
+      $("detailName").textContent = user.display_name || user.username;
+      $("detailHandle").textContent = `@${user.username}`;
+
+      const badges = [];
+      if (user.role === "admin") badges.push(userBadge("admin", "Admin"));
+      if (!user.is_active) badges.push(userBadge("suspended", "Suspended"));
+      if (user.subscription_tier === "pro_circle") badges.push(userBadge("circle", "Circle Pass" + (user.subscription_provider === "manual" ? " Manual" : "")));
+      else if (user.subscription_tier === "pro_individual") badges.push(userBadge("pro", "Pro" + (user.subscription_provider === "manual" ? " Manual" : "")));
+      if (isOutdatedApp(user)) {
+        const lbl = user.app_platform ? `${user.app_platform} ${user.app_version}` : `v${user.app_version}`;
+        badges.push(userBadge("outdated", `${lbl} · Outdated`));
+      }
+      $("detailBadges").innerHTML = badges.join("");
+      $("detailBadges").hidden = badges.length === 0;
+
+      const planLabel = user.subscription_tier === "pro_circle" ? "Circle Pass"
+        : user.subscription_tier === "pro_individual" ? "Sanka Pro" : "Free";
+      const planExtra = [];
+      if (user.subscription_provider) planExtra.push(user.subscription_provider);
+      if (user.subscription_expires_at) planExtra.push(`expires ${fmtDate(user.subscription_expires_at)}`);
+      const appText = user.app_version
+        ? `${user.app_platform ? user.app_platform + " " : "v"}${user.app_version}${isOutdatedApp(user) ? ` (server v${state.overview?.version || ""})` : " (up to date)"}`
+        : "No app sign-in yet";
+      const lastActiveText = user.last_active_at
+        ? `${fmtRelative(user.last_active_at)} · ${fmtDateTime(user.last_active_at)}`
+        : "Never";
+
+      const rows = [
+        ["Status", user.is_active ? "Active" : "Suspended"],
+        ["Role", user.role === "admin" ? "Admin" : "Member"],
+        ["Plan", planExtra.length ? `${planLabel} (${planExtra.join(", ")})` : planLabel],
+        ["Sign-in", providerText(user) || "—"],
+        ["App", appText],
+        ["Last active", lastActiveText],
+        ["Joined", fmtDateTime(user.created_at) || fmtDate(user.created_at)]
+      ];
+      $("detailFields").innerHTML = rows.map(([k, v]) => `
+        <div class="kv-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>
+      `).join("") + `
+        <div class="kv-row">
+          <span class="k">Account ID</span>
+          <span class="v detail-id-val">
+            <code class="detail-uuid">${esc(user.id)}</code>
+            <button type="button" class="btn btn-sm btn-secondary" data-copy-id="${esc(user.id)}">Copy</button>
+          </span>
+        </div>
+      `;
+
+      $("detailActions").replaceChildren();
+      userActionDefinitions(user).forEach(({ label, icon, run, danger }) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = danger ? "btn btn-sm btn-danger" : "btn btn-sm btn-secondary";
+        btn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${userActionIcons[icon]}"/></svg><span>${esc(label)}</span>`;
+        btn.addEventListener("click", () => {
+          $("userDetailModal").close();
+          run();
+        });
+        $("detailActions").append(btn);
+      });
+    }
+
+    function openUserDetail(userId) {
+      const user = state.users.find(u => u.id === userId);
+      if (!user) return;
+      populateUserDetail(user);
+      $("userDetailModal").showModal();
+    }
+
+    $("userDetailModal").addEventListener("close", () => { state.detailUserId = null; });
+    $("detailFields").addEventListener("click", event => {
+      const copyBtn = event.target.closest("[data-copy-id]");
+      if (copyBtn) copyText(copyBtn.dataset.copyId, "Account ID copied", copyBtn);
+    });
+
+    $("usersList").addEventListener("click", event => {
+      const sortBtn = event.target.closest("button[data-sort]");
+      if (sortBtn) {
+        const key = sortBtn.dataset.sort;
+        if (state.userSortBy === key) {
+          state.userSortDir = state.userSortDir === "asc" ? "desc" : "asc";
+        } else {
+          state.userSortBy = key;
+          state.userSortDir = key === "name" ? "asc" : "desc";
+        }
+        state.userPage = 1;
+        renderUsers();
+        return;
+      }
+      const pageBtn = event.target.closest("button[data-page]");
+      if (pageBtn && !pageBtn.disabled) {
+        state.userPage = parseInt(pageBtn.dataset.page, 10) || 1;
+        renderUsers();
+        $("tab-users").scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      const actionBtn = event.target.closest("button[data-actions]");
+      if (actionBtn) {
+        event.stopPropagation();
+        openActionMenu(actionBtn.dataset.actions);
+        return;
+      }
+      const row = event.target.closest("[data-user-detail]");
+      if (row) openUserDetail(row.dataset.userDetail);
+    });
+
+    $("usersList").addEventListener("keydown", event => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target.closest("button")) return;
+      const row = event.target.closest("[data-user-detail]");
+      if (!row) return;
+      event.preventDefault();
+      openUserDetail(row.dataset.userDetail);
     });
 
     function renderInvites() {
@@ -1638,14 +1956,25 @@
 
     $("userSearch").addEventListener("input", (e) => {
       state.userQuery = e.target.value;
+      state.userPage = 1;
       renderUsers();
     });
     $("userFilters").addEventListener("click", (e) => {
       const btn = e.target.closest("button[data-filter]");
       if (!btn) return;
       state.userFilter = btn.dataset.filter;
+      state.userPage = 1;
       selectFilter(btn);
       renderUsers();
+    });
+    $("userSortSelect").addEventListener("change", (e) => {
+      const [by, dir] = e.target.value.split(":");
+      if (by && dir) {
+        state.userSortBy = by;
+        state.userSortDir = dir;
+        state.userPage = 1;
+        renderUsers();
+      }
     });
 
     $("refreshBtn").addEventListener("click", refreshAll);

@@ -605,6 +605,25 @@ select.appearance:focus, .select-btn.appearance:focus-visible, .select-btn.appea
   gap: 9px;
   margin-top: 0;
 }
+.store-badges-compact.is-single {
+  grid-template-columns: 1fr;
+}
+.text-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: .83rem;
+  font-weight: 560;
+  color: var(--muted);
+  text-decoration: none;
+  justify-self: center;
+}
+@media (hover: hover) {
+  .text-link-btn:hover { color: var(--brand); background: var(--tint); }
+}
 .store-badges-compact .store-btn {
   min-width: 0;
   width: 100%;
@@ -667,7 +686,7 @@ select.appearance:focus, .select-btn.appearance:focus-visible, .select-btn.appea
   line-height: 1.68;
   animation: fadeUp .5s cubic-bezier(.22, 1, .36, 1) .04s both;
 }
-#signupForm:not([hidden]), #successBox:not([hidden]), #loginForm:not(.hidden), #bootstrapForm:not(.hidden) {
+#signupForm:not([hidden]), #mobileInviteFlow:not([hidden]), #successBox:not([hidden]), #loginForm:not(.hidden), #bootstrapForm:not(.hidden) {
   animation: formReveal .3s cubic-bezier(.22, 1, .36, 1) both;
 }
 /* One-shot staggered entrances (transform/opacity only); items past the cap share the last delay. */

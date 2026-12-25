@@ -59,8 +59,9 @@ type User struct {
 	CreatedAt            time.Time  `json:"created_at"`
 }
 
-// AdminUserView intentionally exposes ONLY identity & account metadata plus the installed app
-// version/platform (already visible to group members) — zero location, path history, or device telemetry.
+// AdminUserView intentionally exposes ONLY identity, account/session metadata (including
+// last sign-in/token refresh), and the installed app version/platform (already visible to
+// group members) — zero location, path history, or device telemetry.
 type AdminUserView struct {
 	ID                    uuid.UUID  `json:"id"`
 	Username              string     `json:"username"`
@@ -75,6 +76,7 @@ type AdminUserView struct {
 	SubscriptionProvider  string     `json:"subscription_provider,omitempty"`
 	SubscriptionExpiresAt *time.Time `json:"subscription_expires_at,omitempty"`
 	CreatedAt             time.Time  `json:"created_at"`
+	LastActiveAt          *time.Time `json:"last_active_at,omitempty"`
 	AppVersion            string     `json:"app_version,omitempty"`
 	AppPlatform           string     `json:"app_platform,omitempty"`
 }
@@ -861,6 +863,11 @@ func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
 			COALESCE(sub.tier, 'free') AS sub_tier,
 			COALESCE(sub.provider, '') AS sub_provider,
 			sub.expires_at,
+			(
+				SELECT MAX(rt.created_at)
+				FROM refresh_tokens rt
+				WHERE rt.user_id = u.id
+			) AS last_active_at,
 			COALESCE(dev.app_version, '') AS app_version,
 			COALESCE(dev.os_name, '') AS app_platform
 		FROM users u
@@ -890,7 +897,7 @@ func (s *Service) ListUsersAdmin(ctx context.Context) ([]AdminUserView, error) {
 			&u.ID, &u.Username, &u.DisplayName, &u.AvatarColor, &avatarUpdatedAt,
 			&u.Role, &u.IsActive, &u.HasPassword, &u.CreatedAt,
 			&oauthProviders, &u.SubscriptionTier, &u.SubscriptionProvider, &u.SubscriptionExpiresAt,
-			&u.AppVersion, &u.AppPlatform,
+			&u.LastActiveAt, &u.AppVersion, &u.AppPlatform,
 		); err != nil {
 			return nil, err
 		}

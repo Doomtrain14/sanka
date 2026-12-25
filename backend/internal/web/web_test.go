@@ -183,18 +183,26 @@ func TestLandingPage(t *testing.T) {
 			`userBadge("suspended", "Suspended")`,
 			`userBadge("outdated", label`,
 			`cell-quiet`,
+			`placeholder="Search users"`,
+			`sortButton("joined", "Joined")`,
+			`sortButton("last_active", "Last active")`,
+			`sortButton("version", "Version")`,
+			`row-more-btn`,
+			`id="userDetailModal"`,
+			`USERS_PER_PAGE`,
 		} {
 			if !strings.Contains(body, want) {
-				t.Errorf("/admin missing expected exception-badge logic %q", want)
+				t.Errorf("/admin missing expected users list feature %q", want)
 			}
 		}
 		for _, forbid := range []string{
 			`userBadge("member", "Member")`,
 			`userBadge("active", "Active")`,
 			`userBadge("free", "Free")`,
+			`Search name or @username`,
 		} {
 			if strings.Contains(body, forbid) {
-				t.Errorf("/admin should not render default-state badge %q", forbid)
+				t.Errorf("/admin should not render %q", forbid)
 			}
 		}
 	})
@@ -287,13 +295,16 @@ func TestInviteLinkPreview(t *testing.T) {
 			`href="/favicon.ico?v=`,
 			`href="sanka://open?server=https%3A%2F%2Fsanka.example"`,
 			`href="https://testflight.apple.com/join/2hNzeQCY"`,
+			`id="mobileInviteFlow"`,
+			`id="showWebFallbackBtn"`,
+			"Open in Sanka",
 			"Ask the person who invited you for a new link.",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("invite page missing link preview markup %q", want)
 			}
 		}
-		for _, forbid := range []string{"Ask the server admin", "Copy server URL", "using this server URL"} {
+		for _, forbid := range []string{"Ask the server admin", "Copy server URL", "using this server URL", "Open invite in Sanka"} {
 			if strings.Contains(body, forbid) {
 				t.Errorf("invite page should not contain %q", forbid)
 			}
