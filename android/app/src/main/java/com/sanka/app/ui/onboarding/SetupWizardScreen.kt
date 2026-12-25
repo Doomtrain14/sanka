@@ -1,16 +1,5 @@
 package com.sanka.app.ui.onboarding
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -48,15 +37,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.components.SankaCard
 import com.sanka.app.ui.components.SankaPrimaryButton
@@ -66,37 +49,6 @@ import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
 
-private data class AndroidPermissionSnapshot(
-    val fineLocation: Boolean,
-    val backgroundLocation: Boolean,
-    val activityRecognition: Boolean,
-    val notifications: Boolean,
-    val batteryUnrestricted: Boolean
-)
-
-private fun readPermissionSnapshot(context: Context): AndroidPermissionSnapshot {
-    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    val bg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
-    } else fine || coarse
-    val activity = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
-    } else true
-    val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    } else true
-    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-    val battery = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-    return AndroidPermissionSnapshot(
-        fineLocation = fine || coarse,
-        backgroundLocation = bg,
-        activityRecognition = activity,
-        notifications = notif,
-        batteryUnrestricted = battery
-    )
-}
-
 @Composable
 fun SetupWizardScreen(
     state: SankaUiState,
@@ -105,36 +57,11 @@ fun SetupWizardScreen(
     onSelectAccent: (String) -> Unit,
     onFinish: () -> Unit
 ) {
-    var step by rememberSaveable(initialStep) { mutableIntStateOf(initialStep.coerceIn(0, 2)) }
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var perms by remember { mutableStateOf(readPermissionSnapshot(context)) }
+    var step by rememberSaveable(initialStep) { mutableIntStateOf(initialStep.coerceIn(0, 1)) }
     val tourPagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
     val coroutineScope = rememberCoroutineScope()
 
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                perms = readPermissionSnapshot(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val fgLocationLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        perms = readPermissionSnapshot(context)
-    }
-
-    val singlePermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        perms = readPermissionSnapshot(context)
-    }
-
-    val stepLabels = listOf("Theme", "Permissions", "Quick Tour")
+    val stepLabels = listOf("Theme", "Quick Tour")
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -148,7 +75,7 @@ fun SetupWizardScreen(
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar: step indicator pills + Skip
+            // Top bar: non-tappable progress pills (so explanations aren't skipped) + Close
             Row(
                 modifier = Modifier
                     .widthIn(max = 520.dp)
@@ -166,8 +93,7 @@ fun SetupWizardScreen(
                                 active -> MaterialTheme.colorScheme.primary
                                 done -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                 else -> MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            modifier = Modifier.clickable { step = idx }
+                            }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -196,7 +122,7 @@ fun SetupWizardScreen(
                     }
                 }
                 TextButton(onClick = onFinish) {
-                    Text("Skip", style = MaterialTheme.typography.labelLarge)
+                    Text("Close", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -218,41 +144,15 @@ fun SetupWizardScreen(
                     },
                     label = "wizardStep"
                 ) { currentStep ->
-                    when (currentStep) {
-                        0 -> WizardThemeStep(
+                    if (currentStep == 0) {
+                        WizardThemeStep(
                             selectedMode = state.themeMode,
                             selectedAccentHex = state.accentColorHex,
                             onSelectTheme = onSelectTheme,
                             onSelectAccent = onSelectAccent
                         )
-                        1 -> WizardPermissionsStep(
-                            perms = perms,
-                            onRequestForegroundLocation = {
-                                fgLocationLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
-                            },
-                            onRequestBackgroundLocation = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                    singlePermLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                                }
-                            },
-                            onRequestActivity = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                    singlePermLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
-                                }
-                            },
-                            onRequestNotifications = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    singlePermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            },
-                            onRequestBattery = { openBatteryUnrestrictedSettings(context) }
-                        )
-                        else -> WizardTourStep(pagerState = tourPagerState)
+                    } else {
+                        WizardTourStep(pagerState = tourPagerState)
                     }
                 }
             }
@@ -272,28 +172,27 @@ fun SetupWizardScreen(
                         text = "Back",
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         onClick = {
-                            if (step == 2 && tourPagerState.currentPage > 0) {
+                            if (tourPagerState.currentPage > 0) {
                                 coroutineScope.launch { tourPagerState.animateScrollToPage(tourPagerState.currentPage - 1) }
                             } else {
-                                step = (step - 1).coerceAtLeast(0)
+                                step = 0
                             }
                         },
                         modifier = Modifier.weight(0.42f)
                     )
                 }
 
-                val isFinalTourPage = step == 2 && tourPagerState.currentPage == 3
+                val isFinalTourPage = step == 1 && tourPagerState.currentPage == 3
                 SankaPrimaryButton(
                     text = when {
-                        step == 0 -> "Continue to Permissions"
-                        step == 1 -> "Continue to Quick Tour"
-                        isFinalTourPage -> "Start Exploring Sanka"
+                        step == 0 -> "Continue to Quick Tour"
+                        isFinalTourPage -> "Back to Map"
                         else -> "Next Feature"
                     },
                     icon = if (isFinalTourPage) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.ArrowForward,
                     onClick = {
                         when {
-                            step < 2 -> step += 1
+                            step == 0 -> step = 1
                             tourPagerState.currentPage < 3 -> coroutineScope.launch {
                                 tourPagerState.animateScrollToPage(tourPagerState.currentPage + 1)
                             }
@@ -545,187 +444,6 @@ private fun ThemePreviewCard(
     }
 }
 
-@Composable
-private fun WizardPermissionsStep(
-    perms: AndroidPermissionSnapshot,
-    onRequestForegroundLocation: () -> Unit,
-    onRequestBackgroundLocation: () -> Unit,
-    onRequestActivity: () -> Unit,
-    onRequestNotifications: () -> Unit,
-    onRequestBattery: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                modifier = Modifier.size(56.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.VerifiedUser,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "Enable Permissions",
-                style = MaterialTheme.typography.headlineMedium,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Grant what you want to share — you stay in control with per-group toggles and Ghost Mode.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        }
-
-        // 1. Location (2-step Foreground -> Background "Allow all the time")
-        val locationFullyGranted = perms.fineLocation && perms.backgroundLocation
-        PermissionItemCard(
-            icon = Icons.Rounded.MyLocation,
-            iconTint = SankaColors.PhotoPinRed,
-            title = if (perms.fineLocation && !perms.backgroundLocation) "Allow Background Location" else "Precise & Background Location",
-            description = when {
-                locationFullyGranted -> "Allowed all the time — live paths and Bubble alerts work even when closed."
-                perms.fineLocation -> "Tap below and choose \"Allow all the time\" so trips & Bubbles keep updating when closed."
-                else -> "Shows your live PhotoPin to private groups and records walking & driving trips."
-            },
-            granted = locationFullyGranted,
-            actionLabel = if (!perms.fineLocation) "Allow Location" else "Allow Always",
-            onAction = if (!perms.fineLocation) onRequestForegroundLocation else onRequestBackgroundLocation
-        )
-
-        // 2. Physical Activity (Android 10+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            PermissionItemCard(
-                icon = Icons.Rounded.DirectionsWalk,
-                iconTint = SankaColors.ActivityWalking,
-                title = "Physical Activity",
-                description = "Distinguishes walking, running, and driving accurately while saving battery when still.",
-                granted = perms.activityRecognition,
-                actionLabel = "Allow Activity",
-                onAction = onRequestActivity
-            )
-        }
-
-        // 3. Notifications (Android 13+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            PermissionItemCard(
-                icon = Icons.Rounded.NotificationsActive,
-                iconTint = SankaColors.ActivityDriving,
-                title = "Notifications",
-                description = "Delivers instant Bubble arrival/departure alerts, private chat messages, and invites.",
-                granted = perms.notifications,
-                actionLabel = "Allow Alerts",
-                onAction = onRequestNotifications
-            )
-        }
-
-        // 4. Battery optimization
-        PermissionItemCard(
-            icon = Icons.Rounded.BatteryChargingFull,
-            iconTint = SankaColors.ActivityRunning,
-            title = "Unrestricted Background Battery",
-            description = "Prevents Android Doze from pausing live trip updates while keeping idle drain low.",
-            granted = perms.batteryUnrestricted,
-            actionLabel = "Allow",
-            onAction = onRequestBattery
-        )
-    }
-}
-
-@Composable
-private fun PermissionItemCard(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    description: String,
-    granted: Boolean,
-    actionLabel: String,
-    onAction: () -> Unit
-) {
-    SankaCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = (if (granted) SankaColors.ActivityWalking else iconTint).copy(alpha = 0.14f),
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (granted) Icons.Rounded.CheckCircle else icon,
-                        contentDescription = null,
-                        tint = if (granted) SankaColors.ActivityWalking else iconTint,
-                        modifier = Modifier.size(23.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (granted) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = SankaColors.ActivityWalking.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        "Allowed",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SankaColors.ActivityWalking,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            } else {
-                FilledTonalButton(
-                    onClick = onAction,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(actionLabel, style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-    }
-}
-
-@SuppressLint("BatteryLife")
-private fun openBatteryUnrestrictedSettings(context: Context) {
-    val reqIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-        data = Uri.parse("package:${context.packageName}")
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(reqIntent) }.onFailure {
-        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(fallback) }
-    }
-}
-
 private data class TourSlide(
     val badge: String,
     val title: String,
@@ -760,11 +478,11 @@ private fun WizardTourStep(pagerState: androidx.compose.foundation.pager.PagerSt
                 highlights = listOf("Live ETA & Directions", "Hangouts & Near Misses", "Private Chat FAB")
             ),
             TourSlide(
-                badge = "Bubbles & Privacy",
-                title = "Smart Alerts, Zero-Trust Control",
-                description = "Draw personal or group-shared Bubbles on the map for instant arrival and departure notifications. Toggle sharing per group or pause globally anytime with Ghost Mode.",
+                badge = "Place Alerts & Privacy",
+                title = "Place alerts, zero-trust control",
+                description = "Mark personal or group-shared places (Bubbles) on the map for instant arrival and departure notifications. Toggle sharing per group or pause sharing globally anytime.",
                 accent = SankaColors.PhotoPinRed,
-                highlights = listOf("Custom Bubble Radar", "Per-Group Sharing", "One-Tap Ghost Mode")
+                highlights = listOf("Place Alerts (Bubbles)", "Per-Group Sharing", "Pause Sharing")
             )
         )
     }
@@ -1053,7 +771,7 @@ private fun TourIllustrationCard(page: Int, accent: Color) {
                         ) {
                             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = SankaColors.GhostViolet, modifier = Modifier.size(18.dp))
-                                Text("Ghost Mode Ready", style = MaterialTheme.typography.labelMedium, color = SankaColors.GhostViolet, fontWeight = FontWeight.Bold)
+                                Text("Pause Sharing Anytime", style = MaterialTheme.typography.labelMedium, color = SankaColors.GhostViolet, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

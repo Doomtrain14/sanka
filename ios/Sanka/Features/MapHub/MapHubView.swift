@@ -108,6 +108,9 @@ struct MapHubView: View {
                 }
             }
         }
+        .onAppear {
+            vm.promptWhenInUseOnMapIfNeeded()
+        }
         .onDisappear { vm.mapImmersive = false }
     }
 
@@ -500,13 +503,13 @@ struct MapHubView: View {
         }
     }
 
-    /// The live sharing switch: "Share" starts it; "Live" (or "Ghost") opens a menu, so sharing is
-    /// never switched off by an accidental tap.
+    /// The sharing switch: "Start sharing" starts it; "Sharing" (or "Paused") opens a menu, so
+    /// sharing is never switched off by an accidental tap.
     @ViewBuilder
     private var statusPill: some View {
-        let ghost = vm.currentUser?.globalSharingEnabled == false
+        let paused = vm.currentUser?.globalSharingEnabled == false
         let needsAttention = vm.trackingEnabled && (vm.needsAlwaysLocation || vm.locationAccessDenied || vm.preciseLocationOff)
-        if vm.trackingEnabled || ghost {
+        if vm.trackingEnabled || paused {
             Menu {
                 if vm.locationAccessDenied || vm.needsAlwaysLocation {
                     Button {
@@ -533,11 +536,17 @@ struct MapHubView: View {
                         Label("Center on me", systemImage: "location.fill")
                     }
                 }
-                if ghost {
+                if paused {
                     Button {
                         Task { await vm.updateGlobalSharing(enabled: true) }
                     } label: {
-                        Label("Turn off Ghost mode", systemImage: "eye")
+                        Label("Resume sharing", systemImage: "eye")
+                    }
+                } else {
+                    Button {
+                        Task { await vm.updateGlobalSharing(enabled: false) }
+                    } label: {
+                        Label("Pause sharing", systemImage: "eye.slash")
                     }
                 }
                 if vm.trackingEnabled {
@@ -549,29 +558,29 @@ struct MapHubView: View {
                     }
                 } else {
                     Button {
-                        vm.setTrackingEnabled(true)
+                        vm.requestStartSharing()
                     } label: {
-                        Label("Start live sharing", systemImage: "location.fill")
+                        Label("Start sharing", systemImage: "location.fill")
                     }
                 }
             } label: {
-                statusPillLabel(ghost: ghost, needsAttention: needsAttention)
+                statusPillLabel(paused: paused, needsAttention: needsAttention)
             }
             .buttonStyle(.plain)
         } else {
             Button {
                 SankaHaptics.tap()
-                vm.setTrackingEnabled(true)
+                vm.requestStartSharing()
             } label: {
-                statusPillLabel(ghost: ghost, needsAttention: false)
+                statusPillLabel(paused: paused, needsAttention: false)
             }
             .buttonStyle(.plain)
         }
     }
 
-    private func statusPillLabel(ghost: Bool, needsAttention: Bool) -> some View {
+    private func statusPillLabel(paused: Bool, needsAttention: Bool) -> some View {
             HStack(spacing: 7) {
-                if ghost {
+                if paused {
                     Image(systemName: "eye.slash.fill")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
@@ -584,18 +593,18 @@ struct MapHubView: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(SankaColors.brandPrimary)
                 }
-                Text(ghost ? "Ghost" : (vm.trackingEnabled ? "Live" : "Share"))
+                Text(paused ? "Paused" : (vm.trackingEnabled ? "Sharing" : "Start sharing"))
                     .font(.sanka(13.5, weight: .semibold))
-                    .foregroundStyle(ghost ? .white : SankaColors.ink)
-                if vm.trackingEnabled || ghost {
+                    .foregroundStyle(paused ? .white : SankaColors.ink)
+                if vm.trackingEnabled || paused {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(ghost ? .white : SankaColors.muted)
+                        .foregroundStyle(paused ? .white : SankaColors.muted)
                 }
             }
             .padding(.horizontal, 14)
             .frame(height: 46)
-            .background(ghost ? SankaColors.ghostViolet : Color.clear, in: Capsule())
+            .background(paused ? SankaColors.ghostViolet : Color.clear, in: Capsule())
             .sankaGlass(Capsule(), interactive: true)
     }
 
@@ -616,7 +625,7 @@ struct MapHubView: View {
                     railButton(systemName: vm.showBubbleRadius ? "circle.dashed.inset.filled" : "circle.dashed", active: vm.showBubbleRadius) {
                         vm.toggleBubbleRadius()
                     }
-                    .accessibilityLabel(vm.showBubbleRadius ? "Hide bubble circles" : "Show bubble circles")
+                    .accessibilityLabel(vm.showBubbleRadius ? "Hide place alert circles" : "Show place alert circles")
                     .transition(.scale.combined(with: .opacity))
                 }
                 Divider().frame(width: 26)
@@ -778,63 +787,99 @@ struct MapHubView: View {
     }
 
     private var memberStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 4) {
-                ForEach(vm.displayMembers) { member in
-                    Button {
-                        focus(member)
-                    } label: {
-                        MemberStripChip(
-                            member: member,
-                            checking: vm.checkingMembers[member.userId] != nil,
-                            isSelf: member.userId == vm.currentUser?.id,
-                            focused: member.userId == vm.historyMember?.userId,
-                            serverURL: vm.serverURL
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-                if canInvite {
-                    Button {
-                        SankaHaptics.tap()
-                        vm.activeTab = .groups
-                    } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: "person.badge.plus")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(SankaColors.brandPrimary)
-                                .frame(width: 48, height: 48)
-                                .background(SankaColors.brandPrimary.opacity(0.14), in: Circle())
-                                .overlay(Circle().stroke(SankaColors.brandPrimary.opacity(0.45), lineWidth: 1.5))
-                                .frame(width: 56, height: 56)
-                            Text("Invite")
-                                .font(.sanka(12.5, weight: .semibold))
-                                .foregroundStyle(SankaColors.brandPrimary)
-                            Text(" ").font(.sanka(10.5))
+        Group {
+            if vm.displayMembers.isEmpty && (vm.isLoadingGroupLive || vm.groupLiveError != nil) {
+                SankaStagedLoader(
+                    label: "Loading group…",
+                    timeoutReason: "Couldn't load your group's locations right now.",
+                    explicitError: vm.groupLiveError,
+                    style: .inline,
+                    retryKey: vm.selectedGroupId ?? "map",
+                    onRetry: {
+                        if let gid = vm.selectedGroupId {
+                            Task { await vm.loadGroupLive(gid, trigger: .manual) }
                         }
-                        .frame(width: 72)
                     }
-                    .buttonStyle(.plain)
+                )
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 4) {
+                        ForEach(vm.displayMembers) { member in
+                            Button {
+                                focus(member)
+                            } label: {
+                                MemberStripChip(
+                                    member: member,
+                                    checking: vm.checkingMembers[member.userId] != nil,
+                                    isSelf: member.userId == vm.currentUser?.id,
+                                    focused: member.userId == vm.historyMember?.userId,
+                                    serverURL: vm.serverURL
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if canInvite {
+                            Button {
+                                SankaHaptics.tap()
+                                vm.activeTab = .groups
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Image(systemName: "person.badge.plus")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundStyle(SankaColors.brandPrimary)
+                                        .frame(width: 48, height: 48)
+                                        .background(SankaColors.brandPrimary.opacity(0.14), in: Circle())
+                                        .overlay(Circle().stroke(SankaColors.brandPrimary.opacity(0.45), lineWidth: 1.5))
+                                        .frame(width: 56, height: 56)
+                                    Text("Invite")
+                                        .font(.sanka(12.5, weight: .semibold))
+                                        .foregroundStyle(SankaColors.brandPrimary)
+                                    Text(" ").font(.sanka(10.5))
+                                }
+                                .frame(width: 72)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 2)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 2)
         }
     }
 
     private var memberList: some View {
         ScrollView {
             LazyVStack(spacing: 6) {
-                ForEach(vm.displayMembers) { member in
-                    MemberListRow(
-                        member: member,
-                        checking: vm.checkingMembers[member.userId] != nil,
-                        isSelf: member.userId == vm.currentUser?.id,
-                        focused: member.userId == vm.historyMember?.userId,
-                        serverURL: vm.serverURL,
-                        bubbles: vm.bubbles,
-                        onFocus: { focus(member) }
+                if vm.displayMembers.isEmpty && (vm.isLoadingGroupLive || vm.groupLiveError != nil) {
+                    SankaStagedLoader(
+                        label: "Loading group members…",
+                        timeoutReason: "Couldn't load your group's locations right now.",
+                        explicitError: vm.groupLiveError,
+                        style: .centered,
+                        retryKey: vm.selectedGroupId ?? "list",
+                        onRetry: {
+                            if let gid = vm.selectedGroupId {
+                                Task { await vm.loadGroupLive(gid, trigger: .manual) }
+                            }
+                        }
                     )
+                } else {
+                    ForEach(vm.displayMembers) { member in
+                        MemberListRow(
+                            member: member,
+                            checking: vm.checkingMembers[member.userId] != nil,
+                            timedOut: vm.timedOutMemberChecks.contains(member.userId),
+                            isSelf: member.userId == vm.currentUser?.id,
+                            focused: member.userId == vm.historyMember?.userId,
+                            serverURL: vm.serverURL,
+                            bubbles: vm.bubbles,
+                            onFocus: { focus(member) },
+                            onRetryCheck: { vm.retryMemberCheck(member) }
+                        )
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -851,16 +896,14 @@ private struct MemberStripChip: View {
     let focused: Bool
     let serverURL: String
 
-
     private var meta: String {
         if !member.sharingVisible { return "Paused" }
-        var parts: [String] = []
+        let ago = SankaFormatting.relativeTime(member.location?.recordedAt)
+        if !ago.isEmpty { return ago }
         if !checking, let d = member.device, d.batteryLevel >= 0, isSelf || !d.batteryIsStale {
-            parts.append("\(d.batteryLevel)%")
+            return "\(d.batteryLevel)%"
         }
-        let ago = SankaFormatting.compactRelativeTime(member.location?.recordedAt)
-        if !ago.isEmpty { parts.append(ago) }
-        return parts.isEmpty ? " " : parts.joined(separator: " · ")
+        return " "
     }
 
     var body: some View {
@@ -908,15 +951,17 @@ private struct MemberStripChip: View {
 private struct MemberListRow: View {
     let member: GroupMemberLiveDto
     let checking: Bool
+    let timedOut: Bool
     let isSelf: Bool
     let focused: Bool
     let serverURL: String
     let bubbles: [BubbleDto]
     let onFocus: () -> Void
+    let onRetryCheck: () -> Void
 
     var body: some View {
         let moving = member.location.map { $0.displayActivity != "stationary" && $0.displayActivity != "unknown" } ?? false
-        let updated = SankaFormatting.relativeTime(member.location?.recordedAt)
+        let updated = SankaFormatting.updatedRelativeTime(member.location?.recordedAt)
         HStack(spacing: 10) {
             MemberAvatarView(
                 displayName: member.displayName,
@@ -935,14 +980,31 @@ private struct MemberListRow: View {
                     MemberActivityPlace(member: member, bubbles: bubbles)
                 }
                 if member.sharingVisible && (member.device != nil || !updated.isEmpty) {
-                    SplitLine(trailingMaxFraction: 0.35) {
+                    SplitLine(trailingMaxFraction: 0.48) {
                         MemberDeviceLine(device: member.device)
                     } trailing: {
-                        Text(checking ? "Checking... \(SankaFormatting.compactRelativeTime(member.location?.recordedAt))" : updated)
+                        Text(updated)
                             .font(.sanka(11.5, weight: .medium))
                             .foregroundStyle(SankaColors.muted)
                             .lineLimit(1)
                     }
+                }
+                if member.sharingVisible && (checking || timedOut) {
+                    SankaStagedLoader(
+                        label: "Checking for an update…",
+                        stillTryingLabel: "Still trying…",
+                        timeoutReason: SankaLoadingCopy.memberNoCheckInReason(
+                            displayName: member.displayName,
+                            lastRecordedISO: member.location?.recordedAt
+                        ),
+                        explicitError: timedOut ? SankaLoadingCopy.memberNoCheckInReason(
+                            displayName: member.displayName,
+                            lastRecordedISO: member.location?.recordedAt
+                        ) : nil,
+                        style: .inline,
+                        retryKey: "\(member.userId)-\(timedOut)",
+                        onRetry: onRetryCheck
+                    )
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

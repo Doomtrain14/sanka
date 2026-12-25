@@ -191,9 +191,9 @@
               <div class="stat-sub">Private circles</div>
             </div>
             <div class="stat-cell">
-              <div class="stat-label"><span class="stat-icon-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg></span> Bubbles</div>
+              <div class="stat-label"><span class="stat-icon-chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg></span> Place Alerts</div>
               <div class="stat-val" id="statBubbles">–</div>
-              <div class="stat-sub">Saved places</div>
+              <div class="stat-sub">Saved places (Bubbles)</div>
             </div>
             <div class="stat-cell">
               <div class="stat-label"><span class="stat-icon-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m3 7 9 6 9-6"/></svg></span> Invites</div>
@@ -412,11 +412,11 @@
                 <input class="input" id="cfgFreeGroups" type="number" required min="1" max="100" />
               </div>
               <div class="field">
-                <label for="cfgFreeBubbles">Free Plan Max Bubbles</label>
+                <label for="cfgFreeBubbles">Free Plan Max Place Alerts (Bubbles)</label>
                 <input class="input" id="cfgFreeBubbles" type="number" required min="1" max="100" />
               </div>
               <div class="field">
-                <label for="cfgCircleMembers">Circle Pass Max Group Members</label>
+                <label for="cfgCircleMembers">Family Plan (Circle Pass) Max Group Members</label>
                 <input class="input" id="cfgCircleMembers" type="number" required min="2" max="50" />
               </div>
               <div class="field">
@@ -510,7 +510,7 @@
         <label for="planTier">Plan Tier</label>
         <select class="select" id="planTier">
           <option value="pro_individual">Sanka Pro (Individual)</option>
-          <option value="pro_circle">Sanka Circle Pass (Group Boost)</option>
+          <option value="pro_circle">Family Plan (Circle Pass)</option>
           <option value="free">Revoke Manual Plan (Free)</option>
         </select>
       </div>
@@ -1028,7 +1028,7 @@
       const segs = [
         { label: "Free Plan", count: free, color: "#94A3B8" },
         { label: "Sanka Pro", count: pro, color: "#2563EB" },
-        { label: "Circle Pass", count: circle, color: "#7C3AED" }
+        { label: "Family Plan (Circle Pass)", count: circle, color: "#7C3AED" }
       ];
       let offset = 0;
       const arcs = segs.map((seg) => {
@@ -1203,8 +1203,8 @@
       const rows = [
         ["Registration Mode", ov.registration_mode === "open" ? "Open (Cloud SaaS)" : "Invite Only"],
         ["Free History / Pro History", `${lim.free_history_days ?? 3} days / ${lim.pro_history_days ?? 30} days`],
-        ["Free Limits", `${lim.free_max_groups ?? 2} groups • ${lim.free_max_bubbles ?? 2} Bubbles`],
-        ["Circle Pass Capacity", `Up to ${lim.circle_max_members ?? 6} members per boosted group`],
+        ["Free Limits", `${lim.free_max_groups ?? 2} groups • ${lim.free_max_bubbles ?? 2} place alerts (Bubbles)`],
+        ["Family Plan (Circle Pass)", `Up to ${lim.circle_max_members ?? 6} members per boosted group`],
         ["OAuth Linked Users", `${s.oauth_apple_users ?? 0} Apple ID • ${s.oauth_google_users ?? 0} Google`],
         ["Suspended / Admins", `${s.disabled_users ?? 0} suspended • ${s.admin_users ?? 0} admin(s)`]
       ];
@@ -1299,7 +1299,7 @@
       const circle = u.subscription_tier === "pro_circle";
       if (!circle && u.subscription_tier !== "pro_individual") return `<span class="cell-quiet">Free</span>`;
       const manual = u.subscription_provider === "manual" ? " Manual" : "";
-      const name = circle ? userBadge("circle", "Circle Pass" + manual) : userBadge("pro", "Pro" + manual);
+      const name = circle ? userBadge("circle", "Family Plan" + manual) : userBadge("pro", "Pro" + manual);
       const info = [];
       if (u.subscription_expires_at) info.push(`Expires ${fmtDate(u.subscription_expires_at)}`);
       return name + (info.length ? `<span class="plan-info">${esc(info.join(" · "))}</span>` : "");
@@ -1586,7 +1586,7 @@
       const badges = [];
       if (user.role === "admin") badges.push(userBadge("admin", "Admin"));
       if (!user.is_active) badges.push(userBadge("suspended", "Suspended"));
-      if (user.subscription_tier === "pro_circle") badges.push(userBadge("circle", "Circle Pass" + (user.subscription_provider === "manual" ? " Manual" : "")));
+      if (user.subscription_tier === "pro_circle") badges.push(userBadge("circle", "Family Plan" + (user.subscription_provider === "manual" ? " Manual" : "")));
       else if (user.subscription_tier === "pro_individual") badges.push(userBadge("pro", "Pro" + (user.subscription_provider === "manual" ? " Manual" : "")));
       if (isOutdatedApp(user)) {
         const lbl = user.app_platform ? `${user.app_platform} ${user.app_version}` : `v${user.app_version}`;
@@ -1595,7 +1595,7 @@
       $("detailBadges").innerHTML = badges.join("");
       $("detailBadges").hidden = badges.length === 0;
 
-      const planLabel = user.subscription_tier === "pro_circle" ? "Circle Pass"
+      const planLabel = user.subscription_tier === "pro_circle" ? "Family Plan (Circle Pass)"
         : user.subscription_tier === "pro_individual" ? "Sanka Pro" : "Free";
       const planExtra = [];
       if (user.subscription_provider) planExtra.push(user.subscription_provider);

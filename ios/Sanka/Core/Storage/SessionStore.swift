@@ -65,6 +65,16 @@ final class SessionStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: "sanka_setup_wizard_completed") }
     }
 
+    var askedMapWhenInUse: Bool {
+        get { defaults.bool(forKey: "sanka_asked_map_when_in_use") }
+        set { defaults.set(newValue, forKey: "sanka_asked_map_when_in_use") }
+    }
+
+    var askedPlaceAlertNotifications: Bool {
+        get { defaults.bool(forKey: "sanka_asked_place_alert_notifications") }
+        set { defaults.set(newValue, forKey: "sanka_asked_place_alert_notifications") }
+    }
+
     var accentColorHex: String {
         get { defaults.string(forKey: "sanka_accent_hex") ?? "#448AFF" }
         set { defaults.set(newValue, forKey: "sanka_accent_hex") }

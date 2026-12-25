@@ -486,7 +486,18 @@ struct ChatView: View {
                 if conv.messages.isEmpty && conv.pending.isEmpty {
                     Group {
                         if thread == nil || (conv.loading && !conv.loadedOnce) {
-                            ProgressView()
+                            SankaStagedLoader(
+                                label: "Loading messages…",
+                                stillTryingLabel: "Still trying…",
+                                timeoutReason: "Couldn't load messages. Check your connection and try again.",
+                                explicitError: conv.error,
+                                style: .centered,
+                                retryKey: threadId,
+                                onRetry: {
+                                    vm.resumeRealtime()
+                                    inbox.openConversation(threadId)
+                                }
+                            )
                         } else {
                             InboxEmptyState(
                                 symbol: "hand.wave",
@@ -683,7 +694,10 @@ struct ChatView: View {
                             Text("typing…").foregroundStyle(SankaColors.brandPrimary)
                         }
                     } else if !inbox.connected {
-                        Text("Connecting…").foregroundStyle(SankaColors.muted)
+                        StagedConnectionSubtitle {
+                            vm.resumeRealtime()
+                            inbox.openConversation(threadId)
+                        }
                     } else if let thread {
                         Text(thread.isGroup ? "Group chat" : "@\(thread.peer.username)").foregroundStyle(SankaColors.muted)
                     }

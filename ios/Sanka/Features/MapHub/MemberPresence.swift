@@ -96,6 +96,7 @@ struct MemberActivityPlace: View {
     let bubbles: [BubbleDto]
     var compact = false
     @ObservedObject private var places = PlaceNameCache.shared
+    @State private var showUnknownReason = false
 
     /// Walking around a mall: "in SM Aura"; standing in it: "at SM Aura"; a landmark close by: "near Jollibee".
     static func establishmentPreposition(_ loc: LiveLocationDto) -> String {
@@ -108,7 +109,7 @@ struct MemberActivityPlace: View {
         if !member.sharingVisible {
             HStack(spacing: 4) {
                 Image(systemName: "eye.slash.fill").font(.system(size: 11, weight: .semibold))
-                Text("Paused").font(.sanka(12, weight: .semibold))
+                Text("Sharing paused").font(.sanka(12, weight: .semibold))
             }
             .foregroundStyle(SankaColors.ghostViolet)
             .lineLimit(1)
@@ -121,16 +122,39 @@ struct MemberActivityPlace: View {
                 ? (serverArea ?? places.name(latitude: loc.latitude, longitude: loc.longitude))
                 : nil
             let hasPlace = bubble != nil || establishment != nil || placeName != nil
-            let color = SankaColors.activityColor(loc.displayActivity)
+            let activity = loc.displayActivity
+            let isUnknown = activity == "unknown"
+            let color = SankaColors.activityColor(activity)
             HStack(spacing: 4) {
-                Image(systemName: SankaColors.activitySymbol(loc.displayActivity))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(color)
-                if !compact || !hasPlace {
-                    Text(SankaColors.activityLabel(loc.displayActivity))
-                        .font(.sanka(12, weight: .semibold))
+                if isUnknown {
+                    Button {
+                        SankaHaptics.tap()
+                        showUnknownReason = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: SankaColors.activitySymbol(activity))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(color)
+                            if !compact || !hasPlace {
+                                Text(SankaColors.activityLabel(activity))
+                                    .font(.sanka(12, weight: .semibold))
+                                    .foregroundStyle(color)
+                                    .fixedSize()
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Tap to see why activity is unknown")
+                } else {
+                    Image(systemName: SankaColors.activitySymbol(activity))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(color)
-                        .fixedSize()
+                    if !compact || !hasPlace {
+                        Text(SankaColors.activityLabel(activity))
+                            .font(.sanka(12, weight: .semibold))
+                            .foregroundStyle(color)
+                            .fixedSize()
+                    }
                 }
                 if let bubble {
                     if !compact { Text("·").font(.sanka(12)).foregroundStyle(SankaColors.muted) }
@@ -159,6 +183,11 @@ struct MemberActivityPlace: View {
                 }
             }
             .lineLimit(1)
+            .alert("Activity unknown", isPresented: $showUnknownReason) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(SankaFormatting.unknownActivityReason(displayName: member.displayName, location: loc))
+            }
         } else {
             Text("No location yet")
                 .font(.sanka(12))

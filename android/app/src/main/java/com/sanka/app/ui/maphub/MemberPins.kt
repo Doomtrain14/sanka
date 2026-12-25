@@ -291,7 +291,7 @@ internal class MemberPinsController(private val density: Float) {
             val loc = m.location!!
             val fullUrl = AvatarImageCache.resolveFullUrl(serverUrl, m.avatarUrl)
             val bmp = AvatarImageCache.getCached(fullUrl)
-            val bucket = SankaColors.activityBucket(loc.activityType)
+            val bucket = loc.displayActivity(now)
             val isSelf = m.userId == selfId
             val speed = movingSpeedKmh(loc, now)
             val tag = if (bmp != null) (fullUrl ?: "img") else "init"
@@ -301,7 +301,7 @@ internal class MemberPinsController(private val density: Float) {
                     avatar = bmp,
                     displayName = m.displayName,
                     avatarColorHex = m.avatarColor,
-                    activityColorHex = SankaColors.activityHex(loc.activityType),
+                    activityColorHex = SankaColors.activityHex(bucket),
                     isSelf = isSelf,
                     activityType = bucket,
                     speedKmh = speed
@@ -328,7 +328,7 @@ internal class MemberPinsController(private val density: Float) {
         val speeds = group.mapNotNull { movingSpeedKmh(it.location, now) }
         val speed = if (together && speeds.size == group.size) speeds.average().roundToInt() else null
         val iconKey = "sanka-tog-" + parts.joinToString("|") { (m, _, tag) ->
-            "${m.userId}:${SankaColors.activityBucket(m.location!!.activityType)}:${tag.hashCode()}:${m.displayName.hashCode()}"
+            "${m.userId}:${m.location?.displayActivity(now) ?: "unknown"}:${tag.hashCode()}:${m.displayName.hashCode()}"
         }.hashCode() + "-${speed ?: "s"}"
         if (images.add(iconKey)) {
             val pinBitmap = PhotoPinRenderer.drawTogetherPinBitmap(
@@ -338,7 +338,7 @@ internal class MemberPinsController(private val density: Float) {
                         label = if (m.userId == selfId) "You" else m.displayName.trim().substringBefore(' ').ifBlank { m.displayName },
                         displayName = m.displayName,
                         avatarColorHex = m.avatarColor,
-                        activityType = SankaColors.activityBucket(m.location!!.activityType)
+                        activityType = m.location?.displayActivity(now) ?: "unknown"
                     )
                 },
                 containsSelf = group.any { it.userId == selfId },

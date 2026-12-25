@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -106,6 +107,10 @@ data class SankaUiState(
     val accentColorHex: String = "#448AFF",
     val showSetupWizard: Boolean = false,
     val setupWizardInitialStep: Int = 0,
+    val showAlwaysLocationPrompt: Boolean = false,
+    val alwaysLocationPromptGroupName: String? = null,
+    val showPlaceAlertNotificationPrompt: Boolean = false,
+    val placeAlertNotificationPlaceName: String = "",
     val activeTab: SankaTab = SankaTab.MAP,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -124,6 +129,11 @@ data class SankaUiState(
     val incomingGroupInvites: List<GroupInviteDto> = emptyList(),
     val selectedGroupId: String? = null,
     val liveMembers: List<GroupMemberLiveDto> = emptyList(),
+    val isLoadingGroupLive: Boolean = false,
+    val groupLiveError: String? = null,
+    val checkingMemberIds: Set<String> = emptySet(),
+    val timedOutMemberIds: Set<String> = emptySet(),
+    val groupDetailError: String? = null,
     val showBubblesOnMap: Boolean = true,
     val showBubbleRadius: Boolean = true,
     val cameraTarget: CameraTarget? = null,
@@ -252,7 +262,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             currentUser = repo.store.loadUser(),
             themeMode = repo.store.themeMode,
             accentColorHex = repo.store.accentColorHex,
-            showSetupWizard = !repo.store.setupWizardCompleted,
+            showSetupWizard = false,
             trackingEnabled = repo.store.trackingEnabled,
             highPrecision = repo.store.highPrecisionTracking,
             allowLocationRequests = repo.store.allowLocationRequests,
@@ -624,16 +634,20 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun handleDeepLink(rawUri: String?) {
         if (rawUri.isNullOrBlank()) return
         val parsed = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return
-        if (parsed.scheme == "sanka" && parsed.host == "join") {
+        val isJoin = (parsed.scheme == "sanka" && parsed.host == "join") ||
+            ((parsed.scheme == "http" || parsed.scheme == "https") && parsed.path.orEmpty().startsWith("/join/"))
+        if (isJoin) {
             if (_state.value.isAuthenticated) {
                 _state.update { it.copy(activeTab = SankaTab.GROUPS) }
                 joinGroupFromScan(rawUri)
             } else {
-                _state.update { it.copy(errorMessage = "Sign in first, then scan the group QR code again") }
+                _state.update { it.copy(errorMessage = "Sign in first, then open or scan the group code again") }
             }
             return
         }
-        val token = com.sanka.app.ui.components.extractInviteToken(rawUri)
+        val isInvite = (parsed.scheme == "sanka" && parsed.host == "invite") ||
+            parsed.path.orEmpty().contains("/invite/")
+        val token = if (isInvite) com.sanka.app.ui.components.extractInviteToken(rawUri) else ""
         val serverParam = parsed.getQueryParameter("server")
             ?: if (parsed.scheme == "http" || parsed.scheme == "https") {
                 "${parsed.scheme}://${parsed.authority}"
@@ -697,16 +711,95 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSetupWizard(startAtTour: Boolean = false) {
-        _state.update { it.copy(showSetupWizard = true, setupWizardInitialStep = if (startAtTour) 2 else 0) }
+        _state.update { it.copy(showSetupWizard = true, setupWizardInitialStep = if (startAtTour) 1 else 0) }
     }
 
     fun completeSetupWizard() {
         repo.store.setupWizardCompleted = true
         _state.update { it.copy(showSetupWizard = false, setupWizardInitialStep = 0) }
-        val fineOrCoarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (fineOrCoarse && !_state.value.trackingEnabled) {
+    }
+
+    fun hasForegroundLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    fun hasAlwaysLocationPermission(): Boolean {
+        if (!hasForegroundLocationPermission()) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        } else true
+    }
+
+    /** True once, on the user's first entry onto the Map without location permission yet. */
+    fun consumeFirstMapLocationPrompt(): Boolean {
+        if (hasForegroundLocationPermission() || repo.store.askedMapForegroundLocation) return false
+        repo.store.askedMapForegroundLocation = true
+        return true
+    }
+
+    /** Shows the contextual "Always" location modal when starting sharing without background permission. */
+    fun requestStartSharing(groupName: String? = null) {
+        if (hasAlwaysLocationPermission()) {
             setTrackingEnabled(true)
+            return
+        }
+        _state.update {
+            it.copy(
+                showAlwaysLocationPrompt = true,
+                alwaysLocationPromptGroupName = groupName
+            )
+        }
+    }
+
+    fun dismissAlwaysLocationPrompt() {
+        _state.update {
+            it.copy(
+                showAlwaysLocationPrompt = false,
+                alwaysLocationPromptGroupName = null
+            )
+        }
+        if (hasForegroundLocationPermission() && !_state.value.trackingEnabled) {
+            setTrackingEnabled(true)
+        }
+    }
+
+    fun clearAlwaysLocationPrompt() {
+        _state.update {
+            it.copy(
+                showAlwaysLocationPrompt = false,
+                alwaysLocationPromptGroupName = null
+            )
+        }
+    }
+
+    fun dismissPlaceAlertNotificationPrompt() {
+        repo.store.askedPlaceAlertNotifications = true
+        _state.update {
+            it.copy(
+                showPlaceAlertNotificationPrompt = false,
+                placeAlertNotificationPlaceName = ""
+            )
+        }
+    }
+
+    private fun maybePromptNotificationsForPlaceAlert(placeName: String) {
+        if (repo.store.askedPlaceAlertNotifications) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            repo.store.askedPlaceAlertNotifications = true
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            repo.store.askedPlaceAlertNotifications = true
+            return
+        }
+        _state.update {
+            it.copy(
+                showPlaceAlertNotificationPrompt = true,
+                placeAlertNotificationPlaceName = placeName
+            )
         }
         fetchOwnLocationOnce(centerCamera = true)
     }
@@ -760,7 +853,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isAuthenticated = true,
                         currentUser = pair.user,
                         serverInitialized = true,
-                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        showSetupWizard = false,
                         setupWizardInitialStep = 0
                     )
                 }
@@ -804,7 +897,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isAuthenticated = true,
                         currentUser = pair.user,
                         pendingInviteToken = "",
-                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        showSetupWizard = false,
                         setupWizardInitialStep = 0
                     )
                 }
@@ -829,7 +922,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         isAuthenticated = true,
                         currentUser = pair.user,
-                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        showSetupWizard = false,
                         setupWizardInitialStep = 0
                     )
                 }
@@ -907,7 +1000,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isAuthenticated = true,
                         currentUser = pair.user,
                         pendingInviteToken = "",
-                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        showSetupWizard = false,
                         setupWizardInitialStep = 0
                     )
                 }
@@ -932,7 +1025,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         isAuthenticated = true,
                         currentUser = pair.user,
-                        showSetupWizard = !repo.store.setupWizardCompleted,
+                        showSetupWizard = false,
                         setupWizardInitialStep = 0
                     )
                 }
@@ -1124,7 +1217,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { updated ->
                 repo.store.saveUser(updated)
                 val msg = when {
-                    !enabled -> "Ghost Mode enabled — location hidden in all groups"
+                    !enabled -> "Location sharing paused in all groups"
                     pauseMinutes != null && pauseMinutes > 0 -> "Sharing paused for ${pauseMinutes / 60}h"
                     else -> "Location sharing active"
                 }
@@ -1149,6 +1242,18 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Private Groups ----
 
     private var locationRefreshFollowUpJob: Job? = null
+    private var memberCheckTimeoutJob: Job? = null
+    private val memberCheckBaselines = mutableMapOf<String, String>()
+
+    fun reconnectRealtime() {
+        repo.connectRealtimeIfAuthenticated()
+    }
+
+    fun retryMemberCheck(member: GroupMemberLiveDto) {
+        val gid = _state.value.selectedGroupId ?: return
+        _state.update { it.copy(timedOutMemberIds = it.timedOutMemberIds - member.userId) }
+        loadGroupLive(gid, refreshTrigger = "member", refreshMemberId = member.userId)
+    }
 
     fun loadGroups() {
         viewModelScope.launch {
@@ -1183,7 +1288,18 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectGroup(groupId: String) {
         locationRefreshFollowUpJob?.cancel()
-        _state.update { it.copy(selectedGroupId = groupId, historyMember = null, historyResponse = null) }
+        memberCheckTimeoutJob?.cancel()
+        memberCheckBaselines.clear()
+        _state.update {
+            it.copy(
+                selectedGroupId = groupId,
+                historyMember = null,
+                historyResponse = null,
+                groupLiveError = null,
+                checkingMemberIds = emptySet(),
+                timedOutMemberIds = emptySet()
+            )
+        }
         loadGroupLive(groupId, refreshTrigger = "map")
     }
 
@@ -1193,14 +1309,26 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         refreshMemberId: String? = null,
         allowRetryOnEmpty: Boolean = true
     ) {
+        if (_state.value.liveMembers.isEmpty()) {
+            _state.update { it.copy(isLoadingGroupLive = true, groupLiveError = null) }
+        }
         viewModelScope.launch {
             runCatching { repo.apiFor().getGroupLive(groupId) }.onSuccess { resp ->
                 val firstLoc = resp.members.firstOrNull { it.location != null }?.location
                 val viewerId = _state.value.currentUser?.id
                 _state.update { cur ->
                     if (cur.selectedGroupId != groupId) return@update cur
+                    val updatedIds = resp.members.filter { m ->
+                        val base = memberCheckBaselines[m.userId]
+                        base != null && m.location?.recordedAt != null && m.location.recordedAt != base
+                    }.map { it.userId }.toSet()
+                    updatedIds.forEach { memberCheckBaselines.remove(it) }
                     cur.copy(
                         liveMembers = resp.members,
+                        isLoadingGroupLive = false,
+                        groupLiveError = null,
+                        checkingMemberIds = cur.checkingMemberIds - updatedIds,
+                        timedOutMemberIds = cur.timedOutMemberIds - updatedIds,
                         cameraTarget = if (cur.cameraTarget == null && firstLoc != null) {
                             CameraTarget(firstLoc.latitude, firstLoc.longitude, 14.0)
                         } else cur.cameraTarget
@@ -1211,10 +1339,30 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 val targetId = if (trigger == "member") refreshMemberId else null
                 if (trigger == "member" && targetId == null) return@onSuccess
                 val nowMs = System.currentTimeMillis()
-                if (resp.supportsLocationRefresh && resp.members.any {
-                        needsLocationRefresh(it, viewerId, trigger, targetId, nowMs)
+                val targets = resp.members.filter {
+                    needsLocationRefresh(it, viewerId, trigger, targetId, nowMs)
+                }
+                if (resp.supportsLocationRefresh && targets.isNotEmpty()) {
+                    val targetIds = targets.map { it.userId }.toSet()
+                    targets.forEach { memberCheckBaselines[it.userId] = it.location?.recordedAt.orEmpty() }
+                    _state.update { cur ->
+                        cur.copy(
+                            checkingMemberIds = cur.checkingMemberIds + targetIds,
+                            timedOutMemberIds = cur.timedOutMemberIds - targetIds
+                        )
                     }
-                ) {
+                    memberCheckTimeoutJob?.cancel()
+                    memberCheckTimeoutJob = viewModelScope.launch {
+                        delay(15_000L)
+                        _state.update { cur ->
+                            val stillPending = cur.checkingMemberIds.intersect(targetIds)
+                            if (stillPending.isEmpty()) cur
+                            else cur.copy(
+                                checkingMemberIds = cur.checkingMemberIds - stillPending,
+                                timedOutMemberIds = cur.timedOutMemberIds + stillPending
+                            )
+                        }
+                    }
                     runCatching {
                         repo.apiFor().requestGroupRefresh(
                             groupId,
@@ -1223,6 +1371,12 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     }.onSuccess {
                         scheduleRefreshFollowUp(groupId)
                     }.onFailure { err ->
+                        _state.update { cur ->
+                            cur.copy(
+                                checkingMemberIds = cur.checkingMemberIds - targetIds,
+                                timedOutMemberIds = cur.timedOutMemberIds + targetIds
+                            )
+                        }
                         if (trigger == "manual") {
                             val isRateLimit = (err as? retrofit2.HttpException)?.code() == 429
                             if (!isRateLimit) {
@@ -1232,6 +1386,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }.onFailure {
+                _state.update { cur ->
+                    if (cur.selectedGroupId != groupId) cur
+                    else cur.copy(
+                        isLoadingGroupLive = false,
+                        groupLiveError = if (cur.liveMembers.isEmpty()) "Couldn't load your group's locations. Check your connection and try again." else cur.groupLiveError
+                    )
+                }
                 if (allowRetryOnEmpty && _state.value.selectedGroupId == groupId && _state.value.liveMembers.isEmpty()) {
                     delay(2_500L)
                     if (_state.value.selectedGroupId == groupId && _state.value.liveMembers.isEmpty()) {
@@ -1278,6 +1439,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleGroupSharing(groupId: String, enabled: Boolean) {
+        val groupName = _state.value.groups.firstOrNull { it.id == groupId }?.name
         viewModelScope.launch {
             runCatching { repo.apiFor().updateMyGroupSharing(groupId, UpdateGroupSharingRequest(enabled)) }
                 .onSuccess {
@@ -1285,6 +1447,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(bannerMessage = if (enabled) "Sharing enabled for group" else "Sharing paused for group")
                     }
+                    if (enabled) requestStartSharing(groupName)
                 }
                 .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
@@ -1318,14 +1481,18 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearManagingGroupDetail() {
-        _state.update { it.copy(managingGroupDetail = null) }
+        _state.update { it.copy(managingGroupDetail = null, groupDetailError = null) }
     }
 
     fun loadGroupDetail(groupId: String) {
+        _state.update { it.copy(groupDetailError = null) }
         viewModelScope.launch {
             runCatching { repo.apiFor().getGroupDetail(groupId) }
-                .onSuccess { detail -> _state.update { it.copy(managingGroupDetail = detail) } }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+                .onSuccess { detail -> _state.update { it.copy(managingGroupDetail = detail, groupDetailError = null) } }
+                .onFailure { err ->
+                    val msg = err.apiMessage("Couldn't load group members.")
+                    _state.update { it.copy(groupDetailError = msg, errorMessage = msg) }
+                }
         }
     }
 
@@ -1405,6 +1572,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun respondGroupInvite(inviteId: String, accept: Boolean, sharingEnabled: Boolean) {
+        val groupName = _state.value.incomingGroupInvites.firstOrNull { it.id == inviteId }?.groupName
         viewModelScope.launch {
             runCatching { repo.apiFor().respondGroupInvite(inviteId, RespondGroupInviteRequest(accept, sharingEnabled)) }
                 .onSuccess {
@@ -1412,6 +1580,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     loadIncomingGroupInvites()
                     loadGroups()
                     _state.update { it.copy(bannerMessage = if (accept) "Joined private group" else "Invitation declined") }
+                    if (accept && sharingEnabled) requestStartSharing(groupName)
                 }
                 .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
         }
@@ -1794,7 +1963,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun saveBubbleDraft() {
         val draft = _state.value.bubbleDraft
         if (draft.name.trim().isEmpty()) {
-            _state.update { it.copy(errorMessage = "Please give your bubble a name (e.g. Home, Office)") }
+            _state.update { it.copy(errorMessage = "Please give your place alert a name (e.g. Home, Office)") }
             return
         }
         viewModelScope.launch {
@@ -1841,12 +2010,15 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         bubbles = updatedList,
                         bubbleDraft = BubbleDraft(active = false),
-                        bannerMessage = if (editId != null) "Bubble '${saved.name}' updated" else "Bubble '${saved.name}' created"
+                        bannerMessage = if (editId != null) "Place alert '${saved.name}' updated" else "Place alert '${saved.name}' created"
                     )
                 }
                 persistBubblesCache(updatedList)
+                if (editId == null) {
+                    maybePromptNotificationsForPlaceAlert(saved.name)
+                }
             }.onFailure { err ->
-                _state.update { it.copy(errorMessage = err.apiMessage("Failed to save bubble")) }
+                _state.update { it.copy(errorMessage = err.apiMessage("Failed to save place alert")) }
             }
         }
     }
@@ -1859,7 +2031,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { repo.apiFor().deleteBubble(bubbleId) }
                 .onSuccess {
-                    _state.update { it.copy(bannerMessage = "Bubble deleted") }
+                    _state.update { it.copy(bannerMessage = "Place alert deleted") }
                 }
                 .onFailure { err ->
                     _state.update { it.copy(bubbles = before, errorMessage = err.apiMessage()) }

@@ -159,6 +159,15 @@ jobs:
             /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.applesignin' ios/Sanka/Sanka.entitlements 2>/dev/null || true
           fi
 
+          if grep -q "com.apple.developer.associated-domains" <<< "$PROFILE_XML"; then
+            CLOUD_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "${SECRET_CLOUD_URL:-https://api.sanka.app}")"
+            if [ -n "$CLOUD_HOST" ]; then
+              /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.associated-domains' ios/Sanka/Sanka.entitlements 2>/dev/null || true
+              /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.associated-domains array' ios/Sanka/Sanka.entitlements
+              /usr/libexec/PlistBuddy -c "Add :com.apple.developer.associated-domains:0 string applinks:${CLOUD_HOST}" ios/Sanka/Sanka.entitlements
+            fi
+          fi
+
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

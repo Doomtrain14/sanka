@@ -17,8 +17,8 @@ struct BubblesView: View {
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 SankaRadarHeroCard(
-                    title: "Bubble Map Spaces",
-                    subtitle: "Draw personal or group geofence zones for instant arrival & departure alerts",
+                    title: "Place alerts (Bubbles)",
+                    subtitle: "Mark places like Home or Work for instant arrival & departure alerts",
                     symbol: "dot.radiowaves.left.and.right",
                     badge: "\(vm.bubbles.count) active"
                 )
@@ -26,13 +26,13 @@ struct BubblesView: View {
                 Button {
                     vm.startBubbleStudio()
                 } label: {
-                    Label("Create New Bubble Space", systemImage: "plus.circle.fill")
+                    Label("Create Place Alert", systemImage: "plus.circle.fill")
                 }
                 .buttonStyle(SankaPrimaryButtonStyle())
 
                 Picker("View", selection: $showEventsTab) {
-                    Text("My Bubbles (\(vm.bubbles.count))").tag(false)
-                    Text("Alerts (\(vm.bubbleEvents.count))").tag(true)
+                    Text("My Places (\(vm.bubbles.count))").tag(false)
+                    Text("Alert History (\(vm.bubbleEvents.count))").tag(true)
                 }
                 .pickerStyle(.segmented)
 
@@ -41,14 +41,14 @@ struct BubblesView: View {
                         if !showEventsTab {
                             if vm.bubbles.isEmpty {
                                 SankaCard {
-                                    Text("Create your first Bubble Space").font(.headline)
-                                    Text("Draw circular geofences on the map (Home, Office, Campus) to receive arrival and departure notifications.")
+                                    Text("Create your first place alert").font(.headline)
+                                    Text("Mark a place on the map (Home, Office, School) to receive arrival and departure notifications.")
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
                                     Button {
                                         vm.startBubbleStudio()
                                     } label: {
-                                        Label("Open Map Studio", systemImage: "dot.radiowaves.left.and.right")
+                                        Label("Choose a Place on Map", systemImage: "dot.radiowaves.left.and.right")
                                     }
                                     .buttonStyle(SankaPrimaryButtonStyle())
                                 }
@@ -130,7 +130,7 @@ struct BubblesView: View {
             .padding(16)
             .background(SankaColors.bgCanvas.ignoresSafeArea())
             .alert(
-                "Delete \(confirmDelete?.name ?? "bubble")?",
+                "Delete \(confirmDelete?.name ?? "place alert")?",
                 isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                 presenting: confirmDelete
             ) { doomed in
@@ -176,8 +176,8 @@ struct BubblesView: View {
                     }
                 }
                 Text(vm.bubbleDraft.scope == "group"
-                     ? "Everyone in \(groupName(vm.bubbleDraft.groupId)) sees this bubble and can get its alerts. Nobody outside the group does."
-                     : "Only you see this bubble and get its alerts.")
+                     ? "Everyone in \(groupName(vm.bubbleDraft.groupId)) sees this place alert and can get its notifications. Nobody outside the group does."
+                     : "Only you see this place alert and get its notifications.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -238,14 +238,14 @@ struct BubblesView: View {
         let formPane = ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text(isEditing ? "Edit Bubble Space" : "Place Bubble on Map").font(.sanka(18, weight: .bold))
+                    Text(isEditing ? "Edit Place Alert" : "Place Alert on Map").font(.sanka(18, weight: .bold))
                     Spacer()
                     Button { vm.bubbleDraft.active = false } label: {
                         Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
                     }
                 }
 
-                TextField("Bubble Name (Home, Office…)", text: $vm.bubbleDraft.name)
+                TextField("Place Name (Home, Office…)", text: $vm.bubbleDraft.name)
                     .padding(12)
                     .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(SankaColors.borderSubtle, lineWidth: 1))
@@ -269,7 +269,7 @@ struct BubblesView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Bubble Radius").font(.subheadline.weight(.semibold))
+                        Text("Alert Radius").font(.subheadline.weight(.semibold))
                         Spacer()
                         Text(SankaFormatting.distance(vm.bubbleDraft.radiusM))
                             .font(.subheadline.weight(.bold))
@@ -313,7 +313,7 @@ struct BubblesView: View {
                     Button {
                         Task { await vm.saveBubbleDraft() }
                     } label: {
-                        Label(isEditing ? "Save Changes" : "Save Bubble", systemImage: "checkmark")
+                        Label(isEditing ? "Save Changes" : "Save Place Alert", systemImage: "checkmark")
                     }
                     .buttonStyle(SankaPrimaryButtonStyle())
                 }

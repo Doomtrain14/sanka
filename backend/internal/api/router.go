@@ -38,13 +38,17 @@ import (
 )
 
 type ServerOptions struct {
-	RegistrationMode string
-	LegalPrivacyURL  string
-	LegalTermsURL    string
-	SupportURL       string
-	SupportEmail     string
-	AppStoreURL      string
-	PlayStoreURL     string
+	RegistrationMode                 string
+	LegalPrivacyURL                  string
+	LegalTermsURL                    string
+	SupportURL                       string
+	SupportEmail                     string
+	AppStoreURL                      string
+	PlayStoreURL                     string
+	AppleTeamID                      string
+	AppleBundleID                    string
+	AndroidPackageName               string
+	AndroidAppSHA256CertFingerprints []string
 }
 
 type Server struct {
@@ -136,9 +140,13 @@ func (s *Server) Router() http.Handler {
 
 	// Embedded public landing page, admin console, invite signup, legal pages & static assets
 	web.RegisterRoutes(r, web.Options{
-		SupportEmail: s.opts.SupportEmail,
-		AppStoreURL:  s.opts.AppStoreURL,
-		PlayStoreURL: s.opts.PlayStoreURL,
+		SupportEmail:                     s.opts.SupportEmail,
+		AppStoreURL:                      s.opts.AppStoreURL,
+		PlayStoreURL:                     s.opts.PlayStoreURL,
+		AppleTeamID:                      s.opts.AppleTeamID,
+		AppleBundleID:                    s.opts.AppleBundleID,
+		AndroidPackageName:               s.opts.AndroidPackageName,
+		AndroidAppSHA256CertFingerprints: s.opts.AndroidAppSHA256CertFingerprints,
 		LookupInvite: func(ctx context.Context, token string) web.InviteMeta {
 			if s.auth == nil {
 				return web.InviteMeta{}

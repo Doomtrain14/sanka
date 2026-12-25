@@ -368,8 +368,10 @@ object PhotoPinRenderer {
         else -> 0xFF7F848E.toInt()
     }
 
-    /** White-ringed activity-colored disc with the activity's glyph, readable without color. */
+    /** White-ringed activity-colored disc with the activity's glyph, readable without color.
+     * Unknown activity omits the badge rather than showing a confusing bare "?". */
     private fun drawActivityBadge(canvas: Canvas, x: Float, y: Float, r: Float, activityType: String, color: Int) {
+        if (activityType.equals("unknown", ignoreCase = true)) return
         canvas.drawCircle(x, y, r + 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE })
         canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
         val glyph = Path(glyphFor(activityType))

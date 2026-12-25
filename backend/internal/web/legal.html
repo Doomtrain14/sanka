@@ -31,12 +31,12 @@
     <h2 id="data-collected">1. Data We Collect</h2>
     <ul>
       <li><strong>Account information</strong>: Username, display name, password hash (Argon2id), and optional profile photo.</li>
-      <li><strong>Location &amp; motion activity</strong>: GPS coordinates, speed, accuracy, and detected activity (walking, running, driving, stationary) solely to display live pins, path history, and Bubble arrival/departure alerts for groups you explicitly join and enable.</li>
+      <li><strong>Location &amp; motion activity</strong>: GPS coordinates, speed, accuracy, and detected activity (walking, running, driving, stationary) solely to display live pins, path history, and place arrival/departure alerts (Bubbles) for groups you explicitly join and enable.</li>
       <li><strong>Device status</strong>: Battery level, charging state, network type, device model, OS version, and app version. Battery, network, and device details are shared only when sharing is active; your Sanka app version is visible in your private group member lists. Push notification tokens (APNs/FCM) are used to deliver alerts.</li>
       <li><strong>Messages &amp; notifications</strong>: Direct messages, private group chats, reactions, mute preferences, and inbox alerts. Group chat access follows membership: you can see messages sent after you join and lose access when you leave.</li>
     </ul>
     <h2 id="privacy-controls">2. Privacy Controls &amp; Zero-Trust Visibility</h2>
-    <p>Your location is only visible to members of private groups where you have enabled location sharing. You can toggle sharing per group, pause globally using Ghost Mode, clear your location history at any time, or permanently delete your account inside <strong>Settings &rarr; Delete Account</strong>.</p>
+    <p>Your location is only visible to members of private groups where you have enabled location sharing. You can toggle sharing per group, pause sharing globally at any time, clear your location history, or permanently delete your account inside <strong>Settings &rarr; Delete Account</strong>.</p>
     <h2 id="retention">3. Data Retention &amp; Deletion</h2>
     <p>Location history is automatically purged after your plan's retention window (3 days on Free, 30 days on Pro, or the server administrator's setting on self-hosted instances). Deleting your account permanently removes your profile, location points, segments, bubbles, messages, push tokens, and notifications.</p>
     <h2 id="place-naming">4. Map &amp; Place Naming Services</h2>
@@ -55,10 +55,10 @@
     <p>Sanka may only be used with the knowledge and explicit consent of every person sharing their location. Secret tracking, stalking, or unauthorized monitoring is strictly prohibited and will result in account termination.</p>
     <h2 id="billing">2. Subscriptions &amp; Billing</h2>
     <ul>
-      <li>Sanka offers optional auto-renewable subscriptions (<strong>Sanka Pro Individual</strong> and <strong>Sanka Circle Pass</strong>) billed through your Apple App Store or Google Play account.</li>
+      <li>Sanka offers optional auto-renewable subscriptions (<strong>Sanka Pro Individual</strong> and <strong>Family plan (Circle Pass)</strong>) billed through your Apple App Store or Google Play account.</li>
       <li>Subscriptions automatically renew unless canceled at least 24 hours before the end of the current billing period.</li>
       <li>You can manage or cancel your subscription anytime in your device's App Store or Google Play account settings.</li>
-      <li>Circle Pass unlocks Pro benefits for all members of one selected private group (up to 6 members) while the pass remains active.</li>
+      <li>Family plan (Circle Pass) unlocks Pro benefits for all members of one selected private group (up to 6 members) while the pass remains active.</li>
     </ul>
     <h2 id="termination">3. Account Termination</h2>
     <p>You may permanently delete your account at any time inside the app under <strong>Settings &rarr; Delete Account</strong>.</p>
@@ -71,7 +71,7 @@
     </nav>
     <p>Need help with Sanka Cloud, subscriptions, self-hosting, or account issues?</p>
     <h2 id="contact-support">Contact Support</h2>
-    <p>Email us at <a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a> and include your username and app version (shown at the bottom of <strong>Settings</strong>, under <strong>Server &amp; Account</strong> on iOS or <strong>Server &amp; Build</strong> on Android).</p>
+    <p>Email us at <a href="mailto:{{.SupportEmail}}">{{.SupportEmail}}</a> and include your username and app version (shown at the bottom of <strong>Settings</strong>, under <strong>About &amp; Advanced</strong>).</p>
     <h2 id="common-topics">Common Topics</h2>
     <ul>
       <li><strong>Manage or Cancel Subscription</strong>: On iOS, open <em>Settings &rarr; Apple Account &rarr; Subscriptions &rarr; Sanka</em>. On Android, open <em>Google Play &rarr; Payments &amp; subscriptions &rarr; Subscriptions</em>.</li>

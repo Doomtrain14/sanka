@@ -121,13 +121,17 @@ func main() {
 	}))
 	srv.SetRedis(rdb)
 	srv.SetOptions(api.ServerOptions{
-		RegistrationMode: cfg.RegistrationMode,
-		LegalPrivacyURL:  cfg.LegalPrivacyURL,
-		LegalTermsURL:    cfg.LegalTermsURL,
-		SupportURL:       cfg.SupportURL,
-		SupportEmail:     cfg.SupportEmail,
-		AppStoreURL:      cfg.AppStoreURL,
-		PlayStoreURL:     cfg.PlayStoreURL,
+		RegistrationMode:                 cfg.RegistrationMode,
+		LegalPrivacyURL:                  cfg.LegalPrivacyURL,
+		LegalTermsURL:                    cfg.LegalTermsURL,
+		SupportURL:                       cfg.SupportURL,
+		SupportEmail:                     cfg.SupportEmail,
+		AppStoreURL:                      cfg.AppStoreURL,
+		PlayStoreURL:                     cfg.PlayStoreURL,
+		AppleTeamID:                      cfg.AppleTeamID,
+		AppleBundleID:                    cfg.AppleBundleID,
+		AndroidPackageName:               cfg.AndroidPackageName,
+		AndroidAppSHA256CertFingerprints: cfg.AndroidAppSHA256CertFingerprints,
 	})
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,

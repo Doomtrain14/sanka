@@ -75,7 +75,7 @@ targets:
         BGTaskSchedulerPermittedIdentifiers:
           - com.sanka.app.refresh
         NSLocationWhenInUseUsageDescription: Sanka uses your location to show where you are on your private group map and display your walking and driving paths.
-        NSLocationAlwaysAndWhenInUseUsageDescription: Sanka uses background location to record your walking and driving paths and trigger Bubble Map Space arrival/departure alerts for groups you choose to share with.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Sanka uses background location to record your walking and driving paths and trigger place arrival and departure alerts (Bubbles) for groups you choose to share with.
         NSLocationTemporaryUsageDescriptionDictionary:
           SharePreciseLocation: Precise location puts you on the right street for your group, instead of somewhere within a few kilometres.
         NSMotionUsageDescription: Sanka uses motion activity data to distinguish walking, running, cycling, driving, and stationary stops on your map paths.

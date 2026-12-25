@@ -47,7 +47,9 @@ import com.sanka.app.ui.groups.GroupsScreen
 import com.sanka.app.ui.inbox.ChatConversation
 import com.sanka.app.ui.inbox.InboxScreen
 import com.sanka.app.ui.maphub.MapHubScreen
+import com.sanka.app.ui.onboarding.AlwaysLocationPromptDialog
 import com.sanka.app.ui.onboarding.OnboardingScreen
+import com.sanka.app.ui.onboarding.PlaceAlertNotificationDialog
 import com.sanka.app.ui.onboarding.SetupWizardScreen
 import com.sanka.app.ui.settings.SettingsScreen
 import com.sanka.app.ui.theme.SankaColors
@@ -58,6 +60,9 @@ fun SankaAppShell(
     state: SankaUiState,
     vm: SankaViewModel,
     widthSizeClass: WindowWidthSizeClass,
+    onRequestForegroundLocation: () -> Unit,
+    onRequestAlwaysLocation: () -> Unit,
+    onRequestNotifications: () -> Unit,
     onRequestStartTracking: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -112,7 +117,7 @@ fun SankaAppShell(
             FloatingNavItem(SankaTab.MAP, "Map", Icons.Rounded.Map, Icons.Outlined.Map),
             FloatingNavItem(SankaTab.GROUPS, "Groups", Icons.Rounded.Groups, Icons.Outlined.Groups),
             FloatingNavItem(SankaTab.INBOX, "Inbox", Icons.Rounded.Forum, Icons.Outlined.Forum),
-            FloatingNavItem(SankaTab.BUBBLES, "Bubbles", Icons.Rounded.Radar, Icons.Outlined.Radar),
+            FloatingNavItem(SankaTab.BUBBLES, "Places", Icons.Rounded.Radar, Icons.Outlined.Radar),
             FloatingNavItem(SankaTab.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
         )
     }
@@ -123,6 +128,14 @@ fun SankaAppShell(
     val navState = remember { FloatingNavState() }
     val navScroll = rememberFloatingNavScrollConnection(navState)
     LaunchedEffect(state.activeTab) { navState.minimized = false }
+    // Ask for "While Using" location only the first time the user lands on the Map.
+    LaunchedEffect(state.isAuthenticated, state.showSetupWizard, state.activeTab) {
+        if (state.isAuthenticated && !state.showSetupWizard && state.activeTab == SankaTab.MAP) {
+            if (vm.consumeFirstMapLocationPrompt()) {
+                onRequestForegroundLocation()
+            }
+        }
+    }
 
     // Smooth directional slide + fade transition when switching tabs.
     // The map draws edge-to-edge under the status bar; other tabs sit below it.
@@ -317,5 +330,28 @@ fun SankaAppShell(
             overlays()
             snackbar(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
         }
+    }
+
+    if (state.showAlwaysLocationPrompt) {
+        AlwaysLocationPromptDialog(
+            groupName = state.alwaysLocationPromptGroupName,
+            needsForegroundFirst = !vm.hasForegroundLocationPermission(),
+            onAllow = {
+                vm.clearAlwaysLocationPrompt()
+                onRequestAlwaysLocation()
+            },
+            onNotNow = { vm.dismissAlwaysLocationPrompt() }
+        )
+    }
+
+    if (state.showPlaceAlertNotificationPrompt) {
+        PlaceAlertNotificationDialog(
+            placeName = state.placeAlertNotificationPlaceName,
+            onAllow = {
+                vm.dismissPlaceAlertNotificationPrompt()
+                onRequestNotifications()
+            },
+            onNotNow = { vm.dismissPlaceAlertNotificationPrompt() }
+        )
     }
 }

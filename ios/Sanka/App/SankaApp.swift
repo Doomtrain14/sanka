@@ -126,6 +126,11 @@ private struct SankaAppRoot: View {
             .onOpenURL { url in
                 vm.handleDeepLink(url)
             }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                if let url = activity.webpageURL {
+                    vm.handleDeepLink(url)
+                }
+            }
     }
 }
 
@@ -233,6 +238,23 @@ struct SankaRootShell: View {
         }
         .sheet(isPresented: $vm.showPaywall) {
             PaywallView(vm: vm, storeKit: vm.storeKit)
+        }
+        .sheet(isPresented: $vm.showAlwaysLocationPrompt) {
+            AlwaysLocationPromptSheet(
+                groupName: vm.alwaysLocationPromptGroupName,
+                needsSettings: !vm.canPromptForAlwaysInApp || vm.locationAccessDenied,
+                onAllow: { vm.confirmAlwaysLocationPrompt() },
+                onNotNow: { vm.dismissAlwaysLocationPrompt() }
+            )
+            .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $vm.showPlaceAlertNotificationPrompt) {
+            PlaceAlertNotificationSheet(
+                placeName: vm.placeAlertNotificationPlaceName,
+                onAllow: { vm.confirmPlaceAlertNotificationPrompt() },
+                onNotNow: { vm.dismissPlaceAlertNotificationPrompt() }
+            )
+            .presentationDetents([.medium])
         }
         .onAppear {
             if scenePhase == .active && vm.isAuthenticated {

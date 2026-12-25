@@ -163,38 +163,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (user.role == "admin") {
-                item {
-                    val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
-                    SankaCard(onClick = { vm.openAdminConsole(true) }) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Admin Console", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    if (activeLinks > 0) "User creation links & accounts • $activeLinks active link(s)" else "User creation links & accounts",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-
-            // Global Ghost Mode & Timed Pause
+            // Location Sharing & Timed Pause
             item {
                 SankaCard {
                     Row(
@@ -203,9 +172,9 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Global Location Sharing", style = MaterialTheme.typography.titleMedium)
+                            Text("Share Location", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                if (user.globalSharingEnabled) "Sharing in groups where enabled" else "Ghost Mode active — hidden everywhere",
+                                if (user.globalSharingEnabled) "Sharing in groups where enabled" else "Sharing paused — hidden in all groups",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -216,11 +185,11 @@ fun SettingsScreen(
                         )
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("Quick Pause (Ghost Timer)", style = MaterialTheme.typography.labelLarge)
+                    Text("Pause sharing temporarily", style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SankaSecondaryButton("1h", { vm.updateGlobalSharing(true, 60) }, Modifier.weight(1f))
-                        SankaSecondaryButton("4h", { vm.updateGlobalSharing(true, 240) }, Modifier.weight(1f))
+                        SankaSecondaryButton("Pause 1h", { vm.updateGlobalSharing(true, 60) }, Modifier.weight(1f))
+                        SankaSecondaryButton("Pause 4h", { vm.updateGlobalSharing(true, 240) }, Modifier.weight(1f))
                         SankaSecondaryButton("Resume", { vm.updateGlobalSharing(true, 0) }, Modifier.weight(1f))
                     }
                 }
@@ -349,21 +318,21 @@ fun SettingsScreen(
             }
         }
 
-        // Setup Wizard & Quick Tour
+        // Theme Picker & Quick Tour
         item {
             SankaCard {
-                Text("Setup & App Tour", style = MaterialTheme.typography.titleMedium)
+                Text("Theme & App Tour", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Revisit theme & permission setup or take a quick tour of Sanka's features.",
+                    "Customize light or dark appearance or take a quick tour of Sanka's features.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SankaSecondaryButton(
-                        text = "Setup Wizard",
-                        icon = Icons.Rounded.Tune,
+                        text = "Theme Picker",
+                        icon = Icons.Rounded.Palette,
                         onClick = { vm.openSetupWizard(startAtTour = false) },
                         modifier = Modifier.weight(1f)
                     )
@@ -398,14 +367,11 @@ fun SettingsScreen(
             }
         }
 
-        // Server Info & Sign Out
+        // Account actions
         item {
             SankaCard {
-                Text("Server & Build", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(6.dp))
-                Text("Server: ${state.serverUrl}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("App Version: ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(14.dp))
+                Text("Account", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(10.dp))
                 SankaSecondaryButton(
                     text = "Sign Out",
                     icon = Icons.AutoMirrored.Rounded.Logout,
@@ -424,6 +390,47 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+        }
+
+        // About & Advanced (version, server URL, and Admin Console tucked away from privacy controls)
+        item {
+            var showAboutAdvanced by rememberSaveable { mutableStateOf(false) }
+            SankaCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAboutAdvanced = !showAboutAdvanced }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("About & Advanced", style = MaterialTheme.typography.titleMedium)
+                    Icon(
+                        if (showAboutAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (showAboutAdvanced) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (showAboutAdvanced) {
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(10.dp))
+                    Text("App Version: ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Server: ${state.serverUrl}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (user?.role == "admin") {
+                        val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
+                        Spacer(Modifier.height(12.dp))
+                        SankaSecondaryButton(
+                            text = if (activeLinks > 0) "Admin Console ($activeLinks active)" else "Admin Console",
+                            icon = Icons.Rounded.AdminPanelSettings,
+                            tint = MaterialTheme.colorScheme.primary,
+                            onClick = { vm.openAdminConsole(true) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         }
     }
@@ -469,9 +476,9 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         if (hasPassword) {
-                            "Enter your password to permanently erase your account, profile photo, location history, Bubbles, and chats."
+                            "Enter your password to permanently erase your account, profile photo, location history, place alerts (Bubbles), and chats."
                         } else {
-                            "Type DELETE to permanently erase your account, profile photo, location history, Bubbles, and chats."
+                            "Type DELETE to permanently erase your account, profile photo, location history, place alerts (Bubbles), and chats."
                         }
                     )
                     OutlinedTextField(

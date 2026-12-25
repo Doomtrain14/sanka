@@ -136,9 +136,7 @@ struct MemberPageView: View {
                 } else {
                     MemberActivityPlace(member: member, bubbles: vm.bubbles)
                     // Third line: how fast they are going, or how long they have been where they are.
-                    if vm.checkingMembers[member.userId] != nil {
-                        Text("Checking for an update...").font(.caption).foregroundStyle(.secondary)
-                    } else if member.sharingVisible, let l = member.location, let line = motionLine(l, moving: moving) {
+                    if member.sharingVisible, let l = member.location, let line = motionLine(l, moving: moving) {
                         HStack(spacing: 4) {
                             Image(systemName: moving ? "gauge.with.dots.needle.67percent" : "clock")
                                 .font(.system(size: 10, weight: .semibold))
@@ -148,6 +146,24 @@ struct MemberPageView: View {
                                 .foregroundStyle(SankaColors.muted)
                                 .lineLimit(1)
                         }
+                    }
+                    if member.sharingVisible && (vm.checkingMembers[member.userId] != nil || vm.timedOutMemberChecks.contains(member.userId)) {
+                        let timedOut = vm.timedOutMemberChecks.contains(member.userId)
+                        SankaStagedLoader(
+                            label: "Checking for an update…",
+                            stillTryingLabel: "Still trying…",
+                            timeoutReason: SankaLoadingCopy.memberNoCheckInReason(
+                                displayName: member.displayName,
+                                lastRecordedISO: member.location?.recordedAt
+                            ),
+                            explicitError: timedOut ? SankaLoadingCopy.memberNoCheckInReason(
+                                displayName: member.displayName,
+                                lastRecordedISO: member.location?.recordedAt
+                            ) : nil,
+                            style: .inline,
+                            retryKey: "\(member.userId)-\(timedOut)",
+                            onRetry: { vm.retryMemberCheck(member) }
+                        )
                     }
                 }
             }
@@ -240,8 +256,8 @@ struct MemberPageView: View {
         if let at = SankaFormatting.parseISO(updatedISO) {
             let age = max(0, Date().timeIntervalSince(at))
             let tint = age < 5 * 60 ? SankaColors.batteryHigh : age < 3600 ? SankaColors.batteryMedium : SankaColors.batteryLow
-            let value = age < 45 ? "Now" : SankaFormatting.relativeTime(updatedISO).replacingOccurrences(of: " ago", with: "")
-            cells.append(StatCell(symbol: "clock.arrow.circlepath", value: value, caption: "Location", tint: tint))
+            let value = SankaFormatting.relativeTime(updatedISO)
+            cells.append(StatCell(symbol: "clock.arrow.circlepath", value: value, caption: "Updated", tint: tint))
         }
         if let l = member.location {
             if !isSelf, let me = myLocation {
@@ -510,14 +526,21 @@ struct MemberPageView: View {
                 timeline(hist, proxy: proxy)
             }
         } else if let error = vm.historyError {
-            notice(error)
+            SankaStagedLoader(
+                explicitError: error,
+                style: .inline,
+                onRetry: member.sharingVisible ? { Task { await vm.openMemberHistory(member) } } : nil
+            )
+            .padding(.vertical, 6)
         } else {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Loading journeys…")
-                    .font(.sanka(12.5))
-                    .foregroundStyle(SankaColors.muted)
-            }
+            SankaStagedLoader(
+                label: "Loading journeys…",
+                stillTryingLabel: "Still trying…",
+                timeoutReason: "Couldn't load \(firstName)'s journeys right now.",
+                style: .inline,
+                retryKey: member.userId,
+                onRetry: { Task { await vm.openMemberHistory(member) } }
+            )
             .padding(.vertical, 6)
         }
     }
@@ -533,10 +556,14 @@ struct MemberPageView: View {
                     .foregroundStyle(SankaColors.ink)
                 Spacer(minLength: 4)
                 if hist.placesPending == true {
-                    ProgressView().controlSize(.mini)
-                    Text("Finding places…")
-                        .font(.sanka(11))
-                        .foregroundStyle(SankaColors.muted)
+                    SankaStagedLoader(
+                        label: "Finding places…",
+                        stillTryingLabel: "Still looking up places…",
+                        timeoutReason: "Couldn't load place names yet.",
+                        style: .inline,
+                        retryKey: "\(member.userId)-places",
+                        onRetry: { Task { await vm.openMemberHistory(member) } }
+                    )
                 }
             }
             if hist.timeline == nil && !hist.segments.isEmpty {

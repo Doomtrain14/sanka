@@ -4,6 +4,7 @@ import android.content.Context
 import android.location.Address
 import android.location.Geocoder
 import android.os.Build
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,12 +21,17 @@ import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SignalWifiOff
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,8 +46,9 @@ import com.sanka.app.data.model.DeviceStatus
 import com.sanka.app.data.model.GroupMemberLiveDto
 import com.sanka.app.ui.components.activityIcon
 import com.sanka.app.ui.components.activityLabel
-import com.sanka.app.ui.components.formatRelativeTime
+import com.sanka.app.ui.components.formatUpdatedRelativeTime
 import com.sanka.app.ui.components.shortenDeviceModel
+import com.sanka.app.ui.components.unknownActivityReason
 import com.sanka.app.ui.theme.SankaColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -133,11 +140,12 @@ fun rememberMemberPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>): M
 @Composable
 fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, modifier: Modifier = Modifier, compact: Boolean = false) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    var showUnknownReason by remember { mutableStateOf(false) }
     if (!member.sharingVisible) {
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = SankaColors.GhostViolet, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Paused", color = SankaColors.GhostViolet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text("Sharing paused", color = SankaColors.GhostViolet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         return
     }
@@ -147,14 +155,21 @@ fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, mo
         return
     }
     val place = rememberMemberPlace(member, bubbles)
-    val color = SankaColors.activityColor(loc.activityType)
-    val activity = activityLabel(loc.activityType)
+    val displayAct = loc.displayActivity()
+    val isUnknown = displayAct == "unknown"
+    val color = SankaColors.activityColor(displayAct)
+    val activity = activityLabel(displayAct)
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Icon(activityIcon(loc.activityType), contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(4.dp))
-        // Compact mode (floating card) keeps only the activity icon when a place is known.
-        if (!compact || place == null) {
-            Text(activity, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        Row(
+            modifier = if (isUnknown) Modifier.clickable { showUnknownReason = true } else Modifier,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(activityIcon(displayAct), contentDescription = if (isUnknown) "Why activity is unknown" else null, tint = color, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            // Compact mode (floating card) keeps only the activity icon when a place is known.
+            if (!compact || place == null) {
+                Text(activity, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            }
         }
         if (place != null) {
             if (!compact) Text(" · ", color = muted, fontSize = 12.sp, maxLines = 1)
@@ -178,6 +193,16 @@ fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, mo
                 modifier = Modifier.weight(1f, fill = false)
             )
         }
+    }
+    if (showUnknownReason) {
+        AlertDialog(
+            onDismissRequest = { showUnknownReason = false },
+            title = { Text("Activity unknown") },
+            text = { Text(unknownActivityReason(member.displayName, loc)) },
+            confirmButton = {
+                TextButton(onClick = { showUnknownReason = false }) { Text("OK") }
+            }
+        )
     }
 }
 
@@ -227,9 +252,8 @@ private fun InlineStat(icon: ImageVector, label: String, tint: Color, modifier: 
     }
 }
 
-/** "Updated 3m ago" style text for a member's latest fix. */
+/** "Updated 3 min ago" style text for a member's latest fix. */
 fun memberUpdatedLabel(member: GroupMemberLiveDto): String {
     val iso = member.location?.recordedAt ?: member.device?.updatedAt
-    val rel = formatRelativeTime(iso)
-    return if (rel.isBlank()) "" else rel
+    return formatUpdatedRelativeTime(iso)
 }

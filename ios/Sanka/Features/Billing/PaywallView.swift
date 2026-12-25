@@ -11,7 +11,7 @@ struct PaywallView: View {
 
     enum PlanKind: String, CaseIterable, Identifiable {
         case individual = "Pro Individual"
-        case circle = "Circle Pass"
+        case circle = "Family plan (Circle Pass)"
         var id: String { rawValue }
     }
 
@@ -36,7 +36,7 @@ struct PaywallView: View {
                         Label("Sanka Cloud Pro", systemImage: "sparkles")
                             .font(.title2.bold())
                             .foregroundStyle(SankaColors.brandPrimary)
-                        Text("Unlock 30-day path history, unlimited private groups, unlimited Bubbles, and full journey replays.")
+                        Text("Unlock 30-day path history, unlimited private groups, unlimited place alerts (Bubbles), and full journey replays.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -49,7 +49,7 @@ struct PaywallView: View {
                                     .foregroundStyle(SankaColors.brandPrimary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(tierTitle(ent.tier)).font(.headline)
-                                    Text("\(ent.historyDays)-day history • Unlimited groups & Bubbles")
+                                    Text("\(ent.historyDays)-day history • Unlimited groups & place alerts")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -58,11 +58,11 @@ struct PaywallView: View {
 
                             if ent.tier == "pro_circle" {
                                 Divider()
-                                Text("Boosted Circle Group (up to \(ent.circleMaxMembers) members)")
+                                Text("Covered Family / Group (up to \(ent.circleMaxMembers) members)")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                 if vm.groups.isEmpty {
-                                    Text("Create or join a group to share your Circle Pass benefits.")
+                                    Text("Create or join a group to share your Family plan (Circle Pass) benefits.")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 } else {
@@ -113,7 +113,7 @@ struct PaywallView: View {
                         planCard(
                             kind: .individual,
                             badge: "Just for You",
-                            subtitle: "30-day history, unlimited groups & Bubbles for your own account.",
+                            subtitle: "30-day history, unlimited groups & place alerts (Bubbles) for your own account.",
                             product: storeKit.product(for: yearly ? .proYearly : .proMonthly),
                             fallbackPrice: yearly ? "$24.99 / year" : "$2.99 / month"
                         )
@@ -123,7 +123,7 @@ struct PaywallView: View {
                         Text("Included in Pro").font(.headline)
                         featureRow("clock.arrow.circlepath", "30-day activity & route history (vs. 3 days Free)")
                         featureRow("person.3.fill", "Unlimited private groups (vs. 2 Free)")
-                        featureRow("dot.radiowaves.left.and.right", "Unlimited Bubble Map Spaces (vs. 2 Free)")
+                        featureRow("dot.radiowaves.left.and.right", "Unlimited place alerts / Bubbles (vs. 2 Free)")
                         featureRow("play.circle.fill", "Full journey time-lapse replay & hangout stats")
                     }
 
@@ -147,8 +147,13 @@ struct PaywallView: View {
                         .buttonStyle(SankaPrimaryButtonStyle())
                         .disabled(storeKit.isPurchasing)
                     } else if storeKit.isLoadingProducts {
-                        ProgressView("Loading App Store plans...")
-                            .frame(maxWidth: .infinity)
+                        SankaStagedLoader(
+                            label: "Loading App Store plans…",
+                            stillTryingLabel: "Still trying…",
+                            timeoutReason: "Couldn't reach the App Store right now.",
+                            style: .centered,
+                            onRetry: { Task { await storeKit.loadProducts() } }
+                        )
                     } else {
                         Text("Plans are configured in App Store Connect and will load automatically when available.")
                             .font(.footnote)
@@ -253,8 +258,8 @@ struct PaywallView: View {
 
     private func tierTitle(_ tier: String) -> String {
         switch tier {
-        case "pro_circle": return "Sanka Circle Pass Active"
-        case "circle_member": return "Pro via Group Circle Pass"
+        case "pro_circle": return "Family plan (Circle Pass) Active"
+        case "circle_member": return "Pro via Family plan (Circle Pass)"
         case "pro_individual": return "Sanka Pro Active"
         default: return "Sanka Free"
         }

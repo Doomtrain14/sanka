@@ -31,7 +31,8 @@ enum MemberRefreshTrigger {
 }
 
 struct MemberCheck {
-    static let spinnerTimeout: TimeInterval = 8
+    static let stillTryingAfter: TimeInterval = 8
+    static let spinnerTimeout: TimeInterval = 15
     static let autoMapCheckCooldown: TimeInterval = 90
 
     let batch: UUID
@@ -54,6 +55,17 @@ struct MemberCheck {
         }
         return true
     }
+
+    func didReceiveUpdate(for member: GroupMemberLiveDto) -> Bool {
+        let locAt = SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast
+        if locAt > baseline { return true }
+        if let batteryBaseline,
+           let battAt = SankaFormatting.parseISO(member.device?.batteryRecordedAt),
+           battAt > batteryBaseline {
+            return true
+        }
+        return false
+    }
 }
 
 extension SankaViewModel {
@@ -75,6 +87,7 @@ extension SankaViewModel {
                 continue
             }
             if isAutoMap { lastAutoCheckAt[member.userId] = now }
+            timedOutMemberChecks.remove(member.userId)
             let locBaseline = SankaFormatting.parseISO(member.location?.recordedAt) ?? .distantPast
             let battBaseline = SankaFormatting.parseISO(device.batteryRecordedAt)
                 ?? SankaFormatting.parseISO(device.updatedAt)
@@ -91,22 +104,21 @@ extension SankaViewModel {
         guard checks.count > checkingMembers.count else { return }
         checkingMembers = checks
 
-        // Guaranteed wall-clock cleanup so the loading circle never stays stuck if no response arrives
-        // or if the app briefly suspends/resumes while waiting.
+        // Guaranteed wall-clock cleanup at 15 s so any silent timeout surfaces a clear reason + Retry.
         Task { [weak self] in
-            for _ in 0..<9 {
+            for _ in 0..<16 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self else { return }
                 self.updateMemberChecks()
                 if !self.checkingMembers.values.contains(where: { $0.batch == batch }) { return }
             }
-            self?.endMemberCheck(batch)
+            self?.endMemberCheck(batch, markTimedOut: true)
         }
 
         do {
             try await api.requestVoid("POST", path: "/api/v1/groups/\(group)/refresh", body: trigger.body)
             // Quiet follow-up reads pick up fixes even if APNs coalesced a silent wake or a realtime
-            // event was missed; the visual spinner still ends promptly at MemberCheck.spinnerTimeout (8 s).
+            // event was missed; the staged UI transitions to error + Retry at MemberCheck.spinnerTimeout (15 s).
             for delaySec in [4, 10, 18, 30] {
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(delaySec) * 1_000_000_000)
@@ -116,22 +128,47 @@ extension SankaViewModel {
             }
         } catch {
             guard !Task.isCancelled, checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
-            endMemberCheck(batch)
+            endMemberCheck(batch, markTimedOut: true)
             if !isAutoMap {
                 errorMessage = "Could not request an update. Showing last known reports."
             }
         }
     }
 
-    func updateMemberChecks(now: Date = Date()) {
-        guard !checkingMembers.isEmpty else { return }
-        checkingMembers = checkingMembers.filter { id, check in
-            liveMembers.contains { $0.userId == id && check.isPending(for: $0, now: now) }
-        }
+    func retryMemberCheck(_ member: GroupMemberLiveDto) {
+        guard let gid = selectedGroupId else { return }
+        timedOutMemberChecks.remove(member.userId)
+        lastAutoCheckAt[member.userId] = nil
+        Task { await loadGroupLive(gid, trigger: .member(member.userId)) }
     }
 
-    private func endMemberCheck(_ batch: UUID) {
+    func updateMemberChecks(now: Date = Date()) {
+        guard !checkingMembers.isEmpty || !timedOutMemberChecks.isEmpty else { return }
+        var remaining: [String: MemberCheck] = [:]
+        for (id, check) in checkingMembers {
+            guard let member = liveMembers.first(where: { $0.userId == id }) else { continue }
+            if check.didReceiveUpdate(for: member) {
+                timedOutMemberChecks.remove(id)
+                continue
+            }
+            if check.isPending(for: member, now: now) {
+                remaining[id] = check
+            } else if now >= check.expiresAt {
+                timedOutMemberChecks.insert(id)
+            }
+        }
+        checkingMembers = remaining
+    }
+
+    private func endMemberCheck(_ batch: UUID, markTimedOut: Bool = false) {
         guard checkingMembers.values.contains(where: { $0.batch == batch }) else { return }
+        if markTimedOut {
+            for (id, check) in checkingMembers where check.batch == batch {
+                if let member = liveMembers.first(where: { $0.userId == id }), !check.didReceiveUpdate(for: member) {
+                    timedOutMemberChecks.insert(id)
+                }
+            }
+        }
         checkingMembers = checkingMembers.filter { $0.value.batch != batch }
     }
 

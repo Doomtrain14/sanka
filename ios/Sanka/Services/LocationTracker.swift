@@ -255,6 +255,13 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    /// Requests only "While Using" location (used on first map open before the user turns on sharing).
+    func requestWhenInUseAccess() {
+        guard manager.authorizationStatus == .notDetermined else { return }
+        wantsAlwaysUpgrade = false
+        manager.requestWhenInUseAuthorization()
+    }
+
     /// Requests "Always" location using iOS's two-step flow: When-In-Use first if undetermined,
     /// then the in-app "Change to Always Allow" upgrade as soon as When-In-Use is granted.
     func requestAlwaysAccess() {
@@ -275,9 +282,7 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         isTrackingActive = true
         lastHighPrecision = highPrecision
         startedAt = Date()
-        if liveBackground {
-            requestAlwaysAccess()
-        } else if manager.authorizationStatus == .notDetermined {
+        if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
         }
         // iOS can start Sanka in the background for a location event (no window yet).

@@ -483,7 +483,9 @@ enum PhotoPinRenderer {
     }
 
     /// White-ringed activity-colored disc with the activity's glyph, readable without color.
+    /// Unknown activity omits the badge rather than showing a confusing bare "?".
     private static func drawActivityBadge(at center: CGPoint, radius r: CGFloat, activityType: String) {
+        guard activityType != "unknown" else { return }
         UIColor.white.setFill()
         UIBezierPath(ovalIn: CGRect(x: center.x - r - 1.5, y: center.y - r - 1.5, width: (r + 1.5) * 2, height: (r + 1.5) * 2)).fill()
         UIColor(hexString: SankaColors.activityHex(activityType)).setFill()

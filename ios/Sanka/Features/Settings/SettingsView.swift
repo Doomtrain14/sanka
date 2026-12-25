@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var newUsername = ""
     @State private var pickedPhotoItem: PhotosPickerItem?
     @State private var showTrackingOptions = false
+    @State private var showAboutAdvanced = false
 
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
@@ -157,54 +158,25 @@ struct SettingsView: View {
                         }
                     }
 
-                    if user.role == "admin" {
-                        let activeLinks = vm.adminInvites.filter { $0.revokedAt == nil && $0.useCount < $0.maxUses }.count
-                        Button {
-                            SankaHaptics.tap()
-                            vm.showAdminConsole = true
-                        } label: {
-                            SankaCard {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "shield.checkered")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(SankaColors.brandPrimary)
-                                        .frame(width: 40, height: 40)
-                                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Admin Console").font(.headline).foregroundStyle(SankaColors.ink)
-                                        Text(activeLinks > 0 ? "User creation links & accounts • \(activeLinks) active" : "User creation links & accounts")
-                                            .font(.caption)
-                                            .foregroundStyle(SankaColors.muted)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(SankaColors.muted)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-
                     SankaCard {
                         Toggle(isOn: Binding(
                             get: { user.globalSharingEnabled },
                             set: { val in Task { await vm.updateGlobalSharing(enabled: val, pauseMinutes: nil) } }
                         )) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Global Location Sharing").font(.headline)
-                                Text(user.globalSharingEnabled ? "Sharing in enabled private groups" : "Ghost Mode active — hidden everywhere")
+                                Text("Share Location").font(.headline)
+                                Text(user.globalSharingEnabled ? "Sharing in enabled private groups" : "Sharing paused — hidden in all groups")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                         }
                         .tint(SankaColors.brandPrimary)
 
-                        Text("Quick Ghost Timer").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text("Pause sharing temporarily").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         HStack(spacing: 8) {
-                            Button("1h") { Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 60) } }
+                            Button("Pause 1h") { Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 60) } }
                                 .buttonStyle(SankaSecondaryButtonStyle())
-                            Button("4h") { Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 240) } }
+                            Button("Pause 4h") { Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 240) } }
                                 .buttonStyle(SankaSecondaryButtonStyle())
                             Button("Resume") { Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 0) } }
                                 .buttonStyle(SankaSecondaryButtonStyle())
@@ -304,8 +276,8 @@ struct SettingsView: View {
                 }
 
                 SankaCard {
-                    Text("Setup & App Tour").font(.headline)
-                    Text("Revisit theme & permission setup or take a quick tour of Sanka's features.")
+                    Text("Theme & App Tour").font(.headline)
+                    Text("Customize light or dark appearance or take a quick tour of Sanka's features.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     HStack(spacing: 8) {
@@ -313,7 +285,7 @@ struct SettingsView: View {
                             SankaHaptics.tap()
                             vm.openSetupWizard(startAtTour: false)
                         } label: {
-                            Label("Setup Wizard", systemImage: "slider.horizontal.3")
+                            Label("Theme Picker", systemImage: "paintpalette.fill")
                         }
                         .buttonStyle(SankaSecondaryButtonStyle())
 
@@ -368,9 +340,7 @@ struct SettingsView: View {
                 }
 
                 SankaCard {
-                    Text("Server & Account").font(.headline)
-                    Text("Server: \(vm.serverURL)").font(.footnote).foregroundStyle(.secondary)
-                    Text("App Version: \(appVersion)").font(.footnote).foregroundStyle(.secondary)
+                    Text("Account").font(.headline)
                     HStack(spacing: 14) {
                         if let url = URL(string: vm.privacyURL) {
                             Link("Privacy Policy", destination: url).font(.footnote)
@@ -396,6 +366,45 @@ struct SettingsView: View {
                         Label("Delete Account", systemImage: "trash.fill")
                     }
                     .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+                }
+
+                // Server info, app version & admin console tucked away from privacy controls
+                SankaCard {
+                    Button {
+                        SankaHaptics.tap()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            showAboutAdvanced.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text("About & Advanced").font(.headline).foregroundStyle(SankaColors.ink)
+                            Spacer()
+                            Image(systemName: showAboutAdvanced ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(SankaColors.muted)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if showAboutAdvanced {
+                        Divider()
+                        Text("App Version: \(appVersion)").font(.footnote).foregroundStyle(.secondary)
+                        Text("Server: \(vm.serverURL)").font(.footnote).foregroundStyle(.secondary)
+                        if vm.currentUser?.role == "admin" {
+                            let activeLinks = vm.adminInvites.filter { $0.revokedAt == nil && $0.useCount < $0.maxUses }.count
+                            Button {
+                                SankaHaptics.tap()
+                                vm.showAdminConsole = true
+                            } label: {
+                                Label(
+                                    activeLinks > 0 ? "Admin Console (\(activeLinks) active)" : "Admin Console",
+                                    systemImage: "shield.checkered"
+                                )
+                            }
+                            .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
+                        }
+                    }
                 }
             }
             .padding(16)
@@ -446,23 +455,23 @@ struct SettingsView: View {
         } message: {
             Text(
                 (vm.currentUser?.hasPassword ?? true)
-                    ? "Enter your password to permanently erase your account, profile photo, location history, Bubbles, and chats. Active App Store subscriptions should also be canceled in iOS Settings > Apple Account > Subscriptions."
-                    : "Type DELETE to permanently erase your account, profile photo, location history, Bubbles, and chats. Active App Store subscriptions should also be canceled in iOS Settings > Apple Account > Subscriptions."
+                    ? "Enter your password to permanently erase your account, profile photo, location history, place alerts (Bubbles), and chats. Active App Store subscriptions should also be canceled in iOS Settings > Apple Account > Subscriptions."
+                    : "Type DELETE to permanently erase your account, profile photo, location history, place alerts (Bubbles), and chats. Active App Store subscriptions should also be canceled in iOS Settings > Apple Account > Subscriptions."
             )
         }
     }
 
     private var subscriptionSubtitle: String {
-        guard let ent = vm.entitlements else { return "30-day history, unlimited groups & Circle Pass" }
+        guard let ent = vm.entitlements else { return "30-day history, unlimited groups & Family plan (Circle Pass)" }
         switch ent.tier {
         case "pro_circle":
-            return "Circle Pass • \(ent.historyDays)-day history • Tap to manage group"
+            return "Family plan (Circle Pass) • \(ent.historyDays)-day history • Tap to manage group"
         case "circle_member":
-            return "Unlocked via Group Circle Pass • \(ent.historyDays)-day history"
+            return "Unlocked via Family plan (Circle Pass) • \(ent.historyDays)-day history"
         case "pro_individual":
             return "Individual Pro • \(ent.historyDays)-day history"
         default:
-            return "Free plan (\(ent.historyDays)-day history, \(ent.maxGroups) groups, \(ent.maxBubbles) Bubbles)"
+            return "Free plan (\(ent.historyDays)-day history, \(ent.maxGroups) groups, \(ent.maxBubbles) place alerts)"
         }
     }
 }

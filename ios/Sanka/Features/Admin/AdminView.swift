@@ -259,7 +259,7 @@ struct AdminView: View {
                         Menu("Manage Plan") {
                             Button("Grant Pro (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 30) } }
                             Button("Grant Pro (1 year)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 365) } }
-                            Button("Grant Circle Pass (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_circle", durationDays: 30) } }
+                            Button("Grant Family Plan / Circle Pass (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_circle", durationDays: 30) } }
                             Button("Grant Lifetime Pro") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 0) } }
                             Button("Revoke Manual Plan", role: .destructive) { Task { await vm.adminSetSubscription(id: u.id, tier: "free", durationDays: 0) } }
                         }

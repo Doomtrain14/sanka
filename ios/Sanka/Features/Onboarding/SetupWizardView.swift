@@ -1,67 +1,52 @@
-import CoreLocation
-import CoreMotion
 import SwiftUI
 import UIKit
-import UserNotifications
 
-/// First-install Setup Wizard & Quick Tour:
+/// Appearance & Quick Tour wizard (accessible from Settings; never blocks first-time map entry
+/// or asks for permissions upfront).
 /// 1) Theme & Accent (starts in Light theme by default)
-/// 2) Interactive Permissions (Location Always, Motion & Fitness, Notifications / APNs)
-/// 3) Swipeable 4-slide Quick Tour of Sanka's key features
+/// 2) Swipeable 4-slide Quick Tour of Sanka's key features
 struct SetupWizardView: View {
     @ObservedObject var vm: SankaViewModel
-    @Environment(\.scenePhase) private var scenePhase
 
     @State private var step: Int = 0
     @State private var tourPage: Int = 0
-    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
-    @State private var motionStatus: CMAuthorizationStatus = CMMotionActivityManager.authorizationStatus()
 
-    private let stepTitles = ["Theme", "Permissions", "Quick Tour"]
-    private let motionProbe = CMMotionActivityManager()
+    private let stepTitles = ["Theme", "Quick Tour"]
 
     var body: some View {
         ZStack {
             SankaColors.bgCanvas.ignoresSafeArea()
 
             VStack(spacing: 14) {
-                // Top step pills + Skip
+                // Top progress indicators (non-tappable so explanations aren't skipped) + Close
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         ForEach(0..<stepTitles.count, id: \.self) { idx in
                             let active = idx == step
                             let done = idx < step
-                            Button {
-                                SankaHaptics.tick()
-                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                    step = idx
+                            HStack(spacing: 4) {
+                                if done {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .bold))
                                 }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    if done {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 10, weight: .bold))
-                                    }
-                                    Text("\(idx + 1). \(stepTitles[idx])")
-                                        .font(.sanka(12, weight: .semibold))
-                                }
-                                .foregroundStyle(active ? .white : (done ? SankaColors.brandPrimary : SankaColors.muted))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    active
-                                        ? SankaColors.brandPrimary
-                                        : (done ? SankaColors.brandPrimary.opacity(0.15) : SankaColors.bgElevated),
-                                    in: Capsule()
-                                )
+                                Text("\(idx + 1). \(stepTitles[idx])")
+                                    .font(.sanka(12, weight: .semibold))
                             }
-                            .buttonStyle(.plain)
+                            .foregroundStyle(active ? .white : (done ? SankaColors.brandPrimary : SankaColors.muted))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                active
+                                    ? SankaColors.brandPrimary
+                                    : (done ? SankaColors.brandPrimary.opacity(0.15) : SankaColors.bgElevated),
+                                in: Capsule()
+                            )
                         }
                     }
 
                     Spacer()
 
-                    Button("Skip") {
+                    Button("Close") {
                         SankaHaptics.tap()
                         vm.completeSetupWizard()
                     }
@@ -72,12 +57,9 @@ struct SetupWizardView: View {
 
                 // Step content
                 Group {
-                    switch step {
-                    case 0:
+                    if step == 0 {
                         themeStep
-                    case 1:
-                        permissionsStep
-                    default:
+                    } else {
                         tourStep
                     }
                 }
@@ -90,10 +72,10 @@ struct SetupWizardView: View {
                         Button {
                             SankaHaptics.tap()
                             withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                if step == 2 && tourPage > 0 {
+                                if tourPage > 0 {
                                     tourPage -= 1
                                 } else {
-                                    step = max(0, step - 1)
+                                    step = 0
                                 }
                             }
                         } label: {
@@ -103,12 +85,12 @@ struct SetupWizardView: View {
                         .frame(maxWidth: 120)
                     }
 
-                    let isLastTour = step == 2 && tourPage == 3
+                    let isLastTour = step == 1 && tourPage == 3
                     Button {
                         SankaHaptics.tap()
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                            if step < 2 {
-                                step += 1
+                            if step == 0 {
+                                step = 1
                             } else if tourPage < 3 {
                                 tourPage += 1
                             } else {
@@ -117,9 +99,8 @@ struct SetupWizardView: View {
                         }
                     } label: {
                         Label(
-                            step == 0 ? "Continue to Permissions" :
-                            step == 1 ? "Continue to Quick Tour" :
-                            isLastTour ? "Start Exploring Sanka" : "Next Feature",
+                            step == 0 ? "Continue to Quick Tour" :
+                            isLastTour ? "Back to Map" : "Next Feature",
                             systemImage: isLastTour ? "checkmark.circle.fill" : "arrow.right"
                         )
                     }
@@ -131,13 +112,7 @@ struct SetupWizardView: View {
             .padding(.vertical, 16)
         }
         .onAppear {
-            step = min(max(vm.setupWizardInitialStep, 0), 2)
-            refreshPermissionStates()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                refreshPermissionStates()
-            }
+            step = min(max(vm.setupWizardInitialStep, 0), 1)
         }
     }
 
@@ -312,169 +287,7 @@ struct SetupWizardView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Step 2: Permissions
-
-    private var permissionsStep: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                VStack(spacing: 8) {
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .frame(width: 56, height: 56)
-                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                    Text("Enable Permissions")
-                        .font(.sanka(25, weight: .bold))
-                        .foregroundStyle(SankaColors.ink)
-
-                    Text("Grant what you want to share — you stay in control with per-group toggles and Ghost Mode.")
-                        .font(.sanka(14))
-                        .foregroundStyle(SankaColors.muted)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.vertical, 6)
-
-                // 1. Location (Always)
-                let locAlways = vm.locationAuthStatus == .authorizedAlways
-                let locWhenInUse = vm.locationAuthStatus == .authorizedWhenInUse
-                let locDenied = vm.locationAuthStatus == .denied || vm.locationAuthStatus == .restricted
-                permissionCard(
-                    symbol: "location.fill",
-                    tint: SankaColors.photoPinRed,
-                    title: locWhenInUse ? "Upgrade to \"Always\" Location" : "Location (\"Always\")",
-                    description: locAlways
-                        ? "Allowed Always — live paths and Bubble alerts work even when Sanka is closed."
-                        : locWhenInUse
-                            ? "Currently While Using. Tap to allow Always so updates continue when Sanka is closed."
-                            : locDenied
-                                ? "Location is off in iOS Settings. Open Settings to turn on Always + Precise Location."
-                                : "Shows your live PhotoPin to private groups and records walking & driving trips.",
-                    granted: locAlways,
-                    actionLabel: locAlways ? "Allowed" : (locWhenInUse ? "Allow Always" : (locDenied ? "Settings" : "Allow"))
-                ) {
-                    vm.requestLocationFromWizard()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                        refreshPermissionStates()
-                    }
-                }
-
-                // 2. Motion & Fitness
-                let motionGranted = motionStatus == .authorized
-                let motionDenied = motionStatus == .denied || motionStatus == .restricted
-                permissionCard(
-                    symbol: "figure.walk",
-                    tint: SankaColors.activityWalking,
-                    title: "Motion & Fitness",
-                    description: motionGranted
-                        ? "Enabled — separates real walking & running from driving slowdowns."
-                        : "Distinguishes walking, running, and driving accurately while conserving battery.",
-                    granted: motionGranted,
-                    actionLabel: motionDenied ? "Settings" : "Allow"
-                ) {
-                    if motionDenied {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    } else {
-                        let now = Date()
-                        motionProbe.queryActivityStarting(from: now.addingTimeInterval(-60), to: now, to: .main) { _, _ in
-                            motionStatus = CMMotionActivityManager.authorizationStatus()
-                        }
-                    }
-                }
-
-                // 3. Notifications (APNs)
-                let notifGranted = notificationStatus == .authorized || notificationStatus == .provisional
-                let notifDenied = notificationStatus == .denied
-                permissionCard(
-                    symbol: "bell.badge.fill",
-                    tint: SankaColors.activityDriving,
-                    title: "Notifications",
-                    description: notifGranted
-                        ? "Enabled — instant Bubble arrival/departure alerts and private chats."
-                        : "Delivers real-time Bubble arrival/departure alerts, chat messages, and invites.",
-                    granted: notifGranted,
-                    actionLabel: notifDenied ? "Settings" : "Allow"
-                ) {
-                    if notifDenied {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    } else {
-                        SankaNotificationManager.shared.requestAuthorization { _ in
-                            refreshPermissionStates()
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-        }
-    }
-
-    private func permissionCard(
-        symbol: String,
-        tint: Color,
-        title: String,
-        description: String,
-        granted: Bool,
-        actionLabel: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        SankaCard {
-            HStack(spacing: 12) {
-                Image(systemName: granted ? "checkmark.circle.fill" : symbol)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(granted ? SankaColors.activityWalking : tint)
-                    .frame(width: 44, height: 44)
-                    .background((granted ? SankaColors.activityWalking : tint).opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.sanka(14.5, weight: .bold))
-                        .foregroundStyle(SankaColors.ink)
-                    Text(description)
-                        .font(.sanka(12.5))
-                        .foregroundStyle(SankaColors.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 4)
-
-                if granted {
-                    Text("Allowed")
-                        .font(.sanka(12, weight: .semibold))
-                        .foregroundStyle(SankaColors.activityWalking)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(SankaColors.activityWalking.opacity(0.14), in: Capsule())
-                } else {
-                    Button(actionLabel) {
-                        SankaHaptics.tap()
-                        action()
-                    }
-                    .font(.sanka(12.5, weight: .semibold))
-                    .foregroundStyle(SankaColors.brandPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private func refreshPermissionStates() {
-        vm.syncLocationAuthState()
-        motionStatus = CMMotionActivityManager.authorizationStatus()
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            DispatchQueue.main.async {
-                notificationStatus = settings.authorizationStatus
-            }
-        }
-    }
-
-    // MARK: - Step 3: Quick Tour
+    // MARK: - Step 2: Quick Tour
 
     private struct TourItem: Identifiable {
         let id: Int
@@ -513,11 +326,11 @@ struct SetupWizardView: View {
             ),
             TourItem(
                 id: 3,
-                badge: "Bubbles & Privacy",
-                title: "Smart Alerts, Zero-Trust Control",
-                description: "Draw personal or group-shared Bubbles on the map for instant arrival and departure notifications. Toggle sharing per group or pause globally anytime with Ghost Mode.",
+                badge: "Place Alerts & Privacy",
+                title: "Place alerts, zero-trust control",
+                description: "Mark personal or group-shared places (Bubbles) on the map for instant arrival and departure notifications. Toggle sharing per group or pause sharing globally anytime.",
                 accent: SankaColors.photoPinRed,
-                highlights: ["Bubble Radar", "Per-Group Sharing", "Ghost Mode"]
+                highlights: ["Place Alerts (Bubbles)", "Per-Group Sharing", "Pause Sharing"]
             )
         ]
     }
@@ -766,7 +579,7 @@ struct SetupWizardView: View {
 
                         HStack(spacing: 6) {
                             Image(systemName: "eye.slash.fill").foregroundStyle(SankaColors.ghostViolet)
-                            Text("Ghost Mode Ready").font(.sanka(12.5, weight: .bold)).foregroundStyle(SankaColors.ghostViolet)
+                            Text("Pause Sharing Anytime").font(.sanka(12.5, weight: .bold)).foregroundStyle(SankaColors.ghostViolet)
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)

@@ -140,7 +140,7 @@ enum SankaColors {
     }
 
     static func activitySymbol(_ type: String) -> String {
-        if type == "unknown" { return "questionmark.circle" }
+        if type == "unknown" { return "info.circle" }
         switch activityBucket(type) {
         case "walking": return "figure.walk"
         case "running": return "figure.run"
@@ -151,7 +151,7 @@ enum SankaColors {
 
     /// Glyph for badges drawn on a colored disc (stop reads as a pause sign).
     static func activityGlyph(_ type: String) -> String {
-        if type == "unknown" { return "questionmark" }
+        if type == "unknown" { return "circle.fill" }
         switch activityBucket(type) {
         case "walking": return "figure.walk"
         case "running": return "figure.run"
@@ -368,21 +368,24 @@ struct MemberAvatarView: View {
 }
 
 /// Activity as a white glyph on its color (walk / run / drive / stop), readable even without color.
+/// Unknown activity omits the glyph badge rather than showing a confusing bare "?".
 struct ActivityStatusBadge: View {
     let activityType: String
     var paused: Bool = false
     var size: CGFloat = 20
 
     var body: some View {
-        let color = paused ? SankaColors.ghostViolet : SankaColors.activityColor(activityType)
-        Image(systemName: paused ? "eye.slash.fill" : SankaColors.activityGlyph(activityType))
-            .font(.system(size: size * 0.5, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: size * 0.8, height: size * 0.8)
-            .background(color, in: Circle())
-            .padding(size * 0.1)
-            .background(SankaColors.bgSurface, in: Circle())
-            .accessibilityLabel(paused ? "Paused" : SankaColors.activityLabel(activityType))
+        if paused || activityType != "unknown" {
+            let color = paused ? SankaColors.ghostViolet : SankaColors.activityColor(activityType)
+            Image(systemName: paused ? "eye.slash.fill" : SankaColors.activityGlyph(activityType))
+                .font(.system(size: size * 0.5, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: size * 0.8, height: size * 0.8)
+                .background(color, in: Circle())
+                .padding(size * 0.1)
+                .background(SankaColors.bgSurface, in: Circle())
+                .accessibilityLabel(paused ? "Sharing paused" : SankaColors.activityLabel(activityType))
+        }
     }
 }
 
@@ -557,7 +560,7 @@ struct DeviceInfoChipsView: View {
     var body: some View {
         if device != nil || lastSeenISO != nil {
             let shortModel = SankaFormatting.shortDeviceModel(device?.deviceModel)
-            let rel = SankaFormatting.compactRelativeTime(lastSeenISO ?? device?.updatedAt)
+            let rel = SankaFormatting.updatedRelativeTime(lastSeenISO ?? device?.updatedAt)
 
             HStack(spacing: 5) {
                 if let d = device, d.batteryLevel >= 0 {
@@ -703,23 +706,45 @@ enum SankaFormatting {
         return trimmed
     }
 
-    static func compactRelativeTime(_ iso: String?) -> String {
-        guard let date = parseISO(iso) else { return "" }
-        let secs = max(0, Int(Date().timeIntervalSince(date)))
-        if secs < 60 { return "Now" }
-        if secs < 3600 { return "\(secs / 60)m" }
-        if secs < 86400 { return "\(secs / 3600)h" }
-        return "\(secs / 86400)d"
+    static func compactRelativeTime(_ iso: String?, now: Date = Date()) -> String {
+        relativeTime(iso, now: now)
     }
 
-    static func relativeTime(_ iso: String?) -> String {
+    static func relativeTime(_ iso: String?, now: Date = Date()) -> String {
         guard let date = parseISO(iso) else { return "" }
-        let secs = max(0, Int(Date().timeIntervalSince(date)))
+        let secs = max(0, Int(now.timeIntervalSince(date)))
         if secs < 45 { return "Just now" }
-        if secs < 60 { return "\(secs)s ago" }
-        if secs < 3600 { return "\(secs / 60)m ago" }
-        if secs < 86400 { return "\(secs / 3600)h ago" }
-        return "\(secs / 86400)d ago"
+        if secs < 60 { return "\(secs) sec ago" }
+        let mins = secs / 60
+        if mins < 60 { return "\(mins) min ago" }
+        let hrs = secs / 3600
+        if hrs < 24 { return hrs == 1 ? "1 hr ago" : "\(hrs) hr ago" }
+        let days = secs / 86400
+        return days == 1 ? "1 day ago" : "\(days) days ago"
+    }
+
+    static func updatedRelativeTime(_ iso: String?, now: Date = Date()) -> String {
+        let rel = relativeTime(iso, now: now)
+        guard !rel.isEmpty else { return "" }
+        if rel == "Just now" { return "Updated just now" }
+        return "Updated \(rel)"
+    }
+
+    /// Plain-language explanation shown when a user taps "Activity unknown".
+    static func unknownActivityReason(displayName: String, location: LiveLocationDto?, now: Date = Date()) -> String {
+        let first = displayName.split(separator: " ").first.map(String.init) ?? displayName
+        guard let loc = location else {
+            return "\(first)'s phone hasn't shared a location update yet."
+        }
+        if loc.activityType == "unknown" {
+            return "\(first)'s phone didn't report a motion activity with this update — Motion & Fitness access may be off or their phone hasn't moved recently."
+        }
+        let timeStr = shortTimeString(loc.recordedAt)
+        let ago = relativeTime(loc.recordedAt, now: now)
+        if !timeStr.isEmpty && !ago.isEmpty {
+            return "\(first)'s last update was at \(timeStr) (\(ago)), so we don't know if they're still moving or stopped right now."
+        }
+        return "\(first)'s phone hasn't sent a recent update, so current activity isn't known."
     }
 
     static func distance(_ meters: Double) -> String {

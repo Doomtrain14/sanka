@@ -59,6 +59,14 @@ class SessionStore(context: Context) {
         get() = prefs.getBoolean("setup_wizard_completed", false)
         set(value) = prefs.edit().putBoolean("setup_wizard_completed", value).apply()
 
+    var askedMapForegroundLocation: Boolean
+        get() = prefs.getBoolean("asked_map_foreground_location", false)
+        set(value) = prefs.edit().putBoolean("asked_map_foreground_location", value).apply()
+
+    var askedPlaceAlertNotifications: Boolean
+        get() = prefs.getBoolean("asked_place_alert_notifications", false)
+        set(value) = prefs.edit().putBoolean("asked_place_alert_notifications", value).apply()
+
     var accentColorHex: String
         get() = prefs.getString("accent_color_hex", "#448AFF") ?: "#448AFF"
         set(value) = prefs.edit().putString("accent_color_hex", value).apply()

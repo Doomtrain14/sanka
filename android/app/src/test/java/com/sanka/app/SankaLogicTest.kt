@@ -11,13 +11,18 @@ import com.sanka.app.ui.components.appVersionBadge
 import com.sanka.app.ui.components.appVersionLabel
 import com.sanka.app.ui.components.extractGroupJoinCode
 import com.sanka.app.ui.components.extractInviteToken
+import com.sanka.app.ui.components.SankaLoadingStage
 import com.sanka.app.ui.components.formatAutoHyphenCode
 import com.sanka.app.ui.components.formatCompactRelativeTime
 import com.sanka.app.ui.components.formatDistance
 import com.sanka.app.ui.components.formatDuration
+import com.sanka.app.ui.components.formatUpdatedRelativeTime
 import com.sanka.app.ui.components.groupJoinDeepLink
+import com.sanka.app.ui.components.memberNoCheckInReason
+import com.sanka.app.ui.components.resolveLoadingStage
 import com.sanka.app.ui.components.sanitizeCodeInput
 import com.sanka.app.ui.components.shortenDeviceModel
+import com.sanka.app.ui.components.unknownActivityReason
 import com.sanka.app.ui.maphub.bubbleContaining
 import com.sanka.app.ui.maphub.geodesicCirclePolygon
 import com.sanka.app.ui.maphub.shortPlaceName
@@ -97,11 +102,14 @@ class SankaLogicTest {
     }
 
     @Test
-    fun compactStatusBadgeHelpersKeepLabelsShort() {
+    fun compactStatusBadgeHelpersKeepLabelsReadableWithoutBareAbbreviations() {
+        val now = Instant.parse("2026-12-26T09:17:00Z")
         assertEquals("SM-S928B", shortenDeviceModel("Samsung SM-S928B"))
         assertEquals("Pixel 9 Pro", shortenDeviceModel("Google Pixel 9 Pro"))
-        assertEquals("Now", formatCompactRelativeTime(Instant.now().minusSeconds(10).toString()))
-        assertEquals("5m", formatCompactRelativeTime(Instant.now().minusSeconds(310).toString()))
+        assertEquals("Just now", formatCompactRelativeTime(now.minusSeconds(10).toString(), now))
+        assertEquals("5 min ago", formatCompactRelativeTime(now.minusSeconds(310).toString(), now))
+        assertEquals("Updated 5 min ago", formatUpdatedRelativeTime(now.minusSeconds(310).toString(), now))
+        assertEquals("Updated just now", formatUpdatedRelativeTime(now.minusSeconds(10).toString(), now))
     }
 
     @Test
@@ -685,5 +693,29 @@ class SankaLogicTest {
         assertEquals("pin|14.55470,121.02440|68x68|l", composerKey)
         assertEquals(composerKey, bubbleKey)
         assertTrue(composerKey != darkKey)
+    }
+
+    @Test
+    fun stagedLoaderStagesAndUnknownActivityReasonsAreClear() {
+        assertEquals(SankaLoadingStage.SPINNER, resolveLoadingStage(0))
+        assertEquals(SankaLoadingStage.SPINNER, resolveLoadingStage(7))
+        assertEquals(SankaLoadingStage.STILL_TRYING, resolveLoadingStage(8))
+        assertEquals(SankaLoadingStage.STILL_TRYING, resolveLoadingStage(14))
+        assertEquals(SankaLoadingStage.TIMED_OUT, resolveLoadingStage(15))
+
+        val noCheckIn = memberNoCheckInReason("Ana Cruz", null)
+        assertEquals("Ana's phone hasn't checked in yet.", noCheckIn)
+        val timedCheckIn = memberNoCheckInReason("Ana Cruz", "2026-12-26T09:12:00Z")
+        assertTrue(timedCheckIn.startsWith("Ana's phone hasn't checked in since "))
+
+        val now = Instant.parse("2026-12-26T09:20:00Z")
+        val freshWalk = LiveLocationDto(14.6, 121.0, activityType = "walking", recordedAt = "2026-12-26T09:19:30Z")
+        val staleWalk = LiveLocationDto(14.6, 121.0, activityType = "walking", recordedAt = "2026-12-26T09:15:00Z")
+        val unknownAct = LiveLocationDto(14.6, 121.0, activityType = "unknown", recordedAt = "2026-12-26T09:19:45Z")
+        assertEquals("walking", freshWalk.displayActivity(now.toEpochMilli()))
+        assertEquals("unknown", staleWalk.displayActivity(now.toEpochMilli()))
+        assertEquals("unknown", unknownAct.displayActivity(now.toEpochMilli()))
+        assertTrue(unknownActivityReason("Ana Cruz", staleWalk, now).contains("5 min ago"))
+        assertTrue(unknownActivityReason("Ana Cruz", unknownAct, now).contains("Physical Activity"))
     }
 }

@@ -33,12 +33,27 @@ class MainActivity : ComponentActivity() {
 
     private val vm: SankaViewModel by viewModels()
 
-    private val permissionLauncher = registerForActivityResult(
+    private var pendingAlwaysAfterForeground = false
+
+    private val foregroundLocationLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         val fineOrCoarse = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (fineOrCoarse) {
+        val escalate = pendingAlwaysAfterForeground
+        pendingAlwaysAfterForeground = false
+        if (fineOrCoarse && escalate) {
+            vm.setTrackingEnabled(true)
+            requestBackgroundLocation()
+        } else if (fineOrCoarse) {
+            vm.fetchOwnLocationOnce(centerCamera = true, uploadToServer = false)
+        }
+    }
+
+    private val backgroundLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        if (vm.hasForegroundLocationPermission()) {
             vm.setTrackingEnabled(true)
         }
     }
@@ -68,17 +83,16 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightNavigationBars = !isDark
             }
 
-            LaunchedEffect(state.isAuthenticated, state.showSetupWizard) {
-                if (state.isAuthenticated && !state.showSetupWizard) requestNotificationPermissionOnce()
-            }
-
             SankaTheme(themeMode = state.themeMode, accentColorHex = state.accentColorHex) {
                 Box(Modifier.fillMaxSize()) {
                     SankaAppShell(
                         state = state,
                         vm = vm,
                         widthSizeClass = windowSize.widthSizeClass,
-                        onRequestStartTracking = { requestLocationPermissionsAndStart() }
+                        onRequestForegroundLocation = { requestForegroundLocationOnly() },
+                        onRequestAlwaysLocation = { requestAlwaysLocationForSharing() },
+                        onRequestNotifications = { requestNotificationsForPlaceAlert() },
+                        onRequestStartTracking = { vm.requestStartSharing() }
                     )
                     SankaSplashOverlay()
                 }
@@ -109,27 +123,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Chats and invites need notification permission even when location sharing is off. */
-    private fun requestNotificationPermissionOnce() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        val prefs = getSharedPreferences("sanka_session_prefs", MODE_PRIVATE)
-        if (prefs.getBoolean("asked_notification_permission", false)) return
-        prefs.edit().putBoolean("asked_notification_permission", true).apply()
-        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    private fun requestForegroundLocationOnly() {
+        pendingAlwaysAfterForeground = false
+        foregroundLocationLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
     }
 
-    private fun requestLocationPermissionsAndStart() {
-        val perms = buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                add(Manifest.permission.ACTIVITY_RECOGNITION)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }.toTypedArray()
-        permissionLauncher.launch(perms)
+    private fun requestAlwaysLocationForSharing() {
+        if (!vm.hasForegroundLocationPermission()) {
+            pendingAlwaysAfterForeground = true
+            foregroundLocationLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+            return
+        }
+        vm.setTrackingEnabled(true)
+        requestBackgroundLocation()
+    }
+
+    private fun requestBackgroundLocation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
+
+    private fun requestNotificationsForPlaceAlert() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }

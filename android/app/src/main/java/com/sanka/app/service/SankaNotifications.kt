@@ -52,10 +52,10 @@ object SankaNotifications {
 
         val bubbles = NotificationChannel(
             CHANNEL_BUBBLES,
-            "Bubble Space Alerts",
+            "Place Alerts (Bubbles)",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Arrival and departure alerts for your Bubble Map Spaces."
+            description = "Arrival and departure alerts for your saved places (Bubbles)."
         }
 
         val messages = NotificationChannel(

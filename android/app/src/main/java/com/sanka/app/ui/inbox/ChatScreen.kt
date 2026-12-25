@@ -110,6 +110,9 @@ import com.sanka.app.data.repo.toggleReaction
 import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
+import com.sanka.app.ui.components.SankaLoaderStyle
+import com.sanka.app.ui.components.SankaStagedLoader
+import com.sanka.app.ui.components.StagedConnectionSubtitle
 import com.sanka.app.ui.history.TravelTime
 import com.sanka.app.ui.maphub.PlaceNameCache
 import com.sanka.app.ui.theme.SankaColors
@@ -609,6 +612,10 @@ fun ChatConversation(
                 serverUrl = state.serverUrl,
                 typing = peerTyping,
                 connected = inbox.connected,
+                onRetryConnect = {
+                    vm.reconnectRealtime()
+                    vm.inbox.openConversation(threadId)
+                },
                 onBack = onBack,
                 standalone = onBack != null,
                 onMute = { muted -> vm.inbox.setMuted(threadId, muted, vm::showError) },
@@ -627,7 +634,17 @@ fun ChatConversation(
                     )
                 } else {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                        SankaStagedLoader(
+                            label = "Loading conversation…",
+                            stillTryingLabel = "Still trying…",
+                            timeoutReason = "Couldn't open this chat. Check your connection and try again.",
+                            style = SankaLoaderStyle.CENTERED,
+                            retryKey = threadId,
+                            onRetry = {
+                                vm.reconnectRealtime()
+                                vm.inbox.openConversation(threadId)
+                            }
+                        )
                     }
                 }
             } else {
@@ -670,7 +687,18 @@ fun ChatConversation(
                         Crossfade(targetState = conv.loading && !conv.loadedOnce, label = "chatEmpty") { loading ->
                             if (loading) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                                    SankaStagedLoader(
+                                        label = "Loading messages…",
+                                        stillTryingLabel = "Still trying…",
+                                        timeoutReason = "Couldn't load messages. Check your connection and try again.",
+                                        explicitError = conv.error,
+                                        style = SankaLoaderStyle.CENTERED,
+                                        retryKey = threadId,
+                                        onRetry = {
+                                            vm.reconnectRealtime()
+                                            vm.inbox.openConversation(threadId)
+                                        }
+                                    )
                                 }
                             } else {
                                 InboxEmptyState(
@@ -965,6 +993,7 @@ private fun ChatHeader(
     serverUrl: String,
     typing: Boolean,
     connected: Boolean,
+    onRetryConnect: () -> Unit,
     onBack: (() -> Unit)?,
     standalone: Boolean,
     onMute: (Boolean) -> Unit,
@@ -1017,7 +1046,7 @@ private fun ChatHeader(
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (isGroup) "Someone is typing…" else "typing…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
-                            1 -> Text("Connecting…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            1 -> StagedConnectionSubtitle(onRetry = onRetryConnect)
                             else -> Text(
                                 if (isGroup) "Group chat" else peer?.username?.takeIf { it.isNotBlank() }?.let { "Direct · @$it" } ?: "Direct message",
                                 style = MaterialTheme.typography.labelSmall,

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.FlightTakeoff
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Pause
@@ -501,14 +502,18 @@ fun MemberAvatar(
     }
 }
 
-fun activityIcon(type: String): ImageVector = when (SankaColors.activityBucket(type)) {
-    "walking" -> Icons.AutoMirrored.Rounded.DirectionsWalk
-    "running" -> Icons.AutoMirrored.Rounded.DirectionsRun
-    "driving" -> Icons.Rounded.DirectionsCar
-    else -> Icons.Rounded.PauseCircle
+fun activityIcon(type: String): ImageVector {
+    if (type.equals("unknown", ignoreCase = true)) return Icons.Rounded.Info
+    return when (SankaColors.activityBucket(type)) {
+        "walking" -> Icons.AutoMirrored.Rounded.DirectionsWalk
+        "running" -> Icons.AutoMirrored.Rounded.DirectionsRun
+        "driving" -> Icons.Rounded.DirectionsCar
+        else -> Icons.Rounded.PauseCircle
+    }
 }
 
-/** Activity as a glyph on its color (walk / run / drive / stop), readable even without color. */
+/** Activity as a glyph on its color (walk / run / drive / stop), readable even without color.
+ * Unknown activity omits the glyph badge rather than showing a confusing bare "?". */
 @Composable
 fun ActivityStatusBadge(
     activityType: String,
@@ -516,6 +521,7 @@ fun ActivityStatusBadge(
     paused: Boolean = false,
     size: Dp = 20.dp
 ) {
+    if (!paused && activityType.equals("unknown", ignoreCase = true)) return
     val color = if (paused) SankaColors.GhostViolet else SankaColors.activityColor(activityType)
     val icon = when {
         paused -> Icons.Rounded.VisibilityOff
@@ -532,14 +538,17 @@ fun ActivityStatusBadge(
             .background(color),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = activityLabel(activityType), tint = Color.White, modifier = Modifier.size(size * 0.56f))
+        Icon(icon, contentDescription = if (paused) "Sharing paused" else activityLabel(activityType), tint = Color.White, modifier = Modifier.size(size * 0.56f))
     }
 }
-fun activityLabel(type: String): String = when (SankaColors.activityBucket(type)) {
-    "walking" -> "Walking"
-    "running" -> "Running"
-    "driving" -> "Driving"
-    else -> "Stopped"
+fun activityLabel(type: String): String {
+    if (type.equals("unknown", ignoreCase = true)) return "Activity unknown"
+    return when (SankaColors.activityBucket(type)) {
+        "walking" -> "Walking"
+        "running" -> "Running"
+        "driving" -> "Driving"
+        else -> "Stopped"
+    }
 }
 
 @Composable
@@ -589,7 +598,7 @@ fun DeviceInfoChipsRow(
 ) {
     if (device == null && lastSeenIso == null) return
     val shortModel = shortenDeviceModel(device?.deviceModel)
-    val relTime = formatCompactRelativeTime(lastSeenIso ?: device?.updatedAt)
+    val relTime = formatUpdatedRelativeTime(lastSeenIso ?: device?.updatedAt)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -724,36 +733,66 @@ fun shortenDeviceModel(raw: String?): String {
     return stripped.ifBlank { cleaned }
 }
 
-fun formatCompactRelativeTime(iso: String?): String {
+fun formatCompactRelativeTime(iso: String?, now: Instant = Instant.now()): String =
+    formatRelativeTime(iso, now)
+
+fun formatRelativeTime(iso: String?, now: Instant = Instant.now()): String {
     if (iso.isNullOrBlank()) return ""
     return try {
         val then = Instant.parse(iso)
-        val secs = Duration.between(then, Instant.now()).seconds.coerceAtLeast(0)
+        val secs = Duration.between(then, now).seconds.coerceAtLeast(0)
         when {
-            secs < 60 -> "Now"
-            secs < 3600 -> "${secs / 60}m"
-            secs < 86400 -> "${secs / 3600}h"
-            else -> "${secs / 86400}d"
+            secs < 45 -> "Just now"
+            secs < 60 -> "$secs sec ago"
+            secs < 3600 -> "${secs / 60} min ago"
+            secs < 86400 -> {
+                val hrs = secs / 3600
+                if (hrs == 1L) "1 hr ago" else "$hrs hr ago"
+            }
+            else -> {
+                val days = secs / 86400
+                if (days == 1L) "1 day ago" else "$days days ago"
+            }
         }
     } catch (_: Throwable) {
         ""
     }
 }
 
-fun formatRelativeTime(iso: String?): String {
+fun formatUpdatedRelativeTime(iso: String?, now: Instant = Instant.now()): String {
+    val rel = formatRelativeTime(iso, now)
+    if (rel.isBlank()) return ""
+    return if (rel == "Just now") "Updated just now" else "Updated $rel"
+}
+
+fun formatShortLocalTime(iso: String?, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
     if (iso.isNullOrBlank()) return ""
-    return try {
-        val then = Instant.parse(iso)
-        val secs = Duration.between(then, Instant.now()).seconds.coerceAtLeast(0)
-        when {
-            secs < 45 -> "Just now"
-            secs < 3600 -> "${secs / 60}m ago"
-            secs < 86400 -> "${secs / 3600}h ago"
-            else -> "${secs / 86400}d ago"
-        }
-    } catch (_: Throwable) {
-        ""
+    return runCatching {
+        java.time.format.DateTimeFormatter.ofPattern("h:mm a")
+            .withZone(zone)
+            .format(Instant.parse(iso))
+    }.getOrDefault("")
+}
+
+/** Plain-language explanation shown when a user taps "Activity unknown". */
+fun unknownActivityReason(
+    displayName: String,
+    location: com.sanka.app.data.model.LiveLocationDto?,
+    now: Instant = Instant.now()
+): String {
+    val first = displayName.trim().substringBefore(' ').ifBlank { displayName }
+    if (location == null) {
+        return "$first's phone hasn't shared a location update yet."
     }
+    if (location.activityType.equals("unknown", ignoreCase = true)) {
+        return "$first's phone didn't report a motion activity with this update — Physical Activity permission may be off or their phone hasn't moved recently."
+    }
+    val timeStr = formatShortLocalTime(location.recordedAt)
+    val ago = formatRelativeTime(location.recordedAt, now)
+    if (timeStr.isNotBlank() && ago.isNotBlank()) {
+        return "$first's last update was at $timeStr ($ago), so we don't know if they're still moving or stopped right now."
+    }
+    return "$first's phone hasn't sent a recent update, so current activity isn't known."
 }
 
 fun formatDistance(meters: Double): String {

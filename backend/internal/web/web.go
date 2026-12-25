@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"html/template"
 	"io/fs"
 	"net/http"
@@ -69,10 +70,14 @@ type InviteMeta struct {
 }
 
 type Options struct {
-	SupportEmail string
-	AppStoreURL  string
-	PlayStoreURL string
-	LookupInvite func(ctx context.Context, token string) InviteMeta
+	SupportEmail                     string
+	AppStoreURL                      string
+	PlayStoreURL                     string
+	AppleTeamID                      string
+	AppleBundleID                    string
+	AndroidPackageName               string
+	AndroidAppSHA256CertFingerprints []string
+	LookupInvite                     func(ctx context.Context, token string) InviteMeta
 }
 
 type landingPageData struct {
@@ -154,9 +159,9 @@ func invitePreviewCopy(meta InviteMeta) (title, description string) {
 		title = "You're invited to Sanka"
 	}
 	if meta.Valid && label != "" {
-		description = "Invitation: " + label + " — Join Sanka for private, consent-based location sharing with live maps, journey replay, and smart Bubbles."
+		description = "Invitation: " + label + " — Join Sanka for private, consent-based location sharing with live maps, journey replay, and place alerts (Bubbles)."
 	} else {
-		description = "Join Sanka for private, consent-based location sharing with live maps, journey replay, smart Bubbles, and zero-trust privacy."
+		description = "Join Sanka for private, consent-based location sharing with live maps, journey replay, place alerts (Bubbles), and zero-trust privacy."
 	}
 	return title, description
 }
@@ -219,6 +224,61 @@ func RegisterRoutes(r chi.Router, opts Options) {
 	}
 	r.Get("/favicon.ico", serveFavicon)
 	r.Head("/favicon.ico", serveFavicon)
+
+	// Universal Links (iOS) & App Links (Android) for /invite/* and /join/* URLs
+	appleTeamID := strings.TrimSpace(opts.AppleTeamID)
+	appleBundleID := strings.TrimSpace(opts.AppleBundleID)
+	if appleBundleID == "" {
+		appleBundleID = "com.sanka.app"
+	}
+	r.Get("/.well-known/apple-app-site-association", func(w http.ResponseWriter, req *http.Request) {
+		details := make([]map[string]any, 0, 1)
+		if appleTeamID != "" && appleBundleID != "" {
+			appID := appleTeamID + "." + appleBundleID
+			details = append(details, map[string]any{
+				"appIDs": []string{appID},
+				"components": []map[string]string{
+					{"/": "/invite/*", "comment": "Open Sanka invite links in the iOS app"},
+					{"/": "/join/*", "comment": "Open Sanka group join links in the iOS app"},
+				},
+			})
+		}
+		payload := map[string]any{
+			"applinks": map[string]any{
+				"details": details,
+			},
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_ = json.NewEncoder(w).Encode(payload)
+	})
+
+	androidPkg := strings.TrimSpace(opts.AndroidPackageName)
+	if androidPkg == "" {
+		androidPkg = "com.sanka.app"
+	}
+	fingerprints := make([]string, 0, len(opts.AndroidAppSHA256CertFingerprints))
+	for _, fp := range opts.AndroidAppSHA256CertFingerprints {
+		if cleaned := strings.TrimSpace(fp); cleaned != "" {
+			fingerprints = append(fingerprints, cleaned)
+		}
+	}
+	r.Get("/.well-known/assetlinks.json", func(w http.ResponseWriter, req *http.Request) {
+		entries := make([]map[string]any, 0, 1)
+		if len(fingerprints) > 0 {
+			entries = append(entries, map[string]any{
+				"relation": []string{"delegate_permission/common.handle_all_urls"},
+				"target": map[string]any{
+					"namespace":                "android_app",
+					"package_name":             androidPkg,
+					"sha256_cert_fingerprints": fingerprints,
+				},
+			})
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_ = json.NewEncoder(w).Encode(entries)
+	})
 
 	renderLegal := func(page, title string) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {

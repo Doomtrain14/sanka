@@ -356,8 +356,22 @@ data class LiveLocationDto(
     @SerialName("activity_type") val activityType: String = "unknown",
     @SerialName("activity_confidence") val activityConfidence: String = "low",
     @SerialName("recorded_at") val recordedAt: String = "",
-    val place: PlaceDto? = null
-)
+    val place: PlaceDto? = null,
+    @SerialName("activity_recorded_at") val activityRecordedAt: String? = null
+) {
+    /** Matches iOS: activity is unknown when not reported or older than 2 minutes. */
+    fun displayActivity(nowMs: Long = System.currentTimeMillis()): String {
+        if (activityType.equals("unknown", ignoreCase = true) || activityRecordedAt != null) return "unknown"
+        val recordedMs = runCatching { java.time.Instant.parse(recordedAt).toEpochMilli() }.getOrNull() ?: return "unknown"
+        if (nowMs - recordedMs >= 120_000L) return "unknown"
+        return when (activityType.lowercase()) {
+            "walking", "on_foot" -> "walking"
+            "running" -> "running"
+            "driving", "cycling", "transit", "in_vehicle", "automotive" -> "driving"
+            else -> "stationary"
+        }
+    }
+}
 
 @Serializable
 data class GroupMemberLiveDto(

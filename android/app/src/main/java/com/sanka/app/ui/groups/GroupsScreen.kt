@@ -562,10 +562,15 @@ fun GroupsScreen(
                     )
 
                     if (detail == null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("Loading members…", style = MaterialTheme.typography.bodySmall)
-                        }
+                        SankaStagedLoader(
+                            label = "Loading members…",
+                            stillTryingLabel = "Still trying…",
+                            timeoutReason = "Couldn't load group members right now.",
+                            explicitError = state.groupDetailError,
+                            style = SankaLoaderStyle.INLINE,
+                            retryKey = mGrp.id,
+                            onRetry = { vm.loadGroupDetail(mGrp.id) }
+                        )
                     } else {
                         detail.members.forEach { member ->
                             val isSelf = member.userId == state.currentUser?.id

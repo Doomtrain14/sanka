@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Sanka — Private circle location sharing</title>
-  <meta name="description" content="Sanka (&quot;Saan ka?&quot;) is private, consent-based location sharing for friends and family on iOS and Android—with live maps, journey replay, smart Bubbles, and zero-trust privacy." />
+  <meta name="description" content="Sanka (&quot;Saan ka?&quot;) is private, consent-based location sharing for friends and family on iOS and Android—with live maps, journey replay, place alerts (Bubbles), and zero-trust privacy." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Sanka" />
   <meta property="og:title" content="Sanka — Private circle location sharing" />
-  <meta property="og:description" content="Live maps, journey replay, smart Bubbles, and group chat for friends and family—with zero-trust privacy on iOS and Android." />
+  <meta property="og:description" content="Live maps, journey replay, place alerts (Bubbles), and group chat for friends and family—with zero-trust privacy on iOS and Android." />
   <meta property="og:url" content="{{.PageURL}}" />
   <meta property="og:image" content="{{.OGImageURL}}" />
   <meta property="og:image:type" content="image/png" />
@@ -17,7 +17,7 @@
   <meta property="og:image:alt" content="Sanka — Private circle location sharing for iOS and Android" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Sanka — Private circle location sharing" />
-  <meta name="twitter:description" content="Live maps, journey replay, smart Bubbles, and group chat for friends and family—with zero-trust privacy on iOS and Android." />
+  <meta name="twitter:description" content="Live maps, journey replay, place alerts (Bubbles), and group chat for friends and family—with zero-trust privacy on iOS and Android." />
   <meta name="twitter:image" content="{{.OGImageURL}}" />
   <meta name="twitter:image:alt" content="Sanka — Private circle location sharing for iOS and Android" />
   <link rel="icon" href="/favicon.ico?v={{.AssetVer}}" sizes="any" />
@@ -51,7 +51,7 @@
         </div>
         <h1 id="heroHeading">Know where your circle is, <span class="hero-accent">privately.</span></h1>
         <p class="hero-lead">
-          <strong>Sanka</strong> (<em>&ldquo;Saan ka?&rdquo;</em>) keeps friends and family connected with live maps, journey replay, smart Bubbles, and group chat—without handing your location to advertisers or server admins.
+          <strong>Sanka</strong> (<em>&ldquo;Saan ka?&rdquo;</em>) keeps friends and family connected with live maps, journey replay, place alerts (Bubbles), and group chat—without handing your location to advertisers or server admins.
         </p>
 
         <div class="store-badges">
@@ -118,7 +118,7 @@
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M1 1l22 22"/></svg>
-            Ghost Mode anytime
+            Pause sharing anytime
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -216,8 +216,8 @@
         <div class="hi-icon hi-emerald" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="10.5" opacity=".45"/></svg>
         </div>
-        <h2>Smart Bubbles</h2>
-        <p>Place private or group-shared geofences directly on the map for instant arrival and departure alerts.</p>
+        <h2>Place alerts (Bubbles)</h2>
+        <p>Mark home, work, or school on the map for instant private or group arrival and departure notifications.</p>
       </article>
 
       <article class="card highlight-card lp-reveal">
@@ -225,7 +225,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
         </div>
         <h2>Zero-Trust Privacy</h2>
-        <p>Toggle sharing per group, pause with Ghost Mode, and know that server admins can never view your location.</p>
+        <p>Toggle sharing per group, pause sharing anytime, and know that server admins can never view your location.</p>
       </article>
     </section>
 
@@ -234,7 +234,7 @@
         <span class="section-tag">Activity Recognition &amp; Live Map</span>
         <h2 id="journeysHeading">Every walk, drive, and stop—clear at a glance.</h2>
         <p class="section-lead">
-          Sanka uses native motion sensors on iOS and Android to separate walks, runs, drives, and stops into clean journeys named after your Bubbles and nearby places.
+          Sanka uses native motion sensors on iOS and Android to separate walks, runs, drives, and stops into clean journeys named after your saved places (Bubbles) and nearby landmarks.
         </p>
 
         <div class="route-viz" aria-label="Animated journey replay route on street map">
@@ -378,14 +378,14 @@
             <div class="device-chassis">
               <div class="device-bezel">
                 <div class="device-screen">
-                  <img src="/static/screen-ios-privacy-1x.webp?v={{.AssetVer}}" srcset="/static/screen-ios-privacy-1x.webp?v={{.AssetVer}} 280w, /static/screen-ios-privacy.webp?v={{.AssetVer}} 768w" sizes="(max-width: 720px) 62vw, 260px" width="768" height="1664" alt="Sanka iOS Settings and Privacy screen showing Global Location Sharing, Quick Ghost Timer, and theme accents" decoding="async" />
+                  <img src="/static/screen-ios-privacy-1x.webp?v={{.AssetVer}}" srcset="/static/screen-ios-privacy-1x.webp?v={{.AssetVer}} 280w, /static/screen-ios-privacy.webp?v={{.AssetVer}} 768w" sizes="(max-width: 720px) 62vw, 260px" width="768" height="1664" alt="Sanka iOS Settings and Privacy screen showing Pause sharing, Timed pause, and theme accents" decoding="async" />
                   <div class="iphone-island" aria-hidden="true"><span class="camera-lens"></span></div>
                   <div class="screen-glare" aria-hidden="true"></div>
                 </div>
               </div>
             </div>
           </div>
-          <figcaption class="device-caption glass">iOS · Settings &amp; Ghost Mode</figcaption>
+          <figcaption class="device-caption glass">iOS · Settings &amp; Pause Sharing</figcaption>
         </figure>
       </div>
 
@@ -402,7 +402,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
             </span>
             <div>
-              <h3>Quick Ghost Timer &amp; per-group switches</h3>
+              <h3>Timed pause &amp; per-group switches</h3>
               <p>Pause sharing globally for 1 hour or 4 hours in one tap, or stay visible to Family while pausing another circle.</p>
             </div>
           </div>
@@ -449,7 +449,7 @@
         <article class="card step-card">
           <span class="step-num">03</span>
           <h3>Stay connected calmly</h3>
-          <p>Check live pins, replay journeys, get Bubble arrival alerts, and chat—with Ghost Mode always one tap away.</p>
+          <p>Check live pins, replay journeys, get place arrival alerts (Bubbles), and chat—with Pause sharing always one tap away.</p>
         </article>
       </div>
     </section>

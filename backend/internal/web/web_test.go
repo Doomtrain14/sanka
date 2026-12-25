@@ -357,3 +357,43 @@ func TestInviteLinkPreview(t *testing.T) {
 		}
 	})
 }
+
+func TestPlainLanguageGlossaryAndWellKnownLinks(t *testing.T) {
+	r := chi.NewRouter()
+	RegisterRoutes(r, Options{
+		SupportEmail:                     "help@example.org",
+		AppleTeamID:                      "ABC1234567",
+		AppleBundleID:                    "com.sanka.app",
+		AndroidPackageName:               "com.sanka.app",
+		AndroidAppSHA256CertFingerprints: []string{"AA:BB:CC:DD"},
+	})
+
+	for _, path := range []string{"/", "/privacy", "/terms", "/support"} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		body := rec.Body.String()
+		for _, forbid := range []string{"Ghost Mode", "Quick Ghost Timer", "Server &amp; Account", "Server &amp; Build"} {
+			if strings.Contains(body, forbid) {
+				t.Errorf("%s should not contain legacy term %q", path, forbid)
+			}
+		}
+	}
+
+	landing := httptest.NewRecorder()
+	r.ServeHTTP(landing, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(landing.Body.String(), "Place alerts (Bubbles)") || !strings.Contains(landing.Body.String(), "Pause sharing anytime") {
+		t.Errorf("landing page missing plain-language glossary terms")
+	}
+
+	aasa := httptest.NewRecorder()
+	r.ServeHTTP(aasa, httptest.NewRequest(http.MethodGet, "/.well-known/apple-app-site-association", nil))
+	if aasa.Code != http.StatusOK || !strings.Contains(aasa.Body.String(), "ABC1234567.com.sanka.app") || !strings.Contains(aasa.Body.String(), "/invite/*") {
+		t.Errorf("unexpected AASA response: %d %s", aasa.Code, aasa.Body.String())
+	}
+
+	assetlinks := httptest.NewRecorder()
+	r.ServeHTTP(assetlinks, httptest.NewRequest(http.MethodGet, "/.well-known/assetlinks.json", nil))
+	if assetlinks.Code != http.StatusOK || !strings.Contains(assetlinks.Body.String(), "AA:BB:CC:DD") || !strings.Contains(assetlinks.Body.String(), "com.sanka.app") {
+		t.Errorf("unexpected assetlinks.json response: %d %s", assetlinks.Code, assetlinks.Body.String())
+	}
+}

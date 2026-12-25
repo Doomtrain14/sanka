@@ -482,6 +482,10 @@ private fun PhoneMapHub(
                             myLocation = state.ownLocation,
                             history = state.historyResponse,
                             historyError = state.historyError,
+                            checkingLocation = live.userId in state.checkingMemberIds,
+                            locationCheckTimedOut = live.userId in state.timedOutMemberIds,
+                            onRetryLocationCheck = { vm.retryMemberCheck(live) },
+                            onRetryHistory = { vm.openMemberHistory(live) },
                             onFocusMember = { vm.focusOnMember(live) },
                             onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
                             onClose = { vm.closeMemberHistory() },
@@ -505,6 +509,10 @@ private fun PhoneMapHub(
                             listBottomPadding = clearance,
                             onFocus = focusMember,
                             onHistory = { m -> vm.openMemberHistory(m) },
+                            onRetryGroupLive = {
+                                state.selectedGroupId?.let { vm.loadGroupLive(it, refreshTrigger = "manual") }
+                            },
+                            onRetryMemberCheck = { m -> vm.retryMemberCheck(m) },
                             onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
                             onToggleExpand = {
                                 if (sheet.heightPx > peekPx + 1f) sheet.animateTo(peekPx) else sheet.animateTo(midPx)
@@ -626,6 +634,10 @@ private fun TabletMapHub(
                         myLocation = state.ownLocation,
                         history = state.historyResponse,
                         historyError = state.historyError,
+                        checkingLocation = live.userId in state.checkingMemberIds,
+                        locationCheckTimedOut = live.userId in state.timedOutMemberIds,
+                        onRetryLocationCheck = { vm.retryMemberCheck(live) },
+                        onRetryHistory = { vm.openMemberHistory(live) },
                         onFocusMember = { vm.focusOnMember(live) },
                         onFocusSegment = { seg -> vm.focusOnCoordinate(seg.centerLat, seg.centerLng, 15.5) },
                         onClose = { vm.closeMemberHistory() },
@@ -651,6 +663,10 @@ private fun TabletMapHub(
                             listBottomPadding = 16.dp,
                             onFocus = { m -> vm.openMemberHistory(m) },
                             onHistory = { m -> vm.openMemberHistory(m) },
+                            onRetryGroupLive = {
+                                state.selectedGroupId?.let { vm.loadGroupLive(it, refreshTrigger = "manual") }
+                            },
+                            onRetryMemberCheck = { m -> vm.retryMemberCheck(m) },
                             onOpenGroups = { vm.selectTab(SankaTab.GROUPS) },
                             onToggleExpand = null
                         )
@@ -924,44 +940,44 @@ private fun LiveStatusPill(
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit
 ) {
-    val ghost = state.currentUser?.globalSharingEnabled == false
-    // The pill is the live sharing switch: "Share" starts it; "Live" (or "Ghost") opens a menu, so
-    // sharing is never switched off by an accidental tap.
+    val paused = state.currentUser?.globalSharingEnabled == false
+    // The pill is the sharing switch: "Start sharing" starts it; "Sharing" (or "Paused") opens a
+    // menu so sharing is never switched off by an accidental tap.
     var menuOpen by remember { mutableStateOf(false) }
     Box {
     Surface(
-        onClick = { if (!state.trackingEnabled && !ghost) onRequestStartTracking() else menuOpen = true },
+        onClick = { if (!state.trackingEnabled && !paused) onRequestStartTracking() else menuOpen = true },
         shape = CircleShape,
-        color = if (ghost) SankaColors.GhostViolet else Color.Transparent,
-        contentColor = if (ghost) Color.White else MaterialTheme.colorScheme.onSurface,
-        border = if (ghost) BorderStroke(1.dp, glassHairline(darkTheme)) else null,
-        modifier = if (ghost) Modifier else Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
+        color = if (paused) SankaColors.GhostViolet else Color.Transparent,
+        contentColor = if (paused) Color.White else MaterialTheme.colorScheme.onSurface,
+        border = if (paused) BorderStroke(1.dp, glassHairline(darkTheme)) else null,
+        modifier = if (paused) Modifier else Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
     ) {
         Row(
-            modifier = Modifier.height(46.dp).padding(start = 14.dp, end = if (state.trackingEnabled || ghost) 10.dp else 14.dp),
+            modifier = Modifier.height(46.dp).padding(start = 14.dp, end = if (state.trackingEnabled || paused) 10.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             when {
-                ghost -> Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                paused -> Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 state.trackingEnabled -> PulsingLiveDot(color = SankaColors.ActivityWalking, size = 8.dp)
                 else -> Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
             }
             Text(
                 text = when {
-                    ghost -> "Ghost"
-                    state.trackingEnabled -> "Live"
-                    else -> "Share"
+                    paused -> "Paused"
+                    state.trackingEnabled -> "Sharing"
+                    else -> "Start sharing"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = if (ghost) Color.White else MaterialTheme.colorScheme.onSurface
+                color = if (paused) Color.White else MaterialTheme.colorScheme.onSurface
             )
-            if (state.trackingEnabled || ghost) {
+            if (state.trackingEnabled || paused) {
                 Icon(
                     Icons.Rounded.ExpandMore,
                     contentDescription = "Sharing options",
-                    tint = if (ghost) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (paused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp).offset(x = (-3).dp)
                 )
             }
@@ -978,13 +994,22 @@ private fun LiveStatusPill(
                 }
             )
         }
-        if (ghost) {
+        if (paused) {
             DropdownMenuItem(
-                text = { Text("Turn off Ghost mode") },
+                text = { Text("Resume sharing") },
                 leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null) },
                 onClick = {
                     menuOpen = false
                     vm.updateGlobalSharing(true)
+                }
+            )
+        } else {
+            DropdownMenuItem(
+                text = { Text("Pause sharing") },
+                leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    vm.updateGlobalSharing(false)
                 }
             )
         }
@@ -999,7 +1024,7 @@ private fun LiveStatusPill(
             )
         } else {
             DropdownMenuItem(
-                text = { Text("Start live sharing") },
+                text = { Text("Start sharing") },
                 leadingIcon = { Icon(Icons.Rounded.GpsFixed, contentDescription = null) },
                 onClick = {
                     menuOpen = false
@@ -1044,14 +1069,14 @@ private fun MapControlRail(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
             RailButton(
                 icon = Icons.Rounded.Radar,
-                contentDescription = "Show bubbles",
+                contentDescription = "Show place alerts",
                 active = state.showBubblesOnMap,
                 onClick = { vm.toggleBubblesOnMap() }
             )
             AnimatedVisibility(visible = state.showBubblesOnMap) {
                 RailButton(
                     icon = Icons.Rounded.TripOrigin,
-                    contentDescription = if (state.showBubbleRadius) "Hide bubble radius" else "Show bubble radius",
+                    contentDescription = if (state.showBubbleRadius) "Hide place alert circles" else "Show place alert circles",
                     active = state.showBubbleRadius,
                     onClick = { vm.toggleBubbleRadius() }
                 )
@@ -1059,7 +1084,7 @@ private fun MapControlRail(
             HorizontalDivider(modifier = Modifier.width(26.dp), color = glassHairline(darkTheme))
             RailButton(
                 icon = Icons.Rounded.AddLocationAlt,
-                contentDescription = "Create bubble here",
+                contentDescription = "Create place alert here",
                 active = false,
                 onClick = onAddBubble
             )
@@ -1133,6 +1158,8 @@ private fun MembersSheetContent(
     listBottomPadding: Dp,
     onFocus: (GroupMemberLiveDto) -> Unit,
     onHistory: (GroupMemberLiveDto) -> Unit,
+    onRetryGroupLive: () -> Unit,
+    onRetryMemberCheck: (GroupMemberLiveDto) -> Unit,
     onOpenGroups: () -> Unit,
     onToggleExpand: (() -> Unit)?
 ) {
@@ -1185,6 +1212,20 @@ private fun MembersSheetContent(
             return
         }
 
+        if (members.isEmpty() && (state.isLoadingGroupLive || state.groupLiveError != null)) {
+            SankaStagedLoader(
+                label = "Loading group members…",
+                stillTryingLabel = "Still trying…",
+                timeoutReason = "Couldn't load your group's locations right now.",
+                explicitError = state.groupLiveError,
+                style = if (expanded) SankaLoaderStyle.CENTERED else SankaLoaderStyle.INLINE,
+                retryKey = state.selectedGroupId ?: "map",
+                onRetry = onRetryGroupLive,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+            )
+            return
+        }
+
         AnimatedContent(
             targetState = expanded,
             transitionSpec = { fadeIn(tween(200)) + scaleIn(initialScale = 0.98f) togetherWith fadeOut(tween(120)) + scaleOut(targetScale = 0.98f) },
@@ -1217,11 +1258,14 @@ private fun MembersSheetContent(
                     items(members, key = { it.userId }) { m ->
                         MemberListRow(
                             member = m,
+                            checking = m.userId in state.checkingMemberIds,
+                            timedOut = m.userId in state.timedOutMemberIds,
                             isSelf = m.userId == state.currentUser?.id,
                             focused = m.userId == focusedMemberId,
                             serverUrl = state.serverUrl,
                             bubbles = state.bubbles,
-                            onFocus = { onFocus(m) }
+                            onFocus = { onFocus(m) },
+                            onRetryCheck = { onRetryMemberCheck(m) }
                         )
                     }
                 }
@@ -1239,18 +1283,19 @@ private fun MemberStripChip(
     onClick: () -> Unit
 ) {
     val loc = member.location
-    val moving = loc != null && loc.activityType != "stationary" && loc.activityType != "unknown"
+    val displayAct = loc?.displayActivity() ?: "unknown"
+    val moving = displayAct != "stationary" && displayAct != "unknown"
 
     val battery = member.device?.batteryLevel ?: -1
     val meta = buildString {
         if (!member.sharingVisible) {
             append("Paused")
         } else {
-            if (battery >= 0) append("$battery%")
-            val ago = formatCompactRelativeTime(loc?.recordedAt)
+            val ago = formatRelativeTime(loc?.recordedAt)
             if (ago.isNotBlank()) {
-                if (isNotEmpty()) append(" · ")
                 append(ago)
+            } else if (battery >= 0) {
+                append("$battery%")
             }
         }
     }
@@ -1276,7 +1321,7 @@ private fun MemberStripChip(
                 size = 48.dp
             )
             ActivityStatusBadge(
-                activityType = loc?.activityType ?: "stationary",
+                activityType = displayAct,
                 paused = !member.sharingVisible,
                 size = 20.dp,
                 modifier = Modifier.align(Alignment.BottomEnd).offset(x = (-1).dp, y = (-1).dp)
@@ -1328,14 +1373,18 @@ private fun InviteStripChip(onClick: () -> Unit) {
 @Composable
 private fun MemberListRow(
     member: GroupMemberLiveDto,
+    checking: Boolean,
+    timedOut: Boolean,
     isSelf: Boolean,
     focused: Boolean,
     serverUrl: String,
     bubbles: List<BubbleDto>,
-    onFocus: () -> Unit
+    onFocus: () -> Unit,
+    onRetryCheck: () -> Unit
 ) {
     val loc = member.location
-    val moving = loc != null && loc.activityType != "stationary" && loc.activityType != "unknown"
+    val displayAct = loc?.displayActivity() ?: "unknown"
+    val moving = displayAct != "stationary" && displayAct != "unknown"
     val primary = MaterialTheme.colorScheme.primary
     Surface(
         onClick = onFocus,
@@ -1380,6 +1429,18 @@ private fun MemberListRow(
                             Spacer(Modifier.width(8.dp))
                             Text(updated, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp, maxLines = 1)
                         }
+                    }
+                    if (checking || timedOut) {
+                        val reason = memberNoCheckInReason(member.displayName, loc?.recordedAt)
+                        SankaStagedLoader(
+                            label = "Checking for an update…",
+                            stillTryingLabel = "Still trying…",
+                            timeoutReason = reason,
+                            explicitError = if (timedOut) reason else null,
+                            style = SankaLoaderStyle.INLINE,
+                            retryKey = "${member.userId}-$timedOut",
+                            onRetry = onRetryCheck
+                        )
                     }
                 }
             }

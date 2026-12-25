@@ -36,9 +36,12 @@ type Config struct {
 	LegalTermsURL          string
 	SupportURL             string
 	SupportEmail           string
-	AppStoreURL            string
-	PlayStoreURL           string
-	APNsTeamID             string
+	AppStoreURL                      string
+	PlayStoreURL                     string
+	AppleTeamID                      string
+	AndroidPackageName               string
+	AndroidAppSHA256CertFingerprints []string
+	APNsTeamID                       string
 	APNsKeyID              string
 	APNsBundleID           string
 	APNsKeyFile            string
@@ -123,9 +126,12 @@ func Load() (*Config, error) {
 		LegalTermsURL:          getEnv("LEGAL_TERMS_URL", publicBase+"/terms"),
 		SupportURL:             getEnv("SUPPORT_URL", publicBase+"/support"),
 		SupportEmail:           getEnv("SUPPORT_EMAIL", "support@sanka.app"),
-		AppStoreURL:            getEnv("APP_STORE_URL", "https://testflight.apple.com/join/2hNzeQCY"),
-		PlayStoreURL:           getEnv("PLAY_STORE_URL", ""),
-		APNsTeamID:             getEnv("APNS_TEAM_ID", ""),
+		AppStoreURL:                      getEnv("APP_STORE_URL", "https://testflight.apple.com/join/2hNzeQCY"),
+		PlayStoreURL:                     getEnv("PLAY_STORE_URL", ""),
+		AppleTeamID:                      getEnv("APPLE_TEAM_ID", getEnv("APNS_TEAM_ID", "")),
+		AndroidPackageName:               getEnv("ANDROID_PACKAGE_NAME", "com.sanka.app"),
+		AndroidAppSHA256CertFingerprints: getEnvCSV("ANDROID_APP_SHA256_CERT_FINGERPRINTS"),
+		APNsTeamID:                       getEnv("APNS_TEAM_ID", ""),
 		APNsKeyID:              getEnv("APNS_KEY_ID", ""),
 		APNsBundleID:           apnsBundle,
 		APNsKeyFile:            getEnv("APNS_KEY_FILE", ""),

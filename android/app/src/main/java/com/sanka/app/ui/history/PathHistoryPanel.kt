@@ -96,6 +96,10 @@ fun MemberPage(
     myLocation: LiveLocationDto?,
     history: MemberHistoryResponse?,
     historyError: String?,
+    checkingLocation: Boolean = false,
+    locationCheckTimedOut: Boolean = false,
+    onRetryLocationCheck: () -> Unit = {},
+    onRetryHistory: () -> Unit = {},
     onFocusMember: () -> Unit,
     onFocusSegment: (ActivitySegmentDto) -> Unit,
     onClose: () -> Unit,
@@ -134,6 +138,9 @@ fun MemberPage(
                 bubbles = bubbles,
                 journeyMode = journey != null,
                 history = history,
+                checkingLocation = checkingLocation,
+                locationCheckTimedOut = locationCheckTimedOut,
+                onRetryLocationCheck = onRetryLocationCheck,
                 onBack = onClearJourney,
                 onFocusMember = onFocusMember,
                 onClose = onClose
@@ -155,11 +162,12 @@ fun MemberPage(
                             if (replay != null && replay.track != null) item(key = "journey-replay") { JourneyReplayCard(replay) }
                         } else {
                             item(key = "overview") { MemberOverview(member, isSelf, myLocation, history, eta, encounters) }
-                            item(key = "journeys-title") { JourneysTitle(history) }
+                            item(key = "journeys-title") { JourneysTitle(history, member.userId, onRetryHistory) }
                         }
                     }
                 )
             } else {
+                val firstName = member.displayName.trim().substringBefore(' ').ifBlank { member.displayName }
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = bottom),
@@ -168,14 +176,23 @@ fun MemberPage(
                     item(key = "overview") { MemberOverview(member, isSelf, myLocation, history, eta, encounters) }
                     item(key = "status") {
                         when {
-                            historyError != null -> PageNotice(historyError)
-                            history == null -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(10.dp))
-                                Text("Loading journeys…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            historyError != null -> SankaStagedLoader(
+                                explicitError = historyError,
+                                style = SankaLoaderStyle.INLINE,
+                                onRetry = if (member.sharingVisible) onRetryHistory else null,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                            history == null -> SankaStagedLoader(
+                                label = "Loading journeys…",
+                                stillTryingLabel = "Still trying…",
+                                timeoutReason = "Couldn't load $firstName's journeys right now.",
+                                style = SankaLoaderStyle.INLINE,
+                                retryKey = member.userId,
+                                onRetry = onRetryHistory,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
                             else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                JourneysTitle(history)
+                                JourneysTitle(history, member.userId, onRetryHistory)
                                 PageNotice(
                                     if (history.coveredDays > 0) "Nothing recorded in the last ${daysLabel(history.coveredDays)}." else "Nothing recorded yet."
                                 )
@@ -196,6 +213,9 @@ private fun MemberPageHeader(
     bubbles: List<BubbleDto>,
     journeyMode: Boolean,
     history: MemberHistoryResponse?,
+    checkingLocation: Boolean,
+    locationCheckTimedOut: Boolean,
+    onRetryLocationCheck: () -> Unit,
     onBack: () -> Unit,
     onFocusMember: () -> Unit,
     onClose: () -> Unit
@@ -283,6 +303,18 @@ private fun MemberPageHeader(
                             Text(line, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                     }
+                }
+                if (member.sharingVisible && (checkingLocation || locationCheckTimedOut)) {
+                    val reason = memberNoCheckInReason(member.displayName, loc?.recordedAt)
+                    SankaStagedLoader(
+                        label = "Checking for an update…",
+                        stillTryingLabel = "Still trying…",
+                        timeoutReason = reason,
+                        explicitError = if (locationCheckTimedOut) reason else null,
+                        style = SankaLoaderStyle.INLINE,
+                        retryKey = "${member.userId}-$locationCheckTimedOut",
+                        onRetry = onRetryLocationCheck
+                    )
                 }
             }
         }
@@ -549,7 +581,7 @@ private fun memberStatCells(
             ageSec < 60 * 60 -> SankaColors.BatteryMedium
             else -> SankaColors.BatteryLow
         }
-        val value = if (ageSec < 45) "Now" else formatRelativeTime(updatedIso).removeSuffix(" ago")
+        val value = formatRelativeTime(updatedIso)
         add(StatCellSpec(Icons.Rounded.Schedule, value, "Updated", tint))
     }
     member.location?.let { l ->
@@ -689,16 +721,25 @@ private fun PeriodStatsCard(history: MemberHistoryResponse) {
 }
 
 @Composable
-private fun JourneysTitle(history: MemberHistoryResponse) {
+private fun JourneysTitle(
+    history: MemberHistoryResponse,
+    memberId: String,
+    onRetryPlaces: () -> Unit
+) {
     val journeys = history.timelineOrEmpty.count { it.isJourney }
     val stays = history.timelineOrEmpty.size - journeys
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Journeys", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             if (history.placesPending) {
-                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                Spacer(Modifier.width(6.dp))
-                Text("Finding places…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SankaStagedLoader(
+                    label = "Finding places…",
+                    stillTryingLabel = "Still looking up places…",
+                    timeoutReason = "Couldn't load place names yet.",
+                    style = SankaLoaderStyle.INLINE,
+                    retryKey = "$memberId-places",
+                    onRetry = onRetryPlaces
+                )
             }
         }
         if (history.timeline == null && history.segments.isNotEmpty()) {

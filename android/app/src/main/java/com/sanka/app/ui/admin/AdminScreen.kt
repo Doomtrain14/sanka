@@ -574,7 +574,7 @@ fun AdminScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SankaSecondaryButton(text = "Grant Pro (30 days)", onClick = { vm.adminSetSubscription(u.id, "pro_individual", 30); planTarget = null }, modifier = Modifier.fillMaxWidth())
                     SankaSecondaryButton(text = "Grant Pro (1 year)", onClick = { vm.adminSetSubscription(u.id, "pro_individual", 365); planTarget = null }, modifier = Modifier.fillMaxWidth())
-                    SankaSecondaryButton(text = "Grant Circle Pass (30 days)", onClick = { vm.adminSetSubscription(u.id, "pro_circle", 30); planTarget = null }, modifier = Modifier.fillMaxWidth())
+                    SankaSecondaryButton(text = "Grant Family Plan / Circle Pass (30 days)", onClick = { vm.adminSetSubscription(u.id, "pro_circle", 30); planTarget = null }, modifier = Modifier.fillMaxWidth())
                     SankaSecondaryButton(text = "Grant Lifetime Pro", onClick = { vm.adminSetSubscription(u.id, "pro_individual", 0); planTarget = null }, modifier = Modifier.fillMaxWidth())
                     SankaSecondaryButton(text = "Revoke Manual Plan (Free)", tint = MaterialTheme.colorScheme.error, onClick = { vm.adminSetSubscription(u.id, "free", 0); planTarget = null }, modifier = Modifier.fillMaxWidth())
                 }

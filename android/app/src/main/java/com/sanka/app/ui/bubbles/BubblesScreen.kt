@@ -84,15 +84,15 @@ fun BubblesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SankaRadarHeroCard(
-            title = "Bubble Map Spaces",
-            subtitle = "Draw personal or group geofence zones for instant arrival & departure alerts",
+            title = "Place alerts (Bubbles)",
+            subtitle = "Mark places like Home or Work for instant arrival & departure alerts",
             icon = Icons.Rounded.Radar,
             badgeText = "${state.bubbles.size} active",
             modifier = Modifier.padding(horizontal = 16.dp)
         )
 
         SankaPrimaryButton(
-            text = "Create New Bubble Space",
+            text = "Create Place Alert",
             icon = Icons.Rounded.AddLocationAlt,
             onClick = { vm.startBubbleStudio() },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -101,27 +101,27 @@ fun BubblesScreen(
         // Aligned equal-width segmented toggle
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!showEventsTab) {
-                SankaPrimaryButton("My Bubbles (${state.bubbles.size})", { showEventsTab = false }, Modifier.weight(1f))
-                SankaSecondaryButton("Alerts (${state.bubbleEvents.size})", { showEventsTab = true }, Modifier.weight(1f))
+                SankaPrimaryButton("My Places (${state.bubbles.size})", { showEventsTab = false }, Modifier.weight(1f))
+                SankaSecondaryButton("Alert History (${state.bubbleEvents.size})", { showEventsTab = true }, Modifier.weight(1f))
             } else {
-                SankaSecondaryButton("My Bubbles (${state.bubbles.size})", { showEventsTab = false }, Modifier.weight(1f))
-                SankaPrimaryButton("Alerts (${state.bubbleEvents.size})", { showEventsTab = true }, Modifier.weight(1f))
+                SankaSecondaryButton("My Places (${state.bubbles.size})", { showEventsTab = false }, Modifier.weight(1f))
+                SankaPrimaryButton("Alert History (${state.bubbleEvents.size})", { showEventsTab = true }, Modifier.weight(1f))
             }
         }
 
         if (!showEventsTab) {
             if (state.bubbles.isEmpty()) {
                 SankaCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text("Create your first Bubble Space", style = MaterialTheme.typography.titleMedium)
+                    Text("Create your first place alert", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Place circular geofence bubbles on the map (Home, Office, School) to receive instant notifications when group members arrive or leave.",
+                        "Mark places on the map (Home, Office, School) to receive instant notifications when group members arrive or leave.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(14.dp))
                     SankaPrimaryButton(
-                        text = "Open Interactive Map Studio",
+                        text = "Choose a Place on Map",
                         icon = Icons.Rounded.Radar,
                         onClick = { vm.startBubbleStudio() },
                         modifier = Modifier.fillMaxWidth()
@@ -186,7 +186,7 @@ fun BubblesScreen(
         } else {
             if (state.bubbleEvents.isEmpty()) {
                 SankaCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text("No bubble alerts yet", style = MaterialTheme.typography.titleMedium)
+                    Text("No place alerts yet", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Arrival and departure notifications will appear here in real time.",
@@ -273,8 +273,8 @@ private fun BubbleSharingPicker(state: SankaUiState, vm: SankaViewModel) {
             }
         }
         Text(
-            if (draft.scope == "group" && group != null) "Everyone in ${group.name} sees this bubble and can get its alerts. Nobody outside the group does."
-            else "Only you see this bubble and get its alerts.",
+            if (draft.scope == "group" && group != null) "Everyone in ${group.name} sees this place alert and can get its notifications. Nobody outside the group does."
+            else "Only you see this place alert and get its notifications.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -301,17 +301,17 @@ private fun BubbleStudioView(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(if (isEditing) "Edit Bubble Space" else "Place Bubble on Map", style = MaterialTheme.typography.titleLarge)
+                Text(if (isEditing) "Edit Place Alert" else "Place Alert on Map", style = MaterialTheme.typography.titleLarge)
                 IconButton(onClick = { vm.updateBubbleDraft { it.copy(active = false) } }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close studio")
+                    Icon(Icons.Rounded.Close, contentDescription = "Close editor")
                 }
             }
 
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { v -> vm.updateBubbleDraft { it.copy(name = v) } },
-                label = { Text("Bubble Name") },
-                placeholder = { Text("Home, Office, Campus…") },
+                label = { Text("Place Name") },
+                placeholder = { Text("Home, Office, School…") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -350,7 +350,7 @@ private fun BubbleStudioView(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Bubble Radius", style = MaterialTheme.typography.labelLarge)
+                    Text("Alert Radius", style = MaterialTheme.typography.labelLarge)
                     Text(formatDistance(draft.radiusM), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
                 Slider(
@@ -415,7 +415,7 @@ private fun BubbleStudioView(
                     modifier = Modifier.weight(1f)
                 )
                 SankaPrimaryButton(
-                    text = if (isEditing) "Save Changes" else "Save Bubble",
+                    text = if (isEditing) "Save Changes" else "Save Place Alert",
                     icon = Icons.Rounded.Check,
                     onClick = { vm.saveBubbleDraft() },
                     modifier = Modifier.weight(1f)

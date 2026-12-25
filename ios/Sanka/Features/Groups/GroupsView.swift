@@ -521,10 +521,15 @@ struct GroupsView: View {
                                     }
                                 }
                             } else {
-                                HStack {
-                                    ProgressView()
-                                    Text("Loading members…").font(.caption).foregroundStyle(SankaColors.muted)
-                                }
+                                SankaStagedLoader(
+                                    label: "Loading members…",
+                                    stillTryingLabel: "Still trying…",
+                                    timeoutReason: "Couldn't load group members right now.",
+                                    explicitError: vm.managingGroupDetailError,
+                                    style: .inline,
+                                    retryKey: grp.id,
+                                    onRetry: { Task { await vm.loadGroupDetail(grp.id) } }
+                                )
                                 .padding(.vertical, 8)
                             }
                         }

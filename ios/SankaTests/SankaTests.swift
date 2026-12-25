@@ -1158,4 +1158,31 @@ final class SankaTests: XCTestCase {
         store.clearSession()
         XCTAssertFalse(store.locationRequestsOptedOut)
     }
+
+    func testStagedLoaderReadableTimesAndUnknownActivityReasons() {
+        XCTAssertEqual(SankaLoadingStage.resolve(elapsed: 0), .spinner)
+        XCTAssertEqual(SankaLoadingStage.resolve(elapsed: 7), .spinner)
+        XCTAssertEqual(SankaLoadingStage.resolve(elapsed: 8), .stillTrying)
+        XCTAssertEqual(SankaLoadingStage.resolve(elapsed: 14), .stillTrying)
+        XCTAssertEqual(SankaLoadingStage.resolve(elapsed: 15), .timedOut)
+
+        let now = SankaFormatting.parseISO("2026-12-26T09:17:00Z")!
+        XCTAssertEqual(SankaFormatting.relativeTime("2026-12-26T09:16:50Z", now: now), "Just now")
+        XCTAssertEqual(SankaFormatting.relativeTime("2026-12-26T09:12:00Z", now: now), "5 min ago")
+        XCTAssertEqual(SankaFormatting.updatedRelativeTime("2026-12-26T09:12:00Z", now: now), "Updated 5 min ago")
+        XCTAssertEqual(SankaFormatting.updatedRelativeTime("2026-12-26T09:16:50Z", now: now), "Updated just now")
+        XCTAssertNotEqual(SankaColors.activitySymbol("unknown"), "questionmark.circle")
+        XCTAssertNotEqual(SankaColors.activityGlyph("unknown"), "questionmark")
+
+        let noCheckIn = SankaLoadingCopy.memberNoCheckInReason(displayName: "Ana Cruz", lastRecordedISO: nil)
+        XCTAssertEqual(noCheckIn, "Ana's phone hasn't checked in yet.")
+        let timedCheckIn = SankaLoadingCopy.memberNoCheckInReason(displayName: "Ana Cruz", lastRecordedISO: "2026-12-26T09:12:00Z")
+        XCTAssertTrue(timedCheckIn.hasPrefix("Ana's phone hasn't checked in since "))
+
+        let staleLoc = LiveLocationDto(
+            latitude: 14.6, longitude: 121.0, accuracyM: 5, altitudeM: 0, speedMPS: 0, headingDeg: 0,
+            activityType: "walking", activityConfidence: "high", recordedAt: "2026-12-26T09:12:00Z"
+        )
+        XCTAssertTrue(SankaFormatting.unknownActivityReason(displayName: "Ana Cruz", location: staleLoc, now: now).contains("5 min ago"))
+    }
 }

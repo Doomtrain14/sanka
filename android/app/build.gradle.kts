@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -37,7 +39,9 @@ android {
         val cloudUrl = (project.findProperty("SANKA_CLOUD_URL") as? String)
             ?: System.getenv("SANKA_CLOUD_URL")
             ?: "https://api.sanka.app"
+        val cloudHost = runCatching { URI(cloudUrl).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "api.sanka.app"
         buildConfigField("String", "SANKA_CLOUD_URL", "\"$cloudUrl\"")
+        manifestPlaceholders["sankaCloudHost"] = cloudHost
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true

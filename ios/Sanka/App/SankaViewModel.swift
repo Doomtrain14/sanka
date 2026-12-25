@@ -8,7 +8,7 @@ enum SankaTab: String, CaseIterable, Identifiable {
     case map = "Map"
     case groups = "Groups"
     case inbox = "Inbox"
-    case bubbles = "Bubbles"
+    case bubbles = "Places"
     case admin = "Admin"
     case settings = "Settings"
 
@@ -107,6 +107,10 @@ final class SankaViewModel: ObservableObject {
     @Published var accentColorHex: String
     @Published var showSetupWizard: Bool
     @Published var setupWizardInitialStep: Int = 0
+    @Published var showAlwaysLocationPrompt: Bool = false
+    @Published var alwaysLocationPromptGroupName: String? = nil
+    @Published var showPlaceAlertNotificationPrompt: Bool = false
+    @Published var placeAlertNotificationPlaceName: String = ""
     @Published var activeTab: SankaTab = .map
     @Published var isLoading: Bool = false
     @Published var errorMessage: String?
@@ -154,6 +158,10 @@ final class SankaViewModel: ObservableObject {
         }
     }
     @Published var liveMembers: [GroupMemberLiveDto] = []
+    @Published var isLoadingGroupLive: Bool = false
+    @Published var groupLiveError: String? = nil
+    @Published var timedOutMemberChecks: Set<String> = []
+    @Published var managingGroupDetailError: String? = nil
     @Published var checkingMembers: [String: MemberCheck] = [:]
     var lastAutoCheckAt: [String: Date] = [:]
     private var liveRead = 0
@@ -306,7 +314,8 @@ final class SankaViewModel: ObservableObject {
         self.isAuthenticated = savedUser != nil && (hasValidTokens || store.isKeychainTemporarilyUnavailable)
         self.themeMode = store.themeMode
         self.accentColorHex = store.accentColorHex
-        self.showSetupWizard = !store.setupWizardCompleted
+        // Users land directly on the Map first; Theme & Quick Tour remain available in Settings.
+        self.showSetupWizard = false
         SankaColors.activeAccentHex = store.accentColorHex
         self.trackingEnabled = store.trackingEnabled
         self.highPrecision = store.highPrecisionTracking
@@ -528,18 +537,23 @@ final class SankaViewModel: ObservableObject {
     }
 
     func handleDeepLink(_ url: URL) {
-        if url.scheme == "sanka" && url.host == "join" {
+        let isJoin = (url.scheme == "sanka" && url.host == "join") ||
+            ((url.scheme == "http" || url.scheme == "https") && url.path.hasPrefix("/join/"))
+        if isJoin {
             if isAuthenticated {
                 activeTab = .groups
                 Task { await joinGroupFromScan(url.absoluteString) }
             } else {
-                bannerMessage = "Sign in first, then scan the group QR code again"
+                bannerMessage = "Sign in first, then open or scan the group code again"
             }
             return
         }
-        let token = SankaFormatting.extractInviteToken(url.absoluteString)
-        if !token.isEmpty {
-            pendingInviteToken = token
+        let isInvite = (url.scheme == "sanka" && url.host == "invite") || url.path.contains("/invite/")
+        if isInvite {
+            let token = SankaFormatting.extractInviteToken(url.absoluteString)
+            if !token.isEmpty {
+                pendingInviteToken = token
+            }
         }
         var serverFromLink: String? = nil
         if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -620,7 +634,7 @@ final class SankaViewModel: ObservableObject {
     }
 
     func openSetupWizard(startAtTour: Bool = false) {
-        setupWizardInitialStep = startAtTour ? 2 : 0
+        setupWizardInitialStep = startAtTour ? 1 : 0
         showSetupWizard = true
     }
 
@@ -629,32 +643,68 @@ final class SankaViewModel: ObservableObject {
         showSetupWizard = false
         setupWizardInitialStep = 0
         syncLocationAuthState()
-        if (locationAuthStatus == .authorizedAlways || locationAuthStatus == .authorizedWhenInUse) && !trackingEnabled {
-            setTrackingEnabled(true)
-        }
         SankaNotificationManager.shared.registerIfAuthorized()
     }
 
-    func requestLocationFromWizard() {
+    /// Prompts for "While Using" location only the first time the user lands on the Map.
+    func promptWhenInUseOnMapIfNeeded() {
+        guard isAuthenticated, !showSetupWizard else { return }
         syncLocationAuthState()
-        switch locationAuthStatus {
-        case .notDetermined:
+        guard locationAuthStatus == .notDetermined, !store.askedMapWhenInUse else { return }
+        store.askedMapWhenInUse = true
+        locationTracker.requestWhenInUseAccess()
+    }
+
+    /// Starts live sharing; if "Always" access isn't granted yet, explains what will be missed first.
+    func requestStartSharing(groupName: String? = nil) {
+        syncLocationAuthState()
+        if locationAuthStatus == .authorizedAlways {
             setTrackingEnabled(true)
-        case .authorizedWhenInUse:
-            if !trackingEnabled {
-                setTrackingEnabled(true)
-            }
-            requestAlwaysOrOpenSettings()
-        case .denied, .restricted:
-            if let url = URL(string: UIApplication.openSettingsURLString) {
-                UIApplication.shared.open(url)
-            }
-        case .authorizedAlways:
-            if !trackingEnabled {
-                setTrackingEnabled(true)
-            }
-        @unknown default:
+            return
+        }
+        alwaysLocationPromptGroupName = groupName
+        showAlwaysLocationPrompt = true
+    }
+
+    func confirmAlwaysLocationPrompt() {
+        showAlwaysLocationPrompt = false
+        alwaysLocationPromptGroupName = nil
+        setTrackingEnabled(true)
+        requestAlwaysOrOpenSettings()
+    }
+
+    func dismissAlwaysLocationPrompt() {
+        showAlwaysLocationPrompt = false
+        alwaysLocationPromptGroupName = nil
+        syncLocationAuthState()
+        if locationAuthStatus == .authorizedWhenInUse && !trackingEnabled {
             setTrackingEnabled(true)
+        }
+    }
+
+    func confirmPlaceAlertNotificationPrompt() {
+        store.askedPlaceAlertNotifications = true
+        showPlaceAlertNotificationPrompt = false
+        SankaNotificationManager.shared.requestAuthorization()
+    }
+
+    func dismissPlaceAlertNotificationPrompt() {
+        store.askedPlaceAlertNotifications = true
+        showPlaceAlertNotificationPrompt = false
+    }
+
+    private func maybePromptNotificationsForPlaceAlert(placeName: String) {
+        guard !store.askedPlaceAlertNotifications else { return }
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if settings.authorizationStatus == .notDetermined {
+                    self.placeAlertNotificationPlaceName = placeName
+                    self.showPlaceAlertNotificationPrompt = true
+                } else {
+                    self.store.askedPlaceAlertNotifications = true
+                }
+            }
         }
     }
 
@@ -830,13 +880,10 @@ final class SankaViewModel: ObservableObject {
         ownDevice = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
         serverInitialized = true
         setupWizardInitialStep = 0
-        showSetupWizard = !store.setupWizardCompleted
+        // Get users to the map first; ask for permissions contextually when they use features.
+        showSetupWizard = false
         ws.connect(baseURL: store.serverURL)
-        if store.setupWizardCompleted {
-            SankaNotificationManager.shared.requestAuthorization()
-        } else {
-            SankaNotificationManager.shared.registerIfAuthorized()
-        }
+        SankaNotificationManager.shared.registerIfAuthorized()
         UIApplication.shared.registerForRemoteNotifications()
         if let token = pendingAPNsToken {
             uploadAPNsToken(token)
@@ -1043,7 +1090,7 @@ final class SankaViewModel: ObservableObject {
         do {
             let ent: EntitlementsDto = try await api.request("PUT", path: "/api/v1/billing/circle-pass/group", body: Req(group_id: groupId))
             entitlements = ent
-            bannerMessage = "Circle Pass applied to group!"
+            bannerMessage = "Family plan (Circle Pass) applied to group!"
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1299,7 +1346,7 @@ final class SankaViewModel: ObservableObject {
             let updated: UserDto = try await api.request("PATCH", path: "/api/v1/me/sharing", body: Req(global_sharing_enabled: enabled, pause_minutes: pauseMinutes))
             store.saveUser(updated)
             currentUser = updated
-            bannerMessage = enabled ? (pauseMinutes ?? 0 > 0 ? "Sharing paused" : "Location sharing active") : "Ghost Mode enabled"
+            bannerMessage = enabled ? (pauseMinutes ?? 0 > 0 ? "Sharing paused" : "Location sharing active") : "Location sharing paused"
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1342,6 +1389,10 @@ final class SankaViewModel: ObservableObject {
     func selectGroup(_ gid: String) {
         let changed = selectedGroupId != gid
         selectedGroupId = gid
+        if changed {
+            timedOutMemberChecks = []
+            groupLiveError = nil
+        }
         closeMemberHistory()
         if !changed || activeTab != .map { Task { await loadGroupLive(gid) } }
     }
@@ -1350,11 +1401,17 @@ final class SankaViewModel: ObservableObject {
         guard selectedGroupId == gid, let userID = currentUser?.id else { return }
         liveRead += 1
         let read = liveRead
+        if liveMembers.isEmpty {
+            isLoadingGroupLive = true
+            groupLiveError = nil
+        }
         do {
             let res: GroupLiveResponse = try await api.request("GET", path: "/api/v1/groups/\(gid)/live")
             guard !Task.isCancelled, selectedGroupId == gid, currentUser?.id == userID, res.groupId == gid else { return }
             if read > appliedLiveRead {
                 appliedLiveRead = read
+                isLoadingGroupLive = false
+                groupLiveError = nil
                 liveMembers = res.members
                 updateMemberChecks()
                 if let open = historyMember, open.sharingVisible, !res.members.contains(where: { $0.userId == open.userId && $0.sharingVisible }) {
@@ -1369,12 +1426,17 @@ final class SankaViewModel: ObservableObject {
             }
         } catch {
             guard !Task.isCancelled, selectedGroupId == gid, currentUser?.id == userID, read > appliedLiveRead else { return }
+            isLoadingGroupLive = false
             if case SankaAPIError.serverError(403, _) = error {
                 appliedLiveRead = read
                 liveMembers = []
                 closeMemberHistory()
                 checkingMembers = [:]
+                timedOutMemberChecks = []
                 return
+            }
+            if liveMembers.isEmpty {
+                groupLiveError = "Could not load your group's locations. Check your connection and try again."
             }
             if trigger != nil { errorMessage = "Could not refresh the group map." }
             NSLog("Group map refresh failed.")
@@ -1422,10 +1484,14 @@ final class SankaViewModel: ObservableObject {
 
     func toggleGroupSharing(groupId: String, enabled: Bool) async {
         struct Req: Encodable { let sharing_enabled: Bool }
+        let groupName = groups.first(where: { $0.id == groupId })?.name
         do {
             try await api.requestVoid("PATCH", path: "/api/v1/groups/\(groupId)/my-settings", body: Req(sharing_enabled: enabled))
             await loadGroups()
             bannerMessage = enabled ? "Sharing enabled for group" : "Sharing paused for group"
+            if enabled {
+                requestStartSharing(groupName: groupName)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1461,12 +1527,16 @@ final class SankaViewModel: ObservableObject {
 
     func respondGroupInvite(id: String, accept: Bool, sharingEnabled: Bool) async {
         struct Req: Encodable { let accept: Bool; let sharing_enabled: Bool }
+        let groupName = incomingGroupInvites.first(where: { $0.id == id })?.groupName
         do {
             try await api.requestVoid("POST", path: "/api/v1/group-invites/\(id)/respond", body: Req(accept: accept, sharing_enabled: sharingEnabled))
             inbox.resolveInviteNotification(inviteId: id, status: accept ? "accepted" : "declined")
             await loadIncomingGroupInvites()
             await loadGroups()
             bannerMessage = accept ? "Joined private group" : "Invitation declined"
+            if accept && sharingEnabled {
+                requestStartSharing(groupName: groupName)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1501,10 +1571,13 @@ final class SankaViewModel: ObservableObject {
     }
 
     func loadGroupDetail(_ groupId: String) async {
+        managingGroupDetailError = nil
         do {
             let detail: GroupDetailDto = try await api.request("GET", path: "/api/v1/groups/\(groupId)")
             managingGroupDetail = detail
+            managingGroupDetailError = nil
         } catch {
+            managingGroupDetailError = error.localizedDescription
             errorMessage = error.localizedDescription
         }
     }
@@ -1900,7 +1973,7 @@ final class SankaViewModel: ObservableObject {
     func saveBubbleDraft() async {
         let name = bubbleDraft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
-            errorMessage = "Please give your bubble a name"
+            errorMessage = "Please give your place alert a name"
             return
         }
         do {
@@ -1935,7 +2008,7 @@ final class SankaViewModel: ObservableObject {
                     bubbles.insert(updated, at: 0)
                 }
                 persistBubblesCache(bubbles)
-                bannerMessage = "Bubble '\(updated.name)' updated"
+                bannerMessage = "Place alert '\(updated.name)' updated"
             } else {
                 struct CreateReq: Encodable {
                     let scope: String; let group_id: String?; let name, icon, color: String
@@ -1960,7 +2033,8 @@ final class SankaViewModel: ObservableObject {
                 bubbleDraft = BubbleDraft(active: false)
                 bubbles.insert(created, at: 0)
                 persistBubblesCache(bubbles)
-                bannerMessage = "Bubble '\(created.name)' created"
+                bannerMessage = "Place alert '\(created.name)' created"
+                maybePromptNotificationsForPlaceAlert(placeName: created.name)
             }
         } catch SankaAPIError.upgradeRequired(let msg) {
             errorMessage = msg
