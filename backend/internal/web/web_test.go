@@ -1,6 +1,8 @@
 package web
 
 import (
+	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -158,6 +160,112 @@ func TestLandingPage(t *testing.T) {
 		}
 		if strings.Count(body, `aria-disabled="true"`) != 2 {
 			t.Errorf("expected both store buttons disabled when URLs are invalid")
+		}
+	})
+}
+
+func TestFavicon(t *testing.T) {
+	r := chi.NewRouter()
+	RegisterRoutes(r, Options{})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for /favicon.ico, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/x-icon" {
+		t.Errorf("expected image/x-icon Content-Type, got %q", ct)
+	}
+	if !bytes.HasPrefix(rec.Body.Bytes(), []byte{0x00, 0x00, 0x01, 0x00}) {
+		t.Errorf("favicon.ico does not have a valid ICO header")
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag header for /favicon.ico")
+	}
+	cond := httptest.NewRequest(http.MethodGet, "/favicon.ico", nil)
+	cond.Header.Set("If-None-Match", etag)
+	reval := httptest.NewRecorder()
+	r.ServeHTTP(reval, cond)
+	if reval.Code != http.StatusNotModified {
+		t.Errorf("expected 304 Not Modified for /favicon.ico, got %d", reval.Code)
+	}
+
+	headRec := httptest.NewRecorder()
+	r.ServeHTTP(headRec, httptest.NewRequest(http.MethodHead, "/favicon.ico", nil))
+	if headRec.Code != http.StatusOK || headRec.Body.Len() != 0 {
+		t.Errorf("expected empty 200 OK for HEAD /favicon.ico, got %d (%d bytes)", headRec.Code, headRec.Body.Len())
+	}
+}
+
+func TestInviteLinkPreview(t *testing.T) {
+	r := chi.NewRouter()
+	RegisterRoutes(r, Options{
+		AppStoreURL: "https://testflight.apple.com/join/2hNzeQCY",
+		LookupInvite: func(_ context.Context, token string) InviteMeta {
+			if token == "valid-tok" {
+				return InviteMeta{Valid: true, InvitedBy: "Ana", Label: "Weekend Crew"}
+			}
+			return InviteMeta{Valid: false}
+		},
+	})
+
+	t.Run("valid invite personalizes og and twitter preview tags", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "https://sanka.example/invite/valid-tok", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-Host", "sanka.example")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{
+			`<title>Ana invited you to Sanka</title>`,
+			`property="og:title" content="Ana invited you to Sanka"`,
+			`name="twitter:title" content="Ana invited you to Sanka"`,
+			`property="og:description" content="Invitation: Weekend Crew`,
+			`property="og:url" content="https://sanka.example/invite/valid-tok"`,
+			`property="og:image" content="https://sanka.example/static/og-image.png?v=`,
+			`property="og:image:width" content="1200"`,
+			`property="og:image:height" content="630"`,
+			`name="twitter:card" content="summary_large_image"`,
+			`name="twitter:image" content="https://sanka.example/static/og-image.png?v=`,
+			`href="/favicon.ico?v=`,
+			`href="sanka://open?server=https%3A%2F%2Fsanka.example"`,
+			`href="https://testflight.apple.com/join/2hNzeQCY"`,
+			"Ask the person who invited you for a new link.",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("invite page missing link preview markup %q", want)
+			}
+		}
+		for _, forbid := range []string{"Ask the server admin", "Copy server URL", "using this server URL"} {
+			if strings.Contains(body, forbid) {
+				t.Errorf("invite page should not contain %q", forbid)
+			}
+		}
+
+		ogRec := httptest.NewRecorder()
+		r.ServeHTTP(ogRec, httptest.NewRequest(http.MethodGet, "/static/og-image.png", nil))
+		if ogRec.Code != http.StatusOK || ogRec.Body.Len() == 0 {
+			t.Fatalf("expected non-empty /static/og-image.png, got %d (%d bytes)", ogRec.Code, ogRec.Body.Len())
+		}
+		if ct := ogRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/png") {
+			t.Errorf("expected image/png for /static/og-image.png, got %q", ct)
+		}
+	})
+
+	t.Run("invalid invite uses generic fallback without leaking inviter", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "https://sanka.example/invite/expired-tok", nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		body := rec.Body.String()
+		if !strings.Contains(body, `property="og:title" content="You&#39;re invited to Sanka"`) {
+			t.Errorf("expected fallback og:title for invalid invite")
+		}
+		if strings.Contains(body, "Ana") {
+			t.Errorf("invalid invite leaked inviter name")
 		}
 	})
 }

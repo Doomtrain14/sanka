@@ -102,6 +102,26 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 		"label": "Bob", "ttl_hours": 24, "max_uses": 1,
 	}, http.StatusCreated, &invBob)
 
+	// Verify valid invite link serves personalized Open Graph / Twitter preview tags and real favicon.ico
+	preInviteResp, err := ts.Client().Get(ts.URL + "/invite/" + invAlice.Token)
+	if err != nil || preInviteResp.StatusCode != http.StatusOK {
+		t.Fatalf("pre-registration web invite page failed: err=%v", err)
+	}
+	preInviteBytes, _ := io.ReadAll(preInviteResp.Body)
+	preInviteResp.Body.Close()
+	preInviteHTML := string(preInviteBytes)
+	if !strings.Contains(preInviteHTML, `property="og:title" content="Admin User invited you to Sanka"`) ||
+		!strings.Contains(preInviteHTML, `/static/og-image.png?v=`) ||
+		!strings.Contains(preInviteHTML, `name="twitter:card" content="summary_large_image"`) {
+		t.Fatalf("valid invite page missing personalized link preview tags")
+	}
+
+	favResp, err := ts.Client().Get(ts.URL + "/favicon.ico")
+	if err != nil || favResp.StatusCode != http.StatusOK || favResp.Header.Get("Content-Type") != "image/x-icon" {
+		t.Fatalf("GET /favicon.ico failed: err=%v resp=%v", err, favResp)
+	}
+	favResp.Body.Close()
+
 	// 5. Alice & Bob register via full invite URL and unhyphenated short code (both must work cleanly)
 	var alicePair, bobPair auth.TokenPair
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/auth/register-invite", "", map[string]any{

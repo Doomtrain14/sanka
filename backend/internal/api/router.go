@@ -139,6 +139,20 @@ func (s *Server) Router() http.Handler {
 		SupportEmail: s.opts.SupportEmail,
 		AppStoreURL:  s.opts.AppStoreURL,
 		PlayStoreURL: s.opts.PlayStoreURL,
+		LookupInvite: func(ctx context.Context, token string) web.InviteMeta {
+			if s.auth == nil {
+				return web.InviteMeta{}
+			}
+			preview, err := s.auth.PreviewInvite(ctx, token)
+			if err != nil || preview == nil || !preview.Valid {
+				return web.InviteMeta{}
+			}
+			return web.InviteMeta{
+				Valid:     true,
+				InvitedBy: preview.InvitedBy,
+				Label:     preview.Label,
+			}
+		},
 	})
 
 	authLimiter := newRateLimiter(s.rdb, "auth", 30, time.Minute)

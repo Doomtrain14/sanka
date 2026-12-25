@@ -128,6 +128,7 @@ type Invite struct {
 type InvitePreview struct {
 	Valid     bool      `json:"valid"`
 	Label     string    `json:"label,omitempty"`
+	InvitedBy string    `json:"invited_by,omitempty"`
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 	Remaining int       `json:"remaining_uses,omitempty"`
 }
@@ -445,15 +446,16 @@ func (s *Service) PreviewInvite(ctx context.Context, tokenOrCode string) (*Invit
 	}
 	tokenHash := HashOpaqueToken(token)
 
-	var label string
+	var label, invitedBy string
 	var maxUses, useCount int
 	var expiresAt time.Time
 	var revokedAt *time.Time
 	err := s.pool.QueryRow(ctx, `
-		SELECT label, max_uses, use_count, expires_at, revoked_at
-		FROM user_invites
-		WHERE token_hash = $1 OR short_code = $2
-	`, tokenHash, shortCode).Scan(&label, &maxUses, &useCount, &expiresAt, &revokedAt)
+		SELECT i.label, COALESCE(u.display_name, ''), i.max_uses, i.use_count, i.expires_at, i.revoked_at
+		FROM user_invites i
+		LEFT JOIN users u ON u.id = i.created_by_admin_id
+		WHERE i.token_hash = $1 OR i.short_code = $2
+	`, tokenHash, shortCode).Scan(&label, &invitedBy, &maxUses, &useCount, &expiresAt, &revokedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &InvitePreview{Valid: false}, nil
 	}
@@ -466,6 +468,7 @@ func (s *Service) PreviewInvite(ctx context.Context, tokenOrCode string) (*Invit
 	return &InvitePreview{
 		Valid:     true,
 		Label:     label,
+		InvitedBy: strings.TrimSpace(invitedBy),
 		ExpiresAt: expiresAt,
 		Remaining: maxUses - useCount,
 	}, nil

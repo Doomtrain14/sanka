@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -28,6 +29,7 @@ var (
 	assetVersion  string
 	staticETags   map[string]string
 	renderedAdmin []byte
+	faviconICO    []byte
 )
 
 func init() {
@@ -57,12 +59,20 @@ func init() {
 	total := overall.Sum(nil)
 	assetVersion = hex.EncodeToString(total[:6])
 	renderedAdmin = bytes.ReplaceAll(rawAdminHTML, []byte("__ASSET_VER__"), []byte(assetVersion))
+	faviconICO, _ = assets.ReadFile("static/favicon.ico")
+}
+
+type InviteMeta struct {
+	Valid     bool
+	InvitedBy string
+	Label     string
 }
 
 type Options struct {
 	SupportEmail string
 	AppStoreURL  string
 	PlayStoreURL string
+	LookupInvite func(ctx context.Context, token string) InviteMeta
 }
 
 type landingPageData struct {
@@ -71,12 +81,22 @@ type landingPageData struct {
 	AppStoreIsTestFlight bool
 	PlayStoreURL         string
 	SupportEmail         string
+	PageURL              string
+	OGImageURL           string
 }
 
 type invitePageData struct {
-	Token    string
-	DeepLink template.URL
-	AssetVer string
+	Token                string
+	DeepLink             template.URL
+	OpenAppLink          template.URL
+	AssetVer             string
+	AppStoreURL          string
+	AppStoreIsTestFlight bool
+	PlayStoreURL         string
+	OGTitle              string
+	OGDescription        string
+	PageURL              string
+	OGImageURL           string
 }
 
 type legalPageData struct {
@@ -104,6 +124,41 @@ func isTestFlightURL(raw string) bool {
 		return false
 	}
 	return strings.EqualFold(u.Hostname(), "testflight.apple.com")
+}
+
+func requestOrigin(req *http.Request) string {
+	host := strings.TrimSpace(strings.Split(req.Header.Get("X-Forwarded-Host"), ",")[0])
+	if host == "" {
+		host = strings.TrimSpace(req.Host)
+	}
+	if host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(strings.TrimSpace(strings.Split(req.Header.Get("X-Forwarded-Proto"), ",")[0]))
+	if scheme != "http" && scheme != "https" {
+		if req.TLS != nil || !strings.Contains(host, ":") {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	return scheme + "://" + host
+}
+
+func invitePreviewCopy(meta InviteMeta) (title, description string) {
+	inviter := strings.TrimSpace(meta.InvitedBy)
+	label := strings.TrimSpace(meta.Label)
+	if meta.Valid && inviter != "" {
+		title = inviter + " invited you to Sanka"
+	} else {
+		title = "You're invited to Sanka"
+	}
+	if meta.Valid && label != "" {
+		description = "Invitation: " + label + " — Join Sanka for private, consent-based location sharing with live maps, journey replay, and smart Bubbles."
+	} else {
+		description = "Join Sanka for private, consent-based location sharing with live maps, journey replay, smart Bubbles, and zero-trust privacy."
+	}
+	return title, description
 }
 
 func RegisterRoutes(r chi.Router, opts Options) {
@@ -136,6 +191,35 @@ func RegisterRoutes(r chi.Router, opts Options) {
 		}))
 	}
 
+	serveFavicon := func(w http.ResponseWriter, req *http.Request) {
+		if len(faviconICO) == 0 {
+			http.NotFound(w, req)
+			return
+		}
+		w.Header().Set("Content-Type", "image/x-icon")
+		if etag, ok := staticETags["/favicon.ico"]; ok {
+			w.Header().Set("ETag", etag)
+			if req.URL.Query().Get("v") == assetVersion {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "public, max-age=86400")
+			}
+			if req.Header.Get("If-None-Match") == etag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+		}
+		if req.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_, _ = w.Write(faviconICO)
+	}
+	r.Get("/favicon.ico", serveFavicon)
+	r.Head("/favicon.ico", serveFavicon)
+
 	renderLegal := func(page, title string) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -158,6 +242,9 @@ func RegisterRoutes(r chi.Router, opts Options) {
 		_, _ = w.Write(renderedAdmin)
 	}
 	r.Get("/", func(w http.ResponseWriter, req *http.Request) {
+		origin := requestOrigin(req)
+		pageURL := origin + "/"
+		ogImageURL := origin + "/static/og-image.png?v=" + assetVersion
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = landingTmpl.Execute(w, landingPageData{
@@ -166,6 +253,8 @@ func RegisterRoutes(r chi.Router, opts Options) {
 			AppStoreIsTestFlight: isTestFlightURL(appStoreURL),
 			PlayStoreURL:         playStoreURL,
 			SupportEmail:         supportEmail,
+			PageURL:              pageURL,
+			OGImageURL:           ogImageURL,
 		})
 	})
 	r.Get("/admin", renderAdmin)
@@ -173,27 +262,31 @@ func RegisterRoutes(r chi.Router, opts Options) {
 
 	r.Get("/invite/{token}", func(w http.ResponseWriter, req *http.Request) {
 		token := strings.TrimSpace(chi.URLParam(req, "token"))
-		host := strings.TrimSpace(req.Header.Get("X-Forwarded-Host"))
-		if host == "" {
-			host = strings.TrimSpace(req.Host)
-		}
-		scheme := strings.ToLower(strings.TrimSpace(strings.Split(req.Header.Get("X-Forwarded-Proto"), ",")[0]))
-		if scheme != "http" && scheme != "https" {
-			if req.TLS != nil || !strings.Contains(host, ":") {
-				scheme = "https"
-			} else {
-				scheme = "http"
-			}
-		}
-		serverURL := scheme + "://" + host
+		serverURL := requestOrigin(req)
 		deepLink := "sanka://invite/" + url.PathEscape(token) + "?server=" + url.QueryEscape(serverURL)
+		openAppLink := "sanka://open?server=" + url.QueryEscape(serverURL)
+		var meta InviteMeta
+		if opts.LookupInvite != nil {
+			meta = opts.LookupInvite(req.Context(), token)
+		}
+		ogTitle, ogDesc := invitePreviewCopy(meta)
+		pageURL := serverURL + "/invite/" + url.PathEscape(token)
+		ogImageURL := serverURL + "/static/og-image.png?v=" + assetVersion
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = inviteTmpl.Execute(w, invitePageData{
-			Token:    token,
-			DeepLink: template.URL(deepLink),
-			AssetVer: assetVersion,
+			Token:                token,
+			DeepLink:             template.URL(deepLink),
+			OpenAppLink:          template.URL(openAppLink),
+			AssetVer:             assetVersion,
+			AppStoreURL:          appStoreURL,
+			AppStoreIsTestFlight: isTestFlightURL(appStoreURL),
+			PlayStoreURL:         playStoreURL,
+			OGTitle:              ogTitle,
+			OGDescription:        ogDesc,
+			PageURL:              pageURL,
+			OGImageURL:           ogImageURL,
 		})
 	})
 }

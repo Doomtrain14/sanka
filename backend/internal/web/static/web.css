@@ -290,7 +290,7 @@ button svg, .btn svg { width: 16px; height: 16px; flex: none; }
   }
   .btn-primary:active:not(:disabled), .btn-danger-solid:active:not(:disabled) { transform: scale(.975); }
   .wordmark:hover img, .brand-pin-hero:hover img { animation: pinHop .5s cubic-bezier(.34, 1.56, .64, 1) forwards; }
-  a:not(.btn):hover { text-decoration: underline; }
+  a:not(.btn, .store-btn, .wordmark):hover { text-decoration: underline; }
 }
 .error-banner { font-weight: 550; font-size: .84rem; }
 .hidden, [hidden] { display: none !important; }
@@ -504,15 +504,123 @@ select.appearance:focus, .select-btn.appearance:focus-visible, .select-btn.appea
   color: var(--muted);
 }
 .auth-note svg { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--brand); }
-.server-url {
-  padding: 9px 12px;
-  background: var(--elevated);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  font-size: .84rem;
-  user-select: all;
-}
 .success { color: var(--ok); font-weight: 600; font-size: .85rem; }
+
+/* Shared App Store / TestFlight & Google Play badges */
+.store-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+}
+.store-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 54px;
+  min-width: 174px;
+  padding: 9px 18px 9px 15px;
+  border-radius: 13px;
+  text-decoration: none;
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1), box-shadow .18s ease, border-color .18s ease, background-color .18s ease, opacity .18s ease;
+}
+.store-btn, .store-btn:hover, .store-btn:focus-visible { text-decoration: none; }
+.store-btn-active {
+  background: linear-gradient(180deg, #1b273d 0%, #0b1322 100%);
+  color: #f8fafc;
+  border: 1px solid rgb(255 255 255 / 14%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%), 0 10px 24px -10px rgb(10 22 48 / 46%), 0 2px 6px rgb(10 22 48 / 18%);
+}
+[data-theme="dark"] .store-btn-active {
+  background: linear-gradient(180deg, #ffffff 0%, #e8f0fc 100%);
+  color: #0b1322;
+  border-color: rgb(255 255 255 / 92%);
+  box-shadow: inset 0 1px 0 #ffffff, 0 14px 32px -10px rgb(0 4 14 / 78%), 0 2px 8px rgb(0 4 14 / 36%);
+}
+.store-btn-soon {
+  color: var(--text);
+  border: 1px dashed var(--outline);
+  border-radius: 13px;
+  cursor: default;
+  opacity: .84;
+}
+.store-btn-soon .store-icon { opacity: .66; }
+.store-btn-soon .store-kicker { color: var(--muted); }
+@media (hover: hover) {
+  .store-btn-active:hover {
+    background: linear-gradient(180deg, #243554 0%, #101c33 100%);
+    transform: translateY(-2px);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 26%), 0 16px 32px -12px rgb(15 35 72 / 58%), 0 4px 10px rgb(15 35 72 / 24%);
+    border-color: rgb(96 165 250 / 52%);
+  }
+  [data-theme="dark"] .store-btn-active:hover {
+    background: linear-gradient(180deg, #ffffff 0%, #f4f8ff 100%);
+    box-shadow: inset 0 1px 0 #ffffff, 0 18px 36px -10px rgb(0 4 14 / 86%), 0 0 0 2px rgb(96 165 250 / 38%);
+    border-color: #ffffff;
+  }
+  .store-btn-soon:hover {
+    opacity: .96;
+    border-color: var(--brand);
+    transform: translateY(-1px);
+  }
+}
+.store-btn-active:active { transform: scale(.98); }
+.store-icon {
+  width: 23px;
+  height: 23px;
+  flex: none;
+}
+.store-icon-play {
+  width: 21px;
+  height: 21px;
+}
+.store-text {
+  display: grid;
+  line-height: 1.12;
+  text-align: left;
+}
+.store-kicker {
+  font-size: .68rem;
+  font-weight: 520;
+  letter-spacing: .01em;
+  opacity: .82;
+}
+.store-name {
+  font-size: 1.02rem;
+  font-weight: 680;
+  letter-spacing: -.02em;
+}
+.download-section {
+  display: grid;
+  gap: 10px;
+}
+.download-label {
+  font-size: .8rem;
+  font-weight: 560;
+  color: var(--muted);
+}
+.store-badges-compact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 0;
+}
+.store-badges-compact .store-btn {
+  min-width: 0;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 11px;
+  gap: 8px;
+  justify-content: center;
+  border-radius: 11px;
+}
+.store-badges-compact .store-icon { width: 19px; height: 19px; }
+.store-badges-compact .store-icon-play { width: 18px; height: 18px; }
+.store-badges-compact .store-kicker { font-size: .64rem; }
+.store-badges-compact .store-name { font-size: .88rem; }
+@media (max-width: 380px) {
+  .store-badges-compact { grid-template-columns: 1fr; }
+}
 .public-nav {
   display: flex;
   flex-wrap: wrap;
