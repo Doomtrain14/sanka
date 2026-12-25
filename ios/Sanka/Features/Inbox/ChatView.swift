@@ -495,7 +495,7 @@ struct ChatView: View {
                                 retryKey: threadId,
                                 onRetry: {
                                     vm.resumeRealtime()
-                                    inbox.openConversation(threadId)
+                                    Task { await inbox.openConversation(threadId) }
                                 }
                             )
                         } else {
@@ -696,7 +696,7 @@ struct ChatView: View {
                     } else if !inbox.connected {
                         StagedConnectionSubtitle {
                             vm.resumeRealtime()
-                            inbox.openConversation(threadId)
+                            Task { await inbox.openConversation(threadId) }
                         }
                     } else if let thread {
                         Text(thread.isGroup ? "Group chat" : "@\(thread.peer.username)").foregroundStyle(SankaColors.muted)
