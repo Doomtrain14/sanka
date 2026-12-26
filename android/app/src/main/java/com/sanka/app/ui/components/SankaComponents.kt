@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -140,9 +141,9 @@ fun SankaPrimaryButton(
         onClick = onClick,
         enabled = enabled && !loading,
         interactionSource = interaction,
-        modifier = modifier.height(44.dp).scale(scale),
+        modifier = modifier.heightIn(min = 44.dp).scale(scale),
         shape = RoundedCornerShape(10.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -163,7 +164,7 @@ fun SankaPrimaryButton(
                     Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -190,9 +191,9 @@ fun SankaSecondaryButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interaction,
-        modifier = modifier.height(44.dp).scale(scale),
+        modifier = modifier.heightIn(min = 44.dp).scale(scale),
         shape = RoundedCornerShape(10.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -207,7 +208,7 @@ fun SankaSecondaryButton(
                 Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+            Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

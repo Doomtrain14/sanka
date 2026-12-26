@@ -6,10 +6,13 @@ import android.location.Geocoder
 import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Battery0Bar
 import androidx.compose.material.icons.rounded.Battery4Bar
@@ -137,21 +140,23 @@ fun rememberMemberPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>): M
 }
 
 /** Right-aligned "Walking · in Makati" / "Stationary · at Home" label for a member. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, modifier: Modifier = Modifier, compact: Boolean = false) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val allowWrap = LocalDensity.current.fontScale >= 1.25f
     var showUnknownReason by remember { mutableStateOf(false) }
     if (!member.sharingVisible) {
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = SankaColors.GhostViolet, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Sharing paused", color = SankaColors.GhostViolet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text("Sharing paused", style = MaterialTheme.typography.bodySmall, color = SankaColors.GhostViolet, fontWeight = FontWeight.SemiBold, maxLines = if (allowWrap) 2 else 1)
         }
         return
     }
     val loc = member.location
     if (loc == null) {
-        Text("No location yet", modifier = modifier, color = muted, fontSize = 12.sp, maxLines = 1)
+        Text("No location yet", modifier = modifier, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = if (allowWrap) 2 else 1)
         return
     }
     val place = rememberMemberPlace(member, bubbles)
@@ -159,39 +164,77 @@ fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, mo
     val isUnknown = displayAct == "unknown"
     val color = SankaColors.activityColor(displayAct)
     val activity = activityLabel(displayAct)
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            modifier = if (isUnknown) Modifier.clickable { showUnknownReason = true } else Modifier,
-            verticalAlignment = Alignment.CenterVertically
+    val placePrefix = if (place != null) {
+        when {
+            place.inBubble -> "at "
+            place.establishment && place.inside -> if (loc.activityType == "stationary") "at " else "in "
+            place.establishment -> if (loc.activityType == "stationary" && !place.near) "at " else "near "
+            else -> "in "
+        } + place.label
+    } else null
+
+    if (allowWrap) {
+        FlowRow(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Icon(activityIcon(displayAct), contentDescription = if (isUnknown) "Why activity is unknown" else null, tint = color, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(4.dp))
-            // Compact mode (floating card) keeps only the activity icon when a place is known.
-            if (!compact || place == null) {
-                Text(activity, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            Row(
+                modifier = if (isUnknown) Modifier.clickable { showUnknownReason = true } else Modifier,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(activityIcon(displayAct), contentDescription = if (isUnknown) "Why activity is unknown" else null, tint = color, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                if (!compact || place == null) {
+                    Text(activity, style = MaterialTheme.typography.bodySmall, color = color, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (place != null && placePrefix != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (place.inBubble) {
+                        Icon(Icons.Rounded.Radar, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(3.dp))
+                    }
+                    Text(
+                        placePrefix,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (place.inBubble) MaterialTheme.colorScheme.primary else muted,
+                        fontWeight = if (place.inBubble) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
-        if (place != null) {
-            if (!compact) Text(" · ", color = muted, fontSize = 12.sp, maxLines = 1)
-            if (place.inBubble) {
-                Icon(Icons.Rounded.Radar, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(3.dp))
+    } else {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = if (isUnknown) Modifier.clickable { showUnknownReason = true } else Modifier,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(activityIcon(displayAct), contentDescription = if (isUnknown) "Why activity is unknown" else null, tint = color, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                // Compact mode (floating card) keeps only the activity icon when a place is known.
+                if (!compact || place == null) {
+                    Text(activity, style = MaterialTheme.typography.bodySmall, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                }
             }
-            Text(
-                when {
-                    place.inBubble -> "at "
-                    // Walking around a mall: "in SM Aura"; standing in it: "at SM Aura".
-                    place.establishment && place.inside -> if (loc.activityType == "stationary") "at " else "in "
-                    place.establishment -> if (loc.activityType == "stationary" && !place.near) "at " else "near "
-                    else -> "in "
-                } + place.label,
-                color = if (place.inBubble) MaterialTheme.colorScheme.primary else muted,
-                fontSize = 12.sp,
-                fontWeight = if (place.inBubble) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
+            if (place != null && placePrefix != null) {
+                if (!compact) Text(" · ", style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1)
+                if (place.inBubble) {
+                    Icon(Icons.Rounded.Radar, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
+                    Spacer(Modifier.width(3.dp))
+                }
+                Text(
+                    placePrefix,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (place.inBubble) MaterialTheme.colorScheme.primary else muted,
+                    fontWeight = if (place.inBubble) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
         }
     }
     if (showUnknownReason) {
@@ -219,12 +262,15 @@ fun networkVisual(type: String): NetworkVisual? = when (type.lowercase()) {
     else -> null
 }
 
-/** Left-aligned battery · network · phone line (plain icons, no pill backgrounds). */
+/** Left-aligned battery · network · phone line (wraps gracefully at large system text sizes). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MemberDeviceLine(device: DeviceStatus?, modifier: Modifier = Modifier) {
     if (device == null) return
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val allowWrap = LocalDensity.current.fontScale >= 1.25f
+    val model = shortenDeviceModel(device.deviceModel)
+    val content: @Composable () -> Unit = {
         if (device.batteryLevel >= 0) {
             val bColor = if (device.isCharging) SankaColors.ChargingBlue else SankaColors.batteryColor(device.batteryLevel)
             val bIcon = when {
@@ -233,22 +279,55 @@ fun MemberDeviceLine(device: DeviceStatus?, modifier: Modifier = Modifier) {
                 device.batteryLevel >= 25 -> Icons.Rounded.Battery4Bar
                 else -> Icons.Rounded.Battery0Bar
             }
-            InlineStat(bIcon, "${device.batteryLevel}%", bColor, textColor = muted)
+            InlineStat(bIcon, "${device.batteryLevel}%", bColor, textColor = muted, allowWrap = allowWrap)
         }
-        networkVisual(device.networkType)?.let { InlineStat(it.icon, it.label, muted) }
-        val model = shortenDeviceModel(device.deviceModel)
+        networkVisual(device.networkType)?.let { InlineStat(it.icon, it.label, muted, allowWrap = allowWrap) }
         if (model.isNotBlank()) {
-            InlineStat(Icons.Rounded.PhoneAndroid, model, muted, modifier = Modifier.weight(1f, fill = false))
+            InlineStat(Icons.Rounded.PhoneAndroid, model, muted, allowWrap = allowWrap)
+        }
+    }
+    if (allowWrap) {
+        FlowRow(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            content()
+        }
+    } else {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (device.batteryLevel >= 0) {
+                val bColor = if (device.isCharging) SankaColors.ChargingBlue else SankaColors.batteryColor(device.batteryLevel)
+                val bIcon = when {
+                    device.isCharging -> Icons.Rounded.BatteryChargingFull
+                    device.batteryLevel >= 75 -> Icons.Rounded.BatteryFull
+                    device.batteryLevel >= 25 -> Icons.Rounded.Battery4Bar
+                    else -> Icons.Rounded.Battery0Bar
+                }
+                InlineStat(bIcon, "${device.batteryLevel}%", bColor, textColor = muted, allowWrap = false)
+            }
+            networkVisual(device.networkType)?.let { InlineStat(it.icon, it.label, muted, allowWrap = false) }
+            if (model.isNotBlank()) {
+                InlineStat(Icons.Rounded.PhoneAndroid, model, muted, modifier = Modifier.weight(1f, fill = false), allowWrap = false)
+            }
         }
     }
 }
 
 @Composable
-private fun InlineStat(icon: ImageVector, label: String, tint: Color, modifier: Modifier = Modifier, textColor: Color = tint) {
+private fun InlineStat(icon: ImageVector, label: String, tint: Color, modifier: Modifier = Modifier, textColor: Color = tint, allowWrap: Boolean = false) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
         Spacer(Modifier.width(3.dp))
-        Text(label, color = textColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = textColor,
+            fontWeight = FontWeight.Medium,
+            maxLines = if (allowWrap) 2 else 1,
+            softWrap = allowWrap,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

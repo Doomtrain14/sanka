@@ -177,8 +177,8 @@ struct InboxView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: seg == .chats ? "bubble.left.fill" : "bell.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(seg.rawValue).font(.sanka(14, weight: .semibold))
+                            .font(.footnote.weight(.semibold))
+                        Text(seg.rawValue).font(.sanka(.subheadline, weight: .semibold))
                         if badge > 0 {
                             CountBadge(count: badge)
                                 .transition(.scale.combined(with: .opacity))
@@ -306,7 +306,7 @@ struct InboxView: View {
                 HStack(spacing: 10) {
                     let accent = Color(hex: inv.groupAccentColor ?? "#0D9488")
                     Image(systemName: SankaIconCatalog.groupSymbol(inv.groupIcon ?? "people"))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(accent)
                         .frame(width: 38, height: 38)
                         .background(accent.opacity(0.14), in: Circle())
@@ -549,7 +549,7 @@ struct CountBadge: View {
 
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: 11, weight: .bold))
+            .font(.sanka(.caption2, weight: .bold))
             .foregroundStyle(.white)
             .padding(.horizontal, 6)
             .frame(minWidth: 18, minHeight: 18)
@@ -616,7 +616,7 @@ private struct ChatThreadRow: View {
                                 .lineLimit(1)
                             if thread.muted {
                                 Image(systemName: "bell.slash.fill")
-                                    .font(.system(size: 12))
+                                    .font(.caption)
                                     .foregroundStyle(SankaColors.muted)
                                     .accessibilityLabel("Muted")
                             }
@@ -634,7 +634,8 @@ private struct ChatThreadRow: View {
                             if unread {
                                 CountBadge(count: thread.unreadCount, color: SankaColors.brandPrimary)
                             } else if !thread.canSend {
-                                Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(SankaColors.muted)
+                                Image(systemName: "lock.fill").font(.caption2).foregroundStyle(SankaColors.muted)
+                                    .accessibilityLabel("Read only")
                             }
                         }
                     }
@@ -652,7 +653,7 @@ private struct ChatThreadRow: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SankaColors.muted)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
@@ -799,7 +800,7 @@ private struct NotificationRow: View {
                     Rectangle().fill(lastInDay ? Color.clear : SankaColors.borderStrong).frame(width: 2)
                 }
                 Image(systemName: v.symbol)
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 22, height: 22)
                     .background(v.color, in: Circle())
@@ -872,7 +873,7 @@ private struct NotificationRow: View {
                             }
                         } label: {
                             Image(systemName: "ellipsis")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(SankaColors.muted)
                                 .frame(width: 26, height: 24)
                                 .contentShape(Rectangle())
@@ -892,8 +893,8 @@ private struct NotificationRow: View {
                 HStack(spacing: 6) {
                     ForEach(Array(details.enumerated()), id: \.offset) { _, chip in
                         HStack(spacing: 4) {
-                            Image(systemName: chip.symbol).font(.system(size: 10, weight: .bold))
-                            Text(chip.text).font(.sanka(11.5, weight: .semibold)).lineLimit(1)
+                            Image(systemName: chip.symbol).font(.caption2.weight(.bold))
+                            Text(chip.text).font(.sanka(.caption, weight: .semibold)).lineLimit(1)
                         }
                         .foregroundStyle(chip.color)
                         .padding(.horizontal, 8)
@@ -974,7 +975,7 @@ struct InboxEmptyState: View {
                 Circle().fill(SankaColors.brandPrimary.opacity(0.10)).frame(width: 72, height: 72)
                 Circle().fill(SankaColors.brandPrimary.opacity(0.16)).frame(width: 52, height: 52)
                 Image(systemName: symbol)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(SankaColors.brandPrimary)
             }
             .offset(y: float ? -4 : 4)
@@ -1044,7 +1045,7 @@ private struct NewChatSheet: View {
                                     Text("@\(peer.username)").font(.sanka(12)).foregroundStyle(SankaColors.muted)
                                 }
                                 Spacer()
-                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(SankaColors.muted)
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(SankaColors.muted)
                             }
                         }
                         .listRowBackground(SankaColors.bgSurface)

@@ -364,9 +364,21 @@ private fun MemberOverview(
             PageNotice("${if (isSelf) "You have" else "$firstName has"} paused location sharing.", icon = Icons.Rounded.VisibilityOff, tint = SankaColors.GhostViolet)
         } else {
             val cells = memberStatCells(member, isSelf, myLocation, eta) { directions = true }
+            val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.25f
             if (cells.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    cells.forEach { StatCell(it, Modifier.weight(1f).fillMaxHeight()) }
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        cells.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pair.forEach { StatCell(it, Modifier.weight(1f).fillMaxHeight()) }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        cells.forEach { StatCell(it, Modifier.weight(1f).fillMaxHeight()) }
+                    }
                 }
             }
         }
@@ -645,11 +657,11 @@ private fun StatCellContent(spec: StatCellSpec) {
             }
             Text(
                 spec.caption,
-                fontSize = 10.5.sp,
+                style = MaterialTheme.typography.labelSmall,
                 color = spec.tint,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }

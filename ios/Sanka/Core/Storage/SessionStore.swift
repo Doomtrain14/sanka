@@ -80,6 +80,12 @@ final class SessionStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: "sanka_accent_hex") }
     }
 
+    /// Follow iOS Dynamic Type accessibility text sizing (default on; can be toggled off in Me → Appearance).
+    var dynamicTypeEnabled: Bool {
+        get { defaults.object(forKey: "sanka_dynamic_type_enabled") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "sanka_dynamic_type_enabled") }
+    }
+
     var deviceID: String {
         if let existing = defaults.string(forKey: "sanka_device_id"), !existing.isEmpty {
             return existing

@@ -112,6 +112,7 @@ data class SankaUiState(
     val currentUser: UserDto? = null,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val accentColorHex: String = "#448AFF",
+    val dynamicTypeEnabled: Boolean = true,
     val showSetupWizard: Boolean = false,
     val setupWizardInitialStep: Int = 0,
     val showAlwaysLocationPrompt: Boolean = false,
@@ -269,6 +270,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             currentUser = repo.store.loadUser(),
             themeMode = repo.store.themeMode,
             accentColorHex = repo.store.accentColorHex,
+            dynamicTypeEnabled = repo.store.dynamicTypeEnabled,
             showSetupWizard = false,
             trackingEnabled = repo.store.trackingEnabled,
             highPrecision = repo.store.highPrecisionTracking,
@@ -315,6 +317,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 serverChecked = false,
                 themeMode = repo.store.themeMode,
                 accentColorHex = repo.store.accentColorHex,
+                dynamicTypeEnabled = repo.store.dynamicTypeEnabled,
                 errorMessage = message
             )
         }
@@ -737,6 +740,11 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(accentColorHex = hex) }
     }
 
+    fun setDynamicTypeEnabled(enabled: Boolean) {
+        repo.store.dynamicTypeEnabled = enabled
+        _state.update { it.copy(dynamicTypeEnabled = enabled) }
+    }
+
     fun openSetupWizard(startAtTour: Boolean = false) {
         _state.update { it.copy(showSetupWizard = true, setupWizardInitialStep = if (startAtTour) 1 else 0) }
     }
@@ -1001,6 +1009,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         serverChecked = false,
                         themeMode = repo.store.themeMode,
                         accentColorHex = repo.store.accentColorHex,
+                        dynamicTypeEnabled = repo.store.dynamicTypeEnabled,
                         bannerMessage = "Your account and all data have been permanently deleted."
                     )
                 }
@@ -1077,7 +1086,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     serverUrl = repo.store.serverUrl,
                     serverChecked = false,
                     themeMode = repo.store.themeMode,
-                    accentColorHex = repo.store.accentColorHex
+                    accentColorHex = repo.store.accentColorHex,
+                    dynamicTypeEnabled = repo.store.dynamicTypeEnabled
                 )
             }
             if (targetServer.isNotBlank()) checkServer(targetServer)

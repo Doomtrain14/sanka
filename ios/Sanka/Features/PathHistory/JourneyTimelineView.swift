@@ -169,6 +169,7 @@ struct JourneyTimelineView: View {
 
     @State private var toggled: Set<String> = []
     @ObservedObject private var places = PlaceNameCache.shared
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var timeline: [TimelineEntryDto] { history.timeline ?? [] }
 
@@ -308,7 +309,7 @@ struct JourneyTimelineView: View {
                         .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 } else {
                     Image(systemName: SankaColors.activitySymbol(e.primaryActivity))
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(tint)
                         .frame(width: 40, height: 40)
                         .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -317,38 +318,38 @@ struct JourneyTimelineView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         if let icon = start?.bubbleIcon {
                             Image(systemName: SankaIconCatalog.bubbleSymbol(icon))
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(SankaColors.brandPrimary)
                         }
                         Text(TimelineLabels.journeyTitle(start: start, end: end, ongoing: e.isOngoing))
-                            .font(.sanka(14.5, weight: .semibold))
+                            .font(.sanka(.subheadline, weight: .semibold))
                             .foregroundStyle(SankaColors.ink)
-                            .lineLimit(2)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
                             .multilineTextAlignment(.leading)
                     }
                     Text("\(SankaFormatting.shortTimeString(e.startedAt)) – \(e.isOngoing ? "now" : SankaFormatting.shortTimeString(e.endedAt)) · \(SankaFormatting.duration(e.durationSec)) · \(SankaFormatting.distance(e.distanceM))")
-                        .font(.sanka(11.5))
+                        .font(.sanka(.caption))
                         .foregroundStyle(SankaColors.muted)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                     if buckets.count > 1 || e.isOngoing || maxKmh > 0 {
                         HStack(spacing: 5) {
                             if e.isOngoing {
                                 Circle().fill(SankaColors.activityWalking).frame(width: 7, height: 7)
                                 Text("In progress")
-                                    .font(.sanka(11, weight: .semibold))
+                                    .font(.sanka(.caption2, weight: .semibold))
                                     .foregroundStyle(SankaColors.activityWalking)
                             }
                             ForEach(buckets, id: \.self) { act in
                                 Image(systemName: SankaColors.activitySymbol(act))
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.caption2.weight(.semibold))
                                     .foregroundStyle(SankaColors.activityColor(act))
                             }
                             if maxKmh > 0 {
                                 Image(systemName: "gauge.with.dots.needle.67percent")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.caption2.weight(.semibold))
                                     .foregroundStyle(SankaColors.activityRunning)
                                 Text("max \(maxKmh) km/h")
-                                    .font(.sanka(11, weight: .semibold))
+                                    .font(.sanka(.caption2, weight: .semibold))
                                     .foregroundStyle(SankaColors.muted)
                             }
                         }
@@ -362,7 +363,7 @@ struct JourneyTimelineView: View {
                         if toggled.contains(e.id) { toggled.remove(e.id) } else { toggled.insert(e.id) }
                     } label: {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.footnote.weight(.bold))
                             .foregroundStyle(SankaColors.muted)
                             .rotationEffect(.degrees(open ? 180 : 0))
                             .frame(width: 34, height: 34)
@@ -425,7 +426,7 @@ struct JourneyTimelineView: View {
                     }
                     .frame(maxHeight: .infinity)
                     Image(systemName: stopped ? "pause.fill" : SankaColors.activitySymbol(seg.activityType))
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(tint)
                         .frame(width: 24, height: 24)
                         .background(tint.opacity(0.18), in: Circle())
@@ -434,16 +435,16 @@ struct JourneyTimelineView: View {
                 .frame(width: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.sanka(13.5, weight: .semibold))
+                        .font(.sanka(.footnote, weight: .semibold))
                         .foregroundStyle(SankaColors.ink)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                     if let place {
                         HStack(spacing: 4) {
                             Image(systemName: symbol(for: place))
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.caption2.weight(.semibold))
                             Text(TimelineLabels.segmentPlaceText(place, stopped: stopped))
-                                .font(.sanka(11.5))
-                                .lineLimit(1)
+                                .font(.sanka(.caption))
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                         }
                         .foregroundStyle(place.inBubble ? SankaColors.brandPrimary : SankaColors.muted)
                     }
@@ -451,7 +452,7 @@ struct JourneyTimelineView: View {
                 .padding(.vertical, 7)
                 Spacer(minLength: 4)
                 Text(SankaFormatting.shortTimeString(seg.startedAt))
-                    .font(.sanka(11))
+                    .font(.sanka(.caption))
                     .foregroundStyle(SankaColors.muted)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -473,23 +474,23 @@ struct JourneyTimelineView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: symbol(for: place))
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(tint)
                     .frame(width: 40, height: 40)
                     .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(place.map { "At \($0.title)" } ?? "Stayed in one place")
-                        .font(.sanka(14.5, weight: .semibold))
+                        .font(.sanka(.subheadline, weight: .semibold))
                         .foregroundStyle(place?.inBubble == true ? SankaColors.brandPrimary : SankaColors.ink)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                     if let sub = place?.subtitle {
                         Text(sub)
-                            .font(.sanka(11.5))
+                            .font(.sanka(.caption))
                             .foregroundStyle(SankaColors.muted)
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     }
                     Text("\(SankaFormatting.shortTimeString(e.startedAt)) – \(e.isOngoing ? "now" : SankaFormatting.shortTimeString(e.endedAt)) · \(SankaFormatting.duration(e.durationSec))")
-                        .font(.sanka(11.5))
+                        .font(.sanka(.caption))
                         .foregroundStyle(SankaColors.muted)
                 }
                 Spacer(minLength: 0)

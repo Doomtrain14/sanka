@@ -168,7 +168,7 @@ struct AdminView: View {
                 showCreateUser = true
             } label: {
                 Image(systemName: "person.badge.plus")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -251,7 +251,7 @@ struct AdminView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle.fill")
-                            .font(.system(size: 22))
+                            .font(.title2)
                             .foregroundStyle(SankaColors.muted)
                             .frame(width: 36, height: 36)
                     }
@@ -377,7 +377,7 @@ struct AdminView: View {
                             revokeInviteTarget = inv
                         } label: {
                             Image(systemName: "nosign")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.body.weight(.semibold))
                                 .foregroundStyle(SankaColors.muted)
                                 .frame(width: 36, height: 36)
                         }
@@ -391,7 +391,7 @@ struct AdminView: View {
                         }
                     } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.body.weight(.semibold))
                             .foregroundStyle(SankaColors.photoPinRed)
                             .frame(width: 36, height: 36)
                     }

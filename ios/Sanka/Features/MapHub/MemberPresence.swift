@@ -95,6 +95,7 @@ struct MemberActivityPlace: View {
     let member: GroupMemberLiveDto
     let bubbles: [BubbleDto]
     var compact = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var places = PlaceNameCache.shared
     @State private var showUnknownReason = false
 
@@ -106,13 +107,14 @@ struct MemberActivityPlace: View {
     }
 
     var body: some View {
+        let allowWrap = dynamicTypeSize.isAccessibilitySize
         if !member.sharingVisible {
             HStack(spacing: 4) {
-                Image(systemName: "eye.slash.fill").font(.system(size: 11, weight: .semibold))
-                Text("Sharing paused").font(.sanka(12, weight: .semibold))
+                Image(systemName: "eye.slash.fill").font(.caption.weight(.semibold))
+                Text("Sharing paused").font(.sanka(.caption, weight: .semibold))
             }
             .foregroundStyle(SankaColors.ghostViolet)
-            .lineLimit(1)
+            .lineLimit(allowWrap ? 2 : 1)
         } else if let loc = member.location {
             let bubble = MemberPresence.bubbleContaining(latitude: loc.latitude, longitude: loc.longitude, bubbles: bubbles)
             // The server names nearby establishments ("Jollibee"); the phone's geocoder only knows areas.
@@ -125,7 +127,11 @@ struct MemberActivityPlace: View {
             let activity = loc.displayActivity
             let isUnknown = activity == "unknown"
             let color = SankaColors.activityColor(activity)
-            HStack(spacing: 4) {
+            let layout = allowWrap
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(spacing: 4))
+
+            layout {
                 if isUnknown {
                     Button {
                         SankaHaptics.tap()
@@ -133,56 +139,64 @@ struct MemberActivityPlace: View {
                     } label: {
                         HStack(spacing: 3) {
                             Image(systemName: SankaColors.activitySymbol(activity))
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(color)
                             if !compact || !hasPlace {
                                 Text(SankaColors.activityLabel(activity))
-                                    .font(.sanka(12, weight: .semibold))
+                                    .font(.sanka(.caption, weight: .semibold))
                                     .foregroundStyle(color)
-                                    .fixedSize()
+                                    .fixedSize(horizontal: !allowWrap, vertical: false)
                             }
                         }
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Tap to see why activity is unknown")
                 } else {
-                    Image(systemName: SankaColors.activitySymbol(activity))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(color)
-                    if !compact || !hasPlace {
-                        Text(SankaColors.activityLabel(activity))
-                            .font(.sanka(12, weight: .semibold))
+                    HStack(spacing: 4) {
+                        Image(systemName: SankaColors.activitySymbol(activity))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(color)
-                            .fixedSize()
+                        if !compact || !hasPlace {
+                            Text(SankaColors.activityLabel(activity))
+                                .font(.sanka(.caption, weight: .semibold))
+                                .foregroundStyle(color)
+                                .fixedSize(horizontal: !allowWrap, vertical: false)
+                        }
                     }
                 }
                 if let bubble {
-                    if !compact { Text("·").font(.sanka(12)).foregroundStyle(SankaColors.muted) }
-                    Image(systemName: SankaIconCatalog.bubbleSymbol(bubble.icon))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                    Text("at \(bubble.name)")
-                        .font(.sanka(12, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .truncationMode(.tail)
+                    HStack(spacing: 4) {
+                        if !compact && !allowWrap { Text("·").font(.sanka(.caption)).foregroundStyle(SankaColors.muted) }
+                        Image(systemName: SankaIconCatalog.bubbleSymbol(bubble.icon))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                        Text("at \(bubble.name)")
+                            .font(.sanka(.caption, weight: .semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                            .truncationMode(.tail)
+                    }
                 } else if let establishment {
-                    if !compact { Text("·").font(.sanka(12)).foregroundStyle(SankaColors.muted) }
-                    Image(systemName: TimelineLabels.kindSymbol(loc.place?.kind))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SankaColors.muted)
-                    Text("\(Self.establishmentPreposition(loc)) \(establishment)")
-                        .font(.sanka(12, weight: .medium))
-                        .foregroundStyle(SankaColors.muted)
-                        .truncationMode(.tail)
+                    HStack(spacing: 4) {
+                        if !compact && !allowWrap { Text("·").font(.sanka(.caption)).foregroundStyle(SankaColors.muted) }
+                        Image(systemName: TimelineLabels.kindSymbol(loc.place?.kind))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(SankaColors.muted)
+                        Text("\(Self.establishmentPreposition(loc)) \(establishment)")
+                            .font(.sanka(.caption, weight: .medium))
+                            .foregroundStyle(SankaColors.muted)
+                            .truncationMode(.tail)
+                    }
                 } else if let placeName {
-                    if !compact { Text("·").font(.sanka(12)).foregroundStyle(SankaColors.muted) }
-                    Text("in \(placeName)")
-                        .font(.sanka(12, weight: .medium))
-                        .foregroundStyle(SankaColors.muted)
-                        .truncationMode(.tail)
+                    HStack(spacing: 4) {
+                        if !compact && !allowWrap { Text("·").font(.sanka(.caption)).foregroundStyle(SankaColors.muted) }
+                        Text("in \(placeName)")
+                            .font(.sanka(.caption, weight: .medium))
+                            .foregroundStyle(SankaColors.muted)
+                            .truncationMode(.tail)
+                    }
                 }
             }
-            .lineLimit(1)
+            .lineLimit(allowWrap ? 3 : 1)
             .alert("Activity unknown", isPresented: $showUnknownReason) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -190,9 +204,9 @@ struct MemberActivityPlace: View {
             }
         } else {
             Text("No location yet")
-                .font(.sanka(12))
+                .font(.sanka(.caption))
                 .foregroundStyle(SankaColors.muted)
-                .lineLimit(1)
+                .lineLimit(allowWrap ? 2 : 1)
         }
     }
 }
@@ -200,41 +214,46 @@ struct MemberActivityPlace: View {
 /// Left-aligned battery · network · phone line (plain icons, no pill backgrounds).
 struct MemberDeviceLine: View {
     let device: DeviceStatus?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         if let d = device {
-            HStack(spacing: 10) {
+            let allowWrap = dynamicTypeSize.isAccessibilitySize
+            let layout = allowWrap
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 10))
+            layout {
                 if d.batteryLevel >= 0 {
                     let color = d.isCharging ? SankaColors.chargingBlue : SankaColors.batteryColor(d.batteryLevel)
                     let icon = d.isCharging ? "battery.100.bolt"
                         : d.batteryLevel >= 75 ? "battery.100"
                         : d.batteryLevel >= 40 ? "battery.75"
                         : d.batteryLevel >= 20 ? "battery.50" : "battery.25"
-                    stat(icon, "\(d.batteryLevel)%" + (d.batteryIsStale ? " · \(d.batteryAge)" : ""), tint: d.batteryIsStale ? SankaColors.muted : color)
-                        .fixedSize()
+                    stat(icon, "\(d.batteryLevel)%" + (d.batteryIsStale ? " · \(d.batteryAge)" : ""), tint: d.batteryIsStale ? SankaColors.muted : color, allowWrap: allowWrap)
+                        .fixedSize(horizontal: !allowWrap, vertical: false)
                 }
                 if let net = MemberPresence.network(d.networkType) {
-                    stat(net.symbol, net.label, tint: SankaColors.muted)
-                        .fixedSize()
+                    stat(net.symbol, net.label, tint: SankaColors.muted, allowWrap: allowWrap)
+                        .fixedSize(horizontal: !allowWrap, vertical: false)
                 }
                 let model = SankaFormatting.shortDeviceModel(d.deviceModel)
                 if !model.isEmpty {
-                    stat("iphone", model, tint: SankaColors.muted)
+                    stat("iphone", model, tint: SankaColors.muted, allowWrap: allowWrap)
                         .layoutPriority(-1)
                 }
             }
         }
     }
 
-    private func stat(_ symbol: String, _ text: String, tint: Color) -> some View {
+    private func stat(_ symbol: String, _ text: String, tint: Color, allowWrap: Bool) -> some View {
         HStack(spacing: 3) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(tint)
             Text(text)
-                .font(.sanka(11.5, weight: .medium))
+                .font(.sanka(.caption, weight: .medium))
                 .foregroundStyle(SankaColors.muted)
-                .lineLimit(1)
+                .lineLimit(allowWrap ? 2 : 1)
                 .truncationMode(.tail)
         }
     }
@@ -275,16 +294,26 @@ struct LeadingTrailingRow: Layout {
 }
 
 /// `LeadingTrailingRow` as a plain view: `SplitLine { name } trailing: { status }`.
+/// Automatically stacks vertically at accessibility Dynamic Type sizes so neither side clips.
 struct SplitLine<Leading: View, Trailing: View>: View {
     var trailingMaxFraction: CGFloat = 0.55
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
-        let layout = LeadingTrailingRow(trailingMaxFraction: trailingMaxFraction)
-        layout {
-            leading()
-            trailing()
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                leading()
+                trailing()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            let layout = LeadingTrailingRow(trailingMaxFraction: trailingMaxFraction)
+            layout {
+                leading()
+                trailing()
+            }
         }
     }
 }

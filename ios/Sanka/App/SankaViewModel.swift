@@ -108,6 +108,7 @@ final class SankaViewModel: ObservableObject {
     @Published var currentUser: UserDto?
     @Published var themeMode: SankaThemeMode
     @Published var accentColorHex: String
+    @Published var dynamicTypeEnabled: Bool
     @Published var showSetupWizard: Bool
     @Published var setupWizardInitialStep: Int = 0
     @Published var showAlwaysLocationPrompt: Bool = false
@@ -317,6 +318,7 @@ final class SankaViewModel: ObservableObject {
         self.isAuthenticated = savedUser != nil && (hasValidTokens || store.isKeychainTemporarilyUnavailable)
         self.themeMode = store.themeMode
         self.accentColorHex = store.accentColorHex
+        self.dynamicTypeEnabled = store.dynamicTypeEnabled
         // Users land directly on the Map first; Theme & Quick Tour remain available in Settings.
         self.showSetupWizard = false
         SankaColors.activeAccentHex = store.accentColorHex
@@ -634,6 +636,11 @@ final class SankaViewModel: ObservableObject {
         store.accentColorHex = hex
         accentColorHex = hex
         SankaColors.activeAccentHex = hex
+    }
+
+    func setDynamicTypeEnabled(_ enabled: Bool) {
+        store.dynamicTypeEnabled = enabled
+        dynamicTypeEnabled = enabled
     }
 
     func openSetupWizard(startAtTour: Bool = false) {

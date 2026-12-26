@@ -449,7 +449,7 @@ private struct TourLiveMapIllustration: View {
                     Circle().fill(Color(hex: "#EC4899")).frame(width: 18, height: 18)
                         .overlay(Text("AN").font(.sanka(8, weight: .bold)).foregroundStyle(.white))
                     Text("1.2 km").font(.sanka(10, weight: .bold)).foregroundStyle(SankaColors.ink)
-                    Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold)).foregroundStyle(SankaColors.brandPrimary)
+                    Image(systemName: "arrow.up.right").font(.caption2.weight(.bold)).foregroundStyle(SankaColors.brandPrimary)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -538,7 +538,7 @@ private struct TourJourneyPathIllustration: View {
                 Spacer()
                 HStack(spacing: 10) {
                     Image(systemName: "play.circle.fill")
-                        .font(.system(size: 22))
+                        .font(.title2)
                         .foregroundStyle(SankaColors.photoPinRed)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Home → SM Aura")

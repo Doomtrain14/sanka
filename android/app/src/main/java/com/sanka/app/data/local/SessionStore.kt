@@ -71,6 +71,11 @@ class SessionStore(context: Context) {
         get() = prefs.getString("accent_color_hex", "#448AFF") ?: "#448AFF"
         set(value) = prefs.edit().putString("accent_color_hex", value).apply()
 
+    /** Follow Android's system font scale (default on; toggle off in Me → Appearance for compact sizing). */
+    var dynamicTypeEnabled: Boolean
+        get() = prefs.getBoolean("dynamic_type_enabled", true)
+        set(value) = prefs.edit().putBoolean("dynamic_type_enabled", value).apply()
+
     val deviceId: String
         get() {
             val existing = prefs.getString("device_id", null)

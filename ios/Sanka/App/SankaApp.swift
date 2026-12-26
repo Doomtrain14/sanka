@@ -120,7 +120,8 @@ private struct SankaAppRoot: View {
                 SankaSplashOverlay { splashDone = true }
             }
         }
-            .font(.sanka(15))
+            .font(.sanka(.body))
+            .sankaDynamicType(enabled: vm.dynamicTypeEnabled)
             .preferredColorScheme(vm.themeMode.colorScheme)
             .tint(Color(hex: vm.accentColorHex))
             .onOpenURL { url in
@@ -198,9 +199,9 @@ struct SankaRootShell: View {
             if let err = vm.errorMessage {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.subheadline.weight(.bold))
                     Text(err)
-                        .font(.sanka(13, weight: .semibold))
+                        .font(.sanka(.footnote, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     Button {
@@ -208,7 +209,7 @@ struct SankaRootShell: View {
                         vm.errorMessage = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.title3.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.92))
                     }
                     .buttonStyle(.plain)

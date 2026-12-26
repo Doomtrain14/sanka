@@ -108,7 +108,7 @@ struct SankaStagedLoader: View {
         case .timedOut:
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(SankaColors.batteryMedium)
                 Text(activeReason)
                     .font(.sanka(12))
@@ -151,7 +151,7 @@ struct SankaStagedLoader: View {
                     .foregroundStyle(SankaColors.muted)
             case .timedOut:
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(SankaColors.batteryMedium)
                 Text(activeReason)
                     .font(.sanka(13.5))
@@ -206,7 +206,7 @@ struct StagedConnectionSubtitle: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "wifi.slash")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                         Text("Offline · Tap to retry")
                     }
                     .foregroundStyle(SankaColors.brandPrimary)

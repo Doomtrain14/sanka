@@ -1334,4 +1334,72 @@ final class SankaTests: XCTestCase {
         XCTAssertTrue(expanded, "Scrolling down inside MemberScrollAutoExpandModifier must trigger onExpand on iOS")
         window.isHidden = true
     }
+
+    @MainActor
+    func testDynamicTypeTextStyleMappingPersistenceAndLargestAccessibilityLayout() {
+        XCTAssertEqual(Font.sankaTextStyle(for: 10), .caption2)
+        XCTAssertEqual(Font.sankaTextStyle(for: 12), .caption)
+        XCTAssertEqual(Font.sankaTextStyle(for: 13), .footnote)
+        XCTAssertEqual(Font.sankaTextStyle(for: 14), .subheadline)
+        XCTAssertEqual(Font.sankaTextStyle(for: 15), .body)
+        XCTAssertEqual(Font.sankaTextStyle(for: 16), .headline)
+        XCTAssertEqual(Font.sankaTextStyle(for: 18), .title3)
+        XCTAssertEqual(Font.sankaTextStyle(for: 22), .title2)
+        XCTAssertEqual(Font.sankaTextStyle(for: 26), .title)
+        XCTAssertEqual(Font.sankaTextStyle(for: 32), .largeTitle)
+
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "sanka_dynamic_type_enabled")
+        defer {
+            if let saved { defaults.set(saved, forKey: "sanka_dynamic_type_enabled") }
+            else { defaults.removeObject(forKey: "sanka_dynamic_type_enabled") }
+        }
+        defaults.removeObject(forKey: "sanka_dynamic_type_enabled")
+        let store = SessionStore(keychainService: "com.sanka.tests.dynamictype.\(UUID().uuidString)")
+        XCTAssertTrue(store.dynamicTypeEnabled)
+        store.dynamicTypeEnabled = false
+        XCTAssertFalse(store.dynamicTypeEnabled)
+        store.dynamicTypeEnabled = true
+        XCTAssertTrue(store.dynamicTypeEnabled)
+
+        // Verify presence & split-line views wrap and expand cleanly at the largest accessibility text size (AX5).
+        let loc = LiveLocationDto(
+            latitude: 14.5547, longitude: 121.0244, accuracyM: 8, altitudeM: 0,
+            speedMPS: 1.4, headingDeg: 0, activityType: "walking", activityConfidence: "high",
+            recordedAt: "2026-12-26T09:12:00Z",
+            place: PlaceDto(name: "SM Aura Premier", kind: "mall", street: nil, area: "Taguig", city: "Taguig", distM: 10, inside: true)
+        )
+        let device = DeviceStatus(
+            userId: "u1", deviceId: "d1", deviceModel: "iPhone 16 Pro Max", osName: "iOS", osVersion: "18.2",
+            appVersion: "0.1.62", batteryLevel: 84, isCharging: false, lowPowerMode: false,
+            networkType: "cellular_5g", locationPermission: "always", updatedAt: "2026-12-26T09:12:00Z"
+        )
+        let member = GroupMemberLiveDto(
+            userId: "u1", username: "ana", displayName: "Ana Marie Cruz", avatarColor: "#0D9488", avatarURL: nil,
+            role: "member", sharingVisible: true, location: loc, device: device
+        )
+
+        func measureHeight(_ size: DynamicTypeSize) -> CGFloat {
+            let view = VStack(alignment: .leading, spacing: 8) {
+                SplitLine {
+                    Text(member.displayName).font(.sanka(.headline, weight: .semibold))
+                } trailing: {
+                    MemberActivityPlace(member: member, bubbles: [])
+                }
+                MemberDeviceLine(device: device)
+            }
+            .padding(12)
+            .frame(width: 340, alignment: .leading)
+            .environment(\.dynamicTypeSize, size)
+
+            let host = UIHostingController(rootView: view)
+            let fitted = host.sizeThatFits(in: CGSize(width: 340, height: 2000))
+            return fitted.height
+        }
+
+        let defaultHeight = measureHeight(.large)
+        let ax5Height = measureHeight(.accessibility5)
+        XCTAssertGreaterThan(defaultHeight, 40)
+        XCTAssertGreaterThan(ax5Height, defaultHeight * 1.4, "Presence layout should wrap and expand vertically at AX5 instead of clipping to single lines")
+    }
 }

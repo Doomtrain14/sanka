@@ -157,7 +157,7 @@ private val SankaTypography = Typography(
     bodySmall = outfit(12f, 17f, FontWeight.Normal),
     labelLarge = outfit(13.5f, 18f, FontWeight.SemiBold),
     labelMedium = outfit(12.5f, 16f, FontWeight.SemiBold),
-    labelSmall = outfit(11f, 14f, FontWeight.Medium)
+    labelSmall = outfit(11.5f, 15f, FontWeight.Medium)
 )
 
 /** iPhones lay out about this many points per physical inch (460 ppi / 3 on the Pro Max). */
@@ -181,9 +181,12 @@ internal fun comfortableDensityScale(shortSidePx: Int, density: Float, xdpi: Flo
     return (widthDp / targetDp).coerceIn(0.88f, 1f)
 }
 
-/** Applies [comfortableDensityScale] to everything drawn by Compose (the map keeps its own scale). */
+/** Applies [comfortableDensityScale] and optional system font scaling to everything drawn by Compose. */
 @Composable
-private fun ProvideComfortableDensity(content: @Composable () -> Unit) {
+private fun ProvideComfortableDensity(
+    dynamicTypeEnabled: Boolean,
+    content: @Composable () -> Unit
+) {
     val base = LocalDensity.current
     val config = LocalConfiguration.current
     val metrics = LocalContext.current.resources.displayMetrics
@@ -196,10 +199,11 @@ private fun ProvideComfortableDensity(content: @Composable () -> Unit) {
             densityDpi = metrics.densityDpi
         )
     }
-    if (scale >= 0.999f) {
+    val effectiveFontScale = if (dynamicTypeEnabled) base.fontScale else 1f
+    if (scale >= 0.999f && effectiveFontScale == base.fontScale) {
         content()
     } else {
-        CompositionLocalProvider(LocalDensity provides Density(base.density * scale, base.fontScale), content = content)
+        CompositionLocalProvider(LocalDensity provides Density(base.density * scale, effectiveFontScale), content = content)
     }
 }
 
@@ -218,6 +222,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 fun SankaTheme(
     themeMode: ThemeMode = ThemeMode.LIGHT,
     accentColorHex: String = "#448AFF",
+    dynamicTypeEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val useDark = when (themeMode) {
@@ -270,6 +275,6 @@ fun SankaTheme(
         typography = SankaTypography,
         shapes = SankaShapes
     ) {
-        ProvideComfortableDensity(content)
+        ProvideComfortableDensity(dynamicTypeEnabled = dynamicTypeEnabled, content = content)
     }
 }

@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var newUsername = ""
     @State private var pickedPhotoItem: PhotosPickerItem?
     @State private var showTrackingOptions = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
@@ -153,7 +154,7 @@ struct SettingsView: View {
                             size: 56
                         )
                         Image(systemName: "camera.fill")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
                             .frame(width: 24, height: 24)
                             .background(SankaColors.brandPrimary, in: Circle())
@@ -224,7 +225,7 @@ struct SettingsView: View {
             SankaCard {
                 HStack(spacing: 12) {
                     Image(systemName: vm.entitlements?.isPro == true ? "checkmark.seal.fill" : "sparkles")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.title3.weight(.semibold))
                         .foregroundStyle(SankaColors.brandPrimary)
                         .frame(width: 40, height: 40)
                         .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -238,7 +239,7 @@ struct SettingsView: View {
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(SankaColors.muted)
                 }
             }
@@ -248,7 +249,7 @@ struct SettingsView: View {
 
     private var appearanceCard: some View {
         SankaCard {
-            Text("Appearance").font(.sanka(15, weight: .semibold))
+            Text("Appearance").font(.sanka(.body, weight: .semibold))
             Picker("Theme", selection: Binding(
                 get: { vm.themeMode },
                 set: { SankaHaptics.tick(); vm.setTheme($0) }
@@ -259,7 +260,7 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
 
-            Text("Accent Color").font(.sanka(12.5, weight: .semibold)).foregroundStyle(SankaColors.muted)
+            Text("Accent Color").font(.sanka(.footnote, weight: .semibold)).foregroundStyle(SankaColors.muted)
             HStack(spacing: 0) {
                 ForEach(Array(SANKA_ACCENT_PRESETS.enumerated()), id: \.element.id) { idx, preset in
                     let selected = vm.accentColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
@@ -272,7 +273,7 @@ struct SettingsView: View {
                             .frame(width: 26, height: 26)
                             .overlay(
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 10.5, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                                     .foregroundStyle(.white)
                                     .opacity(selected ? 1 : 0)
                             )
@@ -282,6 +283,7 @@ struct SettingsView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("\(preset.name) accent color\(selected ? ", selected" : "")")
                     if idx < SANKA_ACCENT_PRESETS.count - 1 {
                         Spacer(minLength: 4)
                     }
@@ -289,13 +291,32 @@ struct SettingsView: View {
             }
             .padding(.vertical, 4)
             .padding(.horizontal, 2)
+
+            Divider()
+
+            Toggle(isOn: Binding(
+                get: { vm.dynamicTypeEnabled },
+                set: { SankaHaptics.tick(); vm.setDynamicTypeEnabled($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Dynamic Type").font(.sanka(.subheadline, weight: .semibold))
+                    Text("Follow your iPhone's text size. Turn off to keep Sanka's compact layout.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .tint(SankaColors.brandPrimary)
         }
     }
 
     private var locationHistoryCard: some View {
-        SankaCard {
+        let buttonLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return SankaCard {
             Text("Location History").font(.headline)
-            HStack(spacing: 8) {
+            buttonLayout {
                 Button("Clear >7d") {
                     SankaHaptics.tap()
                     confirmClearOlder = true
@@ -396,7 +417,7 @@ struct SettingsView: View {
 
             HStack(spacing: 5) {
                 Image(systemName: isSelfHostedServer ? "server.rack" : "icloud.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(modeTint)
                 Text(isSelfHostedServer ? "Self-hosted · \(serverHostLabel)" : "Sanka Cloud")
                     .font(.caption.weight(.semibold))
@@ -467,7 +488,7 @@ struct SettingsView: View {
             // Effective status summary banner showing the exact override hierarchy
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: bannerSymbol)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(bannerTint)
                     .frame(width: 30, height: 30)
                     .background(bannerTint.opacity(0.16), in: Circle())
@@ -514,10 +535,10 @@ struct SettingsView: View {
                 if case .pausedTemporarily(let until, let secs) = eff {
                     HStack(spacing: 8) {
                         Image(systemName: "timer")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.footnote.weight(.bold))
                             .foregroundStyle(SankaColors.ghostViolet)
                         Text("\(SharingStatusHelper.detailedCountdown(secs)) left · resumes at \(SharingStatusHelper.shortTime(until))")
-                            .font(.sanka(12.5, weight: .semibold))
+                            .font(.sanka(.footnote, weight: .semibold))
                             .foregroundStyle(SankaColors.ghostViolet)
                             .monospacedDigit()
                         Spacer(minLength: 4)
@@ -527,7 +548,10 @@ struct SettingsView: View {
                     .background(SankaColors.ghostViolet.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
-                HStack(spacing: 8) {
+                let pauseButtons = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 8))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                pauseButtons {
                     Button("Pause 1h") { Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 60) } }
                         .buttonStyle(SankaSecondaryButtonStyle())
                     Button("Pause 4h") { Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 240) } }
@@ -643,12 +667,12 @@ struct SettingsView: View {
                     let tint = Color(hex: b.color)
                     HStack(spacing: 10) {
                         Image(systemName: SankaIconCatalog.bubbleSymbol(b.icon))
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(tint)
                             .frame(width: 34, height: 34)
                             .background(tint.opacity(0.14), in: Circle())
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(b.name).font(.sanka(14, weight: .semibold)).lineLimit(1)
+                            Text(b.name).font(.sanka(.subheadline, weight: .semibold)).lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                             Text("\(Int(b.radiusM)) m radius\(b.muted ? " • Muted" : "")")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -670,7 +694,7 @@ struct SettingsView: View {
                             vm.editBubble(b)
                         } label: {
                             Image(systemName: "pencil")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(SankaColors.brandPrimary)
                                 .frame(width: 30, height: 30)
                         }
@@ -682,7 +706,7 @@ struct SettingsView: View {
                             confirmDeletePersonalBubble = b
                         } label: {
                             Image(systemName: "trash")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(Color(hex: "#EA4335"))
                                 .frame(width: 30, height: 30)
                         }

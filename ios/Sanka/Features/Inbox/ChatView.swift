@@ -195,7 +195,7 @@ private struct ReactionPopButton: View {
     var body: some View {
         Button(action: action) {
             Text(emoji)
-                .font(.system(size: 26))
+                .font(.title2)
                 .frame(width: 42, height: 42)
                 .background(
                     Circle().fill(selected ? SankaColors.brandPrimary.opacity(0.18) : Color.clear)
@@ -301,7 +301,7 @@ private struct ChatActionsOverlay: View {
                     .font(.sanka(16, weight: .medium))
                 Spacer()
                 Image(systemName: systemImage)
-                    .font(.system(size: 16))
+                    .font(.body)
             }
             .foregroundStyle(tint)
             .padding(.horizontal, 16)
@@ -455,7 +455,7 @@ struct ChatView: View {
                 HStack(spacing: 10) {
                     headerTitle(thread: thread, typing: typing)
                     Spacer()
-                    Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(SankaColors.muted)
+                    Image(systemName: "lock.fill").font(.footnote).foregroundStyle(SankaColors.muted)
                     optionsMenu(thread)
                 }
                 .padding(.horizontal, 14)
@@ -473,8 +473,9 @@ struct ChatView: View {
                     Button {
                         inbox.clearConversationError(threadId)
                     } label: {
-                        Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(SankaColors.muted)
+                        Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(SankaColors.muted)
                     }
+                    .accessibilityLabel("Dismiss error")
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -682,7 +683,7 @@ struct ChatView: View {
                         .lineLimit(1)
                     if thread?.muted == true {
                         Image(systemName: "bell.slash.fill")
-                            .font(.system(size: 11))
+                            .font(.caption2)
                             .foregroundStyle(SankaColors.muted)
                             .accessibilityLabel("Muted")
                     }
@@ -1177,7 +1178,7 @@ struct ChatView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(SankaColors.ink)
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
@@ -1205,7 +1206,7 @@ struct ChatView: View {
                 let snippet = ChatLogic.messageSummary(target)
                 HStack(spacing: 8) {
                     Image(systemName: "arrowshape.turn.up.left.fill")
-                        .font(.system(size: 11))
+                        .font(.caption2)
                         .foregroundStyle(SankaColors.brandPrimary)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Replying to \(author)")
@@ -1262,7 +1263,7 @@ struct ChatView: View {
                         }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 18))
+                            .font(.title3)
                             .foregroundStyle(SankaColors.muted)
                     }
                     .buttonStyle(.plain)
@@ -1279,7 +1280,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 Button(action: attachCurrentLocation) {
                     Image(systemName: "mappin.and.ellipse")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(attachedLocation != nil ? .white : SankaColors.brandPrimary)
                         .frame(width: 38, height: 38)
                         .background(
@@ -1329,7 +1330,7 @@ struct ChatView: View {
                     inbox.send(threadId, text: text, replyTo: replyTarget, location: loc)
                 } label: {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.body.weight(.bold))
                         .foregroundStyle(canSendNow ? .white : SankaColors.muted)
                         .frame(width: 38, height: 38)
                         .background(canSendNow ? SankaColors.brandPrimary : SankaColors.bgElevated, in: Circle())
@@ -1550,7 +1551,7 @@ private struct ChatLocationCardView: View {
             }
             Spacer(minLength: 4)
             Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(secondaryText)
         }
         .padding(7)
@@ -1677,11 +1678,11 @@ private struct MessageBubbleRow: View {
                     if let receipt {
                         Text("·")
                         Image(systemName: receipt == "Seen" ? "checkmark.circle.fill" : "checkmark")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                         Text(receipt)
                     }
                 }
-                .font(.sanka(11))
+                .font(.sanka(.caption))
                 .foregroundStyle(receipt == "Seen" ? SankaColors.brandPrimary : SankaColors.muted)
                 .padding(.leading, mine ? 0 : chatBubbleLeadingInset)
                 .padding(.trailing, mine ? (chatBubbleTailWidth + 4) : 0)
@@ -1700,10 +1701,10 @@ private struct MessageBubbleRow: View {
                 } label: {
                     HStack(spacing: 1) {
                         Text(chip.emoji)
-                            .font(.system(size: 15))
+                            .font(.subheadline)
                         if chip.count > 1 {
                             Text("\(chip.count)")
-                                .font(.sanka(10.5, weight: .bold))
+                                .font(.sanka(.caption2, weight: .bold))
                                 .foregroundStyle(chip.selected ? SankaColors.brandPrimary : SankaColors.muted)
                         }
                     }
@@ -1764,10 +1765,10 @@ private struct PendingBubbleRow: View {
             }
             HStack(spacing: 4) {
                 Image(systemName: pending.failed ? "exclamationmark.circle.fill" : "clock")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                 Text(pending.failed ? "Not sent · Tap to retry" : "Sending…")
             }
-            .font(.sanka(11))
+            .font(.sanka(.caption))
             .foregroundStyle(pending.failed ? SankaColors.photoPinRed : SankaColors.muted)
             .padding(.trailing, chatBubbleTailWidth + 4)
         }

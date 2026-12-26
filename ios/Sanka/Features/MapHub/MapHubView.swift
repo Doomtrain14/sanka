@@ -172,6 +172,7 @@ struct MapHubView: View {
                     Spacer(minLength: 0)
                     statusPill
                 }
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 HStack {
                     Spacer()
                     controlRail
@@ -244,6 +245,7 @@ struct MapHubView: View {
                             emptyGroupsCTA
                         } else {
                             memberStrip
+                                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         }
                     }
                 }
@@ -486,22 +488,22 @@ struct MapHubView: View {
         let accent = selectedGroup.map { Color(hex: $0.accentColor) } ?? SankaColors.brandPrimary
         let label = HStack(spacing: 9) {
             Image(systemName: selectedGroup.map { SankaIconCatalog.groupSymbol($0.icon) } ?? "person.2.badge.plus")
-                .font(.system(size: 14, weight: .bold))
+                .font(.subheadline.weight(.bold))
                 .foregroundStyle(.white)
                 .frame(width: 34, height: 34)
                 .background(accent, in: Circle())
             VStack(alignment: .leading, spacing: 1) {
                 Text(selectedGroup?.name ?? "Create or join a group")
-                    .font(.sanka(14.5, weight: .semibold))
+                    .font(.sanka(.subheadline, weight: .semibold))
                     .foregroundStyle(SankaColors.ink)
                     .lineLimit(1)
                 Text(selectedGroup != nil ? "\(live) live · \(vm.displayMembers.count) members" : "Private circles only")
-                    .font(.sanka(11))
+                    .font(.sanka(.caption2))
                     .foregroundStyle(SankaColors.muted)
                     .lineLimit(1)
             }
             Image(systemName: vm.groups.isEmpty ? "chevron.right" : "chevron.up.chevron.down")
-                .font(.system(size: 11, weight: .bold))
+                .font(.caption2.weight(.bold))
                 .foregroundStyle(SankaColors.muted)
         }
         .padding(.leading, 6)
@@ -668,29 +670,29 @@ struct MapHubView: View {
             switch eff {
             case .pausedIndefinitely:
                 Image(systemName: "eye.slash.fill")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
             case .pausedTemporarily:
                 Image(systemName: "timer")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.white)
             case .gpsOff:
                 Image(systemName: "location.slash.fill")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(SankaColors.batteryMedium)
             case .noGroupsEnabled:
                 Image(systemName: "person.2.slash.fill")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(SankaColors.muted)
             case .sharingLive:
                 PulsingLiveDotView(color: needsAttention ? SankaColors.batteryMedium : SankaColors.activityWalking, size: 7)
             }
             Text(SharingStatusHelper.mapPillTitle(for: eff))
-                .font(.sanka(13.5, weight: .semibold))
+                .font(.sanka(.footnote, weight: .semibold))
                 .foregroundStyle(paused ? .white : SankaColors.ink)
                 .monospacedDigit()
             Image(systemName: "chevron.down")
-                .font(.system(size: 10, weight: .bold))
+                .font(.caption2.weight(.bold))
                 .foregroundStyle(paused ? .white : SankaColors.muted)
         }
         .padding(.horizontal, 14)
@@ -737,7 +739,7 @@ struct MapHubView: View {
             action()
         } label: {
             Image(systemName: systemName)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(active ? SankaColors.brandPrimary : SankaColors.ink)
                 .frame(width: 34, height: 34)
                 .background(active ? SankaColors.brandPrimary.opacity(0.16) : Color.clear, in: Circle())
@@ -768,7 +770,7 @@ struct MapHubView: View {
                             ProgressView().tint(SankaColors.brandPrimary)
                         } else {
                             Image(systemName: "bubble.left.fill")
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(.headline)
                                 .foregroundStyle(SankaColors.brandPrimary)
                         }
                     }
@@ -797,7 +799,7 @@ struct MapHubView: View {
             }
         } label: {
             Image(systemName: vm.centeredOnMe ? "person.3.fill" : "location.fill")
-                .font(.system(size: vm.centeredOnMe ? 14 : 17, weight: .semibold))
+                .font(vm.centeredOnMe ? .subheadline.weight(.semibold) : .headline)
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(vm.centeredOnMe || vm.ownLocation != nil ? SankaColors.brandPrimary : SankaColors.ink)
                 .frame(width: 48, height: 48)
@@ -848,7 +850,7 @@ struct MapHubView: View {
                     toggleSheet()
                 } label: {
                     Image(systemName: expanded ? "chevron.down" : "chevron.up")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.subheadline.weight(.bold))
                         .foregroundStyle(SankaColors.muted)
                         .frame(width: 36, height: 36)
                         .background(SankaColors.bgElevated, in: Circle())
@@ -918,7 +920,7 @@ struct MapHubView: View {
                             } label: {
                                 VStack(spacing: 3) {
                                     Image(systemName: "person.badge.plus")
-                                        .font(.system(size: 18, weight: .semibold))
+                                        .font(.title3.weight(.semibold))
                                         .foregroundStyle(SankaColors.brandPrimary)
                                         .frame(width: 48, height: 48)
                                         .background(SankaColors.brandPrimary.opacity(0.14), in: Circle())

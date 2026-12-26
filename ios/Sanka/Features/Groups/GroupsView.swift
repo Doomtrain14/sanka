@@ -77,7 +77,7 @@ struct GroupsView: View {
                     showRowScanner = true
                 } label: {
                     Image(systemName: "qrcode.viewfinder")
-                        .font(.system(size: 19, weight: .semibold))
+                        .font(.title3.weight(.semibold))
                         .foregroundStyle(SankaColors.brandPrimary)
                         .frame(width: 44, height: 44)
                         .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -498,7 +498,7 @@ struct GroupsView: View {
                                                     .font(.sanka(13.5, weight: .semibold))
                                                     .lineLimit(1)
                                                 Text(member.role.capitalized)
-                                                    .font(.system(size: 10, weight: .semibold))
+                                                    .font(.sanka(.caption2, weight: .semibold))
                                                     .foregroundStyle(SankaColors.brandPrimary)
                                                     .fixedSize()
                                                     .padding(.horizontal, 6)
@@ -517,7 +517,7 @@ struct GroupsView: View {
                                                 manageGroup = nil
                                             } label: {
                                                 Image(systemName: "bubble.left.fill")
-                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .font(.footnote.weight(.semibold))
                                                     .foregroundStyle(SankaColors.brandPrimary)
                                                     .frame(width: 34, height: 34)
                                                     .background(SankaColors.brandPrimary.opacity(0.12), in: Circle())
@@ -531,7 +531,7 @@ struct GroupsView: View {
                                                 confirmRemoveMember = member
                                             } label: {
                                                 Image(systemName: "person.badge.minus")
-                                                    .font(.system(size: 14, weight: .semibold))
+                                                    .font(.subheadline.weight(.semibold))
                                                     .foregroundStyle(Color(hex: "#EA4335"))
                                                     .frame(width: 34, height: 34)
                                                     .background(Color(hex: "#EA4335").opacity(0.12), in: Circle())
@@ -626,7 +626,7 @@ struct GroupsView: View {
             SankaCard {
                 HStack(alignment: .center, spacing: 10) {
                     Image(systemName: eff.timedPauseUntil != nil ? "timer" : "eye.slash.fill")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.body.weight(.bold))
                         .foregroundStyle(SankaColors.ghostViolet)
                         .frame(width: 36, height: 36)
                         .background(SankaColors.ghostViolet.opacity(0.14), in: Circle())
@@ -692,12 +692,12 @@ struct GroupsView: View {
                     let tint = Color(hex: b.color)
                     HStack(spacing: 10) {
                         Image(systemName: SankaIconCatalog.bubbleSymbol(b.icon))
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(tint)
                             .frame(width: 34, height: 34)
                             .background(tint.opacity(0.14), in: Circle())
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(b.name).font(.sanka(13.5, weight: .semibold)).lineLimit(1)
+                            Text(b.name).font(.sanka(.footnote, weight: .semibold)).lineLimit(2)
                             Text("\(Int(b.radiusM)) m radius\(b.muted ? " • Muted" : "")")
                                 .font(.caption)
                                 .foregroundStyle(SankaColors.muted)
@@ -720,7 +720,7 @@ struct GroupsView: View {
                             manageGroup = nil
                         } label: {
                             Image(systemName: "pencil")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(SankaColors.brandPrimary)
                                 .frame(width: 30, height: 30)
                         }
@@ -732,7 +732,7 @@ struct GroupsView: View {
                             confirmDeleteBubble = b
                         } label: {
                             Image(systemName: "trash")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(Color(hex: "#EA4335"))
                                 .frame(width: 30, height: 30)
                         }

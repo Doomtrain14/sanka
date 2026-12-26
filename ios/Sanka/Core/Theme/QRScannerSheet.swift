@@ -36,11 +36,12 @@ struct QRScannerSheet: View {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.body.weight(.bold))
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .background(.black.opacity(0.45), in: Circle())
                     }
+                    .accessibilityLabel("Close scanner")
                 }
                 .padding(16)
                 Spacer()

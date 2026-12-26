@@ -77,7 +77,7 @@ private struct IndicatorChip: View {
                 .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
                 if people.count > 1 {
                     Text("+\(people.count - 1)")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.sanka(.caption2, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)

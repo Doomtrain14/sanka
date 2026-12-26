@@ -190,8 +190,8 @@ struct BubblesView: View {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { action() }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.sanka(13, weight: .semibold)).lineLimit(1)
+                Image(systemName: symbol).font(.caption2.weight(.semibold))
+                Text(title).font(.sanka(.footnote, weight: .semibold)).lineLimit(1)
             }
             .padding(.horizontal, 12)
             .frame(height: 32)
@@ -225,7 +225,7 @@ struct BubblesView: View {
                 .scaleEffect(studioPulse ? 1.7 : 0.8)
                 .animation(.easeOut(duration: 1.5).repeatForever(autoreverses: false), value: studioPulse)
             Image(systemName: SankaIconCatalog.bubbleSymbol(vm.bubbleDraft.icon))
-                .font(.system(size: 16, weight: .bold))
+                .font(.body.weight(.bold))
                 .foregroundStyle(.white)
                 .frame(width: 36, height: 36)
                 .background(draftTint, in: Circle())
@@ -351,9 +351,9 @@ struct PlaceAlertEditorSheet: View {
             if let err = vm.errorMessage {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.subheadline.weight(.bold))
                     Text(err)
-                        .font(.sanka(13, weight: .semibold))
+                        .font(.sanka(.footnote, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     Button {
@@ -361,7 +361,7 @@ struct PlaceAlertEditorSheet: View {
                         vm.errorMessage = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.title3.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.92))
                     }
                     .buttonStyle(.plain)

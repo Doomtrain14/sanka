@@ -147,7 +147,7 @@ struct OnboardingView: View {
                                                 HStack(spacing: 10) {
                                                     GoogleGMarkView(size: 19)
                                                     Text("Continue with Google")
-                                                        .font(.system(size: 16, weight: .semibold))
+                                                        .font(.sanka(.headline, weight: .semibold))
                                                 }
                                                 .foregroundStyle(isDark ? Color.white : Color(red: 0.06, green: 0.09, blue: 0.16))
                                                 .frame(maxWidth: .infinity)
@@ -287,7 +287,7 @@ struct OnboardingView: View {
                             HStack(spacing: 5) {
                                 Text("Advanced")
                                 Image(systemName: showAdvanced ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                             }
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -601,7 +601,7 @@ private struct OnboardingHeroHeader: View {
 
             HStack(spacing: 6) {
                 Image(systemName: isSelfHosted ? "server.rack" : "icloud.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(modeTint)
                 Text(isSelfHosted ? "Self-hosted · \(serverHost)" : "Sanka Cloud")
                     .font(.caption.weight(.semibold))

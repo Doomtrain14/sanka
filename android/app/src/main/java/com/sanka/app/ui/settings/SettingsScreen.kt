@@ -252,6 +252,27 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("System Text Size", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Follow your phone's text size. Turn off to keep Sanka's compact layout.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.dynamicTypeEnabled,
+                            onCheckedChange = { vm.setDynamicTypeEnabled(it) }
+                        )
+                    }
                 }
             }
         }

@@ -48,8 +48,45 @@ enum SankaHaptics {
 }
 
 extension Font {
-    static func sanka(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        Font.custom("Outfit", size: size).weight(weight)
+    /// Maps a base point size to its corresponding Apple HIG TextStyle so Outfit scales along
+    /// the right Dynamic Type curve (headlines don't blow up like body text; captions stay readable).
+    static func sankaTextStyle(for size: CGFloat) -> Font.TextStyle {
+        switch size {
+        case 30...: return .largeTitle
+        case 24..<30: return .title
+        case 20..<24: return .title2
+        case 17..<20: return .title3
+        case 15.5..<17: return .headline
+        case 14.5..<15.5: return .body
+        case 13.5..<14.5: return .subheadline
+        case 12.5..<13.5: return .footnote
+        case 11.5..<12.5: return .caption
+        default: return .caption2
+        }
+    }
+
+    static func sanka(_ size: CGFloat, weight: Font.Weight = .regular, relativeTo style: Font.TextStyle? = nil) -> Font {
+        Font.custom("Outfit", size: size, relativeTo: style ?? sankaTextStyle(for: size)).weight(weight)
+    }
+
+    /// Semantic Outfit text styles matching Sanka's default visual proportions while scaling natively with Dynamic Type.
+    static func sanka(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
+        let baseSize: CGFloat
+        switch style {
+        case .largeTitle: baseSize = 32
+        case .title: baseSize = 26
+        case .title2: baseSize = 22
+        case .title3: baseSize = 18
+        case .headline: baseSize = 16
+        case .callout: baseSize = 15.5
+        case .body: baseSize = 15
+        case .subheadline: baseSize = 14
+        case .footnote: baseSize = 13
+        case .caption: baseSize = 12
+        case .caption2: baseSize = 11.5
+        @unknown default: baseSize = 15
+        }
+        return Font.custom("Outfit", size: baseSize, relativeTo: style).weight(weight)
     }
 }
 
@@ -204,11 +241,12 @@ struct SankaPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let resolved = tint ?? SankaColors.brandPrimary
         configuration.label
-            .font(.sanka(14, weight: .semibold))
+            .font(.sanka(.subheadline, weight: .semibold))
+            .multilineTextAlignment(.center)
             .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .background(
                 LinearGradient(
                     colors: [resolved, resolved.opacity(0.88)],
@@ -232,11 +270,12 @@ struct SankaSecondaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.sanka(14, weight: .semibold))
+            .font(.sanka(.subheadline, weight: .semibold))
+            .multilineTextAlignment(.center)
             .foregroundStyle(tint ?? SankaColors.ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -300,7 +339,7 @@ struct FloatingMapButton: View {
             action()
         } label: {
             Image(systemName: systemName)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(active ? .white : SankaColors.ink)
                 .frame(width: 42, height: 42)
                 .background(
@@ -453,7 +492,7 @@ struct SankaRadarHeroCard: View {
         // Piks-styled crisp compact banner (identical height in Admin, Groups, Bubbles, and Map)
         HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(.white)
                 .frame(width: 40, height: 40)
                 .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -461,10 +500,10 @@ struct SankaRadarHeroCard: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    Text(title).font(.sanka(16, weight: .bold)).foregroundStyle(.white)
+                    Text(title).font(.sanka(.headline, weight: .bold)).foregroundStyle(.white)
                     if let badge, !badge.isEmpty {
                         Text(badge)
-                            .font(.sanka(11, weight: .semibold))
+                            .font(.sanka(.caption2, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
@@ -472,7 +511,7 @@ struct SankaRadarHeroCard: View {
                     }
                 }
                 Text(subtitle)
-                    .font(.sanka(12.5))
+                    .font(.sanka(.footnote))
                     .foregroundStyle(.white.opacity(0.88))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -560,13 +599,17 @@ enum SankaIconCatalog {
 struct DeviceInfoChipsView: View {
     let device: DeviceStatus?
     let lastSeenISO: String?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         if device != nil || lastSeenISO != nil {
             let shortModel = SankaFormatting.shortDeviceModel(device?.deviceModel)
             let rel = SankaFormatting.updatedRelativeTime(lastSeenISO ?? device?.updatedAt)
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                : AnyLayout(HStackLayout(spacing: 5))
 
-            HStack(spacing: 5) {
+            layout {
                 if let d = device, d.batteryLevel >= 0 {
                     let color = d.isCharging ? SankaColors.chargingBlue : SankaColors.batteryColor(d.batteryLevel)
                     let icon = d.isCharging ? "battery.100.bolt" : (d.batteryLevel < 20 ? "battery.25" : "battery.75")
@@ -585,7 +628,9 @@ struct DeviceInfoChipsView: View {
                     compactPill(icon: "clock", text: rel, tint: .secondary)
                         .fixedSize()
                 }
-                Spacer(minLength: 0)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Spacer(minLength: 0)
+                }
             }
         }
     }
@@ -594,11 +639,11 @@ struct DeviceInfoChipsView: View {
         HStack(spacing: 3) {
             if let icon {
                 Image(systemName: icon)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.caption2.weight(.medium))
             }
             Text(text)
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
+                .font(.sanka(.caption, weight: .medium))
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 .truncationMode(.tail)
         }
         .foregroundStyle(tint)
@@ -644,7 +689,7 @@ struct AppVersionBadgeView: View {
     var body: some View {
         if let badge = SankaFormatting.appVersionBadge(rawVersion) {
             Text(badge)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.sanka(.caption2, weight: .semibold))
                 .foregroundStyle(SankaColors.muted)
                 .lineLimit(1)
                 .fixedSize()
@@ -652,6 +697,7 @@ struct AppVersionBadgeView: View {
                 .padding(.vertical, 2)
                 .background(SankaColors.muted.opacity(0.14), in: Capsule())
                 .overlay(Capsule().stroke(SankaColors.borderSubtle, lineWidth: 0.75))
+                .accessibilityLabel("App version \(badge)")
         }
     }
 }
@@ -894,6 +940,17 @@ extension View {
             }
         } else {
             self
+        }
+    }
+
+    /// Respects system Dynamic Type when enabled, or locks the standard `.large` size when the user
+    /// prefers Sanka's compact layout in Me → Appearance.
+    @ViewBuilder
+    func sankaDynamicType(enabled: Bool) -> some View {
+        if enabled {
+            self
+        } else {
+            self.dynamicTypeSize(.large)
         }
     }
 }

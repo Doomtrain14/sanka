@@ -237,6 +237,7 @@ struct MemberPageView: View {
     @State private var legacyExpander = MemberSheetScrollAutoExpander()
     @State private var legacyLastExpanded = false
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var journey: TimelineEntryDto? { vm.selectedJourney }
     private var isSelf: Bool { member.userId == vm.currentUser?.id }
@@ -362,7 +363,7 @@ struct MemberPageView: View {
                     // In a journey: the avatar becomes a back button to the whole page.
                     Button(action: backToPage) {
                         Image(systemName: "chevron.backward")
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.body.weight(.bold))
                             .foregroundStyle(SankaColors.brandPrimary)
                             .frame(width: 46, height: 46)
                             .background(SankaColors.brandPrimary.opacity(0.12), in: Circle())
@@ -406,12 +407,12 @@ struct MemberPageView: View {
                     if member.sharingVisible, let l = member.location, let line = motionLine(l, moving: moving) {
                         HStack(spacing: 4) {
                             Image(systemName: moving ? "gauge.with.dots.needle.67percent" : "clock")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(SankaColors.activityColor(l.activityType))
                             Text(line)
-                                .font(.sanka(11.5))
+                                .font(.sanka(.caption))
                                 .foregroundStyle(SankaColors.muted)
-                                .lineLimit(1)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                         }
                     }
                     if member.sharingVisible && (vm.checkingMembers[member.userId] != nil || vm.timedOutMemberChecks.contains(member.userId)) {
@@ -446,7 +447,7 @@ struct MemberPageView: View {
                 }
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 22))
+                    .font(.title2)
                     .foregroundStyle(SankaColors.muted)
             }
             .buttonStyle(.plain)
@@ -550,10 +551,19 @@ struct MemberPageView: View {
         } else {
             let cells = statCells
             if !cells.isEmpty {
-                HStack(alignment: .top, spacing: 6) {
-                    ForEach(cells) { cellView($0) }
+                if dynamicTypeSize.isAccessibilitySize {
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                        spacing: 8
+                    ) {
+                        ForEach(cells) { cellView($0) }
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 6) {
+                        ForEach(cells) { cellView($0) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .fixedSize(horizontal: false, vertical: true)
             }
         }
         if let hist = vm.historyResponse {
@@ -580,30 +590,31 @@ struct MemberPageView: View {
     }
 
     private func cellContent(_ cell: StatCell) -> some View {
-        VStack(spacing: 4) {
+        let wrap = dynamicTypeSize.isAccessibilitySize
+        return VStack(spacing: 4) {
             Image(systemName: cell.symbol)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(cell.tint)
-                .frame(height: 18)
+                .frame(minHeight: 18)
             Text(cell.value)
-                .font(.sanka(cell.valueLines > 1 ? 11.5 : 13, weight: .semibold))
+                .font(.sanka(cell.valueLines > 1 ? 12 : 13, weight: .semibold))
                 .foregroundStyle(SankaColors.ink)
                 .multilineTextAlignment(.center)
-                .lineLimit(cell.valueLines)
+                .lineLimit(wrap ? 3 : cell.valueLines)
                 .minimumScaleFactor(0.85)
                 .frame(maxHeight: .infinity)
             HStack(spacing: 2) {
                 if let symbol = cell.captionSymbol {
-                    Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
+                    Image(systemName: symbol).font(.caption2.weight(.semibold))
                 }
                 Text(cell.caption)
-                    .font(.sanka(10.5, weight: .medium))
-                    .lineLimit(1)
+                    .font(.sanka(.caption2, weight: .medium))
+                    .lineLimit(wrap ? 2 : 1)
                     .minimumScaleFactor(0.8)
             }
             .foregroundStyle(cell.tint)
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, wrap ? 8 : 4)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(cell.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -676,14 +687,14 @@ struct MemberPageView: View {
                 ForEach(Self.statsColumns) { col in
                     HStack(spacing: 4) {
                         Image(systemName: col.symbol)
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(col.tint)
                             .frame(width: 20, height: 20)
                             .background(col.tint.opacity(0.16), in: Circle())
                         Text(col.label)
-                            .font(.sanka(11, weight: .semibold))
+                            .font(.sanka(.caption2, weight: .semibold))
                             .foregroundStyle(col.tint)
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                             .minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity)
@@ -762,7 +773,7 @@ struct MemberPageView: View {
     private func encounterTile(symbol: String, tint: Color, count: Int, label: String, detail: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(width: 34, height: 34)
                 .background(tint.opacity(0.18), in: Circle())
@@ -794,7 +805,7 @@ struct MemberPageView: View {
     private func encounterLine(symbol: String, tint: Color, label: String, text: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(tint)
             (Text(label).fontWeight(.semibold) + Text("  " + text))
                 .font(.sanka(12))
@@ -903,7 +914,7 @@ struct MemberPageView: View {
     private func notice(_ text: String, symbol: String = "info.circle.fill", tint: Color = SankaColors.muted) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(tint)
             Text(text)
                 .font(.sanka(13))
@@ -923,8 +934,8 @@ struct MemberPageView: View {
 
     private func compactStatChip(symbol: String, value: String, color: Color) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
-            Text(value).font(.sanka(12, weight: .semibold)).foregroundStyle(color).lineLimit(1)
+            Image(systemName: symbol).font(.caption2.weight(.semibold)).foregroundStyle(color)
+            Text(value).font(.sanka(.caption, weight: .semibold)).foregroundStyle(color).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
@@ -1043,7 +1054,7 @@ struct JourneyReplayCard: View {
                 replay.togglePlay()
             } label: {
                 Image(systemName: replay.playing ? "pause.fill" : (done ? "arrow.counterclockwise" : "play.fill"))
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.headline.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 42, height: 42)
                     .background(red, in: Circle())
@@ -1081,7 +1092,7 @@ struct JourneyReplayCard: View {
                     replay.enableFollow()
                 } label: {
                     Image(systemName: "scope")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.subheadline.weight(.bold))
                         .foregroundStyle(SankaColors.brandPrimary)
                         .frame(width: 34, height: 30)
                         .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -1134,7 +1145,7 @@ private struct ReplayLocationLine: View {
             HStack(spacing: 3) {
                 if label != nil {
                     Image(systemName: "mappin.circle.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color(hex: PhotoPinRenderer.pinCoralRedHex))
                 }
                 Text(label ?? fallback)
@@ -1191,8 +1202,8 @@ struct ReplayMiniPlayerView: View {
                     onExpand()
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "chevron.up").font(.system(size: 11, weight: .bold))
-                        Text("Activities").font(.sanka(12.5, weight: .semibold))
+                        Image(systemName: "chevron.up").font(.caption2.weight(.bold))
+                        Text("Activities").font(.sanka(.footnote, weight: .semibold))
                     }
                     .foregroundStyle(SankaColors.brandPrimary)
                     .padding(.horizontal, 10)
@@ -1205,7 +1216,7 @@ struct ReplayMiniPlayerView: View {
                     onEnd()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(SankaColors.muted)
                         .frame(width: 30, height: 30)
                         .background(SankaColors.bgElevated, in: Circle())

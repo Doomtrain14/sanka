@@ -83,7 +83,11 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightNavigationBars = !isDark
             }
 
-            SankaTheme(themeMode = state.themeMode, accentColorHex = state.accentColorHex) {
+            SankaTheme(
+                themeMode = state.themeMode,
+                accentColorHex = state.accentColorHex,
+                dynamicTypeEnabled = state.dynamicTypeEnabled
+            ) {
                 Box(Modifier.fillMaxSize()) {
                     SankaAppShell(
                         state = state,

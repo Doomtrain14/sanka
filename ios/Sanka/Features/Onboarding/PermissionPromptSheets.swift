@@ -91,24 +91,24 @@ private struct AlwaysLocationIllustration: View {
                             )
                         VStack(spacing: 6) {
                             Image(systemName: "lock.fill")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.body.weight(.semibold))
                                 .foregroundStyle(SankaColors.muted)
                             Image(systemName: "location.slash.fill")
-                                .font(.system(size: 18, weight: .semibold))
+                                .font(.title3.weight(.semibold))
                                 .foregroundStyle(SankaColors.batteryLow.opacity(0.85))
                         }
                     }
                     Text("While Using")
-                        .font(.sanka(11.5, weight: .bold))
+                        .font(.sanka(.caption, weight: .bold))
                         .foregroundStyle(SankaColors.muted)
                     Text("Stops when locked")
-                        .font(.sanka(10.5))
+                        .font(.sanka(.caption2))
                         .foregroundStyle(SankaColors.muted)
                 }
                 .frame(maxWidth: .infinity)
 
                 Image(systemName: "arrow.right")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.body.weight(.bold))
                     .foregroundStyle(SankaColors.brandPrimary)
 
                 // Right: "Always" — keeps live trips & place alerts working when phone is locked
@@ -123,28 +123,29 @@ private struct AlwaysLocationIllustration: View {
                             )
                         VStack(spacing: 6) {
                             Image(systemName: "lock.fill")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(SankaColors.muted)
                             Image(systemName: "mappin.and.ellipse")
-                                .font(.system(size: 20, weight: .bold))
+                                .font(.title3.weight(.bold))
                                 .foregroundStyle(SankaColors.photoPinRed)
                             HStack(spacing: 3) {
                                 Image(systemName: "house.fill")
-                                    .font(.system(size: 8.5, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                                 Text("Home")
-                                    .font(.sanka(8.5, weight: .bold))
+                                    .font(.sanka(.caption2, weight: .bold))
                             }
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(SankaColors.activityWalking, in: Capsule())
+                            .dynamicTypeSize(.large)
                         }
                     }
                     Text("Always")
-                        .font(.sanka(11.5, weight: .bold))
+                        .font(.sanka(.caption, weight: .bold))
                         .foregroundStyle(SankaColors.activityWalking)
                     Text("Trips & place alerts")
-                        .font(.sanka(10.5))
+                        .font(.sanka(.caption2))
                         .foregroundStyle(SankaColors.ink)
                 }
                 .frame(maxWidth: .infinity)
@@ -181,7 +182,7 @@ struct PlaceAlertNotificationSheet: View {
 
                 HStack(spacing: 12) {
                     Image(systemName: "bell.badge.fill")
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.title2.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 48, height: 48)
                         .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))

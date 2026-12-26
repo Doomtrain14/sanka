@@ -425,6 +425,7 @@ class SankaLogicTest {
     fun freshUiStateDefaultsToLightTheme() {
         val state = SankaUiState()
         assertEquals(ThemeMode.LIGHT, state.themeMode)
+        assertEquals(true, state.dynamicTypeEnabled)
         assertEquals(false, state.showSetupWizard)
         assertEquals(0, state.setupWizardInitialStep)
     }
