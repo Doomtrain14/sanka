@@ -43,13 +43,16 @@ import androidx.compose.ui.platform.LocalContext
 import com.sanka.app.BuildConfig
 import com.sanka.app.R
 import com.sanka.app.data.local.AvatarImageCache
+import com.sanka.app.data.model.BubbleDto
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
 import com.sanka.app.ui.theme.SANKA_ACCENT_PRESETS
 import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.theme.ThemeMode
+import kotlinx.coroutines.delay
 import java.net.URI
+import java.time.Instant
 
 @Composable
 fun SettingsScreen(
@@ -61,6 +64,7 @@ fun SettingsScreen(
     var confirmClearOlder by remember { mutableStateOf(false) }
     var confirmRemoveAvatar by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmDeletePersonalBubble by remember { mutableStateOf<BubbleDto?>(null) }
     var confirmDeleteAccount by remember { mutableStateOf(false) }
     var deletePassword by remember { mutableStateOf("") }
     var showChangeUsername by remember { mutableStateOf(false) }
@@ -78,6 +82,26 @@ fun SettingsScreen(
         }.getOrDefault(activeServerUrl)
     }
 
+    val pausedUntilIso = user?.sharingPausedUntil
+    var now by remember { mutableStateOf(Instant.now()) }
+    LaunchedEffect(pausedUntilIso) {
+        now = Instant.now()
+        val until = pausedUntilIso?.takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        if (until != null) {
+            while (Instant.now().isBefore(until)) {
+                delay(1_000L)
+                now = Instant.now()
+            }
+            now = Instant.now()
+        }
+    }
+    val sharingEff = SharingStatusHelper.resolve(
+        user = user,
+        trackingEnabled = state.trackingEnabled,
+        groups = state.groups,
+        now = now
+    )
+
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -92,7 +116,7 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("Settings & Privacy", style = MaterialTheme.typography.headlineMedium)
+            Text("Me", style = MaterialTheme.typography.headlineMedium)
         }
 
         if (user != null) {
@@ -188,40 +212,119 @@ fun SettingsScreen(
                 }
             }
 
-            // Location Sharing & Timed Pause
+            // Location Sharing (Global Visibility) & Live Timed Pause
             item {
+                val (summaryTitle, summaryDetail) = SharingStatusHelper.statusSummary(sharingEff)
+                val bannerTint = when (sharingEff) {
+                    is SharingEffectiveState.PausedIndefinitely, is SharingEffectiveState.PausedTemporarily -> SankaColors.GhostViolet
+                    is SharingEffectiveState.GpsOff -> SankaColors.BatteryMedium
+                    is SharingEffectiveState.NoGroupsEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                    is SharingEffectiveState.SharingLive -> SankaColors.ActivityWalking
+                }
+                val bannerIcon = when (sharingEff) {
+                    is SharingEffectiveState.PausedIndefinitely -> Icons.Rounded.VisibilityOff
+                    is SharingEffectiveState.PausedTemporarily -> Icons.Rounded.Timer
+                    is SharingEffectiveState.GpsOff -> Icons.Rounded.LocationOff
+                    is SharingEffectiveState.NoGroupsEnabled -> Icons.Rounded.GroupOff
+                    is SharingEffectiveState.SharingLive -> Icons.Rounded.MyLocation
+                }
                 SankaCard {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = bannerTint.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, bannerTint.copy(alpha = 0.28f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = bannerTint.copy(alpha = 0.18f),
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(bannerIcon, contentDescription = null, tint = bannerTint, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(summaryTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(summaryDetail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Share Location", style = MaterialTheme.typography.titleMedium)
+                            Text("Visible to groups", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                if (user.globalSharingEnabled) "Sharing in groups where enabled" else "Sharing paused — hidden in all groups",
+                                "Master switch — overrides every group toggle on the Groups tab.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
-                            checked = user.globalSharingEnabled,
-                            onCheckedChange = { vm.updateGlobalSharing(it, null) }
+                            checked = !sharingEff.isGloballyPaused,
+                            onCheckedChange = { enabled -> vm.updateGlobalSharing(enabled, if (enabled) 0 else null) }
                         )
                     }
+
                     Spacer(Modifier.height(12.dp))
-                    Text("Pause sharing temporarily", style = MaterialTheme.typography.labelLarge)
+                    HorizontalDivider()
+                    Spacer(Modifier.height(12.dp))
+
+                    Text("Timed pause", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Temporarily hides your location in all groups, then resumes automatically when the timer ends.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (sharingEff is SharingEffectiveState.PausedTemporarily) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SankaColors.GhostViolet.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Timer, contentDescription = null, tint = SankaColors.GhostViolet, modifier = Modifier.size(16.dp))
+                                Text(
+                                    "${SharingStatusHelper.detailedCountdown(sharingEff.remainingSeconds)} left · resumes at ${SharingStatusHelper.shortTime(sharingEff.until)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SankaColors.GhostViolet
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SankaSecondaryButton("Pause 1h", { vm.updateGlobalSharing(true, 60) }, Modifier.weight(1f))
                         SankaSecondaryButton("Pause 4h", { vm.updateGlobalSharing(true, 240) }, Modifier.weight(1f))
-                        SankaSecondaryButton("Resume", { vm.updateGlobalSharing(true, 0) }, Modifier.weight(1f))
+                        if (sharingEff.isGloballyPaused) {
+                            SankaPrimaryButton("Resume", { vm.updateGlobalSharing(true, 0) }, Modifier.weight(1f))
+                        }
                     }
                 }
             }
         }
 
-        // Background Tracking Controls
+        // This Phone's GPS (Background Tracking)
         item {
             var showOptions by rememberSaveable { mutableStateOf(false) }
             SankaCard {
@@ -231,9 +334,9 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Background tracking", style = MaterialTheme.typography.titleMedium)
+                        Text("This phone's GPS", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Records location, motion and device status.",
+                            "Records & uploads location from this device. Doesn't change your group switches.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -243,6 +346,14 @@ fun SettingsScreen(
                         onCheckedChange = { enabled ->
                             if (enabled) onRequestStartTracking() else vm.setTrackingEnabled(false)
                         }
+                    )
+                }
+                if (sharingEff.isGloballyPaused && state.trackingEnabled) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Global pause is active — your phone's GPS is ready, but nobody in any group can see your location until you resume.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SankaColors.GhostViolet
                     )
                 }
                 TextButton(onClick = { showOptions = !showOptions }, modifier = Modifier.fillMaxWidth()) {
@@ -300,6 +411,85 @@ fun SettingsScreen(
             }
         }
 
+        // Personal Place Alerts (Bubbles) — shared group alerts live inside each group
+        item {
+            val personal = state.bubbles.filter { it.scope == "personal" }
+            SankaCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Personal Place Alerts (Bubbles)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Only visible to you. Shared alerts live inside each group.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { vm.startBubbleStudio(scope = "personal", groupId = null) }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add")
+                    }
+                }
+                if (personal.isEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Long-press anywhere on the map to create a place alert, or tap Add for a private alert only you see.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Spacer(Modifier.height(8.dp))
+                    personal.forEachIndexed { idx, b ->
+                        val bTint = SankaColors.parseHex(b.color)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = bTint.copy(alpha = 0.16f),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(bubbleIconVector(b.icon), contentDescription = null, tint = bTint, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(b.name, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "${b.radiusM.toInt()} m radius${if (b.muted) " • Muted" else ""}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { vm.toggleBubbleMute(b) }, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    if (b.muted) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
+                                    contentDescription = if (b.muted) "Unmute ${b.name}" else "Mute ${b.name}",
+                                    tint = if (b.muted) MaterialTheme.colorScheme.onSurfaceVariant else bTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(onClick = { vm.editBubble(b) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit ${b.name}", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { confirmDeletePersonalBubble = b }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete ${b.name}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (idx < personal.lastIndex) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        }
+                    }
+                }
+            }
+        }
+
         // Appearance Theme & 8 Piks Accent Presets
         item {
             SankaCard {
@@ -343,31 +533,23 @@ fun SettingsScreen(
             }
         }
 
-        // Theme Picker & Quick Tour
+        // App Tour (Theme Picker removed since Appearance is right above)
         item {
             SankaCard {
-                Text("Theme & App Tour", style = MaterialTheme.typography.titleMedium)
+                Text("App Tour", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Customize light or dark appearance or take a quick tour of Sanka's features.",
+                    "Take a quick animated tour of Sanka's live map, journey replay, and place alerts.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SankaSecondaryButton(
-                        text = "Theme Picker",
-                        icon = Icons.Rounded.Palette,
-                        onClick = { vm.openSetupWizard(startAtTour = false) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SankaSecondaryButton(
-                        text = "Quick Tour",
-                        icon = Icons.Rounded.Explore,
-                        onClick = { vm.openSetupWizard(startAtTour = true) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                SankaSecondaryButton(
+                    text = "Take Quick Tour",
+                    icon = Icons.Rounded.Explore,
+                    onClick = { vm.openSetupWizard(startAtTour = true) },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -547,6 +729,25 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    confirmDeletePersonalBubble?.let { doomed ->
+        AlertDialog(
+            onDismissRequest = { confirmDeletePersonalBubble = null },
+            title = { Text("Delete ${doomed.name}?") },
+            text = { Text("Its arrival and departure alerts stop. This can't be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeletePersonalBubble = null
+                        vm.deleteBubble(doomed.id)
+                    }
+                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeletePersonalBubble = null }) { Text("Cancel") }
+            }
+        )
     }
 
     if (confirmRemoveAvatar) {

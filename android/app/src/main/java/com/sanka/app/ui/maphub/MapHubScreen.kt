@@ -43,12 +43,14 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -197,6 +199,7 @@ private fun PhoneMapHub(
     onRequestStartTracking: () -> Unit
 ) {
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val navState = LocalFloatingNav.current
     val clearance = LocalBottomBarClearance.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -324,6 +327,17 @@ private fun PhoneMapHub(
                 MapCameraInsets(left = 14.dp.roundToPx(), top = (statusTop + 66.dp).roundToPx())
             },
             onMemberTap = { uid -> state.displayMembers.firstOrNull { it.userId == uid }?.let(focusMember) },
+            onMapLongPress = { lat, lng ->
+                if (!inHistory) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    vm.startBubbleStudio(
+                        centerLat = lat,
+                        centerLng = lng,
+                        scope = if (state.selectedGroupId != null) "group" else "personal",
+                        groupId = state.selectedGroupId
+                    )
+                }
+            },
             viewport = viewport,
             modifier = Modifier.fillMaxSize().then(LocalMapHaze.current?.let { Modifier.haze(it) } ?: Modifier)
         )
@@ -533,6 +547,7 @@ private fun TabletMapHub(
     onRequestStartTracking: () -> Unit
 ) {
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val clearance = LocalBottomBarClearance.current
     var mapCenter by remember { mutableStateOf(14.5995 to 120.9842) }
@@ -586,6 +601,17 @@ private fun TabletMapHub(
                 MapCameraInsets(left = (panelWidth + 32.dp).roundToPx(), top = (statusTop + 16.dp).roundToPx())
             },
             onMemberTap = { uid -> state.displayMembers.firstOrNull { it.userId == uid }?.let { vm.openMemberHistory(it) } },
+            onMapLongPress = { lat, lng ->
+                if (state.historyMember == null) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    vm.startBubbleStudio(
+                        centerLat = lat,
+                        centerLng = lng,
+                        scope = if (state.selectedGroupId != null) "group" else "personal",
+                        groupId = state.selectedGroupId
+                    )
+                }
+            },
             viewport = viewport,
             modifier = Modifier.fillMaxSize().then(LocalMapHaze.current?.let { Modifier.haze(it) } ?: Modifier)
         )
@@ -940,40 +966,62 @@ private fun LiveStatusPill(
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit
 ) {
-    val paused = state.currentUser?.globalSharingEnabled == false
-    // The pill is the sharing switch: "Start sharing" starts it; "Sharing" (or "Paused") opens a
-    // menu so sharing is never switched off by an accidental tap.
-    var menuOpen by remember { mutableStateOf(false) }
-    Box {
-    Surface(
-        onClick = { if (!state.trackingEnabled && !paused) onRequestStartTracking() else menuOpen = true },
-        shape = CircleShape,
-        color = if (paused) SankaColors.GhostViolet else Color.Transparent,
-        contentColor = if (paused) Color.White else MaterialTheme.colorScheme.onSurface,
-        border = if (paused) BorderStroke(1.dp, glassHairline(darkTheme)) else null,
-        modifier = if (paused) Modifier else Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
-    ) {
-        Row(
-            modifier = Modifier.height(46.dp).padding(start = 14.dp, end = if (state.trackingEnabled || paused) 10.dp else 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            when {
-                paused -> Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                state.trackingEnabled -> PulsingLiveDot(color = SankaColors.ActivityWalking, size = 8.dp)
-                else -> Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+    val pausedUntilIso = state.currentUser?.sharingPausedUntil
+    var now by remember { mutableStateOf(java.time.Instant.now()) }
+    LaunchedEffect(pausedUntilIso) {
+        now = java.time.Instant.now()
+        val until = pausedUntilIso?.takeIf { it.isNotBlank() }?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+        if (until != null) {
+            while (java.time.Instant.now().isBefore(until)) {
+                delay(1_000L)
+                now = java.time.Instant.now()
             }
-            Text(
-                text = when {
-                    paused -> "Paused"
-                    state.trackingEnabled -> "Sharing"
-                    else -> "Start sharing"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (paused) Color.White else MaterialTheme.colorScheme.onSurface
-            )
-            if (state.trackingEnabled || paused) {
+            now = java.time.Instant.now()
+        }
+    }
+
+    val eff = SharingStatusHelper.resolve(
+        user = state.currentUser,
+        trackingEnabled = state.trackingEnabled,
+        groups = state.groups,
+        now = now
+    )
+    val paused = eff.isGloballyPaused
+    val (summaryTitle, summaryDetail) = SharingStatusHelper.statusSummary(eff)
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            onClick = { menuOpen = true },
+            shape = CircleShape,
+            color = if (paused) SankaColors.GhostViolet else Color.Transparent,
+            contentColor = if (paused) Color.White else MaterialTheme.colorScheme.onSurface,
+            border = if (paused) BorderStroke(1.dp, glassHairline(darkTheme)) else null,
+            modifier = if (paused) Modifier else Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
+        ) {
+            Row(
+                modifier = Modifier.height(46.dp).padding(start = 14.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                when (eff) {
+                    is SharingEffectiveState.PausedIndefinitely ->
+                        Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    is SharingEffectiveState.PausedTemporarily ->
+                        Icon(Icons.Rounded.Timer, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    is SharingEffectiveState.GpsOff ->
+                        Icon(Icons.Rounded.LocationOff, contentDescription = null, tint = SankaColors.BatteryMedium, modifier = Modifier.size(16.dp))
+                    is SharingEffectiveState.NoGroupsEnabled ->
+                        Icon(Icons.Rounded.GroupOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    is SharingEffectiveState.SharingLive ->
+                        PulsingLiveDot(color = SankaColors.ActivityWalking, size = 8.dp)
+                }
+                Text(
+                    text = SharingStatusHelper.mapPillTitle(eff),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (paused) Color.White else MaterialTheme.colorScheme.onSurface
+                )
                 Icon(
                     Icons.Rounded.ExpandMore,
                     contentDescription = "Sharing options",
@@ -982,57 +1030,88 @@ private fun LiveStatusPill(
                 )
             }
         }
-    }
-    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, shape = RoundedCornerShape(16.dp)) {
-        if (state.trackingEnabled) {
-            DropdownMenuItem(
-                text = { Text("Center on me") },
-                leadingIcon = { Icon(Icons.Rounded.MyLocation, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    vm.locateMe()
-                }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp).widthIn(max = 260.dp)) {
+                Text(summaryTitle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text(summaryDetail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider()
+            Text(
+                "Visibility (all groups)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 2.dp)
             )
+            if (paused) {
+                DropdownMenuItem(
+                    text = { Text("Resume sharing now") },
+                    leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        vm.updateGlobalSharing(true, 0)
+                    }
+                )
+            } else {
+                DropdownMenuItem(
+                    text = { Text("Pause for 1 hour") },
+                    leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        vm.updateGlobalSharing(true, 60)
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Pause for 4 hours") },
+                    leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        vm.updateGlobalSharing(true, 240)
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Pause until I resume") },
+                    leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        vm.updateGlobalSharing(false, null)
+                    }
+                )
+            }
+            HorizontalDivider()
+            Text(
+                "This phone's GPS",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 2.dp)
+            )
+            if (state.trackingEnabled) {
+                DropdownMenuItem(
+                    text = { Text("Center on me") },
+                    leadingIcon = { Icon(Icons.Rounded.MyLocation, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        vm.locateMe()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Turn off GPS on this phone", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Rounded.GpsOff, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                    onClick = {
+                        menuOpen = false
+                        vm.setTrackingEnabled(false)
+                    }
+                )
+            } else {
+                DropdownMenuItem(
+                    text = { Text("Turn on GPS on this phone") },
+                    leadingIcon = { Icon(Icons.Rounded.GpsFixed, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onRequestStartTracking()
+                    }
+                )
+            }
         }
-        if (paused) {
-            DropdownMenuItem(
-                text = { Text("Resume sharing") },
-                leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    vm.updateGlobalSharing(true)
-                }
-            )
-        } else {
-            DropdownMenuItem(
-                text = { Text("Pause sharing") },
-                leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    vm.updateGlobalSharing(false)
-                }
-            )
-        }
-        if (state.trackingEnabled) {
-            DropdownMenuItem(
-                text = { Text("Stop live sharing", color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(Icons.Rounded.GpsOff, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                onClick = {
-                    menuOpen = false
-                    vm.setTrackingEnabled(false)
-                }
-            )
-        } else {
-            DropdownMenuItem(
-                text = { Text("Start sharing") },
-                leadingIcon = { Icon(Icons.Rounded.GpsFixed, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    onRequestStartTracking()
-                }
-            )
-        }
-    }
     }
 }
 

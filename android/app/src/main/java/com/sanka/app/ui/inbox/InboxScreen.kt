@@ -45,6 +45,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.ChatPeerDto
 import com.sanka.app.data.model.ChatThreadDto
+import com.sanka.app.data.model.GroupInviteDto
 import com.sanka.app.data.model.NotificationDto
 import com.sanka.app.data.repo.InboxState
 import com.sanka.app.data.repo.chatClockTime
@@ -82,12 +86,14 @@ fun InboxScreen(
     LaunchedEffect(Unit) {
         vm.inbox.refreshThreads()
         vm.inbox.refreshNotifications()
+        vm.loadIncomingGroupInvites()
     }
 
     val openNewChat = {
         vm.inbox.loadContacts()
         showNewChat = true
     }
+    val totalInboxNew = inbox.badgeCount + state.incomingGroupInvites.size
 
     val listPane: @Composable (Modifier) -> Unit = { mod ->
         Column(
@@ -98,13 +104,13 @@ fun InboxScreen(
                 title = "Inbox",
                 subtitle = "Group chats, direct messages, invitations and alerts",
                 icon = Icons.Rounded.Forum,
-                badgeText = if (inbox.badgeCount > 0) "${inbox.badgeCount} new" else null,
+                badgeText = if (totalInboxNew > 0) "$totalInboxNew new" else null,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
             InboxSegmentedControl(
                 selected = state.inboxSegment,
                 chatsBadge = inbox.unreadChats,
-                alertsBadge = inbox.unreadNotifications,
+                alertsBadge = inbox.unreadNotifications + state.incomingGroupInvites.size,
                 onSelect = { vm.setInboxSegment(it) },
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
@@ -122,9 +128,11 @@ fun InboxScreen(
                     InboxSegment.CHATS -> ChatsList(
                         state = state,
                         inbox = inbox,
+                        vm = vm,
                         selectedThreadId = if (isTablet) state.activeChatThreadId else null,
                         onOpen = { vm.openChat(it) },
                         onNewChat = openNewChat,
+                        onToggleMute = { id, muted -> vm.inbox.setMuted(id, muted, vm::showError) },
                         onRemove = { vm.removeChat(it) }
                     )
                     InboxSegment.ALERTS -> AlertsList(state = state, inbox = inbox, vm = vm)
@@ -268,31 +276,33 @@ fun CountBadge(count: Int, color: Color = SankaColors.PhotoPinRed) {
 private fun ChatsList(
     state: SankaUiState,
     inbox: InboxState,
+    vm: SankaViewModel,
     selectedThreadId: String?,
     onOpen: (String) -> Unit,
     onNewChat: () -> Unit,
+    onToggleMute: (String, Boolean) -> Unit,
     onRemove: (String) -> Unit
 ) {
     val threads = inbox.threads.filter { it.isGroup || it.lastMessage != null }
     var confirmRemove by remember { mutableStateOf<ChatThreadDto?>(null) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (state.incomingGroupInvites.isNotEmpty()) {
+            PendingInvitesInboxBanner(
+                invites = state.incomingGroupInvites,
+                onAccept = { vm.respondInviteFromInbox(it, accept = true) },
+                onDecline = { vm.respondInviteFromInbox(it, accept = false) },
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (threads.isEmpty()) "Conversations" else "Conversations (${threads.size})",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                if (threads.isNotEmpty()) {
-                    Text(
-                        "Swipe left to clear your history",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            Text(
+                if (threads.isEmpty()) "Conversations" else "Conversations (${threads.size})",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
             SankaPrimaryButton(text = "New chat", icon = Icons.Rounded.AddComment, onClick = onNewChat)
         }
         if (threads.isEmpty()) {
@@ -341,7 +351,9 @@ private fun ChatsList(
                             myId = state.currentUser?.id,
                             typing = inbox.isPeerTyping(t.id),
                             selected = t.id == selectedThreadId,
-                            onClick = { onOpen(t.id) }
+                            onClick = { onOpen(t.id) },
+                            onToggleMute = { onToggleMute(t.id, !t.muted) },
+                            onRemove = { confirmRemove = t }
                         )
                     }
                 }
@@ -359,6 +371,59 @@ private fun ChatsList(
             },
             onDismiss = { confirmRemove = null }
         )
+    }
+}
+
+@Composable
+private fun PendingInvitesInboxBanner(
+    invites: List<GroupInviteDto>,
+    onAccept: (String) -> Unit,
+    onDecline: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Pending Group Invites (${invites.size})",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        invites.forEach { inv ->
+            val accent = SankaColors.parseHex(inv.groupAccentColor)
+            SankaCard(
+                padding = 12.dp,
+                modifier = Modifier.semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction("Accept and share") { onAccept(inv.id); true },
+                        CustomAccessibilityAction("Decline invite") { onDecline(inv.id); true }
+                    )
+                }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(shape = CircleShape, color = accent.copy(alpha = 0.14f), modifier = Modifier.size(38.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(groupIconVector(inv.groupIcon), contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(inv.groupName.ifBlank { "Private Group" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Invited by ${inv.invitedByName.ifBlank { "a member" }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SankaSecondaryButton("Decline", { onDecline(inv.id) }, Modifier.weight(1f))
+                    SankaPrimaryButton("Accept & Share", { onAccept(inv.id) }, Modifier.weight(1f), icon = Icons.Rounded.Check)
+                }
+            }
+        }
     }
 }
 
@@ -407,6 +472,8 @@ private fun ChatThreadRow(
     typing: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
+    onToggleMute: () -> Unit,
+    onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val unread = thread.unreadCount > 0
@@ -415,18 +482,29 @@ private fun ChatThreadRow(
         if (thread.isGroup) "Someone is typing…" else "typing…"
     } else thread.preview(myId)
     val primary = MaterialTheme.colorScheme.primary
+    var menuOpen by remember { mutableStateOf(false) }
+    val muteLabel = if (thread.muted) "Unmute notifications" else "Mute notifications"
+    val removeLabel = if (thread.isGroup) "Clear history" else "Remove conversation"
+
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (selected) primary.copy(alpha = 0.10f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, if (selected) primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(muteLabel) { onToggleMute(); true },
+                    CustomAccessibilityAction(removeLabel) { onRemove(); true }
+                )
+            }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box {
                 ChatAvatar(thread, serverUrl, 46.dp)
@@ -488,6 +566,28 @@ private fun ChatThreadRow(
                     }
                 }
             }
+            Box {
+                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Rounded.MoreHoriz,
+                        contentDescription = "More actions for ${thread.peer.displayName.ifBlank { thread.peer.username }}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(muteLabel) },
+                        leadingIcon = { Icon(if (thread.muted) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff, contentDescription = null) },
+                        onClick = { menuOpen = false; onToggleMute() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(removeLabel, color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menuOpen = false; onRemove() }
+                    )
+                }
+            }
         }
     }
 }
@@ -511,21 +611,30 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
         }
     }
 
+    val pendingInviteIds = remember(state.incomingGroupInvites) { state.incomingGroupInvites.map { it.id }.toSet() }
+    val visibleNotifications = remember(inbox.notifications, pendingInviteIds) {
+        inbox.notifications.filter { n ->
+            if (n.type == "group_invite" && (n.data["status"].isNullOrBlank() || n.data["status"] == "pending")) {
+                val id = n.data["invite_id"]
+                id == null || id !in pendingInviteIds
+            } else true
+        }
+    }
+
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.incomingGroupInvites.isNotEmpty()) {
+            PendingInvitesInboxBanner(
+                invites = state.incomingGroupInvites,
+                onAccept = { vm.respondInviteFromInbox(it, accept = true) },
+                onDecline = { vm.respondInviteFromInbox(it, accept = false) },
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("Alerts", style = MaterialTheme.typography.titleMedium)
-                if (inbox.notifications.isNotEmpty()) {
-                    Text(
-                        "Swipe an alert left to remove it",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            Text("Alerts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             if (inbox.notifications.isNotEmpty()) {
                 Box {
                     TextButton(onClick = { showClearMenu = true }) {
@@ -555,19 +664,19 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
             }
         }
 
-        if (inbox.notifications.isEmpty()) {
+        if (visibleNotifications.isEmpty() && state.incomingGroupInvites.isEmpty()) {
             InboxEmptyState(
                 icon = Icons.Rounded.NotificationsNone,
                 title = if (inbox.loadingNotifications && !inbox.loadedNotifications) "Loading alerts…" else "You're all caught up",
-                message = "Group invites, new members and bubble alerts show up here, even if you were offline.",
+                message = "Group invites, new members and place alerts show up here, even if you were offline.",
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         } else {
             // Vertical timeline, newest first, with a header whenever the day changes.
-            val rows = remember(inbox.notifications) {
+            val rows = remember(visibleNotifications) {
                 val out = mutableListOf<Pair<String, NotificationDto?>>()
                 var lastDay = ""
-                inbox.notifications.forEach { n ->
+                visibleNotifications.forEach { n ->
                     val day = parseServerInstant(n.createdAt)?.let { chatDayLabel(it) } ?: ""
                     if (day.isNotEmpty() && day != lastDay) {
                         out += "day-$day" to null
@@ -602,6 +711,13 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
                             false
                         }
                     )
+                    val onMapAction = alertLocation(n)?.let { (lat, lng) ->
+                        {
+                            vm.inbox.markNotificationRead(n.id)
+                            vm.selectTab(SankaTab.MAP)
+                            vm.focusOnCoordinate(lat, lng, 16.0)
+                        }
+                    }
                     SwipeToDismissBox(
                         state = dismissState,
                         enableDismissFromStartToEnd = false,
@@ -624,23 +740,19 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
                             serverUrl = state.serverUrl,
                             highlighted = n.id in freshIds,
                             lastInDay = isLastInDay,
-                            onShowOnMap = alertLocation(n)?.let { (lat, lng) ->
-                                {
-                                    vm.inbox.markNotificationRead(n.id)
-                                    vm.selectTab(SankaTab.MAP)
-                                    vm.focusOnCoordinate(lat, lng, 16.0)
-                                }
-                            },
+                            onShowOnMap = onMapAction,
                             onClick = {
                                 vm.inbox.markNotificationRead(n.id)
                                 when (n.type) {
                                     "member_joined", "removed_from_group" -> vm.selectTab(SankaTab.GROUPS)
-                                    "bubble_alert" -> vm.selectTab(SankaTab.BUBBLES)
+                                    "bubble_alert" -> if (onMapAction != null) onMapAction() else vm.selectTab(SankaTab.MAP)
                                 }
                             },
                             onAccept = { n.data["invite_id"]?.let { vm.respondInviteFromInbox(it, accept = true) } },
                             onDecline = { n.data["invite_id"]?.let { vm.respondInviteFromInbox(it, accept = false) } },
-                            onMessage = n.actor?.takeIf { n.type == "member_joined" }?.let { actor -> { vm.openChatWith(actor.userId) } }
+                            onMessage = n.actor?.takeIf { n.type == "member_joined" }?.let { actor -> { vm.openChatWith(actor.userId) } },
+                            onMarkRead = if (!n.read) ({ vm.inbox.markNotificationRead(n.id) }) else null,
+                            onDelete = { confirmDelete = n }
                         )
                     }
                 }
@@ -685,7 +797,7 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
             onDismissRequest = { confirmClearAll = false },
             icon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("Clear all alerts?") },
-            text = { Text("This removes every alert from your inbox. Unanswered group invites can still be answered from the Groups tab.") },
+            text = { Text("Clears your alert history. Pending group invites stay at the top of your Inbox until you respond.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearAll = false
@@ -721,7 +833,7 @@ private fun alertTypeLabel(n: NotificationDto): String = when (n.type) {
     "group_invite" -> "Group invite"
     "member_joined" -> "New member"
     "removed_from_group" -> "Removed from group"
-    "bubble_alert" -> if (n.data["event_type"] == "exit") "Left a bubble" else "Arrived at a bubble"
+    "bubble_alert" -> if (n.data["event_type"] == "exit") "Left a place" else "Arrived at a place"
     else -> "Alert"
 }
 
@@ -736,18 +848,34 @@ private fun AlertTimelineRow(
     onClick: () -> Unit,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
-    onMessage: (() -> Unit)?
+    onMessage: (() -> Unit)?,
+    onMarkRead: (() -> Unit)?,
+    onDelete: () -> Unit
 ) {
     val visual = alertVisual(n)
     val primary = MaterialTheme.colorScheme.primary
     val rail = MaterialTheme.colorScheme.outline
     val inviteStatus = n.data["status"]
+    var menuOpen by remember { mutableStateOf(false) }
+    val pendingInvite = n.type == "group_invite" && (inviteStatus.isNullOrBlank() || inviteStatus == "pending")
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             // Opaque so the swipe-to-delete background never shows through.
             .background(MaterialTheme.colorScheme.background)
+            .semantics {
+                val actions = mutableListOf<CustomAccessibilityAction>()
+                if (onMarkRead != null) actions += CustomAccessibilityAction("Mark as read") { onMarkRead(); true }
+                if (pendingInvite) {
+                    actions += CustomAccessibilityAction("Accept and share") { onAccept(); true }
+                    actions += CustomAccessibilityAction("Decline invite") { onDecline(); true }
+                }
+                if (onShowOnMap != null) actions += CustomAccessibilityAction("Show on map") { onShowOnMap(); true }
+                if (onMessage != null) actions += CustomAccessibilityAction("Say hi") { onMessage(); true }
+                actions += CustomAccessibilityAction("Delete alert") { onDelete(); true }
+                customActions = actions
+            }
     ) {
         Text(
             chatClockTime(n.createdAt),
@@ -814,12 +942,62 @@ private fun AlertTimelineRow(
                                 Spacer(Modifier.width(6.dp))
                                 Box(Modifier.size(8.dp).clip(CircleShape).background(SankaColors.PhotoPinRed))
                             }
+                            Box {
+                                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
+                                    Icon(
+                                        Icons.Rounded.MoreHoriz,
+                                        contentDescription = "More actions for alert",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    if (onMarkRead != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Mark as read") },
+                                            leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
+                                            onClick = { menuOpen = false; onMarkRead() }
+                                        )
+                                    }
+                                    if (pendingInvite) {
+                                        DropdownMenuItem(
+                                            text = { Text("Accept & Share") },
+                                            leadingIcon = { Icon(Icons.Rounded.Check, contentDescription = null) },
+                                            onClick = { menuOpen = false; onAccept() }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Decline") },
+                                            leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
+                                            onClick = { menuOpen = false; onDecline() }
+                                        )
+                                    }
+                                    if (onShowOnMap != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Show on map") },
+                                            leadingIcon = { Icon(Icons.Rounded.Map, contentDescription = null) },
+                                            onClick = { menuOpen = false; onShowOnMap() }
+                                        )
+                                    }
+                                    if (onMessage != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Say hi") },
+                                            leadingIcon = { Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null) },
+                                            onClick = { menuOpen = false; onMessage() }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Delete alert", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = { menuOpen = false; onDelete() }
+                                    )
+                                }
+                            }
                         }
                         Text(n.body.ifBlank { n.title }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     }
                 }
 
-                // Detail chips: which group or bubble, and what happened
+                // Detail chips: which group or place alert, and what happened
                 val chips = buildList {
                     n.data["group_name"]?.takeIf { it.isNotBlank() }?.let { name ->
                         add(Triple(groupIconVector(n.data["group_icon"] ?: ""), name, SankaColors.parseHex(n.data["group_color"] ?: "", primary)))
@@ -830,7 +1008,7 @@ private fun AlertTimelineRow(
                         (n.data["bubble_name"] ?: n.title).takeIf { it.isNotBlank() }?.let { name ->
                             add(Triple(bubbleIconVector(n.data["bubble_icon"] ?: "pin"), name, SankaColors.parseHex(n.data["bubble_color"] ?: "", primary)))
                         }
-                        if (n.data["bubble_scope"] == "personal") add(Triple(Icons.Rounded.Lock, "Your bubble", MaterialTheme.colorScheme.onSurfaceVariant))
+                        if (n.data["bubble_scope"] == "personal") add(Triple(Icons.Rounded.Lock, "Personal alert", MaterialTheme.colorScheme.onSurfaceVariant))
                     }
                 }
                 if (chips.isNotEmpty()) {

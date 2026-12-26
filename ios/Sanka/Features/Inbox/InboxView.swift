@@ -50,7 +50,7 @@ struct InboxView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Unanswered group invites can still be answered from the Groups tab.")
+            Text("Clears your alert history. Pending group invites stay at the top of your Inbox until you respond.")
         }
         .confirmationDialog("Clear read alerts?", isPresented: $confirmClearRead, titleVisibility: .visible) {
             Button("Clear read alerts", role: .destructive) {
@@ -82,6 +82,7 @@ struct InboxView: View {
         .task {
             await inbox.refreshThreads()
             await inbox.refreshNotifications()
+            await vm.loadIncomingGroupInvites()
         }
     }
 
@@ -159,6 +160,7 @@ struct InboxView: View {
         .refreshable {
             await inbox.refreshThreads()
             await inbox.refreshNotifications()
+            await vm.loadIncomingGroupInvites()
         }
     }
 
@@ -168,7 +170,7 @@ struct InboxView: View {
         HStack(spacing: 0) {
             ForEach(InboxSegment.allCases) { seg in
                 let active = vm.inboxSegment == seg
-                let badge = seg == .chats ? inbox.unreadChats : inbox.unreadNotifications
+                let badge = seg == .chats ? inbox.unreadChats : (inbox.unreadNotifications + vm.incomingGroupInvites.count)
                 Button {
                     SankaHaptics.tick()
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { vm.inboxSegment = seg }
@@ -209,16 +211,13 @@ struct InboxView: View {
     private var chatsSection: some View {
         let threads = inbox.visibleThreads
         Section {
+            if !vm.incomingGroupInvites.isEmpty {
+                pendingInvitesCards
+            }
+
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(threads.isEmpty ? "Conversations" : "Conversations (\(threads.count))")
-                        .font(.sanka(16, weight: .semibold))
-                    if !threads.isEmpty {
-                        Text("Swipe left to clear a chat")
-                            .font(.sanka(11.5))
-                            .foregroundStyle(SankaColors.muted)
-                    }
-                }
+                Text(threads.isEmpty ? "Conversations" : "Conversations (\(threads.count))")
+                    .font(.sanka(16, weight: .semibold))
                 Spacer()
                 Button(action: openNewChat) {
                     Label("New chat", systemImage: "square.and.pencil")
@@ -244,19 +243,25 @@ struct InboxView: View {
                 .cardRow()
             } else {
                 ForEach(threads) { t in
-                    Button {
-                        SankaHaptics.tap()
-                        vm.openChat(t.id)
-                    } label: {
-                        ChatThreadRow(
-                            thread: t,
-                            serverURL: vm.serverURL,
-                            myId: vm.currentUser?.id,
-                            typing: inbox.isPeerTyping(t.id),
-                            selected: isTablet && vm.activeChatThreadId == t.id
-                        )
-                    }
-                    .buttonStyle(.plain)
+                    ChatThreadRow(
+                        thread: t,
+                        serverURL: vm.serverURL,
+                        myId: vm.currentUser?.id,
+                        typing: inbox.isPeerTyping(t.id),
+                        selected: isTablet && vm.activeChatThreadId == t.id,
+                        onOpen: {
+                            SankaHaptics.tap()
+                            vm.openChat(t.id)
+                        },
+                        onToggleMute: {
+                            SankaHaptics.tap()
+                            Task { await inbox.setMuted(t.id, muted: !t.muted) }
+                        },
+                        onRemove: {
+                            SankaHaptics.tap()
+                            removingThread = t
+                        }
+                    )
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button {
                             removingThread = t
@@ -266,11 +271,22 @@ struct InboxView: View {
                         .tint(.red)
                     }
                     .contextMenu {
+                        Button {
+                            Task { await inbox.setMuted(t.id, muted: !t.muted) }
+                        } label: {
+                            Label(t.muted ? "Unmute notifications" : "Mute notifications", systemImage: t.muted ? "bell" : "bell.slash")
+                        }
                         Button(role: .destructive) {
                             removingThread = t
                         } label: {
                             Label(t.isGroup ? "Clear history" : "Remove conversation", systemImage: "trash")
                         }
+                    }
+                    .accessibilityAction(named: t.muted ? "Unmute notifications" : "Mute notifications") {
+                        Task { await inbox.setMuted(t.id, muted: !t.muted) }
+                    }
+                    .accessibilityAction(named: t.isGroup ? "Clear history" : "Remove conversation") {
+                        removingThread = t
                     }
                     .cardRow(top: 4)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -279,20 +295,73 @@ struct InboxView: View {
         }
     }
 
+    @ViewBuilder
+    private var pendingInvitesCards: some View {
+        Text("Pending Group Invites (\(vm.incomingGroupInvites.count))")
+            .font(.sanka(14, weight: .semibold))
+            .foregroundStyle(SankaColors.brandPrimary)
+            .cardRow(top: 6)
+        ForEach(vm.incomingGroupInvites) { inv in
+            SankaCard(padding: 12) {
+                HStack(spacing: 10) {
+                    let accent = Color(hex: inv.groupAccentColor ?? "#0D9488")
+                    Image(systemName: SankaIconCatalog.groupSymbol(inv.groupIcon ?? "people"))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 38, height: 38)
+                        .background(accent.opacity(0.14), in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(inv.groupName ?? "Private Group")
+                            .font(.sanka(15, weight: .semibold))
+                            .foregroundStyle(SankaColors.ink)
+                        Text("Invited by \(inv.invitedByName ?? "a member")")
+                            .font(.sanka(12.5))
+                            .foregroundStyle(SankaColors.muted)
+                    }
+                    Spacer()
+                }
+                HStack(spacing: 8) {
+                    Button("Decline") {
+                        SankaHaptics.tap()
+                        Task { await vm.respondInviteFromInbox(inviteId: inv.id, accept: false) }
+                    }
+                    .buttonStyle(SankaSecondaryButtonStyle())
+                    Button {
+                        SankaHaptics.tap()
+                        Task { await vm.respondInviteFromInbox(inviteId: inv.id, accept: true) }
+                    } label: {
+                        Label("Accept & Share", systemImage: "checkmark")
+                    }
+                    .buttonStyle(SankaPrimaryButtonStyle())
+                }
+            }
+            .accessibilityAction(named: "Accept and share") {
+                Task { await vm.respondInviteFromInbox(inviteId: inv.id, accept: true) }
+            }
+            .accessibilityAction(named: "Decline invite") {
+                Task { await vm.respondInviteFromInbox(inviteId: inv.id, accept: false) }
+            }
+            .cardRow(top: 2)
+        }
+    }
+
     // MARK: Alerts
 
     @ViewBuilder
     private var alertsSection: some View {
+        let pendingIds = Set(vm.incomingGroupInvites.map(\.id))
+        let visibleAlerts = inbox.notifications.filter { n in
+            guard n.type == "group_invite", (n.data["status"] ?? "pending") == "pending",
+                  let invId = n.data["invite_id"] else { return true }
+            return !pendingIds.contains(invId)
+        }
         Section {
+            if !vm.incomingGroupInvites.isEmpty {
+                pendingInvitesCards
+            }
+
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Alerts").font(.sanka(16, weight: .semibold))
-                    if !inbox.notifications.isEmpty {
-                        Text("Swipe an alert left to remove it")
-                            .font(.sanka(11.5))
-                            .foregroundStyle(SankaColors.muted)
-                    }
-                }
+                Text("Alerts").font(.sanka(16, weight: .semibold))
                 Spacer()
                 if !inbox.notifications.isEmpty {
                     Menu {
@@ -316,38 +385,46 @@ struct InboxView: View {
             .onAppear { scheduleMarkAlertsRead() }
             .onChange(of: inbox.unreadNotifications) { _, _ in scheduleMarkAlertsRead() }
 
-            if inbox.notifications.isEmpty {
+            if visibleAlerts.isEmpty && vm.incomingGroupInvites.isEmpty {
                 InboxEmptyState(
                     symbol: "bell.slash",
                     title: inbox.loadedNotifications ? "You're all caught up" : "Loading alerts…",
-                    message: "Group invites, new members and bubble alerts show up here, even if you were offline."
+                    message: "Group invites, new members and place alerts show up here, even if you were offline."
                 )
                 .padding(.vertical, 28)
                 .cardRow()
             } else {
                 // A vertical timeline: one section per day, newest first
-                ForEach(AlertDay.group(inbox.notifications)) { day in
+                ForEach(AlertDay.group(visibleAlerts)) { day in
                     Text(day.title)
                         .font(.sanka(13, weight: .semibold))
                         .foregroundStyle(SankaColors.muted)
                         .cardRow(top: 12)
                     ForEach(Array(day.items.enumerated()), id: \.element.id) { idx, n in
+                        let onMap = mapAction(for: n)
+                        let onMsg = messageAction(for: n)
                         NotificationRow(
                             notification: n,
                             serverURL: vm.serverURL,
                             highlighted: freshAlertIds.contains(n.id),
                             lastInDay: idx == day.items.count - 1,
-                            onShowOnMap: mapAction(for: n),
+                            onShowOnMap: onMap,
                             onAccept: { if let id = n.data["invite_id"] { Task { await vm.respondInviteFromInbox(inviteId: id, accept: true) } } },
                             onDecline: { if let id = n.data["invite_id"] { Task { await vm.respondInviteFromInbox(inviteId: id, accept: false) } } },
-                            onMessage: messageAction(for: n)
+                            onMessage: onMsg,
+                            onMarkRead: !n.read ? { Task { await inbox.markNotificationRead(n.id) } } : nil,
+                            onDelete: {
+                                SankaHaptics.tap()
+                                deletingAlert = n
+                            }
                         )
                         .contentShape(Rectangle())
                         .onTapGesture {
                             Task { await inbox.markNotificationRead(n.id) }
                             switch n.type {
                             case "member_joined", "removed_from_group": vm.activeTab = .groups
-                            case "bubble_alert": vm.activeTab = .bubbles
+                            case "bubble_alert":
+                                if let onMap { onMap() } else { vm.activeTab = .map }
                             default: break
                             }
                         }
@@ -361,11 +438,31 @@ struct InboxView: View {
                             .tint(.red)
                         }
                         .contextMenu {
+                            if !n.read {
+                                Button {
+                                    Task { await inbox.markNotificationRead(n.id) }
+                                } label: {
+                                    Label("Mark as read", systemImage: "checkmark.circle")
+                                }
+                            }
+                            if let onMap {
+                                Button(action: onMap) {
+                                    Label("Show on map", systemImage: "map")
+                                }
+                            }
+                            if let onMsg {
+                                Button(action: onMsg) {
+                                    Label("Say hi", systemImage: "bubble.left")
+                                }
+                            }
                             Button(role: .destructive) {
                                 deletingAlert = n
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
+                        }
+                        .accessibilityAction(named: "Delete alert") {
+                            deletingAlert = n
                         }
                         // No vertical insets so the timeline rail runs unbroken from row to row.
                         .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
@@ -490,54 +587,81 @@ private struct ChatThreadRow: View {
     let myId: String?
     let typing: Bool
     let selected: Bool
+    let onOpen: () -> Void
+    let onToggleMute: () -> Void
+    let onRemove: () -> Void
 
     var body: some View {
         let unread = thread.unreadCount > 0
         let last = thread.lastMessage
         let preview = typing ? "typing…" : ChatLogic.preview(thread, myId: myId)
-        HStack(spacing: 12) {
-            ZStack(alignment: .topTrailing) {
-                ChatAvatar(thread: thread, serverURL: serverURL, size: 46)
-                if unread {
-                    Circle()
-                        .fill(SankaColors.photoPinRed)
-                        .frame(width: 12, height: 12)
-                        .overlay(Circle().stroke(SankaColors.bgSurface, lineWidth: 2))
-                        .offset(x: -3, y: 3)
-                }
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(thread.peer.nameOrUsername)
-                        .font(.sanka(15.5, weight: unread ? .bold : .semibold))
-                        .foregroundStyle(SankaColors.ink)
-                        .lineLimit(1)
-                    if thread.muted {
-                        Image(systemName: "bell.slash.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(SankaColors.muted)
-                            .accessibilityLabel("Muted")
+        HStack(spacing: 8) {
+            Button(action: onOpen) {
+                HStack(spacing: 12) {
+                    ZStack(alignment: .topTrailing) {
+                        ChatAvatar(thread: thread, serverURL: serverURL, size: 46)
+                        if unread {
+                            Circle()
+                                .fill(SankaColors.photoPinRed)
+                                .frame(width: 12, height: 12)
+                                .overlay(Circle().stroke(SankaColors.bgSurface, lineWidth: 2))
+                                .offset(x: -3, y: 3)
+                        }
                     }
-                    Spacer(minLength: 6)
-                    Text(ChatLogic.listTimestamp(last?.createdAt ?? thread.updatedAt))
-                        .font(.sanka(11.5, weight: unread ? .semibold : .regular))
-                        .foregroundStyle(unread ? SankaColors.brandPrimary : SankaColors.muted)
-                }
-                HStack {
-                    Text(preview)
-                        .font(.sanka(13.5, weight: unread && !typing ? .medium : .regular))
-                        .foregroundStyle(typing ? SankaColors.brandPrimary : (unread ? SankaColors.ink : SankaColors.muted))
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    if unread {
-                        CountBadge(count: thread.unreadCount, color: SankaColors.brandPrimary)
-                    } else if !thread.canSend {
-                        Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(SankaColors.muted)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(thread.peer.nameOrUsername)
+                                .font(.sanka(15.5, weight: unread ? .bold : .semibold))
+                                .foregroundStyle(SankaColors.ink)
+                                .lineLimit(1)
+                            if thread.muted {
+                                Image(systemName: "bell.slash.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(SankaColors.muted)
+                                    .accessibilityLabel("Muted")
+                            }
+                            Spacer(minLength: 6)
+                            Text(ChatLogic.listTimestamp(last?.createdAt ?? thread.updatedAt))
+                                .font(.sanka(11.5, weight: unread ? .semibold : .regular))
+                                .foregroundStyle(unread ? SankaColors.brandPrimary : SankaColors.muted)
+                        }
+                        HStack {
+                            Text(preview)
+                                .font(.sanka(13.5, weight: unread && !typing ? .medium : .regular))
+                                .foregroundStyle(typing ? SankaColors.brandPrimary : (unread ? SankaColors.ink : SankaColors.muted))
+                                .lineLimit(1)
+                            Spacer(minLength: 6)
+                            if unread {
+                                CountBadge(count: thread.unreadCount, color: SankaColors.brandPrimary)
+                            } else if !thread.canSend {
+                                Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(SankaColors.muted)
+                            }
+                        }
                     }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+
+            Menu {
+                Button(action: onToggleMute) {
+                    Label(thread.muted ? "Unmute notifications" : "Mute notifications", systemImage: thread.muted ? "bell" : "bell.slash")
+                }
+                Button(role: .destructive, action: onRemove) {
+                    Label(thread.isGroup ? "Clear history" : "Remove conversation", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SankaColors.muted)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("More actions for \(thread.peer.nameOrUsername)")
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -603,6 +727,8 @@ private struct NotificationRow: View {
     let onAccept: () -> Void
     let onDecline: () -> Void
     let onMessage: (() -> Void)?
+    let onMarkRead: (() -> Void)?
+    let onDelete: () -> Void
 
     private var isExit: Bool { notification.data["event_type"] == "exit" }
 
@@ -627,12 +753,12 @@ private struct NotificationRow: View {
         case "group_invite": return "Group invite"
         case "member_joined": return "New member"
         case "removed_from_group": return "Removed from group"
-        case "bubble_alert": return isExit ? "Left a bubble" : "Arrived at a bubble"
+        case "bubble_alert": return isExit ? "Left a place" : "Arrived at a place"
         default: return notification.title.isEmpty ? "Alert" : notification.title
         }
     }
 
-    /// Which group or bubble, and what happened.
+    /// Which group or place alert, and what happened.
     private var chips: [(symbol: String, text: String, color: Color)] {
         var out: [(symbol: String, text: String, color: Color)] = []
         if let group = notification.data["group_name"], !group.isEmpty {
@@ -647,7 +773,7 @@ private struct NotificationRow: View {
                 out.append((SankaIconCatalog.bubbleSymbol(notification.data["bubble_icon"] ?? "pin"), name, hexColor("bubble_color", SankaColors.brandPrimary)))
             }
             if notification.data["bubble_scope"] == "personal" {
-                out.append(("lock.fill", "Your bubble", SankaColors.muted))
+                out.append(("lock.fill", "Personal alert", SankaColors.muted))
             }
         }
         return out
@@ -717,6 +843,42 @@ private struct NotificationRow: View {
                         if !notification.read {
                             Circle().fill(SankaColors.photoPinRed).frame(width: 8, height: 8)
                         }
+                        Menu {
+                            if let onMarkRead {
+                                Button(action: onMarkRead) {
+                                    Label("Mark as read", systemImage: "checkmark.circle")
+                                }
+                            }
+                            if notification.type == "group_invite" && status == "pending" {
+                                Button(action: onAccept) {
+                                    Label("Accept & Share", systemImage: "checkmark")
+                                }
+                                Button(action: onDecline) {
+                                    Label("Decline", systemImage: "xmark")
+                                }
+                            }
+                            if let onShowOnMap {
+                                Button(action: onShowOnMap) {
+                                    Label("Show on map", systemImage: "map")
+                                }
+                            }
+                            if let onMessage {
+                                Button(action: onMessage) {
+                                    Label("Say hi", systemImage: "bubble.left")
+                                }
+                            }
+                            Button(role: .destructive, action: onDelete) {
+                                Label("Delete alert", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(SankaColors.muted)
+                                .frame(width: 26, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("More actions for alert")
                     }
                     Text(notification.body.isEmpty ? notification.title : notification.body)
                         .font(.sanka(14, weight: .medium))

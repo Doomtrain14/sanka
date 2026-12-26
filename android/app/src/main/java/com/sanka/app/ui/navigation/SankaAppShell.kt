@@ -32,7 +32,11 @@ import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sanka.app.ui.SankaTab
@@ -74,12 +78,12 @@ fun SankaAppShell(
     }
     val chromeBg = if (darkTheme) SankaColors.ChromeDark else SankaColors.SurfaceLight
 
-    LaunchedEffect(state.errorMessage, state.bannerMessage, state.isAuthenticated) {
-        val msg = state.errorMessage ?: state.bannerMessage
-        // Signed-out screens show errors inline; only the signed-in shell has a snackbar host.
+    // Success/info banners auto-dismiss; errors render in a persistent dismissible banner announced by TalkBack.
+    LaunchedEffect(state.bannerMessage, state.isAuthenticated) {
+        val msg = state.bannerMessage
         if (!msg.isNullOrBlank() && state.isAuthenticated) {
             snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
-            vm.clearMessages()
+            vm.clearBanner()
         }
     }
 
@@ -111,17 +115,18 @@ fun SankaAppShell(
     }
 
     val isTablet = widthSizeClass != WindowWidthSizeClass.Compact
-    // The admin console lives in Settings so every account gets the same five tabs.
+    // Four focused consumer tabs: Map, Groups, Inbox, Me (place alerts live on the map & inside each group).
     val destinations = remember {
-        listOf(
-            FloatingNavItem(SankaTab.MAP, "Map", Icons.Rounded.Map, Icons.Outlined.Map),
-            FloatingNavItem(SankaTab.GROUPS, "Groups", Icons.Rounded.Groups, Icons.Outlined.Groups),
-            FloatingNavItem(SankaTab.INBOX, "Inbox", Icons.Rounded.Forum, Icons.Outlined.Forum),
-            FloatingNavItem(SankaTab.BUBBLES, "Places", Icons.Rounded.Radar, Icons.Outlined.Radar),
-            FloatingNavItem(SankaTab.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
-        )
+        SankaTab.consumerTabs.map { tab ->
+            when (tab) {
+                SankaTab.MAP -> FloatingNavItem(tab, "Map", Icons.Rounded.Map, Icons.Outlined.Map)
+                SankaTab.GROUPS -> FloatingNavItem(tab, "Groups", Icons.Rounded.Groups, Icons.Outlined.Groups)
+                SankaTab.INBOX -> FloatingNavItem(tab, "Inbox", Icons.Rounded.Forum, Icons.Outlined.Forum)
+                else -> FloatingNavItem(tab, "Me", Icons.Rounded.Person, Icons.Outlined.Person)
+            }
+        }
     }
-    val badges = mapOf(SankaTab.INBOX to inboxState.badgeCount)
+    val badges = mapOf(SankaTab.INBOX to (inboxState.badgeCount + state.incomingGroupInvites.size))
     val chatOverlayId = state.activeChatThreadId.takeUnless { isTablet && state.activeTab == SankaTab.INBOX }
     var lastChatOverlayId by remember { mutableStateOf<String?>(null) }
     if (chatOverlayId != null) lastChatOverlayId = chatOverlayId
@@ -180,8 +185,29 @@ fun SankaAppShell(
       }
     }
 
-    // Pushed screens that slide over the tabs: a chat conversation and the admin console.
+    // Pushed screens that slide over the tabs: Place Alert Studio, chat conversation, and admin console.
     val overlays: @Composable () -> Unit = {
+        AnimatedVisibility(
+            visible = state.bubbleDraft.active,
+            enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(200)),
+            exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(160))
+        ) {
+            BackHandler { vm.updateBubbleDraft { it.copy(active = false) } }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+                    .imePadding()
+            ) {
+                CompositionLocalProvider(
+                    LocalBottomBarClearance provides WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp,
+                    LocalContentColor provides MaterialTheme.colorScheme.onBackground
+                ) {
+                    BubblesScreen(state = state, vm = vm, isTablet = isTablet, darkTheme = darkTheme)
+                }
+            }
+        }
         AnimatedVisibility(
             visible = state.showAdminConsole && state.currentUser?.role == "admin",
             enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
@@ -221,13 +247,52 @@ fun SankaAppShell(
     val primary = MaterialTheme.colorScheme.primary
     val subtle = MaterialTheme.colorScheme.onSurfaceVariant
     val snackbar: @Composable (Modifier) -> Unit = { mod ->
-        SnackbarHost(snackbarHostState, modifier = mod) { data ->
-            Snackbar(
-                snackbarData = data,
-                shape = RoundedCornerShape(14.dp),
-                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface
-            )
+        Column(
+            modifier = mod.padding(horizontal = 14.dp).widthIn(max = 460.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AnimatedVisibility(
+                visible = !state.errorMessage.isNullOrBlank(),
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut()
+            ) {
+                val errText = state.errorMessage.orEmpty()
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SankaColors.PhotoPinRed,
+                    contentColor = Color.White,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Assertive }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = errText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { vm.clearError() }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Dismiss error", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+            SnackbarHost(snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(14.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                )
+            }
         }
     }
 

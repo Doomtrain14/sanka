@@ -338,3 +338,46 @@ struct BubblesView: View {
         }
     }
 }
+
+/// Standalone full-screen Place Alert (Bubble) editor presented over any tab (via Map long-press,
+/// Map tool rail, Group detail, or Personal Place Alerts in Me).
+struct PlaceAlertEditorSheet: View {
+    @ObservedObject var vm: SankaViewModel
+    let isTablet: Bool
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            BubblesView(vm: vm, isTablet: isTablet)
+            if let err = vm.errorMessage {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 14, weight: .bold))
+                    Text(err)
+                        .font(.sanka(13, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        SankaHaptics.tap()
+                        vm.errorMessage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss error")
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: 460)
+                .background(Color(hex: "#EA4335"), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.30, dampingFraction: 0.85), value: vm.errorMessage)
+    }
+}

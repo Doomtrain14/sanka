@@ -12,6 +12,8 @@ import com.sanka.app.ui.components.appVersionLabel
 import com.sanka.app.ui.components.extractGroupJoinCode
 import com.sanka.app.ui.components.extractInviteToken
 import com.sanka.app.ui.components.SankaLoadingStage
+import com.sanka.app.ui.components.SharingEffectiveState
+import com.sanka.app.ui.components.SharingStatusHelper
 import com.sanka.app.ui.components.formatAutoHyphenCode
 import com.sanka.app.ui.components.formatCompactRelativeTime
 import com.sanka.app.ui.components.formatDistance
@@ -717,5 +719,58 @@ class SankaLogicTest {
         assertEquals("unknown", unknownAct.displayActivity(now.toEpochMilli()))
         assertTrue(unknownActivityReason("Ana Cruz", staleWalk, now).contains("5 min ago"))
         assertTrue(unknownActivityReason("Ana Cruz", unknownAct, now).contains("Physical Activity"))
+    }
+
+    @Test
+    fun sharingStatusHierarchyAndLivePauseCountdownFormatting() {
+        val now = Instant.parse("2026-12-26T10:00:00Z")
+        val futurePause = "2026-12-26T11:30:45Z" // 1h 30m 45s left
+        val expiredPause = "2026-12-26T09:55:00Z"
+        val groups = listOf(
+            GroupDto(id = "g1", name = "Family", mySharingEnabled = true),
+            GroupDto(id = "g2", name = "Friends", mySharingEnabled = false)
+        )
+        val allOffGroups = listOf(GroupDto(id = "g1", name = "Family", mySharingEnabled = false))
+
+        // 1. Indefinite global pause overrides timed pause, GPS, and group switches.
+        val pausedIndef = UserDto(id = "u1", username = "ana", displayName = "Ana", globalSharingEnabled = false, sharingPausedUntil = futurePause)
+        val sIndef = SharingStatusHelper.resolve(pausedIndef, trackingEnabled = true, groups = groups, now = now)
+        assertEquals(SharingEffectiveState.PausedIndefinitely, sIndef)
+        assertTrue(sIndef.isGloballyPaused)
+        assertEquals("Paused", SharingStatusHelper.mapPillTitle(sIndef))
+
+        // 2. Active timed pause overrides GPS and group switches and computes exact remaining seconds.
+        val pausedTemp = UserDto(id = "u1", username = "ana", displayName = "Ana", globalSharingEnabled = true, sharingPausedUntil = futurePause)
+        val sTemp = SharingStatusHelper.resolve(pausedTemp, trackingEnabled = false, groups = groups, now = now)
+        assertTrue(sTemp is SharingEffectiveState.PausedTemporarily)
+        assertEquals(5445, (sTemp as SharingEffectiveState.PausedTemporarily).remainingSeconds)
+        assertEquals("Paused · 1h 30m", SharingStatusHelper.mapPillTitle(sTemp))
+
+        // 3. Expired pause falls through to GPS off.
+        val activeUser = UserDto(id = "u1", username = "ana", displayName = "Ana", globalSharingEnabled = true, sharingPausedUntil = expiredPause)
+        val sGpsOff = SharingStatusHelper.resolve(activeUser, trackingEnabled = false, groups = groups, now = now)
+        assertEquals(SharingEffectiveState.GpsOff(enabledGroups = 1, totalGroups = 2), sGpsOff)
+        assertEquals("GPS off", SharingStatusHelper.mapPillTitle(sGpsOff))
+
+        // 4. GPS on but every group switch off -> NoGroupsEnabled.
+        val sNoGroups = SharingStatusHelper.resolve(activeUser, trackingEnabled = true, groups = allOffGroups, now = now)
+        assertEquals(SharingEffectiveState.NoGroupsEnabled(totalGroups = 1), sNoGroups)
+        assertEquals("Not shared", SharingStatusHelper.mapPillTitle(sNoGroups))
+
+        // 5. Everything enabled -> SharingLive with exact enabled count.
+        val sLive = SharingStatusHelper.resolve(activeUser, trackingEnabled = true, groups = groups, now = now)
+        assertEquals(SharingEffectiveState.SharingLive(enabledGroups = 1, totalGroups = 2), sLive)
+        assertEquals("Sharing", SharingStatusHelper.mapPillTitle(sLive))
+
+        // Countdown formatting covers hours, minutes+seconds, and sub-minute values.
+        assertEquals("4h", SharingStatusHelper.detailedCountdown(14400))
+        assertEquals("3h 59m", SharingStatusHelper.detailedCountdown(14340))
+        assertEquals("58m 05s", SharingStatusHelper.detailedCountdown(3485))
+        assertEquals("42s", SharingStatusHelper.detailedCountdown(42))
+        assertEquals("58m", SharingStatusHelper.compactCountdown(3485))
+        assertEquals("<1m", SharingStatusHelper.compactCountdown(42))
+
+        // 4-tab navigation excludes standalone Bubbles & Admin tabs.
+        assertEquals(listOf(SankaTab.MAP, SankaTab.GROUPS, SankaTab.INBOX, SankaTab.SETTINGS), SankaTab.consumerTabs)
     }
 }

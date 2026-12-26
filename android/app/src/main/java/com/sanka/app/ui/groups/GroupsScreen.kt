@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.sanka.app.data.model.BubbleDto
 import com.sanka.app.data.model.GroupDto
 import com.sanka.app.data.model.GroupMemberDto
 import com.sanka.app.data.local.AvatarImageCache
@@ -32,6 +33,8 @@ import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
 import com.sanka.app.ui.theme.SankaColors
+import kotlinx.coroutines.delay
+import java.time.Instant
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -54,6 +57,27 @@ fun GroupsScreen(
     var confirmLeaveGroup by remember { mutableStateOf<GroupDto?>(null) }
     var confirmDeleteGroup by remember { mutableStateOf<GroupDto?>(null) }
     var confirmRemoveMember by remember { mutableStateOf<Pair<GroupDto, GroupMemberDto>?>(null) }
+    var confirmDeleteBubble by remember { mutableStateOf<BubbleDto?>(null) }
+
+    val pausedUntilIso = state.currentUser?.sharingPausedUntil
+    var now by remember { mutableStateOf(Instant.now()) }
+    LaunchedEffect(pausedUntilIso) {
+        now = Instant.now()
+        val until = pausedUntilIso?.takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        if (until != null) {
+            while (Instant.now().isBefore(until)) {
+                delay(1_000L)
+                now = Instant.now()
+            }
+            now = Instant.now()
+        }
+    }
+    val sharingEff = SharingStatusHelper.resolve(
+        user = state.currentUser,
+        trackingEnabled = state.trackingEnabled,
+        groups = state.groups,
+        now = now
+    )
 
     Column(
         modifier = Modifier.fillMaxSize().padding(top = 16.dp),
@@ -114,6 +138,48 @@ fun GroupsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = LocalBottomBarClearance.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (sharingEff.isGloballyPaused) {
+                val (pTitle, pDetail) = SharingStatusHelper.statusSummary(sharingEff)
+                item(key = "global-pause-banner") {
+                    SankaCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = SankaColors.GhostViolet.copy(alpha = 0.16f),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        if (sharingEff.timedPauseUntil != null) Icons.Rounded.Timer else Icons.Rounded.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = SankaColors.GhostViolet,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(pTitle, style = MaterialTheme.typography.titleSmall)
+                                Text(pDetail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            FilledTonalButton(
+                                onClick = { vm.updateGlobalSharing(true, 0) },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = SankaColors.GhostViolet,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Resume", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Pending incoming invitations requiring explicit user consent
             if (state.incomingGroupInvites.isNotEmpty()) {
                 item {
@@ -160,6 +226,7 @@ fun GroupsScreen(
             } else {
                 items(state.groups, key = { it.id }) { grp ->
                     val accent = SankaColors.parseHex(grp.accentColor)
+                    val alertCount = state.bubbles.count { it.scope == "group" && it.groupId == grp.id }
                     SankaCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -184,7 +251,7 @@ fun GroupsScreen(
                                     Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Text(
-                                    "${grp.memberCount} member(s) • ${grp.myRole.replaceFirstChar { it.uppercase() }}",
+                                    "${grp.memberCount} ${if (grp.memberCount == 1) "member" else "members"} • $alertCount place ${if (alertCount == 1) "alert" else "alerts"} • ${grp.myRole.replaceFirstChar { it.uppercase() }}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -196,10 +263,13 @@ fun GroupsScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = if (grp.mySharingEnabled) "Sharing my live location & device info in this group"
-                            else "Location & device info paused in this group",
+                            text = when {
+                                !grp.mySharingEnabled -> "Location & device info paused in this group"
+                                sharingEff.isGloballyPaused -> "On for this group · hidden while global pause is active"
+                                else -> "Sharing my live location & device info in this group"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (sharingEff.isGloballyPaused && grp.mySharingEnabled) SankaColors.GhostViolet else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(12.dp))
                         SankaSecondaryButton(
@@ -637,6 +707,86 @@ fun GroupsScreen(
 
                     HorizontalDivider()
 
+                    val groupAlerts = state.bubbles.filter { it.scope == "group" && it.groupId == mGrp.id }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Place Alerts (${groupAlerts.size})", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Shared arrival & departure alerts for ${mGrp.name}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = {
+                            manageTargetGroup = null
+                            vm.clearManagingGroupDetail()
+                            vm.startBubbleStudio(scope = "group", groupId = mGrp.id)
+                        }) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add")
+                        }
+                    }
+
+                    if (groupAlerts.isEmpty()) {
+                        Text(
+                            "No place alerts for this group yet. Long-press anywhere on the map or tap Add.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        groupAlerts.forEach { b ->
+                            val bTint = SankaColors.parseHex(b.color)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = bTint.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(bubbleIconVector(b.icon), contentDescription = null, tint = bTint, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(b.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${b.radiusM.toInt()} m radius${if (b.muted) " • Muted" else ""}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { vm.toggleBubbleMute(b) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        if (b.muted) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
+                                        contentDescription = if (b.muted) "Unmute ${b.name}" else "Mute ${b.name}",
+                                        tint = if (b.muted) MaterialTheme.colorScheme.onSurfaceVariant else bTint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    manageTargetGroup = null
+                                    vm.clearManagingGroupDetail()
+                                    vm.editBubble(b)
+                                }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit ${b.name}", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { confirmDeleteBubble = b }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete ${b.name}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
                     SankaSecondaryButton(
                         text = "Leave Group",
                         icon = Icons.Rounded.Logout,
@@ -668,6 +818,25 @@ fun GroupsScreen(
                         vm.clearManagingGroupDetail()
                     }
                 )
+            }
+        )
+    }
+
+    confirmDeleteBubble?.let { doomed ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteBubble = null },
+            title = { Text("Delete ${doomed.name}?") },
+            text = { Text("It disappears for everyone in this group and its alerts stop. This can't be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteBubble = null
+                        vm.deleteBubble(doomed.id)
+                    }
+                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteBubble = null }) { Text("Cancel") }
             }
         )
     }

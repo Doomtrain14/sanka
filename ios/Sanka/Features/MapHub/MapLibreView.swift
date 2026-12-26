@@ -617,6 +617,8 @@ struct MapLibreView: UIViewRepresentable {
     var cameraInsets: UIEdgeInsets = .zero
     var attributionMargins: CGPoint? = nil
     var onMemberTap: ((String) -> Void)? = nil
+    /// Called with (lat, lng) when the user long-presses an empty spot on the map (to create a place alert).
+    var onMapLongPress: ((Double, Double) -> Void)? = nil
     /// Draw the bubble circles (the center icons always show while bubbles are on).
     var showBubbleRadius: Bool = true
     /// Indexes of history segments to draw, highlighted (a selected journey); the rest stays hidden.
@@ -660,6 +662,11 @@ struct MapLibreView: UIViewRepresentable {
         context.coordinator.singleTapRecognizer = tap
         mapView.addGestureRecognizer(tap)
 
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleMapLongPress(_:)))
+        longPress.minimumPressDuration = 0.55
+        context.coordinator.longPressRecognizer = longPress
+        mapView.addGestureRecognizer(longPress)
+
         let touchObserver = MapTouchObserver(target: nil, action: nil)
         touchObserver.delegate = context.coordinator
         touchObserver.onTouchBegan = { [weak coordinator = context.coordinator] in
@@ -673,6 +680,7 @@ struct MapLibreView: UIViewRepresentable {
     func updateUIView(_ mapView: MLNMapView, context: Context) {
         context.coordinator.onCameraIdleCenter = onCameraIdleCenter
         context.coordinator.onMemberTap = onMemberTap
+        context.coordinator.onMapLongPress = onMapLongPress
         context.coordinator.cameraInsets = cameraInsets
         context.coordinator.historySegments = historySegments
         context.coordinator.replay = replay
@@ -937,10 +945,12 @@ struct MapLibreView: UIViewRepresentable {
         var pendingUpdate: ((MLNStyle) -> Void)?
         var onCameraIdleCenter: ((Double, Double) -> Void)?
         var onMemberTap: ((String) -> Void)?
+        var onMapLongPress: ((Double, Double) -> Void)?
         weak var mapView: MLNMapView?
         weak var replay: JourneyReplayController?
         weak var viewport: MapViewportModel?
         weak var singleTapRecognizer: UITapGestureRecognizer?
+        weak var longPressRecognizer: UILongPressGestureRecognizer?
         weak var touchObserver: UIGestureRecognizer?
         var onUserMoving: ((Bool) -> Void)?
         var cameraInsets: UIEdgeInsets = .zero
@@ -1081,6 +1091,15 @@ struct MapLibreView: UIViewRepresentable {
             }
         }
 
+        @objc func handleMapLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began,
+                  let onMapLongPress,
+                  let mapView = gesture.view as? MLNMapView else { return }
+            let point = gesture.location(in: mapView)
+            let coord = mapView.convert(point, toCoordinateFrom: mapView)
+            onMapLongPress(coord.latitude, coord.longitude)
+        }
+
         private func zoomToSplit(_ mapView: MLNMapView, _ encoded: String) {
             let coords = encoded.split(separator: ";").compactMap { pair -> CLLocationCoordinate2D? in
                 let parts = pair.split(separator: ",")
@@ -1210,7 +1229,7 @@ struct MapLibreView: UIViewRepresentable {
 
         private func hasActiveContinuousGesture(_ mapView: MLNMapView) -> Bool {
             for recognizer in mapView.gestureRecognizers ?? [] {
-                if recognizer === singleTapRecognizer || recognizer === touchObserver || recognizer is UITapGestureRecognizer {
+                if recognizer === singleTapRecognizer || recognizer === longPressRecognizer || recognizer === touchObserver || recognizer is UITapGestureRecognizer {
                     continue
                 }
                 if recognizer.state == .began || recognizer.state == .changed {

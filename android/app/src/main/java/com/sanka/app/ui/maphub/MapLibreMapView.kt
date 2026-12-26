@@ -105,6 +105,7 @@ fun MapLibreMapView(
     cameraInsets: () -> MapCameraInsets = { MapCameraInsets() },
     attributionMarginsPx: MapCameraInsets? = null,
     onMemberTap: ((String) -> Unit)? = null,
+    onMapLongPress: ((Double, Double) -> Unit)? = null,
     /** Told about every camera change and whether the user is moving the map by hand. */
     viewport: MapViewport? = null,
     modifier: Modifier = Modifier
@@ -115,6 +116,7 @@ fun MapLibreMapView(
     val mapView = remember { MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true)) }
     val latestInsets = rememberUpdatedState(cameraInsets)
     val latestMemberTap = rememberUpdatedState(onMemberTap)
+    val latestMapLongPress = rememberUpdatedState(onMapLongPress)
     val latestReplay = rememberUpdatedState(replay)
     val latestViewport = rememberUpdatedState(viewport)
     val latestSegments = rememberUpdatedState(historySegments)
@@ -581,6 +583,11 @@ fun MapLibreMapView(
                     } else {
                         false
                     }
+                }
+                map.addOnMapLongClickListener { latLng ->
+                    val onLong = latestMapLongPress.value ?: return@addOnMapLongClickListener false
+                    onLong(latLng.latitude, latLng.longitude)
+                    true
                 }
                 mapRef.value = map
             }

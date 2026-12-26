@@ -10,7 +10,10 @@ enum SankaTab: String, CaseIterable, Identifiable {
     case inbox = "Inbox"
     case bubbles = "Places"
     case admin = "Admin"
-    case settings = "Settings"
+    case settings = "Me"
+
+    /// The 4 primary consumer navigation tabs (Place Alerts live on the Map & in Groups/Me; Admin lives inside Me).
+    static let consumerTabs: [SankaTab] = [.map, .groups, .inbox, .settings]
 
     var id: String { rawValue }
 
@@ -21,7 +24,7 @@ enum SankaTab: String, CaseIterable, Identifiable {
         case .inbox: return "bubble.left.and.bubble.right.fill"
         case .bubbles: return "dot.radiowaves.left.and.right"
         case .admin: return "shield.checkered"
-        case .settings: return "gearshape.fill"
+        case .settings: return "person.crop.circle.fill"
         }
     }
 
@@ -32,7 +35,7 @@ enum SankaTab: String, CaseIterable, Identifiable {
         case .inbox: return "bubble.left.and.bubble.right"
         case .bubbles: return "dot.radiowaves.left.and.right"
         case .admin: return "shield"
-        case .settings: return "gearshape"
+        case .settings: return "person.crop.circle"
         }
     }
 }
@@ -1346,7 +1349,15 @@ final class SankaViewModel: ObservableObject {
             let updated: UserDto = try await api.request("PATCH", path: "/api/v1/me/sharing", body: Req(global_sharing_enabled: enabled, pause_minutes: pauseMinutes))
             store.saveUser(updated)
             currentUser = updated
-            bannerMessage = enabled ? (pauseMinutes ?? 0 > 0 ? "Sharing paused" : "Location sharing active") : "Location sharing paused"
+            errorMessage = nil
+            if !enabled {
+                bannerMessage = "Sharing paused in all groups"
+            } else if let mins = pauseMinutes, mins > 0 {
+                let hrs = mins / 60
+                bannerMessage = hrs >= 1 ? "Sharing paused for \(hrs) \(hrs == 1 ? "hour" : "hours")" : "Sharing paused for \(mins) min"
+            } else {
+                bannerMessage = "Location sharing resumed"
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1941,17 +1952,24 @@ final class SankaViewModel: ObservableObject {
         }
     }
 
-    func startBubbleStudio(lat: Double? = nil, lng: Double? = nil) {
+    func startBubbleStudio(lat: Double? = nil, lng: Double? = nil, scope: String? = nil, groupId: String? = nil) {
         let fallback = ownLocation ?? liveMembers.compactMap { $0.location }.first
         let cLat = lat ?? fallback?.latitude ?? 14.5995
         let cLng = lng ?? fallback?.longitude ?? 120.9842
-        activeTab = .bubbles
-        bubbleDraft = BubbleDraft(active: true, editingBubbleId: nil, groupId: selectedGroupId, centerLat: cLat, centerLng: cLng)
+        let targetGroup = groupId ?? selectedGroupId
+        let effectiveScope = scope ?? (targetGroup != nil ? "group" : "personal")
+        bubbleDraft = BubbleDraft(
+            active: true,
+            editingBubbleId: nil,
+            scope: effectiveScope,
+            groupId: effectiveScope == "group" ? targetGroup : nil,
+            centerLat: cLat,
+            centerLng: cLng
+        )
         cameraTarget = CameraTarget(latitude: cLat, longitude: cLng, zoom: 15.0)
     }
 
     func editBubble(_ bubble: BubbleDto) {
-        activeTab = .bubbles
         bubbleDraft = BubbleDraft(
             active: true,
             editingBubbleId: bubble.id,
@@ -2289,12 +2307,17 @@ final class SankaViewModel: ObservableObject {
 
     func respondInviteFromInbox(inviteId: String, accept: Bool) async {
         struct Req: Encodable { let accept: Bool; let sharing_enabled: Bool }
+        let groupName = incomingGroupInvites.first(where: { $0.id == inviteId })?.groupName
         do {
             try await api.requestVoid("POST", path: "/api/v1/group-invites/\(inviteId)/respond", body: Req(accept: accept, sharing_enabled: true))
             inbox.resolveInviteNotification(inviteId: inviteId, status: accept ? "accepted" : "declined")
             await loadIncomingGroupInvites()
             await loadGroups()
+            errorMessage = nil
             bannerMessage = accept ? "Joined private group" : "Invitation declined"
+            if accept {
+                requestStartSharing(groupName: groupName)
+            }
         } catch {
             let msg = error.localizedDescription
             if msg.localizedCaseInsensitiveContains("not found") || msg.localizedCaseInsensitiveContains("expired") {

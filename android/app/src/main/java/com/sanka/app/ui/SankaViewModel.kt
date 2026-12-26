@@ -38,7 +38,14 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
-enum class SankaTab { MAP, GROUPS, INBOX, BUBBLES, ADMIN, SETTINGS }
+enum class SankaTab {
+    MAP, GROUPS, INBOX, BUBBLES, ADMIN, SETTINGS;
+
+    companion object {
+        /** The 4 primary consumer navigation tabs (Place Alerts live on the Map & in Groups/Me; Admin lives inside Me). */
+        val consumerTabs: List<SankaTab> = listOf(MAP, GROUPS, INBOX, SETTINGS)
+    }
+}
 
 enum class InboxSegment { CHATS, ALERTS }
 
@@ -608,13 +615,20 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun respondInviteFromInbox(inviteId: String, accept: Boolean) {
+        val groupName = _state.value.incomingGroupInvites.firstOrNull { it.id == inviteId }?.groupName
         viewModelScope.launch {
             runCatching { repo.apiFor().respondGroupInvite(inviteId, RespondGroupInviteRequest(accept, true)) }
                 .onSuccess {
                     inbox.resolveInviteNotification(inviteId, if (accept) "accepted" else "declined")
                     loadIncomingGroupInvites()
                     loadGroups()
-                    _state.update { it.copy(bannerMessage = if (accept) "Joined private group" else "Invitation declined") }
+                    _state.update {
+                        it.copy(
+                            errorMessage = null,
+                            bannerMessage = if (accept) "Joined private group" else "Invitation declined"
+                        )
+                    }
+                    if (accept) requestStartSharing(groupName)
                 }
                 .onFailure { err ->
                     val msg = err.apiMessage("Couldn't answer the invite")
@@ -665,6 +679,14 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(errorMessage = null, bannerMessage = null) }
     }
 
+    fun clearError() {
+        _state.update { it.copy(errorMessage = null) }
+    }
+
+    fun clearBanner() {
+        _state.update { it.copy(bannerMessage = null) }
+    }
+
     fun showError(message: String) {
         _state.update { it.copy(errorMessage = message) }
     }
@@ -686,17 +708,22 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             SankaTab.GROUPS -> {
                 loadGroups()
                 loadIncomingGroupInvites()
+                loadBubbles()
             }
             SankaTab.INBOX -> {
                 inbox.refreshThreads()
                 inbox.refreshNotifications()
+                loadIncomingGroupInvites()
             }
             SankaTab.BUBBLES -> {
                 loadBubbles()
                 loadBubbleEvents()
             }
             SankaTab.ADMIN -> loadAdminData()
-            SankaTab.SETTINGS -> refreshMe()
+            SankaTab.SETTINGS -> {
+                refreshMe()
+                loadBubbles()
+            }
         }
     }
 
@@ -1217,11 +1244,14 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { updated ->
                 repo.store.saveUser(updated)
                 val msg = when {
-                    !enabled -> "Location sharing paused in all groups"
-                    pauseMinutes != null && pauseMinutes > 0 -> "Sharing paused for ${pauseMinutes / 60}h"
-                    else -> "Location sharing active"
+                    !enabled -> "Sharing paused in all groups"
+                    pauseMinutes != null && pauseMinutes > 0 -> {
+                        val hrs = pauseMinutes / 60
+                        if (hrs >= 1) "Sharing paused for $hrs ${if (hrs == 1) "hour" else "hours"}" else "Sharing paused for $pauseMinutes min"
+                    }
+                    else -> "Location sharing resumed"
                 }
-                _state.update { it.copy(currentUser = updated, bannerMessage = msg) }
+                _state.update { it.copy(currentUser = updated, errorMessage = null, bannerMessage = msg) }
             }.onFailure { err ->
                 _state.update { it.copy(errorMessage = err.apiMessage()) }
             }
@@ -1912,20 +1942,27 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startBubbleStudio(centerLat: Double? = null, centerLng: Double? = null) {
+    fun startBubbleStudio(
+        centerLat: Double? = null,
+        centerLng: Double? = null,
+        scope: String? = null,
+        groupId: String? = null
+    ) {
         val fallback = _state.value.ownLocation
             ?: _state.value.liveMembers.firstOrNull { it.location != null }?.location
         val lat = centerLat ?: fallback?.latitude ?: 14.5995
         val lng = centerLng ?: fallback?.longitude ?: 120.9842
         _state.update {
+            val targetGroup = groupId ?: it.selectedGroupId
+            val effectiveScope = scope ?: if (targetGroup != null) "group" else "personal"
             it.copy(
-                activeTab = SankaTab.BUBBLES,
                 bubbleDraft = BubbleDraft(
                     active = true,
                     editingBubbleId = null,
+                    scope = effectiveScope,
                     centerLat = lat,
                     centerLng = lng,
-                    groupId = it.selectedGroupId
+                    groupId = if (effectiveScope == "group") targetGroup else null
                 ),
                 cameraTarget = CameraTarget(lat, lng, 15.0)
             )
@@ -1935,7 +1972,6 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun editBubble(bubble: BubbleDto) {
         _state.update {
             it.copy(
-                activeTab = SankaTab.BUBBLES,
                 bubbleDraft = BubbleDraft(
                     active = true,
                     editingBubbleId = bubble.id,

@@ -393,6 +393,16 @@ struct MapHubView: View {
                     focus(member)
                 }
             },
+            onMapLongPress: { lat, lng in
+                guard vm.historyMember == nil else { return }
+                SankaHaptics.medium()
+                vm.startBubbleStudio(
+                    lat: lat,
+                    lng: lng,
+                    scope: vm.selectedGroupId != nil ? "group" : "personal",
+                    groupId: vm.selectedGroupId
+                )
+            },
             showBubbleRadius: vm.showBubbleRadius,
             // Routes show only for a picked journey; a member's page alone keeps the map clear.
             highlightedSegments: vm.selectedJourney.map { Set($0.segments) } ?? [],
@@ -503,109 +513,145 @@ struct MapHubView: View {
         }
     }
 
-    /// The sharing switch: "Start sharing" starts it; "Sharing" (or "Paused") opens a menu, so
-    /// sharing is never switched off by an accidental tap.
+    /// Unified sharing status & menu: shows the exact effective state (including live timed pause
+    /// countdowns) and clearly distinguishes Global Visibility (overrides all groups) from This Phone's GPS.
     @ViewBuilder
     private var statusPill: some View {
-        let paused = vm.currentUser?.globalSharingEnabled == false
-        let needsAttention = vm.trackingEnabled && (vm.needsAlwaysLocation || vm.locationAccessDenied || vm.preciseLocationOff)
-        if vm.trackingEnabled || paused {
-            Menu {
-                if vm.locationAccessDenied || vm.needsAlwaysLocation {
-                    Button {
-                        vm.requestAlwaysOrOpenSettings()
-                    } label: {
-                        Label(vm.canPromptForAlwaysInApp && !vm.locationAccessDenied
-                              ? "Allow \"Always\" location…"
-                              : "Set Location to \"Always\" in Settings…",
-                              systemImage: "exclamationmark.triangle")
+        let hasTimer = vm.currentUser?.sharingPausedUntil != nil
+        if hasTimer {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                statusPillBody(now: ctx.date)
+            }
+        } else {
+            statusPillBody(now: Date())
+        }
+    }
+
+    @ViewBuilder
+    private func statusPillBody(now: Date) -> some View {
+        let eff = SharingStatusHelper.resolve(
+            user: vm.currentUser,
+            trackingEnabled: vm.trackingEnabled,
+            groups: vm.groups,
+            now: now
+        )
+        let paused = eff.isGloballyPaused
+        let summary = SharingStatusHelper.statusSummary(for: eff)
+        let needsAttention = vm.trackingEnabled && !paused && (vm.needsAlwaysLocation || vm.locationAccessDenied || vm.preciseLocationOff)
+
+        Menu {
+            Section(summary.title) {
+                Text(summary.detail)
+            }
+
+            if vm.locationAccessDenied || vm.needsAlwaysLocation {
+                Button {
+                    vm.requestAlwaysOrOpenSettings()
+                } label: {
+                    Label(vm.canPromptForAlwaysInApp && !vm.locationAccessDenied
+                          ? "Allow \"Always\" location…"
+                          : "Set Location to \"Always\" in Settings…",
+                          systemImage: "exclamationmark.triangle")
+                }
+            } else if vm.preciseLocationOff {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
                     }
-                } else if vm.preciseLocationOff {
+                } label: {
+                    Label("Turn on Precise Location in Settings…", systemImage: "location.slash")
+                }
+            }
+
+            Section("Visibility (all groups)") {
+                if paused {
                     Button {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
+                        Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 0) }
                     } label: {
-                        Label("Turn on Precise Location in Settings…", systemImage: "location.slash")
+                        Label("Resume sharing now", systemImage: "eye")
+                    }
+                } else {
+                    Button {
+                        Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 60) }
+                    } label: {
+                        Label("Pause for 1 hour", systemImage: "timer")
+                    }
+                    Button {
+                        Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 240) }
+                    } label: {
+                        Label("Pause for 4 hours", systemImage: "timer")
+                    }
+                    Button {
+                        Task { await vm.updateGlobalSharing(enabled: false, pauseMinutes: nil) }
+                    } label: {
+                        Label("Pause until I resume", systemImage: "eye.slash")
                     }
                 }
+            }
+
+            Section("This phone's GPS") {
                 if vm.trackingEnabled {
                     Button {
                         vm.locateMe()
                     } label: {
                         Label("Center on me", systemImage: "location.fill")
                     }
-                }
-                if paused {
-                    Button {
-                        Task { await vm.updateGlobalSharing(enabled: true) }
-                    } label: {
-                        Label("Resume sharing", systemImage: "eye")
-                    }
-                } else {
-                    Button {
-                        Task { await vm.updateGlobalSharing(enabled: false) }
-                    } label: {
-                        Label("Pause sharing", systemImage: "eye.slash")
-                    }
-                }
-                if vm.trackingEnabled {
                     Button(role: .destructive) {
                         SankaHaptics.tap()
                         vm.setTrackingEnabled(false)
                     } label: {
-                        Label("Stop live sharing", systemImage: "location.slash")
+                        Label("Turn off GPS on this phone", systemImage: "location.slash")
                     }
                 } else {
                     Button {
+                        SankaHaptics.tap()
                         vm.requestStartSharing()
                     } label: {
-                        Label("Start sharing", systemImage: "location.fill")
+                        Label("Turn on GPS on this phone", systemImage: "location.fill")
                     }
                 }
-            } label: {
-                statusPillLabel(paused: paused, needsAttention: needsAttention)
             }
-            .buttonStyle(.plain)
-        } else {
-            Button {
-                SankaHaptics.tap()
-                vm.requestStartSharing()
-            } label: {
-                statusPillLabel(paused: paused, needsAttention: false)
-            }
-            .buttonStyle(.plain)
+        } label: {
+            statusPillLabel(eff: eff, needsAttention: needsAttention)
         }
+        .buttonStyle(.plain)
     }
 
-    private func statusPillLabel(paused: Bool, needsAttention: Bool) -> some View {
-            HStack(spacing: 7) {
-                if paused {
-                    Image(systemName: "eye.slash.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
-                } else if needsAttention {
-                    PulsingLiveDotView(color: SankaColors.batteryMedium, size: 7)
-                } else if vm.trackingEnabled {
-                    PulsingLiveDotView(color: SankaColors.activityWalking, size: 7)
-                } else {
-                    Image(systemName: "location.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                }
-                Text(paused ? "Paused" : (vm.trackingEnabled ? "Sharing" : "Start sharing"))
-                    .font(.sanka(13.5, weight: .semibold))
-                    .foregroundStyle(paused ? .white : SankaColors.ink)
-                if vm.trackingEnabled || paused {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(paused ? .white : SankaColors.muted)
-                }
+    private func statusPillLabel(eff: SharingEffectiveState, needsAttention: Bool) -> some View {
+        let paused = eff.isGloballyPaused
+        return HStack(spacing: 7) {
+            switch eff {
+            case .pausedIndefinitely:
+                Image(systemName: "eye.slash.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+            case .pausedTemporarily:
+                Image(systemName: "timer")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+            case .gpsOff:
+                Image(systemName: "location.slash.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(SankaColors.batteryMedium)
+            case .noGroupsEnabled:
+                Image(systemName: "person.2.slash.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(SankaColors.muted)
+            case .sharingLive:
+                PulsingLiveDotView(color: needsAttention ? SankaColors.batteryMedium : SankaColors.activityWalking, size: 7)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 46)
-            .background(paused ? SankaColors.ghostViolet : Color.clear, in: Capsule())
-            .sankaGlass(Capsule(), interactive: true)
+            Text(SharingStatusHelper.mapPillTitle(for: eff))
+                .font(.sanka(13.5, weight: .semibold))
+                .foregroundStyle(paused ? .white : SankaColors.ink)
+                .monospacedDigit()
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(paused ? .white : SankaColors.muted)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 46)
+        .background(paused ? SankaColors.ghostViolet : Color.clear, in: Capsule())
+        .sankaGlass(Capsule(), interactive: true)
     }
 
     private var controlRail: some View {

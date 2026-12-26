@@ -1185,4 +1185,63 @@ final class SankaTests: XCTestCase {
         )
         XCTAssertTrue(SankaFormatting.unknownActivityReason(displayName: "Ana Cruz", location: staleLoc, now: now).contains("5 min ago"))
     }
+
+    func testSharingStatusHierarchyAndLivePauseCountdownFormatting() {
+        let now = SankaFormatting.parseISO("2026-12-26T10:00:00Z")!
+        let futurePause = "2026-12-26T11:30:45Z"
+        let expiredPause = "2026-12-26T09:55:00Z"
+        func makeUser(global: Bool, until: String?) -> UserDto {
+            UserDto(
+                id: "u1", username: "ana", displayName: "Ana", avatarColor: "#0D9488", avatarURL: nil,
+                role: "member", isActive: true, hasPassword: true, usernameChanged: false,
+                globalSharingEnabled: global, sharingPausedUntil: until, createdAt: ""
+            )
+        }
+        let groups = [
+            GroupDto(id: "g1", name: "Family", icon: "people", accentColor: "#0D9488", myRole: "owner", mySharingEnabled: true, memberCount: 3, createdAt: ""),
+            GroupDto(id: "g2", name: "Friends", icon: "people", accentColor: "#448AFF", myRole: "member", mySharingEnabled: false, memberCount: 2, createdAt: "")
+        ]
+        let allOffGroups = [
+            GroupDto(id: "g1", name: "Family", icon: "people", accentColor: "#0D9488", myRole: "owner", mySharingEnabled: false, memberCount: 3, createdAt: "")
+        ]
+
+        // 1. Indefinite global pause overrides timed pause, GPS, and group switches.
+        let sIndef = SharingStatusHelper.resolve(user: makeUser(global: false, until: futurePause), trackingEnabled: true, groups: groups, now: now)
+        XCTAssertEqual(sIndef, .pausedIndefinitely)
+        XCTAssertTrue(sIndef.isGloballyPaused)
+        XCTAssertEqual(SharingStatusHelper.mapPillTitle(for: sIndef), "Paused")
+
+        // 2. Active timed pause overrides GPS and group switches and computes exact remaining seconds.
+        let sTemp = SharingStatusHelper.resolve(user: makeUser(global: true, until: futurePause), trackingEnabled: false, groups: groups, now: now)
+        XCTAssertEqual(sTemp.remainingPauseSeconds, 5445)
+        XCTAssertEqual(SharingStatusHelper.mapPillTitle(for: sTemp), "Paused · 1h 30m")
+
+        // 3. Expired pause falls through to GPS off.
+        let activeUser = makeUser(global: true, until: expiredPause)
+        let sGpsOff = SharingStatusHelper.resolve(user: activeUser, trackingEnabled: false, groups: groups, now: now)
+        XCTAssertEqual(sGpsOff, .gpsOff(enabledGroups: 1, totalGroups: 2))
+        XCTAssertEqual(SharingStatusHelper.mapPillTitle(for: sGpsOff), "GPS off")
+
+        // 4. GPS on but every group switch off -> noGroupsEnabled.
+        let sNoGroups = SharingStatusHelper.resolve(user: activeUser, trackingEnabled: true, groups: allOffGroups, now: now)
+        XCTAssertEqual(sNoGroups, .noGroupsEnabled(totalGroups: 1))
+        XCTAssertEqual(SharingStatusHelper.mapPillTitle(for: sNoGroups), "Not shared")
+
+        // 5. Everything enabled -> sharingLive.
+        let sLive = SharingStatusHelper.resolve(user: activeUser, trackingEnabled: true, groups: groups, now: now)
+        XCTAssertEqual(sLive, .sharingLive(enabledGroups: 1, totalGroups: 2))
+        XCTAssertEqual(SharingStatusHelper.mapPillTitle(for: sLive), "Sharing")
+
+        // Countdown formatters
+        XCTAssertEqual(SharingStatusHelper.detailedCountdown(14400), "4h")
+        XCTAssertEqual(SharingStatusHelper.detailedCountdown(14340), "3h 59m")
+        XCTAssertEqual(SharingStatusHelper.detailedCountdown(3485), "58m 05s")
+        XCTAssertEqual(SharingStatusHelper.detailedCountdown(42), "42s")
+        XCTAssertEqual(SharingStatusHelper.compactCountdown(3485), "58m")
+        XCTAssertEqual(SharingStatusHelper.compactCountdown(42), "<1m")
+
+        // 4-tab layout excludes standalone Bubbles & Admin tabs
+        XCTAssertEqual(SankaTab.consumerTabs, [.map, .groups, .inbox, .settings])
+        XCTAssertEqual(SankaTab.settings.rawValue, "Me")
+    }
 }

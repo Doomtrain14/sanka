@@ -18,6 +18,9 @@ struct GroupsView: View {
     @State private var inviteUsername = ""
     @State private var manageGroup: GroupDto?
     @State private var messageUserId: String?
+    @State private var pendingPlaceAlertGroupId: String?
+    @State private var pendingEditBubble: BubbleDto?
+    @State private var confirmDeleteBubble: BubbleDto?
     @State private var editGroupName = ""
     @State private var editGroupIcon = "people"
     @State private var editGroupColor = "#0D9488"
@@ -86,6 +89,8 @@ struct GroupsView: View {
 
             ScrollView {
                 LazyVStack(spacing: 12) {
+                    globalPauseBanner
+
                     if !vm.incomingGroupInvites.isEmpty {
                         Text("Pending Invitations")
                             .font(.headline)
@@ -122,6 +127,12 @@ struct GroupsView: View {
                     } else {
                         ForEach(vm.groups) { grp in
                             let accent = Color(hex: grp.accentColor)
+                            let alertCount = vm.bubbles.filter { $0.scope == "group" && $0.groupId == grp.id }.count
+                            let globallyPaused = SharingStatusHelper.resolve(
+                                user: vm.currentUser,
+                                trackingEnabled: vm.trackingEnabled,
+                                groups: vm.groups
+                            ).isGloballyPaused
                             SankaCard {
                                 HStack(spacing: 12) {
                                     Image(systemName: SankaIconCatalog.groupSymbol(grp.icon))
@@ -136,7 +147,7 @@ struct GroupsView: View {
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
                                         }
-                                        Text("\(grp.memberCount) member(s) • \(grp.myRole.capitalized)")
+                                        Text("\(grp.memberCount) \(grp.memberCount == 1 ? "member" : "members") • \(alertCount) place \(alertCount == 1 ? "alert" : "alerts") • \(grp.myRole.capitalized)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
@@ -149,9 +160,15 @@ struct GroupsView: View {
                                     .tint(SankaColors.brandPrimary)
                                 }
 
-                                Text(grp.mySharingEnabled ? "Sharing live location & device info in this group" : "Sharing paused in this group")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                Text(
+                                    !grp.mySharingEnabled
+                                        ? "Sharing paused in this group"
+                                        : (globallyPaused
+                                           ? "On for this group · hidden while global pause is active"
+                                           : "Sharing live location & device info in this group")
+                                )
+                                .font(.caption)
+                                .foregroundStyle(globallyPaused && grp.mySharingEnabled ? SankaColors.ghostViolet : .secondary)
 
                                 Button {
                                     SankaHaptics.tap()
@@ -400,6 +417,12 @@ struct GroupsView: View {
             if let target = messageUserId {
                 messageUserId = nil
                 Task { await vm.openChatWith(userId: target) }
+            } else if let bubble = pendingEditBubble {
+                pendingEditBubble = nil
+                vm.editBubble(bubble)
+            } else if let gid = pendingPlaceAlertGroupId {
+                pendingPlaceAlertGroupId = nil
+                vm.startBubbleStudio(scope: "group", groupId: gid)
             }
         }) { grp in
             let canEdit = grp.myRole == "owner" || grp.myRole == "admin"
@@ -534,6 +557,8 @@ struct GroupsView: View {
                             }
                         }
 
+                        groupPlaceAlertsCard(for: grp)
+
                         SankaCard {
                             Text("Membership").font(.sanka(14, weight: .semibold))
                             Button {
@@ -561,56 +586,249 @@ struct GroupsView: View {
                 .navigationTitle("Manage \(grp.name)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { manageGroup = nil } } }
-                .alert("Remove Member?", isPresented: Binding(
-                    get: { confirmRemoveMember != nil },
-                    set: { if !$0 { confirmRemoveMember = nil } }
-                )) {
-                    Button("Cancel", role: .cancel) { confirmRemoveMember = nil }
-                    Button("Remove", role: .destructive) {
-                        if let m = confirmRemoveMember {
-                            confirmRemoveMember = nil
-                            Task { await vm.removeGroupMember(groupId: grp.id, userId: m.userId) }
-                        }
-                    }
-                } message: {
-                    Text("Remove \(confirmRemoveMember?.displayName ?? "this member") from \(grp.name)? They will no longer see group locations.")
-                }
-                .alert("Leave \(grp.name)?", isPresented: Binding(
-                    get: { confirmLeaveGroup != nil },
-                    set: { if !$0 { confirmLeaveGroup = nil } }
-                )) {
-                    Button("Cancel", role: .cancel) { confirmLeaveGroup = nil }
-                    Button("Leave", role: .destructive) {
-                        confirmLeaveGroup = nil
-                        Task {
-                            if await vm.leaveGroup(grp.id) {
-                                manageGroup = nil
-                            }
-                        }
-                    }
-                } message: {
-                    Text(isOwner
-                         ? "You are the owner. Leaving will transfer ownership to the earliest member (or delete the group if you are the only member)."
-                         : "You will stop sharing your location with this group and lose access to its map.")
-                }
-                .alert("Delete \(grp.name)?", isPresented: Binding(
-                    get: { confirmDeleteGroup != nil },
-                    set: { if !$0 { confirmDeleteGroup = nil } }
-                )) {
-                    Button("Cancel", role: .cancel) { confirmDeleteGroup = nil }
-                    Button("Delete Group", role: .destructive) {
-                        confirmDeleteGroup = nil
-                        Task {
-                            if await vm.deleteGroup(grp.id) {
-                                manageGroup = nil
-                            }
-                        }
-                    }
-                } message: {
-                    Text("This permanently deletes the group and removes all members.")
-                }
+                .modifier(GroupManageAlertsModifier(
+                    vm: vm,
+                    group: grp,
+                    isOwner: isOwner,
+                    manageGroup: $manageGroup,
+                    confirmRemoveMember: $confirmRemoveMember,
+                    confirmLeaveGroup: $confirmLeaveGroup,
+                    confirmDeleteGroup: $confirmDeleteGroup,
+                    confirmDeleteBubble: $confirmDeleteBubble
+                ))
             }
             .presentationDetents([.large])
         }
+    }
+
+    @ViewBuilder
+    private var globalPauseBanner: some View {
+        let hasTimer = vm.currentUser?.sharingPausedUntil != nil
+        if hasTimer {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                globalPauseBannerContent(now: ctx.date)
+            }
+        } else {
+            globalPauseBannerContent(now: Date())
+        }
+    }
+
+    @ViewBuilder
+    private func globalPauseBannerContent(now: Date) -> some View {
+        let eff = SharingStatusHelper.resolve(
+            user: vm.currentUser,
+            trackingEnabled: vm.trackingEnabled,
+            groups: vm.groups,
+            now: now
+        )
+        if eff.isGloballyPaused {
+            let summary = SharingStatusHelper.statusSummary(for: eff)
+            SankaCard {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: eff.timedPauseUntil != nil ? "timer" : "eye.slash.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(SankaColors.ghostViolet)
+                        .frame(width: 36, height: 36)
+                        .background(SankaColors.ghostViolet.opacity(0.14), in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(summary.title)
+                            .font(.sanka(14, weight: .bold))
+                            .foregroundStyle(SankaColors.ink)
+                            .monospacedDigit()
+                        Text(summary.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    Button("Resume") {
+                        SankaHaptics.tap()
+                        Task { await vm.updateGlobalSharing(enabled: true, pauseMinutes: 0) }
+                    }
+                    .font(.sanka(12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(SankaColors.ghostViolet, in: Capsule())
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func groupPlaceAlertsCard(for grp: GroupDto) -> some View {
+        let groupBubbles = vm.bubbles.filter { $0.scope == "group" && $0.groupId == grp.id }
+        return SankaCard {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Place Alerts (Bubbles)").font(.sanka(14, weight: .semibold))
+                    Text("Arrival & departure alerts shared with \(grp.name)")
+                        .font(.caption)
+                        .foregroundStyle(SankaColors.muted)
+                }
+                Spacer()
+                Button {
+                    SankaHaptics.tap()
+                    pendingPlaceAlertGroupId = grp.id
+                    manageGroup = nil
+                } label: {
+                    Label("Add", systemImage: "plus")
+                        .font(.sanka(12.5, weight: .semibold))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(SankaColors.brandPrimary.opacity(0.14), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if groupBubbles.isEmpty {
+                Text("No place alerts for this group yet. Long-press anywhere on the map or tap Add.")
+                    .font(.caption)
+                    .foregroundStyle(SankaColors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(groupBubbles) { b in
+                    let tint = Color(hex: b.color)
+                    HStack(spacing: 10) {
+                        Image(systemName: SankaIconCatalog.bubbleSymbol(b.icon))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(tint)
+                            .frame(width: 34, height: 34)
+                            .background(tint.opacity(0.14), in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(b.name).font(.sanka(13.5, weight: .semibold)).lineLimit(1)
+                            Text("\(Int(b.radiusM)) m radius\(b.muted ? " • Muted" : "")")
+                                .font(.caption)
+                                .foregroundStyle(SankaColors.muted)
+                        }
+                        Spacer()
+                        Button {
+                            SankaHaptics.tap()
+                            Task { await vm.toggleBubbleMute(b) }
+                        } label: {
+                            Image(systemName: b.muted ? "bell.slash.fill" : "bell.badge.fill")
+                                .foregroundStyle(b.muted ? SankaColors.muted : tint)
+                                .frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(b.muted ? "Unmute \(b.name)" : "Mute \(b.name)")
+
+                        Button {
+                            SankaHaptics.tap()
+                            pendingEditBubble = b
+                            manageGroup = nil
+                        } label: {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(SankaColors.brandPrimary)
+                                .frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Edit \(b.name)")
+
+                        Button {
+                            SankaHaptics.tap()
+                            confirmDeleteBubble = b
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color(hex: "#EA4335"))
+                                .frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Delete \(b.name)")
+                    }
+                    if b.id != groupBubbles.last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct GroupManageAlertsModifier: ViewModifier {
+    @ObservedObject var vm: SankaViewModel
+    let group: GroupDto
+    let isOwner: Bool
+    @Binding var manageGroup: GroupDto?
+    @Binding var confirmRemoveMember: GroupMemberDto?
+    @Binding var confirmLeaveGroup: GroupDto?
+    @Binding var confirmDeleteGroup: GroupDto?
+    @Binding var confirmDeleteBubble: BubbleDto?
+
+    private var removeMemberPresented: Binding<Bool> {
+        Binding(get: { confirmRemoveMember != nil }, set: { if !$0 { confirmRemoveMember = nil } })
+    }
+
+    private var leaveGroupPresented: Binding<Bool> {
+        Binding(get: { confirmLeaveGroup != nil }, set: { if !$0 { confirmLeaveGroup = nil } })
+    }
+
+    private var deleteGroupPresented: Binding<Bool> {
+        Binding(get: { confirmDeleteGroup != nil }, set: { if !$0 { confirmDeleteGroup = nil } })
+    }
+
+    private var deleteBubblePresented: Binding<Bool> {
+        Binding(get: { confirmDeleteBubble != nil }, set: { if !$0 { confirmDeleteBubble = nil } })
+    }
+
+    func body(content: Content) -> some View {
+        let step1 = content
+            .alert("Remove Member?", isPresented: removeMemberPresented) {
+                Button("Cancel", role: .cancel) { confirmRemoveMember = nil }
+                Button("Remove", role: .destructive) {
+                    if let m = confirmRemoveMember {
+                        confirmRemoveMember = nil
+                        Task { await vm.removeGroupMember(groupId: group.id, userId: m.userId) }
+                    }
+                }
+            } message: {
+                Text("Remove \(confirmRemoveMember?.displayName ?? "this member") from \(group.name)? They will no longer see group locations.")
+            }
+            .alert("Leave \(group.name)?", isPresented: leaveGroupPresented) {
+                Button("Cancel", role: .cancel) { confirmLeaveGroup = nil }
+                Button("Leave", role: .destructive) {
+                    confirmLeaveGroup = nil
+                    Task {
+                        if await vm.leaveGroup(group.id) {
+                            manageGroup = nil
+                        }
+                    }
+                }
+            } message: {
+                Text(isOwner
+                     ? "You are the owner. Leaving will transfer ownership to the earliest member (or delete the group if you are the only member)."
+                     : "You will stop sharing your location with this group and lose access to its map.")
+            }
+
+        return step1
+            .alert("Delete \(group.name)?", isPresented: deleteGroupPresented) {
+                Button("Cancel", role: .cancel) { confirmDeleteGroup = nil }
+                Button("Delete Group", role: .destructive) {
+                    confirmDeleteGroup = nil
+                    Task {
+                        if await vm.deleteGroup(group.id) {
+                            manageGroup = nil
+                        }
+                    }
+                }
+            } message: {
+                Text("This permanently deletes the group and removes all members.")
+            }
+            .alert(
+                "Delete \(confirmDeleteBubble?.name ?? "place alert")?",
+                isPresented: deleteBubblePresented,
+                presenting: confirmDeleteBubble
+            ) { doomed in
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    SankaHaptics.tap()
+                    Task { await vm.deleteBubble(doomed.id) }
+                }
+            } message: { _ in
+                Text("It disappears for everyone in \(group.name) and its alerts stop. This can't be undone.")
+            }
     }
 }
