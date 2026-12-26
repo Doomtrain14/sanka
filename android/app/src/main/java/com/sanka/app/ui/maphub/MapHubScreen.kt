@@ -47,7 +47,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -56,7 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sanka.app.data.local.AvatarImageCache
@@ -116,14 +114,15 @@ private class MapSheetController(private val scope: CoroutineScope, initialPx: F
         targetPx = heightPx
     }
 
-    fun animateTo(target: Float) {
+    fun animateTo(target: Float, initialVelocity: Float = 0f) {
         job?.cancel()
         targetPx = target
         job = scope.launch {
             animate(
                 initialValue = heightPx,
                 targetValue = target,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+                initialVelocity = initialVelocity,
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium)
             ) { value, _ -> heightPx = value }
         }
     }
@@ -131,11 +130,11 @@ private class MapSheetController(private val scope: CoroutineScope, initialPx: F
     fun settle(velocityY: Float) {
         val cur = heightPx
         val target = when {
-            velocityY < -900f -> anchors.firstOrNull { it > cur + 1f } ?: maxPx
-            velocityY > 900f -> anchors.lastOrNull { it < cur - 1f } ?: minPx
+            velocityY < -450f -> anchors.firstOrNull { it > cur + 1f } ?: maxPx
+            velocityY > 450f -> anchors.lastOrNull { it < cur - 1f } ?: minPx
             else -> anchors.minByOrNull { abs(it - cur) } ?: minPx
         }
-        animateTo(target)
+        animateTo(target, initialVelocity = (-velocityY).coerceIn(-4000f, 4000f))
         onUserSettle?.invoke(target)
     }
 
@@ -320,7 +319,7 @@ private fun PhoneMapHub(
             darkTheme = darkTheme,
             onCameraIdleCenter = { lat, lng -> mapCenter = lat to lng },
             cameraInsets = {
-                val settledBottom = if (replayFocus || replay.isInIntro) playerPx else sheet.targetPx
+                val settledBottom = if (replayFocus || replay.isInIntro) playerPx else sheet.targetPx.coerceAtMost(midPx)
                 MapCameraInsets(top = topReservePx.toInt(), bottom = settledBottom.toInt())
             },
             attributionMarginsPx = with(density) {
@@ -401,7 +400,7 @@ private fun PhoneMapHub(
             ActivityLegend(darkTheme)
         }
 
-        // Member actions ride above the sheet.
+        // Member actions ride above the sheet (translated in placement phase; no per-frame re-measure).
         AnimatedVisibility(
             visible = !sheetHigh,
             enter = fadeIn() + scaleIn(initialScale = 0.8f),
@@ -409,11 +408,7 @@ private fun PhoneMapHub(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .zIndex(1f)
-                .layout { measurable, constraints ->
-                    val actions = measurable.measure(constraints)
-                    val height = constraints.constrainHeight(actions.height + sheet.heightPx.roundToInt())
-                    layout(actions.width, height) { actions.place(0, 0) }
-                }
+                .offset { IntOffset(0, -sheet.heightPx.roundToInt()) }
                 .padding(end = 12.dp, bottom = 12.dp)
         ) {
             MapActions(
@@ -426,16 +421,16 @@ private fun PhoneMapHub(
             )
         }
 
-        // Draggable member sheet
+        // Draggable member sheet: fixed at maxPx height and translated in the placement phase
+        // so expanding or dragging never re-measures the sheet or its LazyColumn on every frame.
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .layout { measurable, constraints ->
-                    val h = sheet.heightPx.coerceIn(sheet.minPx, sheet.maxPx).roundToInt()
-                        .coerceAtMost(constraints.maxHeight)
-                    val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
-                    layout(placeable.width, h) { placeable.place(0, 0) }
+                .height(with(density) { maxPx.toDp() })
+                .offset {
+                    val h = sheet.heightPx.coerceIn(sheet.minPx, sheet.maxPx)
+                    IntOffset(0, (maxPx - h).roundToInt().coerceAtLeast(0))
                 }
                 .nestedScroll(sheet.nestedScroll)
                 .draggable(

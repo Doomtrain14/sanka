@@ -38,7 +38,7 @@ struct MapHubView: View {
 
     private let peekHeight: CGFloat = 172
     private let playerHeight: CGFloat = 142
-    private let sheetSpring = Animation.spring(response: 0.38, dampingFraction: 0.86)
+    private let sheetSpring = Animation.spring(response: 0.34, dampingFraction: 0.92)
 
 
     private var selectedGroup: GroupDto? {
@@ -142,19 +142,22 @@ struct MapHubView: View {
         let safe = geo.safeAreaInsets
         let hts = heights(geo.size)
         let height = min(max(hts.value(for: detent) - dragTranslation, hts.peek), hts.full)
+        let sheetTopOffset = hts.full - height
         let expanded = height > hts.peek + 56
         // Pulled up past half way, the sheet nears the top bar: the buttons riding on it step aside.
         let sheetHigh = height > hts.mid + 40
         let inHistory = vm.historyMember != nil
-        let narrowRail = messageMember != nil && geo.size.height - height < 326
+        let narrowRail = !sheetHigh && messageMember != nil && geo.size.height - height < 326
 
         // The map not covered by floating UI, in the map's full-screen coordinates.
         let mapTop = safe.top + 60
         let mapBottom = geo.size.height + safe.top - height
         let visible = CGRect(x: 0, y: mapTop, width: geo.size.width + safe.leading + safe.trailing, height: max(0, mapBottom - mapTop))
         let replayCompact = replayFocus || vm.replay.isInIntro
-        let targetSheetBottom = replayCompact ? playerHeight : hts.value(for: detent)
+        // Cap map insets at .mid so expanding .mid -> .full doesn't trigger MapLibreView.updateUIView mid-animation.
+        let targetSheetBottom = replayCompact ? playerHeight : min(hts.value(for: detent), hts.mid)
         let targetSafeBottom = replayCompact ? min(safe.bottom, 36) : safe.bottom
+        let settledBottomInset = max(0, hts.full - hts.value(for: detent))
 
         return ZStack(alignment: .top) {
             mapLayer(insets: UIEdgeInsets(top: safe.top + 64, left: 0, bottom: targetSheetBottom + targetSafeBottom, right: 0), topInset: safe.top)
@@ -174,35 +177,42 @@ struct MapHubView: View {
                     Spacer()
                     controlRail
                         .padding(.trailing, narrowRail ? 58 : 0)
+                        .animation(sheetSpring, value: narrowRail)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.top, 6)
 
+            // Sheet and floating actions translate together as a fixed-height GPU layer:
+            // UIScrollView bounds and sheet shadows never resize during expand/collapse/drag.
             VStack(spacing: 10) {
-                Spacer(minLength: 0)
                 HStack(alignment: .bottom) {
-                    if inHistory && vm.selectedJourney != nil && !sheetHigh {
+                    if inHistory && vm.selectedJourney != nil {
                         activityLegend
+                            .opacity(sheetHigh ? 0 : 1)
+                            .offset(y: sheetHigh ? 8 : 0)
+                            .allowsHitTesting(!sheetHigh)
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                     Spacer()
-                    if !sheetHigh {
-                        mapActions
-                            .transition(.scale(scale: 0.8).combined(with: .opacity))
-                    }
+                    mapActions
+                        .opacity(sheetHigh ? 0 : 1)
+                        .scaleEffect(sheetHigh ? 0.85 : 1)
+                        .allowsHitTesting(!sheetHigh)
                 }
                 .padding(.horizontal, 12)
                 .zIndex(1)
+                .animation(sheetSpring, value: sheetHigh)
+                .animation(sheetSpring, value: inHistory)
 
-                peopleSheet(height: height, expanded: expanded, hts: hts)
+                peopleSheet(expanded: expanded, hts: hts, listBottomInset: settledBottomInset)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .offset(y: sheetTopOffset)
         }
-        .animation(sheetSpring, value: inHistory)
-        .animation(sheetSpring, value: sheetHigh)
     }
 
-    private func peopleSheet(height: CGFloat, expanded: Bool, hts: SheetHeights) -> some View {
+    private func peopleSheet(expanded: Bool, hts: SheetHeights, listBottomInset: CGFloat) -> some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 sheetHandle(hts: hts)
@@ -256,12 +266,12 @@ struct MapHubView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             } else if expanded && !vm.groups.isEmpty {
-                memberList
+                memberList(bottomInset: listBottomInset)
                     .transition(.opacity)
             }
             Spacer(minLength: 0)
         }
-        .frame(height: height, alignment: .top)
+        .frame(height: hts.full, alignment: .top)
         .frame(maxWidth: .infinity)
         // Clipping alone doesn't keep the member page's hit area off the floating actions.
         .contentShape(Rectangle())
@@ -368,7 +378,7 @@ struct MapHubView: View {
                     if vm.groups.isEmpty {
                         emptyGroupsCTA
                     } else {
-                        memberList
+                        memberList(bottomInset: 0)
                     }
                     Spacer(minLength: 0)
                 }
@@ -923,7 +933,7 @@ struct MapHubView: View {
         }
     }
 
-    private var memberList: some View {
+    private func memberList(bottomInset: CGFloat = 0) -> some View {
         ScrollView {
             LazyVStack(spacing: 6) {
                 if vm.displayMembers.isEmpty && (vm.isLoadingGroupLive || vm.groupLiveError != nil) {
@@ -957,7 +967,7 @@ struct MapHubView: View {
             }
             .padding(.horizontal, 12)
             .padding(.top, 2)
-            .padding(.bottom, 20)
+            .padding(.bottom, 20 + bottomInset)
         }
     }
 }
