@@ -118,99 +118,155 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalBottomBarClearance.current),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
-            Text("Me", style = MaterialTheme.typography.headlineMedium)
-        }
-
         if (user != null) {
             item {
                 val avatarFullUrl = AvatarImageCache.resolveFullUrl(state.serverUrl, user.avatarUrl)
-                SankaCard {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = ripple(bounded = false, radius = 32.dp)
-                            ) {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }
+                val sharingActive = !sharingEff.isGloballyPaused && state.trackingEnabled
+                SankaRadarHeroBox(centerYFraction = 0.28f) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            MemberAvatar(
-                                displayName = user.displayName,
-                                colorHex = user.avatarColor,
-                                avatarFullUrl = avatarFullUrl,
-                                size = 56.dp
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.align(Alignment.BottomEnd).size(22.dp)
+                            Box(
+                                modifier = Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = ripple(bounded = false, radius = 32.dp)
+                                ) {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Rounded.PhotoCamera,
-                                        contentDescription = "Change profile picture",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(13.dp)
+                                MemberAvatar(
+                                    displayName = user.displayName,
+                                    colorHex = user.avatarColor,
+                                    avatarFullUrl = avatarFullUrl,
+                                    isMoving = sharingActive,
+                                    size = 56.dp
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                    modifier = Modifier.align(Alignment.BottomEnd).size(24.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.PhotoCamera,
+                                            contentDescription = "Change profile picture",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(user.displayName, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.22f)
+                                    ) {
+                                        Text(
+                                            user.role.replaceFirstChar { it.uppercase() },
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "@${user.username}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.90f)
+                                )
+                                Text(
+                                    "Shown on your live map PhotoPin",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.78f)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.20f))
+                        Spacer(Modifier.height(12.dp))
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                enabled = !state.isLoading,
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = MaterialTheme.colorScheme.primary
+                                )
+                            ) {
+                                if (state.isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        if (avatarFullUrl != null) "Change Photo" else "Add Profile Photo",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 2
                                     )
                                 }
                             }
+                            if (avatarFullUrl != null) {
+                                OutlinedButton(
+                                    onClick = { confirmRemoveAvatar = true },
+                                    modifier = Modifier.weight(0.7f).heightIn(min = 44.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color.White.copy(alpha = 0.18f),
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Remove", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                }
+                            }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(user.displayName, style = MaterialTheme.typography.titleLarge)
+
+                        Spacer(Modifier.height(10.dp))
+                        if (!user.usernameChanged) {
+                            OutlinedButton(
+                                onClick = {
+                                    newUsername = user.username
+                                    showChangeUsername = true
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.18f),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Icon(Icons.Rounded.AlternateEmail, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Change Username (One-Time)", style = MaterialTheme.typography.labelLarge, maxLines = 2)
+                            }
+                        } else {
                             Text(
-                                "@${user.username} • ${user.role.replaceFirstChar { it.uppercase() }}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                "Shown on your live map PhotoPin",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                "Username already changed once (locked)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.80f)
                             )
                         }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SankaPrimaryButton(
-                            text = if (avatarFullUrl != null) "Change Photo" else "Add Profile Photo",
-                            icon = Icons.Rounded.PhotoCamera,
-                            loading = state.isLoading,
-                            onClick = {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (avatarFullUrl != null) {
-                            SankaSecondaryButton(
-                                text = "Remove",
-                                icon = Icons.Rounded.DeleteOutline,
-                                tint = MaterialTheme.colorScheme.error,
-                                onClick = { confirmRemoveAvatar = true },
-                                modifier = Modifier.weight(0.7f)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    if (!user.usernameChanged) {
-                        SankaSecondaryButton(
-                            text = "Change Username (One-Time)",
-                            icon = Icons.Rounded.AlternateEmail,
-                            onClick = {
-                                newUsername = user.username
-                                showChangeUsername = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Text(
-                            "Username already changed once (locked)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }

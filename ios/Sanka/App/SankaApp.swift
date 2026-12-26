@@ -141,6 +141,8 @@ struct SankaRootShell: View {
     @ObservedObject var inbox: SankaInboxStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @State private var tabDirection: CGFloat = 1
+    @State private var hasSwitchedTab = false
 
     // Four focused consumer tabs: Map, Groups, Inbox, Me (place alerts live on the map & in each group).
     private let visibleTabs: [SankaTab] = SankaTab.consumerTabs
@@ -172,8 +174,13 @@ struct SankaRootShell: View {
                 } detail: {
                     tabView(for: vm.activeTab, isTablet: true)
                         .id(vm.activeTab)
-                        .transition(.opacity.combined(with: .scale(scale: 0.99)))
-                        .animation(.easeOut(duration: 0.22), value: vm.activeTab)
+                        .transition(
+                            .asymmetric(
+                                insertion: .offset(x: tabDirection * SankaTabTransition.slideDistance).combined(with: .opacity),
+                                removal: .offset(x: -tabDirection * SankaTabTransition.slideDistance).combined(with: .opacity)
+                            )
+                        )
+                        .animation(SankaTabTransition.animation, value: vm.activeTab)
                 }
                 .tint(accent)
             } else {
@@ -295,6 +302,13 @@ struct SankaRootShell: View {
             )
             .presentationDetents([.medium])
         }
+        .onChange(of: vm.activeTab) { oldTab, newTab in
+            guard oldTab != newTab else { return }
+            let fromIdx = visibleTabs.firstIndex(of: oldTab) ?? 0
+            let toIdx = visibleTabs.firstIndex(of: newTab) ?? 0
+            tabDirection = toIdx >= fromIdx ? 1 : -1
+            hasSwitchedTab = true
+        }
         .onAppear {
             if scenePhase == .active && vm.isAuthenticated {
                 vm.resumeRealtime()
@@ -326,6 +340,10 @@ struct SankaRootShell: View {
     private func selectTab(_ tab: SankaTab) {
         guard tab != vm.activeTab else { return }
         SankaHaptics.tick()
+        let fromIdx = visibleTabs.firstIndex(of: vm.activeTab) ?? 0
+        let toIdx = visibleTabs.firstIndex(of: tab) ?? 0
+        tabDirection = toIdx >= fromIdx ? 1 : -1
+        hasSwitchedTab = true
         vm.activeTab = tab
         Task {
             switch tab {
@@ -355,10 +373,12 @@ struct SankaRootShell: View {
     private func phoneTab(for tab: SankaTab) -> some View {
         if tab == .inbox {
             // Inbox owns a data-driven stack so a route survives its tab's first appearance.
-            InboxView(vm: vm, inbox: inbox, isTablet: false)
+            TabTransitionContainer(isActive: vm.activeTab == tab, direction: tabDirection, animateOnMount: hasSwitchedTab) {
+                InboxView(vm: vm, inbox: inbox, isTablet: false)
+            }
         } else {
             NavigationStack {
-                TabTransitionContainer(isActive: vm.activeTab == tab) {
+                TabTransitionContainer(isActive: vm.activeTab == tab, direction: tabDirection, animateOnMount: hasSwitchedTab) {
                     tabView(for: tab, isTablet: false)
                 }
                 .toolbar(.hidden, for: .navigationBar)
@@ -381,30 +401,64 @@ struct SankaRootShell: View {
     }
 }
 
-/// Gives native SwiftUI TabView a crisp spring fade+lift transition when switching tabs
-/// while preserving Apple's native Liquid Glass / frosted bottom tab bar.
+/// Shared tab transition metrics matching Android's directional slide + fade transition.
+enum SankaTabTransition {
+    static let slideDistance: CGFloat = 28
+    static let animation: Animation = .spring(response: 0.30, dampingFraction: 0.90)
+}
+
+/// Gives native SwiftUI TabView a genuine directional horizontal slide + fade transition when
+/// switching tabs (matching Android) while preserving Apple's native Liquid Glass bottom tab bar.
 private struct TabTransitionContainer<Content: View>: View {
     let isActive: Bool
+    let direction: CGFloat
+    let animateOnMount: Bool
     @ViewBuilder let content: Content
-    @State private var appeared = false
+    @State private var settled: Bool
+
+    init(isActive: Bool, direction: CGFloat, animateOnMount: Bool, @ViewBuilder content: () -> Content) {
+        self.isActive = isActive
+        self.direction = direction
+        self.animateOnMount = animateOnMount
+        self.content = content()
+        _settled = State(initialValue: isActive && !animateOnMount)
+    }
 
     var body: some View {
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
         content
-            .opacity(appeared ? 1.0 : 0.0)
-            .offset(y: appeared ? 0 : 8)
+            .opacity(settled ? 1.0 : 0.0)
+            .offset(x: (settled || reduceMotion) ? 0 : direction * SankaTabTransition.slideDistance)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SankaColors.bgCanvas.ignoresSafeArea())
             .onAppear {
-                appeared = false
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                    appeared = true
+                if isActive && !settled {
+                    triggerEntrance()
                 }
             }
             .onChange(of: isActive) { _, active in
-                if active {
-                    appeared = false
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                        appeared = true
-                    }
+                if !active {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) { settled = false }
+                } else {
+                    triggerEntrance()
                 }
             }
+    }
+
+    private func triggerEntrance() {
+        if UIAccessibility.isReduceMotionEnabled {
+            settled = true
+            return
+        }
+        // Defer one main-runloop turn so SwiftUI commits the offset/zero-opacity start frame
+        // instead of coalescing the reset and animation into a single no-op transaction.
+        DispatchQueue.main.async {
+            guard isActive else { return }
+            withAnimation(SankaTabTransition.animation) {
+                settled = true
+            }
+        }
     }
 }

@@ -521,17 +521,65 @@ struct PulsingLiveDotView: View {
     }
 }
 
+/// Shared animated radar-hero gradient backdrop (pulsing concentric rings + orbiting red beacon)
+/// used by `SankaRadarHeroCard` (Groups, Inbox, Admin) and the Me tab Profile Hero Card.
+struct SankaRadarHeroBackdrop: View {
+    var centerYFraction: CGFloat = 0.50
+    @State private var pulse = false
+    @State private var orbit = false
+
+    var body: some View {
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        ZStack {
+            LinearGradient(
+                colors: [SankaColors.brandPrimary, Color(hex: "#2962CC"), Color(hex: "#283593")],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            GeometryReader { geo in
+                let cx = geo.size.width - 38
+                let cy = geo.size.height * centerYFraction
+                ZStack {
+                    Circle()
+                        .fill(.white.opacity(0.12))
+                        .frame(width: 56, height: 56)
+                        .scaleEffect(pulse ? 1.18 : 0.86)
+                    Circle()
+                        .stroke(.white.opacity(0.28), lineWidth: 1.2)
+                        .frame(width: 56, height: 56)
+                        .scaleEffect(pulse ? 1.18 : 0.86)
+                    Circle()
+                        .stroke(.white.opacity(0.20), lineWidth: 1.0)
+                        .frame(width: 100, height: 100)
+                    Circle()
+                        .fill(Color(hex: "#EA4335"))
+                        .frame(width: 7, height: 7)
+                        .overlay(Circle().stroke(.white, lineWidth: 1.2))
+                        .offset(x: 50)
+                        .rotationEffect(.degrees(orbit ? 360 : 0))
+                }
+                .position(x: cx, y: cy)
+            }
+        }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { pulse = true }
+            withAnimation(.linear(duration: 11.0).repeatForever(autoreverses: false)) { orbit = true }
+        }
+    }
+}
+
 struct SankaRadarHeroCard: View {
+    /// Consistent minimum height across Groups, Inbox, Admin, and Bubbles regardless of 1- vs 2-line subtitles.
+    static let minBannerHeight: CGFloat = 88
+
     let title: String
     let subtitle: String
     let symbol: String
     var badge: String? = nil
 
-    @State private var pulse = false
-    @State private var orbit = false
-
     var body: some View {
-        // Piks-styled crisp compact banner (identical height in Admin, Groups, Bubbles, and Map)
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.title3.weight(.semibold))
@@ -561,41 +609,8 @@ struct SankaRadarHeroCard: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            ZStack {
-                LinearGradient(
-                    colors: [SankaColors.brandPrimary, Color(hex: "#2962CC"), Color(hex: "#283593")],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-
-                GeometryReader { geo in
-                    let cx = geo.size.width - 38
-                    let cy = geo.size.height * 0.50
-                    ZStack {
-                        Circle()
-                            .fill(.white.opacity(0.12))
-                            .frame(width: 56, height: 56)
-                            .scaleEffect(pulse ? 1.18 : 0.86)
-                        Circle()
-                            .stroke(.white.opacity(0.28), lineWidth: 1.2)
-                            .frame(width: 56, height: 56)
-                            .scaleEffect(pulse ? 1.18 : 0.86)
-                        Circle()
-                            .stroke(.white.opacity(0.20), lineWidth: 1.0)
-                            .frame(width: 100, height: 100)
-                        Circle()
-                            .fill(Color(hex: "#EA4335"))
-                            .frame(width: 7, height: 7)
-                            .overlay(Circle().stroke(.white, lineWidth: 1.2))
-                            .offset(x: 50)
-                            .rotationEffect(.degrees(orbit ? 360 : 0))
-                    }
-                    .position(x: cx, y: cy)
-                }
-            }
-        }
+        .frame(maxWidth: .infinity, minHeight: Self.minBannerHeight, alignment: .leading)
+        .background { SankaRadarHeroBackdrop() }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -603,10 +618,6 @@ struct SankaRadarHeroCard: View {
         )
         .shadow(color: SankaColors.brandPrimary.opacity(0.22), radius: 8, y: 3)
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { pulse = true }
-            withAnimation(.linear(duration: 11.0).repeatForever(autoreverses: false)) { orbit = true }
-        }
     }
 }
 

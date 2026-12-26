@@ -132,13 +132,14 @@ struct InboxView: View {
     }
 
     private var listPane: some View {
-        List {
+        let totalNew = inbox.badgeCount + vm.incomingGroupInvites.count
+        return List {
             Section {
                 SankaRadarHeroCard(
                     title: "Inbox",
                     subtitle: "Group chats, direct messages, invites and alerts",
                     symbol: "bubble.left.and.bubble.right.fill",
-                    badge: inbox.badgeCount > 0 ? "\(inbox.badgeCount) new" : nil
+                    badge: totalNew > 0 ? "\(totalNew) new" : nil
                 )
                 .cardRow(top: 16)
 

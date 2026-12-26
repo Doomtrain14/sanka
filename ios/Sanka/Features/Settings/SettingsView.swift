@@ -98,8 +98,6 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Me").font(.title2.bold())
-
                 if let user = vm.currentUser {
                     profileCard(user: user)
                 }
@@ -143,7 +141,13 @@ struct SettingsView: View {
 
     private func profileCard(user: UserDto) -> some View {
         let avatarURL = AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: user.avatarURL)
-        return SankaCard {
+        let sharingActive = !SharingStatusHelper.resolve(
+            user: user,
+            trackingEnabled: vm.trackingEnabled,
+            groups: vm.groups
+        ).isGloballyPaused && vm.trackingEnabled
+
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
                     ZStack(alignment: .bottomTrailing) {
@@ -151,48 +155,58 @@ struct SettingsView: View {
                             displayName: user.displayName,
                             colorHex: user.avatarColor,
                             avatarURL: avatarURL,
+                            isMoving: sharingActive,
                             size: 56
                         )
                         Image(systemName: "camera.fill")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(SankaColors.brandPrimary)
                             .frame(width: 24, height: 24)
-                            .background(SankaColors.brandPrimary, in: Circle())
+                            .background(.white, in: Circle())
+                            .overlay(Circle().stroke(SankaColors.brandPrimary.opacity(0.25), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
                     }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(user.displayName).font(.title3.bold())
-                    Text("@\(user.username) • \(user.role.capitalized)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                .accessibilityLabel("Change profile photo")
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(user.displayName)
+                            .font(.sanka(.title3, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        Text(user.role.capitalized)
+                            .font(.sanka(.caption2, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    Text("@\(user.username)")
+                        .font(.sanka(.subheadline, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.90))
                     Text("Shown on your live map PhotoPin")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(SankaColors.brandPrimary)
+                        .font(.sanka(.caption2, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.76))
                 }
+                Spacer(minLength: 0)
             }
+
+            Rectangle()
+                .fill(.white.opacity(0.18))
+                .frame(height: 1)
 
             HStack(spacing: 8) {
                 PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
                     Label(avatarURL != nil ? "Change Photo" : "Add Profile Photo", systemImage: "camera.fill")
                         .font(.sanka(.subheadline, weight: .semibold))
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(SankaColors.brandPrimary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, minHeight: SankaButtonMetrics.height)
-                        .background(
-                            LinearGradient(
-                                colors: [SankaColors.brandPrimary, SankaColors.brandPrimary.opacity(0.88)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            in: RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
-                                .stroke(.white.opacity(0.18), lineWidth: 1)
-                        )
-                        .shadow(color: SankaColors.brandPrimary.opacity(0.28), radius: 6, y: 3)
+                        .background(.white, in: RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous))
+                        .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
                 }
                 if avatarURL != nil {
                     Button {
@@ -200,26 +214,58 @@ struct SettingsView: View {
                         confirmRemoveAvatar = true
                     } label: {
                         Label("Remove", systemImage: "trash")
+                            .font(.sanka(.subheadline, weight: .semibold))
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: SankaButtonMetrics.height)
+                            .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
+                                    .stroke(.white.opacity(0.30), lineWidth: 1)
+                            )
                     }
-                    .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+                    .buttonStyle(.plain)
                     .frame(maxWidth: 130)
                 }
             }
 
             if !(user.usernameChanged ?? false) {
                 Button {
+                    SankaHaptics.tap()
                     newUsername = user.username
                     showChangeUsername = true
                 } label: {
                     Label("Change Username (One-Time)", systemImage: "at")
+                        .font(.sanka(.subheadline, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: SankaButtonMetrics.height)
+                        .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
+                                .stroke(.white.opacity(0.30), lineWidth: 1)
+                        )
                 }
-                .buttonStyle(SankaSecondaryButtonStyle())
+                .buttonStyle(.plain)
             } else {
                 Text("Username already changed once (locked)")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.78))
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { SankaRadarHeroBackdrop(centerYFraction: 0.28) }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(.white.opacity(0.18), lineWidth: 1)
+        )
+        .shadow(color: SankaColors.brandPrimary.opacity(0.24), radius: 9, y: 3)
         .onChange(of: pickedPhotoItem) { _, newItem in
             guard let newItem else { return }
             Task {

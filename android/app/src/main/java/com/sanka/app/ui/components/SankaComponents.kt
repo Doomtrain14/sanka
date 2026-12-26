@@ -24,6 +24,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -317,15 +318,14 @@ fun PulsingLiveDot(
 }
 
 /**
- * Branded animated gradient hero card with live concentric radar rings and an orbiting friend beacon.
+ * Reusable animated gradient hero container with live concentric radar rings and an orbiting friend beacon.
+ * Shared by [SankaRadarHeroCard] (Groups, Inbox, Admin) and the Me tab Profile Hero Card.
  */
 @Composable
-fun SankaRadarHeroCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    badgeText: String? = null,
-    modifier: Modifier = Modifier
+fun SankaRadarHeroBox(
+    modifier: Modifier = Modifier,
+    centerYFraction: Float = 0.50f,
+    content: @Composable BoxScope.() -> Unit
 ) {
     val infinite = rememberInfiniteTransition(label = "heroRadar")
     val ringWave by infinite.animateFloat(
@@ -351,10 +351,11 @@ fun SankaRadarHeroCard(
                     colors = listOf(accent, Color(0xFF2962CC), Color(0xFF283593))
                 )
             )
+            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val cx = size.width - 42.dp.toPx()
-            val cy = size.height * 0.50f
+            val cy = size.height * centerYFraction
             val r1 = 28.dp.toPx() * ringWave
             val r2 = 52.dp.toPx() * (0.9f + (ringWave - 0.75f) * 0.35f)
 
@@ -368,9 +369,30 @@ fun SankaRadarHeroCard(
             drawCircle(color = Color.White, radius = 5.dp.toPx(), center = Offset(bx, by))
             drawCircle(color = SankaColors.PhotoPinRed, radius = 3.5.dp.toPx(), center = Offset(bx, by))
         }
+        content()
+    }
+}
 
+/**
+ * Branded animated gradient hero banner with consistent minimum height across Groups, Inbox, Admin, and Bubbles.
+ */
+@Composable
+fun SankaRadarHeroCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    badgeText: String? = null,
+    modifier: Modifier = Modifier
+) {
+    SankaRadarHeroBox(
+        modifier = modifier.heightIn(min = 88.dp),
+        centerYFraction = 0.50f
+    ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.CenterStart)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {

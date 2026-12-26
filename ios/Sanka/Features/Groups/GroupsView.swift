@@ -79,9 +79,9 @@ struct GroupsView: View {
                     Image(systemName: "qrcode.viewfinder")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(SankaColors.brandPrimary)
-                        .frame(width: 44, height: 44)
-                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(SankaColors.brandPrimary.opacity(0.35), lineWidth: 1))
+                        .frame(width: SankaButtonMetrics.height, height: SankaButtonMetrics.height)
+                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous).stroke(SankaColors.brandPrimary.opacity(0.35), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Scan group QR code")

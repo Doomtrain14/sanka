@@ -1386,6 +1386,30 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(primaryBtn.sizeThatFits(in: CGSize(width: 300, height: 200)).height, SankaButtonMetrics.height, accuracy: 1.0)
         XCTAssertEqual(secondaryBtn.sizeThatFits(in: CGSize(width: 300, height: 200)).height, SankaButtonMetrics.height, accuracy: 1.0)
 
+        // Groups (2-line subtitle) and Inbox (1-line subtitle) hero banners must render at identical height.
+        let groupsBanner = UIHostingController(rootView:
+            SankaRadarHeroCard(
+                title: "Private Groups",
+                subtitle: "Invite-only circles with independent location & device sharing controls",
+                symbol: "person.3.fill",
+                badge: "2 groups"
+            )
+            .environment(\.dynamicTypeSize, .large)
+        )
+        let inboxBanner = UIHostingController(rootView:
+            SankaRadarHeroCard(
+                title: "Inbox",
+                subtitle: "Group chats, direct messages, invites and alerts",
+                symbol: "bubble.left.and.bubble.right.fill",
+                badge: "3 new"
+            )
+            .environment(\.dynamicTypeSize, .large)
+        )
+        let groupsH = groupsBanner.sizeThatFits(in: CGSize(width: 358, height: 300)).height
+        let inboxH = inboxBanner.sizeThatFits(in: CGSize(width: 358, height: 300)).height
+        XCTAssertEqual(groupsH, SankaRadarHeroCard.minBannerHeight, accuracy: 1.0)
+        XCTAssertEqual(inboxH, groupsH, accuracy: 1.0, "Groups and Inbox banners must have identical height")
+
         // Verify presence & split-line views wrap and expand cleanly at the largest accessibility text size (AX5).
         let loc = LiveLocationDto(
             latitude: 14.5547, longitude: 121.0244, accuracyM: 8, altitudeM: 0,

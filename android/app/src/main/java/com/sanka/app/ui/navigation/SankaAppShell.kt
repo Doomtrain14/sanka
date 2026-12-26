@@ -142,8 +142,9 @@ fun SankaAppShell(
         }
     }
 
-    // Smooth directional slide + fade transition when switching tabs.
+    // Smooth directional slide + fade transition matching iOS's 28pt slide + fade.
     // The map draws edge-to-edge under the status bar; other tabs sit below it.
+    val tabSlidePx = with(androidx.compose.ui.platform.LocalDensity.current) { 28.dp.roundToPx() }
     val contentBody: @Composable (Modifier) -> Unit = { mod ->
       // Text outside a Surface would otherwise default to black, which is unreadable in dark mode.
       CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
@@ -154,10 +155,10 @@ fun SankaAppShell(
                 val fromIdx = destinations.indexOfFirst { it.tab == initialState }.coerceAtLeast(0)
                 val toIdx = destinations.indexOfFirst { it.tab == targetState }.coerceAtLeast(0)
                 val dir = if (toIdx >= fromIdx) 1 else -1
-                val specInt = tween<androidx.compose.ui.unit.IntOffset>(260, easing = FastOutSlowInEasing)
+                val specInt = tween<androidx.compose.ui.unit.IntOffset>(280, easing = FastOutSlowInEasing)
                 val specFade = tween<Float>(220)
-                (slideInHorizontally(specInt) { it / 6 * dir } + fadeIn(specFade)) togetherWith
-                    (slideOutHorizontally(specInt) { -it / 6 * dir } + fadeOut(tween(150)))
+                (slideInHorizontally(specInt) { tabSlidePx * dir } + fadeIn(specFade)) togetherWith
+                    (slideOutHorizontally(specInt) { -tabSlidePx * dir } + fadeOut(tween(150)))
             },
             label = "sankaTabTransition"
         ) { tab ->
