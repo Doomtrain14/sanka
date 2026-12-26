@@ -87,134 +87,33 @@ struct AdminView: View {
         .background(SankaColors.bgCanvas.ignoresSafeArea())
         .refreshable { await vm.loadAdminData() }
         .sheet(isPresented: $showCreateUser) { createUserSheet }
-        .alert(
-            "Change Display Name",
-            isPresented: Binding(get: { editNameUser != nil }, set: { if !$0 { editNameUser = nil; editNameText = "" } }),
-            presenting: editNameUser
-        ) { u in
-            TextField("New display name", text: $editNameText)
-            Button("Cancel", role: .cancel) { editNameText = "" }
-            Button("Save") {
-                let name = editNameText
-                editNameText = ""
-                Task { await vm.adminSetDisplayName(id: u.id, displayName: name) }
-            }
-        } message: { u in
-            Text("Update the display name shown for @\(u.username).")
-        }
-        .alert(
-            "Reset Password",
-            isPresented: Binding(get: { resetPwUser != nil }, set: { if !$0 { resetPwUser = nil; resetPwText = "" } }),
-            presenting: resetPwUser
-        ) { u in
-            SecureField("New password (min 8 chars)", text: $resetPwText)
-            Button("Cancel", role: .cancel) { resetPwText = "" }
-            Button("Reset") {
-                let pw = resetPwText
-                resetPwText = ""
-                Task { await vm.adminResetPassword(id: u.id, password: pw) }
-            }
-        } message: { u in
-            Text("Reset password for @\(u.username). Their active sessions will be signed out.")
-        }
-        .confirmationDialog(
-            "Delete account?",
-            isPresented: Binding(get: { deleteUserTarget != nil }, set: { if !$0 { deleteUserTarget = nil } }),
-            titleVisibility: .visible,
-            presenting: deleteUserTarget
-        ) { u in
-            Button("Delete @\(u.username)", role: .destructive) {
-                Task { await vm.adminDeleteUser(id: u.id) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { u in
-            Text("@\(u.username) will be signed out immediately and their account data permanently erased.")
-        }
-        .confirmationDialog("Delete all invite links?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
-            Button("Delete all", role: .destructive) {
-                Task { await vm.clearAdminInvites(onlyInactive: false) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Every user creation link and code is removed, including active ones.")
-        }
-        .confirmationDialog("Clear all activity logs?", isPresented: $confirmClearLogs, titleVisibility: .visible) {
-            Button("Clear All Logs", role: .destructive) {
-                Task { await vm.adminClearLogs() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This removes all recorded admin audit logs from the server.")
-        }
-        .confirmationDialog(
-            "Delete active link?",
-            isPresented: Binding(get: { confirmDeleteActive != nil }, set: { if !$0 { confirmDeleteActive = nil } }),
-            titleVisibility: .visible,
-            presenting: confirmDeleteActive
-        ) { inv in
-            Button("Delete \(inv.shortCode)", role: .destructive) {
-                Task { await vm.deleteAdminInvite(inv.id) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("This link still works. Deleting it stops anyone from using it to create an account.")
-        }
-        .confirmationDialog(
-            "Suspend account?",
-            isPresented: Binding(get: { suspendUserTarget != nil }, set: { if !$0 { suspendUserTarget = nil } }),
-            titleVisibility: .visible,
-            presenting: suspendUserTarget
-        ) { u in
-            Button("Suspend @\(u.username)", role: .destructive) {
-                Task { await vm.setUserActive(id: u.id, active: false) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { u in
-            Text("@\(u.username) will be signed out immediately and blocked from signing in until reactivated.")
-        }
-        .confirmationDialog(
-            roleChangeTarget?.role == "admin" ? "Remove Admin access?" : "Promote to Admin?",
-            isPresented: Binding(get: { roleChangeTarget != nil }, set: { if !$0 { roleChangeTarget = nil } }),
-            titleVisibility: .visible,
-            presenting: roleChangeTarget
-        ) { u in
-            let nextRole = u.role == "admin" ? "member" : "admin"
-            Button(u.role == "admin" ? "Remove Admin" : "Promote to Admin", role: u.role == "admin" ? .destructive : nil) {
-                Task { await vm.adminSetUserRole(id: u.id, role: nextRole) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { u in
-            Text(u.role == "admin"
-                 ? "@\(u.username) will lose access to the server admin console."
-                 : "@\(u.username) will be able to manage user accounts, invite links, and server settings.")
-        }
-        .confirmationDialog(
-            "Revoke manual plan?",
-            isPresented: Binding(get: { revokePlanTarget != nil }, set: { if !$0 { revokePlanTarget = nil } }),
-            titleVisibility: .visible,
-            presenting: revokePlanTarget
-        ) { u in
-            Button("Revoke Plan", role: .destructive) {
-                Task { await vm.adminSetSubscription(id: u.id, tier: "free", durationDays: 0) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { u in
-            Text("@\(u.username) will immediately revert to the Free plan.")
-        }
-        .confirmationDialog(
-            "Revoke invite link?",
-            isPresented: Binding(get: { revokeInviteTarget != nil }, set: { if !$0 { revokeInviteTarget = nil } }),
-            titleVisibility: .visible,
-            presenting: revokeInviteTarget
-        ) { inv in
-            Button("Revoke \(inv.shortCode)", role: .destructive) {
-                Task { await vm.revokeAdminInvite(inv.id) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Anyone with this link will no longer be able to use it to create an account.")
-        }
+        .modifier(userAccountDialogsModifier)
+        .modifier(inviteAndLogDialogsModifier)
         .task { await vm.loadAdminData() }
+    }
+
+    private var userAccountDialogsModifier: some ViewModifier {
+        AdminUserDialogsModifier(
+            vm: vm,
+            editNameUser: $editNameUser,
+            editNameText: $editNameText,
+            resetPwUser: $resetPwUser,
+            resetPwText: $resetPwText,
+            deleteUserTarget: $deleteUserTarget,
+            suspendUserTarget: $suspendUserTarget,
+            roleChangeTarget: $roleChangeTarget,
+            revokePlanTarget: $revokePlanTarget
+        )
+    }
+
+    private var inviteAndLogDialogsModifier: some ViewModifier {
+        AdminInviteDialogsModifier(
+            vm: vm,
+            confirmDeleteAll: $confirmDeleteAll,
+            confirmClearLogs: $confirmClearLogs,
+            confirmDeleteActive: $confirmDeleteActive,
+            revokeInviteTarget: $revokeInviteTarget
+        )
     }
 
     @ViewBuilder
@@ -631,5 +530,165 @@ struct AdminView: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+private struct AdminUserDialogsModifier: ViewModifier {
+    @ObservedObject var vm: SankaViewModel
+    @Binding var editNameUser: AdminUserDto?
+    @Binding var editNameText: String
+    @Binding var resetPwUser: AdminUserDto?
+    @Binding var resetPwText: String
+    @Binding var deleteUserTarget: AdminUserDto?
+    @Binding var suspendUserTarget: AdminUserDto?
+    @Binding var roleChangeTarget: AdminUserDto?
+    @Binding var revokePlanTarget: AdminUserDto?
+
+    private var editNamePresented: Binding<Bool> {
+        Binding(get: { editNameUser != nil }, set: { if !$0 { editNameUser = nil; editNameText = "" } })
+    }
+
+    private var resetPwPresented: Binding<Bool> {
+        Binding(get: { resetPwUser != nil }, set: { if !$0 { resetPwUser = nil; resetPwText = "" } })
+    }
+
+    private var deletePresented: Binding<Bool> {
+        Binding(get: { deleteUserTarget != nil }, set: { if !$0 { deleteUserTarget = nil } })
+    }
+
+    private var suspendPresented: Binding<Bool> {
+        Binding(get: { suspendUserTarget != nil }, set: { if !$0 { suspendUserTarget = nil } })
+    }
+
+    private var rolePresented: Binding<Bool> {
+        Binding(get: { roleChangeTarget != nil }, set: { if !$0 { roleChangeTarget = nil } })
+    }
+
+    private var revokePlanPresented: Binding<Bool> {
+        Binding(get: { revokePlanTarget != nil }, set: { if !$0 { revokePlanTarget = nil } })
+    }
+
+    func body(content: Content) -> some View {
+        let withAlerts = content
+            .alert("Change Display Name", isPresented: editNamePresented, presenting: editNameUser) { u in
+                TextField("New display name", text: $editNameText)
+                Button("Cancel", role: .cancel) { editNameText = "" }
+                Button("Save") {
+                    let name = editNameText
+                    editNameText = ""
+                    Task { await vm.adminSetDisplayName(id: u.id, displayName: name) }
+                }
+            } message: { u in
+                Text("Update the display name shown for @\(u.username).")
+            }
+            .alert("Reset Password", isPresented: resetPwPresented, presenting: resetPwUser) { u in
+                SecureField("New password (min 8 chars)", text: $resetPwText)
+                Button("Cancel", role: .cancel) { resetPwText = "" }
+                Button("Reset") {
+                    let pw = resetPwText
+                    resetPwText = ""
+                    Task { await vm.adminResetPassword(id: u.id, password: pw) }
+                }
+            } message: { u in
+                Text("Reset password for @\(u.username). Their active sessions will be signed out.")
+            }
+
+        let withAccountDialogs = withAlerts
+            .confirmationDialog("Delete account?", isPresented: deletePresented, titleVisibility: .visible, presenting: deleteUserTarget) { u in
+                Button("Delete @\(u.username)", role: .destructive) {
+                    Task { await vm.adminDeleteUser(id: u.id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { u in
+                Text("@\(u.username) will be signed out immediately and their account data permanently erased.")
+            }
+            .confirmationDialog("Suspend account?", isPresented: suspendPresented, titleVisibility: .visible, presenting: suspendUserTarget) { u in
+                Button("Suspend @\(u.username)", role: .destructive) {
+                    Task { await vm.setUserActive(id: u.id, active: false) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { u in
+                Text("@\(u.username) will be signed out immediately and blocked from signing in until reactivated.")
+            }
+
+        return withAccountDialogs
+            .confirmationDialog(
+                roleChangeTarget?.role == "admin" ? "Remove Admin access?" : "Promote to Admin?",
+                isPresented: rolePresented,
+                titleVisibility: .visible,
+                presenting: roleChangeTarget
+            ) { u in
+                let nextRole = u.role == "admin" ? "member" : "admin"
+                Button(u.role == "admin" ? "Remove Admin" : "Promote to Admin", role: u.role == "admin" ? .destructive : nil) {
+                    Task { await vm.adminSetUserRole(id: u.id, role: nextRole) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { u in
+                Text(u.role == "admin"
+                     ? "@\(u.username) will lose access to the server admin console."
+                     : "@\(u.username) will be able to manage user accounts, invite links, and server settings.")
+            }
+            .confirmationDialog("Revoke manual plan?", isPresented: revokePlanPresented, titleVisibility: .visible, presenting: revokePlanTarget) { u in
+                Button("Revoke Plan", role: .destructive) {
+                    Task { await vm.adminSetSubscription(id: u.id, tier: "free", durationDays: 0) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { u in
+                Text("@\(u.username) will immediately revert to the Free plan.")
+            }
+    }
+}
+
+private struct AdminInviteDialogsModifier: ViewModifier {
+    @ObservedObject var vm: SankaViewModel
+    @Binding var confirmDeleteAll: Bool
+    @Binding var confirmClearLogs: Bool
+    @Binding var confirmDeleteActive: AdminInviteDto?
+    @Binding var revokeInviteTarget: AdminInviteDto?
+
+    private var deleteActivePresented: Binding<Bool> {
+        Binding(get: { confirmDeleteActive != nil }, set: { if !$0 { confirmDeleteActive = nil } })
+    }
+
+    private var revokeInvitePresented: Binding<Bool> {
+        Binding(get: { revokeInviteTarget != nil }, set: { if !$0 { revokeInviteTarget = nil } })
+    }
+
+    func body(content: Content) -> some View {
+        let withBulk = content
+            .confirmationDialog("Delete all invite links?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                Button("Delete all", role: .destructive) {
+                    Task { await vm.clearAdminInvites(onlyInactive: false) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every user creation link and code is removed, including active ones.")
+            }
+            .confirmationDialog("Clear all activity logs?", isPresented: $confirmClearLogs, titleVisibility: .visible) {
+                Button("Clear All Logs", role: .destructive) {
+                    Task { await vm.adminClearLogs() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This removes all recorded admin audit logs from the server.")
+            }
+
+        return withBulk
+            .confirmationDialog("Delete active link?", isPresented: deleteActivePresented, titleVisibility: .visible, presenting: confirmDeleteActive) { inv in
+                Button("Delete \(inv.shortCode)", role: .destructive) {
+                    Task { await vm.deleteAdminInvite(inv.id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("This link still works. Deleting it stops anyone from using it to create an account.")
+            }
+            .confirmationDialog("Revoke invite link?", isPresented: revokeInvitePresented, titleVisibility: .visible, presenting: revokeInviteTarget) { inv in
+                Button("Revoke \(inv.shortCode)", role: .destructive) {
+                    Task { await vm.revokeAdminInvite(inv.id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Anyone with this link will no longer be able to use it to create an account.")
+            }
     }
 }
