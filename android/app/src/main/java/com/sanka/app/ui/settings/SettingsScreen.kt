@@ -49,7 +49,10 @@ import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
 import com.sanka.app.ui.theme.SANKA_ACCENT_PRESETS
 import com.sanka.app.ui.theme.SankaColors
+import com.sanka.app.ui.theme.TextSizePreference
 import com.sanka.app.ui.theme.ThemeMode
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import java.net.URI
 import java.time.Instant
@@ -252,28 +255,57 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(10.dp))
+                }
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(12.dp))
+                Text("Text Size", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.fillMaxWidth().padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("System Text Size", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Follow your phone's text size. Turn off to keep Sanka's compact layout.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        TextSizePreference.entries.forEach { pref ->
+                            val selected = state.textSizePreference == pref
+                            Surface(
+                                onClick = { vm.setTextSizePreference(pref) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        pref.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
-                        Switch(
-                            checked = state.dynamicTypeEnabled,
-                            onCheckedChange = { vm.setDynamicTypeEnabled(it) }
-                        )
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                val activeScalePct = (LocalDensity.current.fontScale * 100f).roundToInt()
+                val textSizeHelp = when (state.textSizePreference) {
+                    TextSizePreference.SYSTEM -> "Following phone text size ($activeScalePct%). Change in Android Settings or pick a size above to preview."
+                    TextSizePreference.DEFAULT -> "Locked to Sanka's compact layout (100%, ignores phone text size)."
+                    TextSizePreference.LARGE -> "Larger text throughout Sanka ($activeScalePct%)."
+                    TextSizePreference.EXTRA_LARGE -> "Accessibility text size ($activeScalePct%) with wrapped layouts."
+                }
+                Text(
+                    textSizeHelp,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

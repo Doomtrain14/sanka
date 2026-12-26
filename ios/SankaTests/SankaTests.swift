@@ -1349,18 +1349,42 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(Font.sankaTextStyle(for: 32), .largeTitle)
 
         let defaults = UserDefaults.standard
-        let saved = defaults.object(forKey: "sanka_dynamic_type_enabled")
+        let savedPref = defaults.object(forKey: "sanka_text_size_preference")
+        let savedLegacy = defaults.object(forKey: "sanka_dynamic_type_enabled")
         defer {
-            if let saved { defaults.set(saved, forKey: "sanka_dynamic_type_enabled") }
+            if let savedPref { defaults.set(savedPref, forKey: "sanka_text_size_preference") }
+            else { defaults.removeObject(forKey: "sanka_text_size_preference") }
+            if let savedLegacy { defaults.set(savedLegacy, forKey: "sanka_dynamic_type_enabled") }
             else { defaults.removeObject(forKey: "sanka_dynamic_type_enabled") }
         }
+        defaults.removeObject(forKey: "sanka_text_size_preference")
         defaults.removeObject(forKey: "sanka_dynamic_type_enabled")
         let store = SessionStore(keychainService: "com.sanka.tests.dynamictype.\(UUID().uuidString)")
-        XCTAssertTrue(store.dynamicTypeEnabled)
-        store.dynamicTypeEnabled = false
-        XCTAssertFalse(store.dynamicTypeEnabled)
-        store.dynamicTypeEnabled = true
-        XCTAssertTrue(store.dynamicTypeEnabled)
+        XCTAssertEqual(store.textSizePreference, .system)
+        XCTAssertEqual(SankaTextSizePreference.system.resolved(system: .xxxLarge), .xxxLarge)
+        XCTAssertEqual(SankaTextSizePreference.compact.resolved(system: .xxxLarge), .large)
+        XCTAssertEqual(SankaTextSizePreference.large.resolved(system: .large), .xxLarge)
+        XCTAssertEqual(SankaTextSizePreference.extraLarge.resolved(system: .large), .accessibility2)
+        store.textSizePreference = .large
+        XCTAssertEqual(store.textSizePreference, .large)
+        store.textSizePreference = .compact
+        XCTAssertEqual(store.textSizePreference, .compact)
+        store.textSizePreference = .system
+        XCTAssertEqual(store.textSizePreference, .system)
+
+        // All primary & secondary buttons should match the 48pt Change Photo reference height at default text size.
+        let primaryBtn = UIHostingController(rootView:
+            Button("Sign Out") {}
+                .buttonStyle(SankaPrimaryButtonStyle())
+                .environment(\.dynamicTypeSize, .large)
+        )
+        let secondaryBtn = UIHostingController(rootView:
+            Button("Remove") {}
+                .buttonStyle(SankaSecondaryButtonStyle())
+                .environment(\.dynamicTypeSize, .large)
+        )
+        XCTAssertEqual(primaryBtn.sizeThatFits(in: CGSize(width: 300, height: 200)).height, SankaButtonMetrics.height, accuracy: 1.0)
+        XCTAssertEqual(secondaryBtn.sizeThatFits(in: CGSize(width: 300, height: 200)).height, SankaButtonMetrics.height, accuracy: 1.0)
 
         // Verify presence & split-line views wrap and expand cleanly at the largest accessibility text size (AX5).
         let loc = LiveLocationDto(

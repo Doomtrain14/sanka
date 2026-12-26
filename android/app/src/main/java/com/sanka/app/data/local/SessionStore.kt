@@ -3,6 +3,7 @@ package com.sanka.app.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import com.sanka.app.data.model.UserDto
+import com.sanka.app.ui.theme.TextSizePreference
 import com.sanka.app.ui.theme.ThemeMode
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -71,10 +72,21 @@ class SessionStore(context: Context) {
         get() = prefs.getString("accent_color_hex", "#448AFF") ?: "#448AFF"
         set(value) = prefs.edit().putString("accent_color_hex", value).apply()
 
-    /** Follow Android's system font scale (default on; toggle off in Me → Appearance for compact sizing). */
-    var dynamicTypeEnabled: Boolean
-        get() = prefs.getBoolean("dynamic_type_enabled", true)
-        set(value) = prefs.edit().putBoolean("dynamic_type_enabled", value).apply()
+    /** Preferred text sizing mode (`SYSTEM` follows Android Font Size; `DEFAULT`/`LARGE`/`EXTRA_LARGE` lock or preview size). */
+    var textSizePreference: TextSizePreference
+        get() {
+            val saved = prefs.getString("text_size_preference", null)
+            if (saved != null) {
+                return runCatching { TextSizePreference.valueOf(saved) }.getOrDefault(TextSizePreference.SYSTEM)
+            }
+            return if (prefs.getBoolean("dynamic_type_enabled", true)) TextSizePreference.SYSTEM else TextSizePreference.DEFAULT
+        }
+        set(value) {
+            prefs.edit()
+                .putString("text_size_preference", value.name)
+                .putBoolean("dynamic_type_enabled", value == TextSizePreference.SYSTEM)
+                .apply()
+        }
 
     val deviceId: String
         get() {

@@ -181,10 +181,26 @@ internal fun comfortableDensityScale(shortSidePx: Int, density: Float, xdpi: Flo
     return (widthDp / targetDp).coerceIn(0.88f, 1f)
 }
 
-/** Applies [comfortableDensityScale] and optional system font scaling to everything drawn by Compose. */
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+enum class TextSizePreference(val label: String) {
+    SYSTEM("System"),
+    DEFAULT("Default"),
+    LARGE("Large"),
+    EXTRA_LARGE("XL");
+
+    fun resolveFontScale(systemFontScale: Float): Float = when (this) {
+        SYSTEM -> systemFontScale
+        DEFAULT -> 1.0f
+        LARGE -> 1.18f
+        EXTRA_LARGE -> 1.38f
+    }
+}
+
+/** Applies [comfortableDensityScale] and selected text size scaling to everything drawn by Compose. */
 @Composable
 private fun ProvideComfortableDensity(
-    dynamicTypeEnabled: Boolean,
+    textSizePreference: TextSizePreference,
     content: @Composable () -> Unit
 ) {
     val base = LocalDensity.current
@@ -199,7 +215,7 @@ private fun ProvideComfortableDensity(
             densityDpi = metrics.densityDpi
         )
     }
-    val effectiveFontScale = if (dynamicTypeEnabled) base.fontScale else 1f
+    val effectiveFontScale = textSizePreference.resolveFontScale(base.fontScale)
     if (scale >= 0.999f && effectiveFontScale == base.fontScale) {
         content()
     } else {
@@ -216,13 +232,11 @@ private val SankaShapes = Shapes(
     extraLarge = RoundedCornerShape(14.dp)
 )
 
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
-
 @Composable
 fun SankaTheme(
     themeMode: ThemeMode = ThemeMode.LIGHT,
     accentColorHex: String = "#448AFF",
-    dynamicTypeEnabled: Boolean = true,
+    textSizePreference: TextSizePreference = TextSizePreference.SYSTEM,
     content: @Composable () -> Unit
 ) {
     val useDark = when (themeMode) {
@@ -275,6 +289,6 @@ fun SankaTheme(
         typography = SankaTypography,
         shapes = SankaShapes
     ) {
-        ProvideComfortableDensity(dynamicTypeEnabled = dynamicTypeEnabled, content = content)
+        ProvideComfortableDensity(textSizePreference = textSizePreference, content = content)
     }
 }

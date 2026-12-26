@@ -235,6 +235,48 @@ extension Color {
     }
 }
 
+enum SankaTextSizePreference: String, CaseIterable, Identifiable {
+    case system = "System"
+    case compact = "Default"
+    case large = "Large"
+    case extraLarge = "XL"
+
+    var id: String { rawValue }
+
+    func resolved(system: DynamicTypeSize) -> DynamicTypeSize {
+        switch self {
+        case .system: return system
+        case .compact: return .large
+        case .large: return .xxLarge
+        case .extraLarge: return .accessibility2
+        }
+    }
+
+    static func displayName(for size: DynamicTypeSize) -> String {
+        switch size {
+        case .xSmall: return "XS"
+        case .small: return "Small"
+        case .medium: return "Medium"
+        case .large: return "Default"
+        case .xLarge: return "Large"
+        case .xxLarge: return "XXL"
+        case .xxxLarge: return "XXXL"
+        case .accessibility1: return "AX1"
+        case .accessibility2: return "AX2"
+        case .accessibility3: return "AX3"
+        case .accessibility4: return "AX4"
+        case .accessibility5: return "AX5"
+        @unknown default: return "Default"
+        }
+    }
+}
+
+enum SankaButtonMetrics {
+    /// Reference height for all standard action buttons (matches "Change Photo").
+    static let height: CGFloat = 48
+    static let cornerRadius: CGFloat = 12
+}
+
 struct SankaPrimaryButtonStyle: ButtonStyle {
     var tint: Color? = nil
 
@@ -244,19 +286,19 @@ struct SankaPrimaryButtonStyle: ButtonStyle {
             .font(.sanka(.subheadline, weight: .semibold))
             .multilineTextAlignment(.center)
             .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: SankaButtonMetrics.height)
             .background(
                 LinearGradient(
                     colors: [resolved, resolved.opacity(0.88)],
                     startPoint: .top,
                     endPoint: .bottom
                 ),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                in: RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
                     .stroke(.white.opacity(0.18), lineWidth: 1)
             )
             .shadow(color: resolved.opacity(configuration.isPressed ? 0.12 : 0.28), radius: configuration.isPressed ? 2 : 6, y: configuration.isPressed ? 1 : 3)
@@ -273,12 +315,12 @@ struct SankaSecondaryButtonStyle: ButtonStyle {
             .font(.sanka(.subheadline, weight: .semibold))
             .multilineTextAlignment(.center)
             .foregroundStyle(tint ?? SankaColors.ink)
-            .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: SankaButtonMetrics.height)
+            .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
                     .stroke(SankaColors.borderStrong, lineWidth: 1)
             )
             .scaleEffect(configuration.isPressed ? 0.975 : 1.0)
@@ -940,17 +982,6 @@ extension View {
             }
         } else {
             self
-        }
-    }
-
-    /// Respects system Dynamic Type when enabled, or locks the standard `.large` size when the user
-    /// prefers Sanka's compact layout in Me → Appearance.
-    @ViewBuilder
-    func sankaDynamicType(enabled: Bool) -> some View {
-        if enabled {
-            self
-        } else {
-            self.dynamicTypeSize(.large)
         }
     }
 }

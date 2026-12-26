@@ -23,6 +23,7 @@ import com.sanka.app.data.repo.parseServerInstant
 import com.sanka.app.ui.components.JOIN_CODE_MAX_USES
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
+import com.sanka.app.ui.theme.TextSizePreference
 import com.sanka.app.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -112,7 +113,7 @@ data class SankaUiState(
     val currentUser: UserDto? = null,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val accentColorHex: String = "#448AFF",
-    val dynamicTypeEnabled: Boolean = true,
+    val textSizePreference: TextSizePreference = TextSizePreference.SYSTEM,
     val showSetupWizard: Boolean = false,
     val setupWizardInitialStep: Int = 0,
     val showAlwaysLocationPrompt: Boolean = false,
@@ -270,7 +271,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             currentUser = repo.store.loadUser(),
             themeMode = repo.store.themeMode,
             accentColorHex = repo.store.accentColorHex,
-            dynamicTypeEnabled = repo.store.dynamicTypeEnabled,
+            textSizePreference = repo.store.textSizePreference,
             showSetupWizard = false,
             trackingEnabled = repo.store.trackingEnabled,
             highPrecision = repo.store.highPrecisionTracking,
@@ -317,7 +318,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 serverChecked = false,
                 themeMode = repo.store.themeMode,
                 accentColorHex = repo.store.accentColorHex,
-                dynamicTypeEnabled = repo.store.dynamicTypeEnabled,
+                textSizePreference = repo.store.textSizePreference,
                 errorMessage = message
             )
         }
@@ -740,9 +741,9 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(accentColorHex = hex) }
     }
 
-    fun setDynamicTypeEnabled(enabled: Boolean) {
-        repo.store.dynamicTypeEnabled = enabled
-        _state.update { it.copy(dynamicTypeEnabled = enabled) }
+    fun setTextSizePreference(pref: TextSizePreference) {
+        repo.store.textSizePreference = pref
+        _state.update { it.copy(textSizePreference = pref) }
     }
 
     fun openSetupWizard(startAtTour: Boolean = false) {
@@ -1009,7 +1010,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         serverChecked = false,
                         themeMode = repo.store.themeMode,
                         accentColorHex = repo.store.accentColorHex,
-                        dynamicTypeEnabled = repo.store.dynamicTypeEnabled,
+                        textSizePreference = repo.store.textSizePreference,
                         bannerMessage = "Your account and all data have been permanently deleted."
                     )
                 }
@@ -1087,7 +1088,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     serverChecked = false,
                     themeMode = repo.store.themeMode,
                     accentColorHex = repo.store.accentColorHex,
-                    dynamicTypeEnabled = repo.store.dynamicTypeEnabled
+                    textSizePreference = repo.store.textSizePreference
                 )
             }
             if (targetServer.isNotBlank()) checkServer(targetServer)

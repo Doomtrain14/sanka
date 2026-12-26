@@ -174,11 +174,25 @@ struct SettingsView: View {
             HStack(spacing: 8) {
                 PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
                     Label(avatarURL != nil ? "Change Photo" : "Add Profile Photo", systemImage: "camera.fill")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.sanka(.subheadline, weight: .semibold))
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: SankaButtonMetrics.height)
+                        .background(
+                            LinearGradient(
+                                colors: [SankaColors.brandPrimary, SankaColors.brandPrimary.opacity(0.88)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            in: RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
+                                .stroke(.white.opacity(0.18), lineWidth: 1)
+                        )
+                        .shadow(color: SankaColors.brandPrimary.opacity(0.28), radius: 6, y: 3)
                 }
                 if avatarURL != nil {
                     Button {
@@ -294,19 +308,35 @@ struct SettingsView: View {
 
             Divider()
 
-            Toggle(isOn: Binding(
-                get: { vm.dynamicTypeEnabled },
-                set: { SankaHaptics.tick(); vm.setDynamicTypeEnabled($0) }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Dynamic Type").font(.sanka(.subheadline, weight: .semibold))
-                    Text("Follow your iPhone's text size. Turn off to keep Sanka's compact layout.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Text Size").font(.sanka(.footnote, weight: .semibold)).foregroundStyle(SankaColors.muted)
+                Picker("Text Size", selection: Binding(
+                    get: { vm.textSizePreference },
+                    set: { SankaHaptics.tick(); vm.setTextSizePreference($0) }
+                )) {
+                    ForEach(SankaTextSizePreference.allCases) { pref in
+                        Text(pref.rawValue).tag(pref)
+                    }
                 }
+                .pickerStyle(.segmented)
+                Text(textSizeDescription)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .tint(SankaColors.brandPrimary)
+        }
+    }
+
+    private var textSizeDescription: String {
+        switch vm.textSizePreference {
+        case .system:
+            return "Following iPhone Text Size (\(SankaTextSizePreference.displayName(for: dynamicTypeSize))). Change in iOS Settings or pick a size above to preview."
+        case .compact:
+            return "Locked to Sanka's compact layout (ignores iPhone Text Size)."
+        case .large:
+            return "Larger text throughout Sanka."
+        case .extraLarge:
+            return "Accessibility text size with wrapped layouts."
         }
     }
 

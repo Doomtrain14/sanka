@@ -37,6 +37,7 @@ import com.sanka.app.ui.InboxSegment
 import com.sanka.app.ui.needsLocationRefresh
 import com.sanka.app.ui.inbox.computeChatActionPanelOffset
 import com.sanka.app.ui.theme.SankaColors
+import com.sanka.app.ui.theme.TextSizePreference
 import com.sanka.app.ui.theme.ThemeMode
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
@@ -425,7 +426,11 @@ class SankaLogicTest {
     fun freshUiStateDefaultsToLightTheme() {
         val state = SankaUiState()
         assertEquals(ThemeMode.LIGHT, state.themeMode)
-        assertEquals(true, state.dynamicTypeEnabled)
+        assertEquals(TextSizePreference.SYSTEM, state.textSizePreference)
+        assertEquals(1.30f, TextSizePreference.SYSTEM.resolveFontScale(1.30f), 1e-4f)
+        assertEquals(1.00f, TextSizePreference.DEFAULT.resolveFontScale(1.30f), 1e-4f)
+        assertEquals(1.18f, TextSizePreference.LARGE.resolveFontScale(1.00f), 1e-4f)
+        assertEquals(1.38f, TextSizePreference.EXTRA_LARGE.resolveFontScale(1.00f), 1e-4f)
         assertEquals(false, state.showSetupWizard)
         assertEquals(0, state.setupWizardInitialStep)
     }

@@ -110,6 +110,7 @@ struct SankaApp: App {
 /// Observes the view model for the app-wide theme and accent.
 private struct SankaAppRoot: View {
     @ObservedObject var vm: SankaViewModel
+    @Environment(\.dynamicTypeSize) private var systemDynamicTypeSize
     /// The animated logo plays once as the app opens (not with Reduce Motion on).
     @State private var splashDone = UIAccessibility.isReduceMotionEnabled
 
@@ -121,7 +122,7 @@ private struct SankaAppRoot: View {
             }
         }
             .font(.sanka(.body))
-            .sankaDynamicType(enabled: vm.dynamicTypeEnabled)
+            .environment(\.dynamicTypeSize, vm.textSizePreference.resolved(system: systemDynamicTypeSize))
             .preferredColorScheme(vm.themeMode.colorScheme)
             .tint(Color(hex: vm.accentColorHex))
             .onOpenURL { url in

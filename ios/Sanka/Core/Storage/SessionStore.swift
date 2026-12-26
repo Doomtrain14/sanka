@@ -80,10 +80,28 @@ final class SessionStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: "sanka_accent_hex") }
     }
 
-    /// Follow iOS Dynamic Type accessibility text sizing (default on; can be toggled off in Me → Appearance).
+    /// Legacy boolean flag kept in sync with `textSizePreference`.
     var dynamicTypeEnabled: Bool {
-        get { defaults.object(forKey: "sanka_dynamic_type_enabled") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "sanka_dynamic_type_enabled") }
+        get { textSizePreference == .system }
+        set { textSizePreference = newValue ? .system : .compact }
+    }
+
+    /// Preferred text sizing mode (`System` follows iOS Dynamic Type; `Default`/`Large`/`XL` preview or lock size).
+    var textSizePreference: SankaTextSizePreference {
+        get {
+            if let raw = defaults.string(forKey: "sanka_text_size_preference"),
+               let parsed = SankaTextSizePreference(rawValue: raw) {
+                return parsed
+            }
+            if let legacy = defaults.object(forKey: "sanka_dynamic_type_enabled") as? Bool {
+                return legacy ? .system : .compact
+            }
+            return .system
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: "sanka_text_size_preference")
+            defaults.set(newValue == .system, forKey: "sanka_dynamic_type_enabled")
+        }
     }
 
     var deviceID: String {

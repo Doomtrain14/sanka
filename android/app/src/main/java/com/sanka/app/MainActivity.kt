@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
             SankaTheme(
                 themeMode = state.themeMode,
                 accentColorHex = state.accentColorHex,
-                dynamicTypeEnabled = state.dynamicTypeEnabled
+                textSizePreference = state.textSizePreference
             ) {
                 Box(Modifier.fillMaxSize()) {
                     SankaAppShell(

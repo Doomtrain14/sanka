@@ -134,8 +134,8 @@ struct OnboardingView: View {
                                                 }
                                             }
                                             .signInWithAppleButtonStyle(isDark ? .white : .black)
-                                            .frame(height: 46)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                                            .frame(height: SankaButtonMetrics.height)
+                                            .clipShape(RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius))
                                         }
 
                                         if supportsGoogleOAuth {
@@ -147,17 +147,18 @@ struct OnboardingView: View {
                                                 HStack(spacing: 10) {
                                                     GoogleGMarkView(size: 19)
                                                     Text("Continue with Google")
-                                                        .font(.sanka(.headline, weight: .semibold))
+                                                        .font(.sanka(.subheadline, weight: .semibold))
                                                 }
                                                 .foregroundStyle(isDark ? Color.white : Color(red: 0.06, green: 0.09, blue: 0.16))
-                                                .frame(maxWidth: .infinity)
-                                                .frame(height: 46)
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 10)
+                                                .frame(maxWidth: .infinity, minHeight: SankaButtonMetrics.height)
                                                 .background(
-                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
                                                         .fill(isDark ? Color(.secondarySystemBackground) : Color.white)
                                                 )
                                                 .overlay(
-                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    RoundedRectangle(cornerRadius: SankaButtonMetrics.cornerRadius, style: .continuous)
                                                         .stroke(Color(.separator), lineWidth: 1)
                                                 )
                                             }
