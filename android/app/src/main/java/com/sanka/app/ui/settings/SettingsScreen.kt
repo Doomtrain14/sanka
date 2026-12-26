@@ -4,6 +4,8 @@ import com.sanka.app.ui.navigation.LocalBottomBarClearance
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
@@ -22,7 +25,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import android.content.Context
@@ -32,6 +41,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import com.sanka.app.BuildConfig
+import com.sanka.app.R
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
@@ -39,6 +49,7 @@ import com.sanka.app.ui.components.*
 import com.sanka.app.ui.theme.SANKA_ACCENT_PRESETS
 import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.theme.ThemeMode
+import java.net.URI
 
 @Composable
 fun SettingsScreen(
@@ -47,11 +58,25 @@ fun SettingsScreen(
     onRequestStartTracking: () -> Unit
 ) {
     var confirmWipeAll by remember { mutableStateOf(false) }
+    var confirmClearOlder by remember { mutableStateOf(false) }
+    var confirmRemoveAvatar by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }
     var confirmDeleteAccount by remember { mutableStateOf(false) }
     var deletePassword by remember { mutableStateOf("") }
     var showChangeUsername by remember { mutableStateOf(false) }
     var newUsername by remember { mutableStateOf("") }
     val user = state.currentUser
+    val uriHandler = LocalUriHandler.current
+    val defaultCloudUrl = BuildConfig.SANKA_CLOUD_URL.trimEnd('/')
+    val activeServerUrl = state.serverUrl.trim().trimEnd('/')
+    val isSelfHosted = activeServerUrl.isNotBlank() && !activeServerUrl.equals(defaultCloudUrl, ignoreCase = true)
+    val serverHostLabel = remember(activeServerUrl) {
+        if (activeServerUrl.isBlank()) ""
+        else runCatching {
+            val withScheme = if (activeServerUrl.startsWith("http://") || activeServerUrl.startsWith("https://")) activeServerUrl else "https://$activeServerUrl"
+            URI(withScheme).host ?: activeServerUrl
+        }.getOrDefault(activeServerUrl)
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -137,7 +162,7 @@ fun SettingsScreen(
                                 text = "Remove",
                                 icon = Icons.Rounded.DeleteOutline,
                                 tint = MaterialTheme.colorScheme.error,
-                                onClick = { vm.removeAvatar() },
+                                onClick = { confirmRemoveAvatar = true },
                                 modifier = Modifier.weight(0.7f)
                             )
                         }
@@ -354,7 +379,7 @@ fun SettingsScreen(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SankaSecondaryButton(
                         text = "Clear >7d",
-                        onClick = { vm.clearHistory(hoursAgo = 7 * 24) },
+                        onClick = { confirmClearOlder = true },
                         modifier = Modifier.weight(1f)
                     )
                     SankaSecondaryButton(
@@ -376,7 +401,7 @@ fun SettingsScreen(
                     text = "Sign Out",
                     icon = Icons.AutoMirrored.Rounded.Logout,
                     tint = MaterialTheme.colorScheme.error,
-                    onClick = { vm.logout() },
+                    onClick = { confirmSignOut = true },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
@@ -393,37 +418,45 @@ fun SettingsScreen(
             }
         }
 
-        // About & Advanced (version, server URL, and Admin Console tucked away from privacy controls)
-        item {
-            var showAboutAdvanced by rememberSaveable { mutableStateOf(false) }
-            SankaCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showAboutAdvanced = !showAboutAdvanced }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("About & Advanced", style = MaterialTheme.typography.titleMedium)
-                    Icon(
-                        if (showAboutAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = if (showAboutAdvanced) "Collapse" else "Expand",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (showAboutAdvanced) {
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(10.dp))
-                    Text("App Version: ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    Text("Server: ${state.serverUrl}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (user?.role == "admin") {
-                        val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
-                        Spacer(Modifier.height(12.dp))
+        // Server Administration — decoupled from About and visible only to server admins
+        if (user?.role == "admin") {
+            item {
+                var showAdminSection by rememberSaveable { mutableStateOf(false) }
+                val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
+                SankaCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAdminSection = !showAdminSection }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text("Server Administration", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Icon(
+                            if (showAdminSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (showAdminSection) "Collapse" else "Expand",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (showAdminSection) {
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider()
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Manage accounts, invite links, and server settings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
                         SankaSecondaryButton(
-                            text = if (activeLinks > 0) "Admin Console ($activeLinks active)" else "Admin Console",
+                            text = if (activeLinks > 0) "Open Admin Console ($activeLinks active)" else "Open Admin Console",
                             icon = Icons.Rounded.AdminPanelSettings,
                             tint = MaterialTheme.colorScheme.primary,
                             onClick = { vm.openAdminConsole(true) },
@@ -433,6 +466,144 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // Always-visible About card with app icon, version, and clear Cloud vs Self-hosted indicator
+        item {
+            val pin = ImageBitmap.imageResource(R.drawable.sanka_logo)
+            val modeTint = if (isSelfHosted) SankaColors.GhostViolet else SankaColors.ActivityWalking
+            val baseLegalUrl = activeServerUrl.ifBlank { defaultCloudUrl }
+            SankaCard {
+                Text("About", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(13.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val unit = size.minDimension / 108f
+                            val c = Offset(54f, 54f)
+                            withTransform({
+                                scale(unit, unit, pivot = Offset.Zero)
+                                scale(1.24f, 1.24f, pivot = c)
+                            }) {
+                                drawSankaMark(pin)
+                            }
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Sanka", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Version ${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isSelfHosted) Icons.Rounded.Dns else Icons.Rounded.Cloud,
+                                contentDescription = null,
+                                tint = modeTint,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (isSelfHosted) "Self-hosted · $serverHostLabel" else "Sanka Cloud",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = modeTint
+                            )
+                        }
+                    }
+                }
+                if (baseLegalUrl.startsWith("http://") || baseLegalUrl.startsWith("https://")) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text(
+                            "Privacy Policy",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { runCatching { uriHandler.openUri("$baseLegalUrl/privacy") } }
+                        )
+                        Text(
+                            "Terms",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { runCatching { uriHandler.openUri("$baseLegalUrl/terms") } }
+                        )
+                        Text(
+                            "Support",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { runCatching { uriHandler.openUri("$baseLegalUrl/support") } }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmRemoveAvatar) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoveAvatar = false },
+            title = { Text("Remove Profile Photo?") },
+            text = { Text("Your map pin will switch back to your initials until you add a new photo.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemoveAvatar = false
+                        vm.removeAvatar()
+                    }
+                ) { Text("Remove Photo", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveAvatar = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Sign Out?") },
+            text = { Text("Live location sharing will pause on this device until you sign back in.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmSignOut = false
+                        vm.logout()
+                    }
+                ) { Text("Sign Out", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (confirmClearOlder) {
+        AlertDialog(
+            onDismissRequest = { confirmClearOlder = false },
+            title = { Text("Clear History Older Than 7 Days?") },
+            text = { Text("This permanently deletes your recorded paths older than 7 days from the server.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearOlder = false
+                        vm.clearHistory(hoursAgo = 7 * 24)
+                    }
+                ) { Text("Clear >7d", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearOlder = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showChangeUsername) {

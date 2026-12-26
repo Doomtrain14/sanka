@@ -68,6 +68,10 @@ fun AdminScreen(
     var resetPwTarget by remember { mutableStateOf<AdminUserDto?>(null) }
     var resetPwInput by remember { mutableStateOf("") }
     var deleteUserTarget by remember { mutableStateOf<AdminUserDto?>(null) }
+    var suspendUserTarget by remember { mutableStateOf<AdminUserDto?>(null) }
+    var roleChangeTarget by remember { mutableStateOf<AdminUserDto?>(null) }
+    var revokePlanTarget by remember { mutableStateOf<AdminUserDto?>(null) }
+    var revokeInviteTarget by remember { mutableStateOf<AdminInviteDto?>(null) }
 
     val inactiveCount = state.adminInvites.count { it.isInactive() }
     val filteredUsers = remember(state.adminUsers, userSearch) {
@@ -277,12 +281,15 @@ fun AdminScreen(
                                         DropdownMenuItem(
                                             text = { Text(if (u.role == "admin") "Remove Admin" else "Promote to Admin") },
                                             leadingIcon = { Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null) },
-                                            onClick = { menuOpen = false; vm.adminSetUserRole(u.id, if (u.role == "admin") "member" else "admin") }
+                                            onClick = { menuOpen = false; roleChangeTarget = u }
                                         )
                                         DropdownMenuItem(
                                             text = { Text(if (u.isActive) "Suspend Account" else "Reactivate Account") },
                                             leadingIcon = { Icon(if (u.isActive) Icons.Rounded.Block else Icons.Rounded.CheckCircle, contentDescription = null) },
-                                            onClick = { menuOpen = false; vm.setUserActive(u.id, !u.isActive) }
+                                            onClick = {
+                                                menuOpen = false
+                                                if (u.isActive) suspendUserTarget = u else vm.setUserActive(u.id, true)
+                                            }
                                         )
                                         HorizontalDivider()
                                         DropdownMenuItem(
@@ -429,7 +436,7 @@ fun AdminScreen(
                                 }
                             }
                             if (status == "Active") {
-                                IconButton(onClick = { vm.revokeAdminInvite(inv.id) }) {
+                                IconButton(onClick = { revokeInviteTarget = inv }) {
                                     Icon(Icons.Rounded.Block, contentDescription = "Revoke invite", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
@@ -576,7 +583,7 @@ fun AdminScreen(
                     SankaSecondaryButton(text = "Grant Pro (1 year)", onClick = { vm.adminSetSubscription(u.id, "pro_individual", 365); planTarget = null }, modifier = Modifier.fillMaxWidth())
                     SankaSecondaryButton(text = "Grant Family Plan / Circle Pass (30 days)", onClick = { vm.adminSetSubscription(u.id, "pro_circle", 30); planTarget = null }, modifier = Modifier.fillMaxWidth())
                     SankaSecondaryButton(text = "Grant Lifetime Pro", onClick = { vm.adminSetSubscription(u.id, "pro_individual", 0); planTarget = null }, modifier = Modifier.fillMaxWidth())
-                    SankaSecondaryButton(text = "Revoke Manual Plan (Free)", tint = MaterialTheme.colorScheme.error, onClick = { vm.adminSetSubscription(u.id, "free", 0); planTarget = null }, modifier = Modifier.fillMaxWidth())
+                    SankaSecondaryButton(text = "Revoke Manual Plan (Free)", tint = MaterialTheme.colorScheme.error, onClick = { revokePlanTarget = u; planTarget = null }, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = { TextButton(onClick = { planTarget = null }) { Text("Close") } }
@@ -622,6 +629,72 @@ fun AdminScreen(
                 }
             },
             dismissButton = { TextButton(onClick = { deleteUserTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    suspendUserTarget?.let { u ->
+        AlertDialog(
+            onDismissRequest = { suspendUserTarget = null },
+            title = { Text("Suspend @${u.username}?") },
+            text = { Text("@${u.username} will be signed out immediately and blocked from signing in until reactivated.") },
+            confirmButton = {
+                TextButton(onClick = { vm.setUserActive(u.id, false); suspendUserTarget = null }) {
+                    Text("Suspend", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { suspendUserTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    roleChangeTarget?.let { u ->
+        val removingAdmin = u.role == "admin"
+        val nextRole = if (removingAdmin) "member" else "admin"
+        AlertDialog(
+            onDismissRequest = { roleChangeTarget = null },
+            title = { Text(if (removingAdmin) "Remove Admin access?" else "Promote @${u.username} to Admin?") },
+            text = {
+                Text(
+                    if (removingAdmin) "@${u.username} will lose access to the server admin console."
+                    else "@${u.username} will be able to manage user accounts, invite links, and server settings."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.adminSetUserRole(u.id, nextRole); roleChangeTarget = null }) {
+                    Text(
+                        if (removingAdmin) "Remove Admin" else "Promote",
+                        color = if (removingAdmin) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            dismissButton = { TextButton(onClick = { roleChangeTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    revokePlanTarget?.let { u ->
+        AlertDialog(
+            onDismissRequest = { revokePlanTarget = null },
+            title = { Text("Revoke manual plan?") },
+            text = { Text("@${u.username} will immediately revert to the Free plan.") },
+            confirmButton = {
+                TextButton(onClick = { vm.adminSetSubscription(u.id, "free", 0); revokePlanTarget = null }) {
+                    Text("Revoke Plan", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { revokePlanTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    revokeInviteTarget?.let { inv ->
+        AlertDialog(
+            onDismissRequest = { revokeInviteTarget = null },
+            title = { Text("Revoke invite link?") },
+            text = { Text("Anyone with ${inv.shortCode} will no longer be able to use it to create an account.") },
+            confirmButton = {
+                TextButton(onClick = { vm.revokeAdminInvite(inv.id); revokeInviteTarget = null }) {
+                    Text("Revoke", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { revokeInviteTarget = null }) { Text("Cancel") } }
         )
     }
 

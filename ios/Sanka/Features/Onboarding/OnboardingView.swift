@@ -75,7 +75,8 @@ struct OnboardingView: View {
                         OnboardingHeroHeader(
                             seconds: seconds,
                             isDark: isDark,
-                            customServerHost: isCloudURL(vm.serverURL) ? nil : serverLabel
+                            isSelfHosted: !isCloudURL(vm.serverURL),
+                            serverHost: serverLabel
                         )
                     }
 
@@ -295,63 +296,67 @@ struct OnboardingView: View {
 
                         if showAdvanced {
                             SankaCard {
-                                Button {
-                                    SankaHaptics.tap()
-                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                        showCustomServer.toggle()
-                                        if showCustomServer && isCloudURL(serverInput) {
-                                            serverInput = ""
-                                        }
-                                    }
-                                } label: {
-                                    HStack {
-                                        Label("Self-hosted", systemImage: "server.rack")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(SankaColors.ink)
-                                        Spacer()
-                                        Text(isCloudURL(vm.serverURL) ? "Sanka Cloud" : serverLabel)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        Image(systemName: showCustomServer ? "chevron.up" : "chevron.right")
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-
-                                if showCustomServer {
-                                    Divider()
-                                    TextField("https://sanka.yourdomain.com", text: $serverInput)
-                                        .textInputAutocapitalization(.never)
-                                        .autocorrectionDisabled()
-                                        .keyboardType(.URL)
-                                        .padding(12)
-                                        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
-                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Server Mode")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(SankaColors.ink)
 
                                     HStack(spacing: 8) {
-                                        Button("Use Sanka Cloud") {
-                                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                        let cloudActive = !showCustomServer && isCloudURL(vm.serverURL)
+                                        Button {
+                                            SankaHaptics.tap()
+                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                                                 showCustomServer = false
-                                                showAdvanced = false
                                                 serverInput = ""
                                                 if authMode == .invite { authMode = .signIn }
                                             }
-                                            Task { await vm.checkServer(SankaViewModel.defaultCloudURL) }
+                                            if !isCloudURL(vm.serverURL) || !vm.serverChecked {
+                                                Task { await vm.checkServer(SankaViewModel.defaultCloudURL) }
+                                            }
+                                        } label: {
+                                            Label("Sanka Cloud", systemImage: cloudActive ? "checkmark.circle.fill" : "icloud.fill")
                                         }
-                                        .buttonStyle(SankaSecondaryButtonStyle())
+                                        .buttonStyle(cloudActive ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
 
-                                        Button("Connect") {
+                                        Button {
+                                            SankaHaptics.tap()
+                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                                showCustomServer = true
+                                                if isCloudURL(serverInput) { serverInput = "" }
+                                            }
+                                        } label: {
+                                            Label("Self-hosted", systemImage: (!cloudActive) ? "checkmark.circle.fill" : "server.rack")
+                                        }
+                                        .buttonStyle((!cloudActive) ? AnyButtonStyle(SankaPrimaryButtonStyle()) : AnyButtonStyle(SankaSecondaryButtonStyle()))
+                                    }
+
+                                    Text(
+                                        isCloudURL(vm.serverURL)
+                                            ? "Currently using Sanka Cloud."
+                                            : "Currently using Self-hosted (\(serverLabel))."
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+
+                                    if showCustomServer || !isCloudURL(vm.serverURL) {
+                                        TextField("https://sanka.yourdomain.com", text: $serverInput)
+                                            .textInputAutocapitalization(.never)
+                                            .autocorrectionDisabled()
+                                            .keyboardType(.URL)
+                                            .padding(12)
+                                            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+                                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 1))
+
+                                        Button("Connect to Self-hosted Server") {
                                             Task { await vm.checkServer(serverInput) }
                                         }
                                         .buttonStyle(SankaPrimaryButtonStyle())
-                                    }
 
-                                    if vm.serverChecked && !isCloudURL(vm.serverURL) {
-                                        Text(vm.serverInitialized ? "Connected to \(serverLabel)" : "Fresh server • First user becomes Admin")
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(SankaColors.brandPrimary)
+                                        if vm.serverChecked && !isCloudURL(vm.serverURL) {
+                                            Text(vm.serverInitialized ? "Connected to \(serverLabel)" : "Fresh server • First user becomes Admin")
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(SankaColors.brandPrimary)
+                                        }
                                     }
                                 }
                             }
@@ -547,45 +552,28 @@ private struct OnboardingRadarBackdrop: View {
     }
 }
 
-/// Centered Sanka icon badge + title (shows a quiet host note only when connected to a custom server).
+/// Centered Sanka icon badge + title + clear Sanka Cloud / Self-hosted indicator.
 private struct OnboardingHeroHeader: View {
     let seconds: Double
     let isDark: Bool
-    let customServerHost: String?
-
-    private static let blue = Color(hex: "#4285F4")
-    private static let coral = Color(hex: "#EA4335")
-    private static let green = Color(hex: "#34A853")
-
-    private func circle(_ cx: Double, _ cy: Double, _ r: Double) -> Path {
-        Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
-    }
+    let isSelfHosted: Bool
+    let serverHost: String
 
     var body: some View {
         let tileBg = isDark ? Color(hex: "#21252B") : Color.white
         let border = isDark ? Color.white.opacity(0.14) : Color(hex: "#0F131A").opacity(0.10)
+        let modeTint = isSelfHosted ? SankaColors.ghostViolet : SankaColors.activityWalking
 
         VStack(spacing: 10) {
             Canvas { ctx, size in
                 let unit = min(size.width, size.height) / 108.0
                 let floatY = sin(seconds * 1.8) * 1.2
-                let breathe = 1.0 + 0.04 * sin(seconds * 2.4)
 
                 var g = ctx
                 g.scaleBy(x: unit, y: unit)
                 g.translateBy(x: 54, y: 54)
                 g.scaleBy(x: 1.24, y: 1.24)
                 g.translateBy(x: -54, y: -54)
-
-                // Inner icon radar rings + gently orbiting friend dots
-                g.stroke(circle(54, 54, 24 * breathe), with: .color(Self.blue.opacity(isDark ? 0.34 : 0.26)), lineWidth: 1.3)
-                g.stroke(circle(54, 54, 17), with: .color(Self.coral.opacity(isDark ? 0.28 : 0.20)), lineWidth: 1.1)
-
-                let a1 = -0.25 + seconds * 0.45
-                let a2 = 2.70 - seconds * 0.32
-                g.fill(circle(54 + 24 * cos(a1), 54 + 24 * sin(a1), 2.0), with: .color(Self.blue))
-                g.fill(circle(54 + 24 * cos(a2), 54 + 24 * sin(a2), 1.6), with: .color(Self.green))
-
                 g.translateBy(x: 0, y: floatY)
                 g.draw(Image("SankaMark"), in: SankaSplashOverlay.markBounds)
             }
@@ -609,13 +597,20 @@ private struct OnboardingHeroHeader: View {
                     .font(.subheadline)
                     .foregroundStyle(SankaColors.muted)
                     .multilineTextAlignment(.center)
-                if let host = customServerHost {
-                    Text("Connected to \(host)")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .padding(.top, 2)
-                }
             }
+
+            HStack(spacing: 6) {
+                Image(systemName: isSelfHosted ? "server.rack" : "icloud.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(modeTint)
+                Text(isSelfHosted ? "Self-hosted · \(serverHost)" : "Sanka Cloud")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SankaColors.ink)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(modeTint.opacity(isDark ? 0.18 : 0.12), in: Capsule())
+            .overlay(Capsule().stroke(modeTint.opacity(0.32), lineWidth: 1))
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 4)

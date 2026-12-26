@@ -5,16 +5,31 @@ import UIKit
 struct SettingsView: View {
     @ObservedObject var vm: SankaViewModel
     @State private var confirmWipe = false
+    @State private var confirmClearOlder = false
+    @State private var confirmRemoveAvatar = false
+    @State private var confirmSignOut = false
     @State private var showDeleteAccount = false
     @State private var deletePassword = ""
     @State private var showChangeUsername = false
     @State private var newUsername = ""
     @State private var pickedPhotoItem: PhotosPickerItem?
     @State private var showTrackingOptions = false
-    @State private var showAboutAdvanced = false
+    @State private var showAdminSection = false
 
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    }
+
+    private var isSelfHostedServer: Bool {
+        let active = vm.serverURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let cloud = SankaViewModel.defaultCloudURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return !active.isEmpty && active.caseInsensitiveCompare(cloud) != .orderedSame
+    }
+
+    private var serverHostLabel: String {
+        let active = vm.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let withScheme = (active.hasPrefix("http://") || active.hasPrefix("https://")) ? active : "https://\(active)"
+        return URL(string: withScheme)?.host ?? active
     }
 
     private func trackingSwitch(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
@@ -125,7 +140,8 @@ struct SettingsView: View {
                             }
                             if avatarURL != nil {
                                 Button {
-                                    Task { await vm.removeAvatar() }
+                                    SankaHaptics.tap()
+                                    confirmRemoveAvatar = true
                                 } label: {
                                     Label("Remove", systemImage: "trash")
                                 }
@@ -302,10 +318,16 @@ struct SettingsView: View {
                 SankaCard {
                     Text("Location History").font(.headline)
                     HStack(spacing: 8) {
-                        Button("Clear >7d") { Task { await vm.clearHistory(hoursAgo: 7 * 24) } }
-                            .buttonStyle(SankaSecondaryButtonStyle())
-                        Button("Wipe All") { confirmWipe = true }
-                            .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+                        Button("Clear >7d") {
+                            SankaHaptics.tap()
+                            confirmClearOlder = true
+                        }
+                        .buttonStyle(SankaSecondaryButtonStyle())
+                        Button("Wipe All") {
+                            SankaHaptics.tap()
+                            confirmWipe = true
+                        }
+                        .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
                     }
                 }
 
@@ -341,19 +363,9 @@ struct SettingsView: View {
 
                 SankaCard {
                     Text("Account").font(.headline)
-                    HStack(spacing: 14) {
-                        if let url = URL(string: vm.privacyURL) {
-                            Link("Privacy Policy", destination: url).font(.footnote)
-                        }
-                        if let url = URL(string: vm.termsURL) {
-                            Link("Terms", destination: url).font(.footnote)
-                        }
-                        if let url = URL(string: vm.supportURL) {
-                            Link("Support", destination: url).font(.footnote)
-                        }
-                    }
                     Button {
-                        Task { await vm.logout() }
+                        SankaHaptics.tap()
+                        confirmSignOut = true
                     } label: {
                         Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
                     }
@@ -368,37 +380,41 @@ struct SettingsView: View {
                     .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
                 }
 
-                // Server info, app version & admin console tucked away from privacy controls
-                SankaCard {
-                    Button {
-                        SankaHaptics.tap()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                            showAboutAdvanced.toggle()
+                // Server Admin section — decoupled from About and shown only to server admins
+                if vm.currentUser?.role == "admin" {
+                    let activeLinks = vm.adminInvites.filter { $0.revokedAt == nil && $0.useCount < $0.maxUses }.count
+                    SankaCard {
+                        Button {
+                            SankaHaptics.tap()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                showAdminSection.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "shield.checkered")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(SankaColors.brandPrimary)
+                                Text("Server Administration").font(.headline).foregroundStyle(SankaColors.ink)
+                                Spacer()
+                                Image(systemName: showAdminSection ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(SankaColors.muted)
+                            }
+                            .contentShape(Rectangle())
                         }
-                    } label: {
-                        HStack {
-                            Text("About & Advanced").font(.headline).foregroundStyle(SankaColors.ink)
-                            Spacer()
-                            Image(systemName: showAboutAdvanced ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(SankaColors.muted)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                        .buttonStyle(.plain)
 
-                    if showAboutAdvanced {
-                        Divider()
-                        Text("App Version: \(appVersion)").font(.footnote).foregroundStyle(.secondary)
-                        Text("Server: \(vm.serverURL)").font(.footnote).foregroundStyle(.secondary)
-                        if vm.currentUser?.role == "admin" {
-                            let activeLinks = vm.adminInvites.filter { $0.revokedAt == nil && $0.useCount < $0.maxUses }.count
+                        if showAdminSection {
+                            Divider()
+                            Text("Manage accounts, invite links, and server settings.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             Button {
                                 SankaHaptics.tap()
                                 vm.showAdminConsole = true
                             } label: {
                                 Label(
-                                    activeLinks > 0 ? "Admin Console (\(activeLinks) active)" : "Admin Console",
+                                    activeLinks > 0 ? "Open Admin Console (\(activeLinks) active)" : "Open Admin Console",
                                     systemImage: "shield.checkered"
                                 )
                             }
@@ -406,10 +422,86 @@ struct SettingsView: View {
                         }
                     }
                 }
+
+                // Always-visible About card with app icon, version, and Cloud vs Self-hosted indicator
+                SankaCard {
+                    Text("About").font(.headline)
+                    HStack(spacing: 12) {
+                        Canvas { ctx, size in
+                            let unit = min(size.width, size.height) / 108.0
+                            var g = ctx
+                            g.scaleBy(x: unit, y: unit)
+                            g.translateBy(x: 54, y: 54)
+                            g.scaleBy(x: 1.24, y: 1.24)
+                            g.translateBy(x: -54, y: -54)
+                            g.draw(Image("SankaMark"), in: SankaSplashOverlay.markBounds)
+                        }
+                        .frame(width: 48, height: 48)
+                        .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .stroke(SankaColors.borderSubtle, lineWidth: 1)
+                        )
+                        .accessibilityLabel("Sanka App Icon")
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Sanka").font(.sanka(16, weight: .bold)).foregroundStyle(SankaColors.ink)
+                            Text("Version \(appVersion)").font(.footnote).foregroundStyle(.secondary)
+                            let modeTint = isSelfHostedServer ? SankaColors.ghostViolet : SankaColors.activityWalking
+                            HStack(spacing: 5) {
+                                Image(systemName: isSelfHostedServer ? "server.rack" : "icloud.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(modeTint)
+                                Text(isSelfHostedServer ? "Self-hosted · \(serverHostLabel)" : "Sanka Cloud")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(modeTint)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                    HStack(spacing: 14) {
+                        if let url = URL(string: vm.privacyURL) {
+                            Link("Privacy Policy", destination: url).font(.footnote)
+                        }
+                        if let url = URL(string: vm.termsURL) {
+                            Link("Terms", destination: url).font(.footnote)
+                        }
+                        if let url = URL(string: vm.supportURL) {
+                            Link("Support", destination: url).font(.footnote)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
             }
             .padding(16)
         }
         .background(SankaColors.bgCanvas.ignoresSafeArea())
+        .alert("Remove Profile Photo?", isPresented: $confirmRemoveAvatar) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove Photo", role: .destructive) {
+                Task { await vm.removeAvatar() }
+            }
+        } message: {
+            Text("Your map pin will switch back to your initials until you add a new photo.")
+        }
+        .alert("Sign Out?", isPresented: $confirmSignOut) {
+            Button("Cancel", role: .cancel) {}
+            Button("Sign Out", role: .destructive) {
+                Task { await vm.logout() }
+            }
+        } message: {
+            Text("Live location sharing will pause on this device until you sign back in.")
+        }
+        .alert("Clear History Older Than 7 Days?", isPresented: $confirmClearOlder) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear >7d", role: .destructive) {
+                Task { await vm.clearHistory(hoursAgo: 7 * 24) }
+            }
+        } message: {
+            Text("This permanently deletes your recorded paths older than 7 days from the server.")
+        }
         .alert("Delete All Location History?", isPresented: $confirmWipe) {
             Button("Cancel", role: .cancel) {}
             Button("Delete All", role: .destructive) {

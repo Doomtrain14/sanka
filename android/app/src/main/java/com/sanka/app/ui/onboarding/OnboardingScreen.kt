@@ -18,7 +18,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -469,68 +471,35 @@ fun OnboardingScreen(
 
                     AnimatedVisibility(visible = showAdvanced) {
                         SankaCard {
-                            Surface(
-                                onClick = {
-                                    showCustomServer = !showCustomServer
-                                    if (showCustomServer && isCloudUrl(serverInput)) {
-                                        serverInput = ""
-                                    }
-                                },
-                                color = Color.Transparent,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            val cloudActive = !showCustomServer && customServerHost == null
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Server Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Dns,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        "Self-hosted",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        customServerHost ?: "Sanka Cloud",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Icon(
-                                        if (showCustomServer) Icons.Rounded.ExpandLess else Icons.Rounded.ChevronRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-
-                            AnimatedVisibility(visible = showCustomServer) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
-                                    OutlinedTextField(
-                                        value = serverInput,
-                                        onValueChange = { serverInput = it },
-                                        label = { Text("Server URL") },
-                                        placeholder = { Text("https://sanka.yourdomain.com") },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
+                                    if (cloudActive) {
+                                        SankaPrimaryButton(
+                                            text = "Sanka Cloud",
+                                            icon = Icons.Rounded.CheckCircle,
+                                            onClick = { },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        SankaSecondaryButton(
+                                            text = "Self-hosted",
+                                            icon = Icons.Rounded.Dns,
+                                            onClick = {
+                                                showCustomServer = true
+                                                if (isCloudUrl(serverInput)) serverInput = ""
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    } else {
                                         SankaSecondaryButton(
                                             text = "Sanka Cloud",
+                                            icon = Icons.Rounded.Cloud,
                                             onClick = {
                                                 showCustomServer = false
-                                                showAdvanced = false
                                                 serverInput = ""
                                                 useSecondaryAuthTab = false
                                                 onCheckServer(defaultCloudUrl)
@@ -538,23 +507,52 @@ fun OnboardingScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         SankaPrimaryButton(
-                                            text = "Connect",
-                                            icon = Icons.Rounded.CloudDone,
-                                            loading = state.isLoading && !state.serverChecked,
-                                            onClick = { onCheckServer(serverInput) },
+                                            text = "Self-hosted",
+                                            icon = Icons.Rounded.CheckCircle,
+                                            onClick = { showCustomServer = true },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    if (state.serverChecked && customServerHost != null) {
-                                        Text(
-                                            text = if (state.serverInitialized) {
-                                                "Connected to $customServerHost"
-                                            } else {
-                                                "Fresh server • First account becomes Admin"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
+                                }
+                                Text(
+                                    text = if (customServerHost == null) {
+                                        "Currently using Sanka Cloud."
+                                    } else {
+                                        "Currently using Self-hosted ($customServerHost)."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                AnimatedVisibility(visible = showCustomServer || customServerHost != null) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        OutlinedTextField(
+                                            value = serverInput,
+                                            onValueChange = { serverInput = it },
+                                            label = { Text("Server URL") },
+                                            placeholder = { Text("https://sanka.yourdomain.com") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
                                         )
+                                        SankaPrimaryButton(
+                                            text = "Connect to Self-hosted Server",
+                                            icon = Icons.Rounded.CloudDone,
+                                            loading = state.isLoading && !state.serverChecked,
+                                            onClick = { onCheckServer(serverInput) },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        if (state.serverChecked && customServerHost != null) {
+                                            Text(
+                                                text = if (state.serverInitialized) {
+                                                    "Connected to $customServerHost"
+                                                } else {
+                                                    "Fresh server • First account becomes Admin"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -715,6 +713,8 @@ private fun OnboardingHeroHeader(
     val pin = ImageBitmap.imageResource(R.drawable.sanka_logo)
     val cardColor = if (darkTheme) Color(0xFF21252B) else Color.White
     val borderColor = if (darkTheme) Color.White.copy(alpha = 0.14f) else Color(0xFF0F131A).copy(alpha = 0.10f)
+    val isSelfHosted = !customServerHost.isNullOrBlank()
+    val modeTint = if (isSelfHosted) SankaColors.GhostViolet else SankaColors.ActivityWalking
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -733,45 +733,15 @@ private fun OnboardingHeroHeader(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val unit = size.minDimension / 108f
                 val floatY = sin(seconds * 1.8f) * 1.2f
-                val breathe = 1f + 0.04f * sin(seconds * 2.4f)
                 val c = Offset(54f, 54f)
 
                 withTransform({
                     scale(unit, unit, pivot = Offset.Zero)
-                    // Trim adaptive-icon outer margin so the S-Pin fills the squircle like iOS AppIcon
+                    // Trim adaptive-icon outer margin so the S-Pin fills the squircle cleanly
                     scale(1.24f, 1.24f, pivot = c)
+                    translate(0f, floatY)
                 }) {
-                    drawCircle(
-                        color = SankaColors.DefaultAccent.copy(alpha = if (darkTheme) 0.34f else 0.26f),
-                        radius = 24f * breathe,
-                        center = c,
-                        style = Stroke(width = 1.3f)
-                    )
-                    drawCircle(
-                        color = SankaColors.PhotoPinRed.copy(alpha = if (darkTheme) 0.28f else 0.20f),
-                        radius = 17f,
-                        center = c,
-                        style = Stroke(width = 1.1f)
-                    )
-
-                    val a1 = -0.25f + seconds * 0.45f
-                    val a2 = 2.70f - seconds * 0.32f
-                    drawCircle(
-                        color = SankaColors.DefaultAccent,
-                        radius = 2.0f,
-                        center = Offset(54f + 24f * cos(a1), 54f + 24f * sin(a1))
-                    )
-                    drawCircle(
-                        color = Color(0xFF34A853),
-                        radius = 1.6f,
-                        center = Offset(54f + 24f * cos(a2), 54f + 24f * sin(a2))
-                    )
-
-                    withTransform({
-                        translate(0f, floatY)
-                    }) {
-                        drawSankaMark(pin)
-                    }
+                    drawSankaMark(pin)
                 }
             }
         }
@@ -789,13 +759,30 @@ private fun OnboardingHeroHeader(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        if (!customServerHost.isNullOrBlank()) {
-            Text(
-                text = "Connected to $customServerHost",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.Center
-            )
+
+        Surface(
+            shape = CircleShape,
+            color = modeTint.copy(alpha = if (darkTheme) 0.18f else 0.12f),
+            border = BorderStroke(1.dp, modeTint.copy(alpha = 0.32f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (isSelfHosted) Icons.Rounded.Dns else Icons.Rounded.Cloud,
+                    contentDescription = null,
+                    tint = modeTint,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = if (isSelfHosted) "Self-hosted · $customServerHost" else "Sanka Cloud",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
     }
 }

@@ -23,6 +23,10 @@ struct AdminView: View {
     @State private var editNameUser: AdminUserDto?
     @State private var editNameText = ""
     @State private var deleteUserTarget: AdminUserDto?
+    @State private var suspendUserTarget: AdminUserDto?
+    @State private var roleChangeTarget: AdminUserDto?
+    @State private var revokePlanTarget: AdminUserDto?
+    @State private var revokeInviteTarget: AdminInviteDto?
 
     enum AdminSection: String, CaseIterable, Identifiable {
         case overview = "Overview"
@@ -155,6 +159,61 @@ struct AdminView: View {
         } message: { _ in
             Text("This link still works. Deleting it stops anyone from using it to create an account.")
         }
+        .confirmationDialog(
+            "Suspend account?",
+            isPresented: Binding(get: { suspendUserTarget != nil }, set: { if !$0 { suspendUserTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: suspendUserTarget
+        ) { u in
+            Button("Suspend @\(u.username)", role: .destructive) {
+                Task { await vm.setUserActive(id: u.id, active: false) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { u in
+            Text("@\(u.username) will be signed out immediately and blocked from signing in until reactivated.")
+        }
+        .confirmationDialog(
+            roleChangeTarget?.role == "admin" ? "Remove Admin access?" : "Promote to Admin?",
+            isPresented: Binding(get: { roleChangeTarget != nil }, set: { if !$0 { roleChangeTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: roleChangeTarget
+        ) { u in
+            let nextRole = u.role == "admin" ? "member" : "admin"
+            Button(u.role == "admin" ? "Remove Admin" : "Promote to Admin", role: u.role == "admin" ? .destructive : nil) {
+                Task { await vm.adminSetUserRole(id: u.id, role: nextRole) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { u in
+            Text(u.role == "admin"
+                 ? "@\(u.username) will lose access to the server admin console."
+                 : "@\(u.username) will be able to manage user accounts, invite links, and server settings.")
+        }
+        .confirmationDialog(
+            "Revoke manual plan?",
+            isPresented: Binding(get: { revokePlanTarget != nil }, set: { if !$0 { revokePlanTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: revokePlanTarget
+        ) { u in
+            Button("Revoke Plan", role: .destructive) {
+                Task { await vm.adminSetSubscription(id: u.id, tier: "free", durationDays: 0) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { u in
+            Text("@\(u.username) will immediately revert to the Free plan.")
+        }
+        .confirmationDialog(
+            "Revoke invite link?",
+            isPresented: Binding(get: { revokeInviteTarget != nil }, set: { if !$0 { revokeInviteTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: revokeInviteTarget
+        ) { inv in
+            Button("Revoke \(inv.shortCode)", role: .destructive) {
+                Task { await vm.revokeAdminInvite(inv.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Anyone with this link will no longer be able to use it to create an account.")
+        }
         .task { await vm.loadAdminData() }
     }
 
@@ -261,7 +320,7 @@ struct AdminView: View {
                             Button("Grant Pro (1 year)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 365) } }
                             Button("Grant Family Plan / Circle Pass (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_circle", durationDays: 30) } }
                             Button("Grant Lifetime Pro") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 0) } }
-                            Button("Revoke Manual Plan", role: .destructive) { Task { await vm.adminSetSubscription(id: u.id, tier: "free", durationDays: 0) } }
+                            Button("Revoke Manual Plan", role: .destructive) { revokePlanTarget = u }
                         }
                         Button {
                             resetPwText = ""
@@ -271,12 +330,16 @@ struct AdminView: View {
                         }
                         if !isSelf {
                             Button {
-                                Task { await vm.adminSetUserRole(id: u.id, role: u.role == "admin" ? "member" : "admin") }
+                                roleChangeTarget = u
                             } label: {
                                 Label(u.role == "admin" ? "Remove Admin" : "Promote to Admin", systemImage: "shield")
                             }
                             Button {
-                                Task { await vm.setUserActive(id: u.id, active: !u.isActive) }
+                                if u.isActive {
+                                    suspendUserTarget = u
+                                } else {
+                                    Task { await vm.setUserActive(id: u.id, active: true) }
+                                }
                             } label: {
                                 Label(u.isActive ? "Suspend Account" : "Reactivate Account", systemImage: u.isActive ? "nosign" : "checkmark.circle")
                             }
@@ -412,7 +475,7 @@ struct AdminView: View {
                     Spacer()
                     if status == "Active" {
                         Button {
-                            Task { await vm.revokeAdminInvite(inv.id) }
+                            revokeInviteTarget = inv
                         } label: {
                             Image(systemName: "nosign")
                                 .font(.system(size: 16, weight: .semibold))
