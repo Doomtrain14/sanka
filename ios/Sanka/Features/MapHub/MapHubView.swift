@@ -229,8 +229,23 @@ struct MapHubView: View {
                     })
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 } else {
-                    MemberPageView(member: vm.displayMembers.first { $0.userId == member.userId } ?? member, vm: vm)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    MemberPageView(
+                        member: vm.displayMembers.first { $0.userId == member.userId } ?? member,
+                        vm: vm,
+                        isSheetExpanded: detent == .full,
+                        isDraggingSheet: dragIsVertical == true || dragTranslation != 0,
+                        onScrollExpand: {
+                            guard detent != .full else { return }
+                            withAnimation(sheetSpring) {
+                                detent = .full
+                                dragTranslation = 0
+                            }
+                            SankaHaptics.tick()
+                        },
+                        onHeaderDragChanged: { value in handleSheetDragChanged(value) },
+                        onHeaderDragEnded: { value in handleSheetDragEnded(value, hts: hts) }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             } else if expanded && !vm.groups.isEmpty {
                 memberList
@@ -266,29 +281,33 @@ struct MapHubView: View {
             .onTapGesture { toggleSheet() }
     }
 
+    private func handleSheetDragChanged(_ value: DragGesture.Value) {
+        if dragIsVertical == nil {
+            dragIsVertical = abs(value.translation.height) > abs(value.translation.width)
+        }
+        guard dragIsVertical == true else { return }
+        dragTranslation = value.translation.height
+    }
+
+    private func handleSheetDragEnded(_ value: DragGesture.Value, hts: SheetHeights) {
+        defer { dragIsVertical = nil }
+        guard dragIsVertical == true else { return }
+        let projected = hts.value(for: detent) - value.predictedEndTranslation.height
+        let options: [(SheetDetent, CGFloat)] = [(.peek, hts.peek), (.mid, hts.mid), (.full, hts.full)]
+        let next = options.min { abs($0.1 - projected) < abs($1.1 - projected) }?.0 ?? .peek
+        withAnimation(sheetSpring) {
+            // Pulling the compact player up shows the activities again (the replay keeps going).
+            if replayFocus && next != .peek { replayFocus = false }
+            detent = next
+            dragTranslation = 0
+        }
+        SankaHaptics.tick()
+    }
+
     private func sheetDrag(hts: SheetHeights) -> some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .global)
-            .onChanged { value in
-                if dragIsVertical == nil {
-                    dragIsVertical = abs(value.translation.height) > abs(value.translation.width)
-                }
-                guard dragIsVertical == true else { return }
-                dragTranslation = value.translation.height
-            }
-            .onEnded { value in
-                defer { dragIsVertical = nil }
-                guard dragIsVertical == true else { return }
-                let projected = hts.value(for: detent) - value.predictedEndTranslation.height
-                let options: [(SheetDetent, CGFloat)] = [(.peek, hts.peek), (.mid, hts.mid), (.full, hts.full)]
-                let next = options.min { abs($0.1 - projected) < abs($1.1 - projected) }?.0 ?? .peek
-                withAnimation(sheetSpring) {
-                    // Pulling the compact player up shows the activities again (the replay keeps going).
-                    if replayFocus && next != .peek { replayFocus = false }
-                    detent = next
-                    dragTranslation = 0
-                }
-                SankaHaptics.tick()
-            }
+            .onChanged { handleSheetDragChanged($0) }
+            .onEnded { handleSheetDragEnded($0, hts: hts) }
     }
 
     private func toggleSheet() {

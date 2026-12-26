@@ -1244,4 +1244,30 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(SankaTab.consumerTabs, [.map, .groups, .inbox, .settings])
         XCTAssertEqual(SankaTab.settings.rawValue, "Me")
     }
+
+    func testMemberSheetScrollAutoExpanderExpandsOnDownwardScrollWithoutFightingDragBack() {
+        var expander = MemberSheetScrollAutoExpander(threshold: 18)
+
+        // Fresh open at .mid (offset 0): tiny movement does not expand; >= 18pt downward scroll expands.
+        XCTAssertFalse(expander.update(offset: 0, isExpanded: false, isDraggingSheet: false))
+        XCTAssertFalse(expander.update(offset: -12, isExpanded: false, isDraggingSheet: false))
+        XCTAssertTrue(expander.update(offset: -20, isExpanded: false, isDraggingSheet: false))
+
+        // While already expanded, never triggers again.
+        XCTAssertFalse(expander.update(offset: -200, isExpanded: true, isDraggingSheet: false))
+        XCTAssertFalse(expander.update(offset: -320, isExpanded: true, isDraggingSheet: false))
+
+        // User drags sheet back down to .mid while scrolled at -240: minor jitter must NOT re-expand.
+        XCTAssertFalse(expander.update(offset: -240, isExpanded: false, isDraggingSheet: true))
+        XCTAssertFalse(expander.update(offset: -240, isExpanded: false, isDraggingSheet: false))
+        XCTAssertFalse(expander.update(offset: -246, isExpanded: false, isDraggingSheet: false))
+        // Deliberately scrolling further down past threshold from -240 DOES expand again.
+        XCTAssertTrue(expander.update(offset: -260, isExpanded: false, isDraggingSheet: false))
+
+        // Overscroll bounce-back at the top (+25 -> 0) must NOT falsely expand.
+        expander.reset()
+        XCTAssertFalse(expander.update(offset: 0, isExpanded: false, isDraggingSheet: false))
+        XCTAssertFalse(expander.update(offset: 25, isExpanded: false, isDraggingSheet: false))
+        XCTAssertFalse(expander.update(offset: 0, isExpanded: false, isDraggingSheet: false))
+    }
 }

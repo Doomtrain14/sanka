@@ -1,13 +1,63 @@
 import SwiftUI
 
+/// Tracks scroll offset inside a member sheet so scrolling down through details or journeys
+/// smoothly expands the sheet to full height without fighting manual drags back down.
+struct MemberSheetScrollAutoExpander {
+    private(set) var anchorOffset: CGFloat?
+    let threshold: CGFloat
+
+    init(threshold: CGFloat = 18) {
+        self.threshold = threshold
+    }
+
+    mutating func reset() {
+        anchorOffset = nil
+    }
+
+    /// Pass the content's `minY` inside the ScrollView's coordinate space (`0` at top, negative when scrolled down).
+    /// Returns `true` when the sheet should auto-expand to `.full`.
+    mutating func update(offset: CGFloat, isExpanded: Bool, isDraggingSheet: Bool) -> Bool {
+        if isExpanded || isDraggingSheet {
+            anchorOffset = nil
+            return false
+        }
+        guard let anchor = anchorOffset else {
+            anchorOffset = offset
+            return false
+        }
+        if offset > anchor {
+            anchorOffset = offset
+            return false
+        }
+        if anchor - offset >= threshold && offset < -10 {
+            anchorOffset = nil
+            return true
+        }
+        return false
+    }
+}
+
+private struct MemberScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 /// A member's page in the people sheet: who they are and what they're doing at the top, their phone
 /// and their numbers below, and their journeys further down (scroll, or pull the sheet higher).
 /// Picking a journey narrows the page to it, with a replay.
 struct MemberPageView: View {
     let member: GroupMemberLiveDto
     @ObservedObject var vm: SankaViewModel
+    var isSheetExpanded: Bool = true
+    var isDraggingSheet: Bool = false
+    var onScrollExpand: (() -> Void)? = nil
+    var onHeaderDragChanged: ((DragGesture.Value) -> Void)? = nil
+    var onHeaderDragEnded: ((DragGesture.Value) -> Void)? = nil
 
     @State private var showDirections = false
+    @State private var scrollExpander = MemberSheetScrollAutoExpander()
     @Environment(\.openURL) private var openURL
 
     private var journey: TimelineEntryDto? { vm.selectedJourney }
@@ -17,6 +67,12 @@ struct MemberPageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                        .onChanged { onHeaderDragChanged?($0) }
+                        .onEnded { onHeaderDragEnded?($0) }
+                )
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -33,6 +89,20 @@ struct MemberPageView: View {
                         }
                     }
                     .padding(.bottom, 16)
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(
+                                key: MemberScrollOffsetKey.self,
+                                value: geo.frame(in: .named("memberPageScroll")).minY
+                            )
+                        }
+                    )
+                }
+                .coordinateSpace(name: "memberPageScroll")
+                .onPreferenceChange(MemberScrollOffsetKey.self) { offset in
+                    if scrollExpander.update(offset: offset, isExpanded: isSheetExpanded, isDraggingSheet: isDraggingSheet) {
+                        onScrollExpand?()
+                    }
                 }
                 // A fresh scroll position per mode: picking a journey far down the list used to
                 // leave the view scrolled past its now single card, so it looked empty.
@@ -42,6 +112,9 @@ struct MemberPageView: View {
         .padding(.horizontal, 14)
         .padding(.top, 2)
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.selectedJourneyId)
+        .onChange(of: member.userId) { _, _ in scrollExpander.reset() }
+        .onChange(of: vm.selectedJourneyId) { _, _ in scrollExpander.reset() }
+        .onChange(of: isSheetExpanded) { _, _ in scrollExpander.reset() }
         // Travel time follows both of you (about every 100 m moved).
         .task(id: etaKey) {
             if !isSelf { vm.refreshMemberEta(member) }

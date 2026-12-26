@@ -211,8 +211,53 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
 
-            // Location Sharing (Global Visibility) & Live Timed Pause
+        // Appearance Theme & 8 Piks Accent Presets
+        item {
+            SankaCard {
+                Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark").forEach { (mode, label) ->
+                        FilterChip(
+                            selected = state.themeMode == mode,
+                            onClick = { vm.setThemeMode(mode) },
+                            label = { Text(label) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Accent Color", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SANKA_ACCENT_PRESETS.forEach { preset ->
+                        val selected = state.accentColorHex.equals(preset.hex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(SankaColors.parseHex(preset.hex))
+                                .border(if (selected) 2.5.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                .clickable { vm.setAccentColor(preset.hex) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(Icons.Rounded.Check, contentDescription = preset.name, tint = Color.White, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Location Sharing (Global Visibility) & Live Timed Pause
+        if (user != null) {
             item {
                 val (summaryTitle, summaryDetail) = SharingStatusHelper.statusSummary(sharingEff)
                 val bannerTint = when (sharingEff) {
@@ -324,7 +369,7 @@ fun SettingsScreen(
             }
         }
 
-        // This Phone's GPS (Background Tracking)
+        // This Phone's GPS (Background Tracking & Permissions)
         item {
             var showOptions by rememberSaveable { mutableStateOf(false) }
             SankaCard {
@@ -411,6 +456,27 @@ fun SettingsScreen(
             }
         }
 
+        // History Retention & Self-Wipe
+        item {
+            SankaCard {
+                Text("Location History", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SankaSecondaryButton(
+                        text = "Clear >7d",
+                        onClick = { confirmClearOlder = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SankaSecondaryButton(
+                        text = "Wipe All",
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = { confirmWipeAll = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
         // Personal Place Alerts (Bubbles) — shared group alerts live inside each group
         item {
             val personal = state.bubbles.filter { it.scope == "personal" }
@@ -490,50 +556,7 @@ fun SettingsScreen(
             }
         }
 
-        // Appearance Theme & 8 Piks Accent Presets
-        item {
-            SankaCard {
-                Text("Appearance", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark").forEach { (mode, label) ->
-                        FilterChip(
-                            selected = state.themeMode == mode,
-                            onClick = { vm.setThemeMode(mode) },
-                            label = { Text(label) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text("Accent Color", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SANKA_ACCENT_PRESETS.forEach { preset ->
-                        val selected = state.accentColorHex.equals(preset.hex, ignoreCase = true)
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(SankaColors.parseHex(preset.hex))
-                                .border(if (selected) 2.5.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                .clickable { vm.setAccentColor(preset.hex) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (selected) {
-                                Icon(Icons.Rounded.Check, contentDescription = preset.name, tint = Color.White, modifier = Modifier.size(15.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // App Tour (Theme Picker removed since Appearance is right above)
+        // App Tour
         item {
             SankaCard {
                 Text("App Tour", style = MaterialTheme.typography.titleMedium)
@@ -553,32 +576,23 @@ fun SettingsScreen(
             }
         }
 
-        // History Retention & Self-Wipe
+        // Account actions (Admin Console for admin accounts; Delete Account hidden for admin accounts)
         item {
-            SankaCard {
-                Text("Location History", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SankaSecondaryButton(
-                        text = "Clear >7d",
-                        onClick = { confirmClearOlder = true },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SankaSecondaryButton(
-                        text = "Wipe All",
-                        tint = MaterialTheme.colorScheme.error,
-                        onClick = { confirmWipeAll = true },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // Account actions
-        item {
+            val isAdmin = user?.role == "admin"
+            val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
             SankaCard {
                 Text("Account", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
+                if (isAdmin) {
+                    SankaSecondaryButton(
+                        text = if (activeLinks > 0) "Admin Console ($activeLinks active)" else "Admin Console",
+                        icon = Icons.Rounded.AdminPanelSettings,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { vm.openAdminConsole(true) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
                 SankaSecondaryButton(
                     text = "Sign Out",
                     icon = Icons.AutoMirrored.Rounded.Logout,
@@ -586,127 +600,87 @@ fun SettingsScreen(
                     onClick = { confirmSignOut = true },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(10.dp))
-                SankaSecondaryButton(
-                    text = "Delete Account",
-                    icon = Icons.Rounded.DeleteForever,
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = {
-                        deletePassword = ""
-                        confirmDeleteAccount = true
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        // Server Administration — decoupled from About and visible only to server admins
-        if (user?.role == "admin") {
-            item {
-                var showAdminSection by rememberSaveable { mutableStateOf(false) }
-                val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
-                SankaCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showAdminSection = !showAdminSection }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text("Server Administration", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        Icon(
-                            if (showAdminSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (showAdminSection) "Collapse" else "Expand",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (showAdminSection) {
-                        Spacer(Modifier.height(8.dp))
-                        HorizontalDivider()
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "Manage accounts, invite links, and server settings.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        SankaSecondaryButton(
-                            text = if (activeLinks > 0) "Open Admin Console ($activeLinks active)" else "Open Admin Console",
-                            icon = Icons.Rounded.AdminPanelSettings,
-                            tint = MaterialTheme.colorScheme.primary,
-                            onClick = { vm.openAdminConsole(true) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                if (!isAdmin) {
+                    Spacer(Modifier.height(10.dp))
+                    SankaSecondaryButton(
+                        text = "Delete Account",
+                        icon = Icons.Rounded.DeleteForever,
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            deletePassword = ""
+                            confirmDeleteAccount = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
 
-        // Always-visible About card with app icon, version, and clear Cloud vs Self-hosted indicator
+        // Centered card-free About footer with app icon, version, and Cloud vs Self-hosted status
         item {
             val pin = ImageBitmap.imageResource(R.drawable.sanka_logo)
             val modeTint = if (isSelfHosted) SankaColors.GhostViolet else SankaColors.ActivityWalking
             val baseLegalUrl = activeServerUrl.ifBlank { defaultCloudUrl }
-            SankaCard {
-                Text("About", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp, bottom = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(15.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.size(56.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(13.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val unit = size.minDimension / 108f
-                            val c = Offset(54f, 54f)
-                            withTransform({
-                                scale(unit, unit, pivot = Offset.Zero)
-                                scale(1.24f, 1.24f, pivot = c)
-                            }) {
-                                drawSankaMark(pin)
-                            }
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Sanka", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            "Version ${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isSelfHosted) Icons.Rounded.Dns else Icons.Rounded.Cloud,
-                                contentDescription = null,
-                                tint = modeTint,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = if (isSelfHosted) "Self-hosted · $serverHostLabel" else "Sanka Cloud",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = modeTint
-                            )
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val unit = size.minDimension / 108f
+                        val c = Offset(54f, 54f)
+                        withTransform({
+                            scale(unit, unit, pivot = Offset.Zero)
+                            scale(1.24f, 1.24f, pivot = c)
+                        }) {
+                            drawSankaMark(pin)
                         }
                     }
                 }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Sanka", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Version ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = modeTint.copy(alpha = 0.10f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSelfHosted) Icons.Rounded.Dns else Icons.Rounded.Cloud,
+                            contentDescription = null,
+                            tint = modeTint,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isSelfHosted) "Self-hosted · $serverHostLabel" else "Sanka Cloud",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = modeTint
+                        )
+                    }
+                }
                 if (baseLegalUrl.startsWith("http://") || baseLegalUrl.startsWith("https://")) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
                             "Privacy Policy",
                             style = MaterialTheme.typography.labelMedium,

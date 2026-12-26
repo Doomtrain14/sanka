@@ -15,7 +15,6 @@ struct SettingsView: View {
     @State private var newUsername = ""
     @State private var pickedPhotoItem: PhotosPickerItem?
     @State private var showTrackingOptions = false
-    @State private var showAdminSection = false
 
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
@@ -101,303 +100,27 @@ struct SettingsView: View {
                 Text("Me").font(.title2.bold())
 
                 if let user = vm.currentUser {
-                    let avatarURL = AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: user.avatarURL)
-                    SankaCard {
-                        HStack(spacing: 12) {
-                            PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
-                                ZStack(alignment: .bottomTrailing) {
-                                    MemberAvatarView(
-                                        displayName: user.displayName,
-                                        colorHex: user.avatarColor,
-                                        avatarURL: avatarURL,
-                                        size: 56
-                                    )
-                                    Image(systemName: "camera.fill")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 24, height: 24)
-                                        .background(SankaColors.brandPrimary, in: Circle())
-                                }
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(user.displayName).font(.title3.bold())
-                                Text("@\(user.username) • \(user.role.capitalized)")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                Text("Shown on your live map PhotoPin")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(SankaColors.brandPrimary)
-                            }
-                        }
+                    profileCard(user: user)
+                }
 
-                        HStack(spacing: 8) {
-                            PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
-                                Label(avatarURL != nil ? "Change Photo" : "Add Profile Photo", systemImage: "camera.fill")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 48)
-                                    .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            }
-                            if avatarURL != nil {
-                                Button {
-                                    SankaHaptics.tap()
-                                    confirmRemoveAvatar = true
-                                } label: {
-                                    Label("Remove", systemImage: "trash")
-                                }
-                                .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
-                                .frame(maxWidth: 130)
-                            }
-                        }
+                if vm.billingEnabled {
+                    proStatusCard
+                }
 
-                        if !(user.usernameChanged ?? false) {
-                            Button {
-                                newUsername = user.username
-                                showChangeUsername = true
-                            } label: {
-                                Label("Change Username (One-Time)", systemImage: "at")
-                            }
-                            .buttonStyle(SankaSecondaryButtonStyle())
-                        } else {
-                            Text("Username already changed once (locked)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .onChange(of: pickedPhotoItem) { _, newItem in
-                        guard let newItem else { return }
-                        Task {
-                            if let data = try? await newItem.loadTransferable(type: Data.self) {
-                                await vm.uploadAvatar(rawData: data)
-                            }
-                            pickedPhotoItem = nil
-                        }
-                    }
+                appearanceCard
 
+                if let user = vm.currentUser {
                     sharingVisibilityCard(user: user)
                 }
 
                 phoneGPSCard
 
-                personalPlaceAlertsCard
-
-                SankaCard {
-                    Text("Appearance").font(.sanka(15, weight: .semibold))
-                    Picker("Theme", selection: Binding(
-                        get: { vm.themeMode },
-                        set: { SankaHaptics.tick(); vm.setTheme($0) }
-                    )) {
-                        ForEach(SankaThemeMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Text("Accent Color").font(.sanka(12.5, weight: .semibold)).foregroundStyle(SankaColors.muted)
-                    HStack(spacing: 0) {
-                        ForEach(Array(SANKA_ACCENT_PRESETS.enumerated()), id: \.element.id) { idx, preset in
-                            let selected = vm.accentColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
-                            Button {
-                                SankaHaptics.tick()
-                                vm.setAccentColor(preset.hex)
-                            } label: {
-                                Circle()
-                                    .fill(Color(hex: preset.hex))
-                                    .frame(width: 26, height: 26)
-                                    .overlay(
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 10.5, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .opacity(selected ? 1 : 0)
-                                    )
-                                    .overlay(
-                                        Circle().stroke(SankaColors.ink, lineWidth: selected ? 2 : 0)
-                                            .padding(-3)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            if idx < SANKA_ACCENT_PRESETS.count - 1 {
-                                Spacer(minLength: 4)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 2)
-                }
-
-                SankaCard {
-                    Text("App Tour").font(.headline)
-                    Text("Take a quick animated tour of Sanka's live map, journey replay, and place alerts.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        SankaHaptics.tap()
-                        vm.openSetupWizard(startAtTour: true)
-                    } label: {
-                        Label("Take Quick Tour", systemImage: "safari.fill")
-                    }
-                    .buttonStyle(SankaSecondaryButtonStyle())
-                }
-
-                SankaCard {
-                    Text("Location History").font(.headline)
-                    HStack(spacing: 8) {
-                        Button("Clear >7d") {
-                            SankaHaptics.tap()
-                            confirmClearOlder = true
-                        }
-                        .buttonStyle(SankaSecondaryButtonStyle())
-                        Button("Wipe All") {
-                            SankaHaptics.tap()
-                            confirmWipe = true
-                        }
-                        .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
-                    }
-                }
-
-                if vm.billingEnabled {
-                    Button {
-                        SankaHaptics.tap()
-                        vm.showPaywall = true
-                    } label: {
-                        SankaCard {
-                            HStack(spacing: 12) {
-                                Image(systemName: vm.entitlements?.isPro == true ? "checkmark.seal.fill" : "sparkles")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(SankaColors.brandPrimary)
-                                    .frame(width: 40, height: 40)
-                                    .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(vm.entitlements?.isPro == true ? "Sanka Pro Active" : "Upgrade to Sanka Pro")
-                                        .font(.headline)
-                                        .foregroundStyle(SankaColors.ink)
-                                    Text(subscriptionSubtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(SankaColors.muted)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(SankaColors.muted)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                SankaCard {
-                    Text("Account").font(.headline)
-                    Button {
-                        SankaHaptics.tap()
-                        confirmSignOut = true
-                    } label: {
-                        Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                    }
-                    .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
-
-                    Button {
-                        deletePassword = ""
-                        showDeleteAccount = true
-                    } label: {
-                        Label("Delete Account", systemImage: "trash.fill")
-                    }
-                    .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
-                }
-
-                // Server Admin section — decoupled from About and shown only to server admins
-                if vm.currentUser?.role == "admin" {
-                    let activeLinks = vm.adminInvites.filter { $0.revokedAt == nil && $0.useCount < $0.maxUses }.count
-                    SankaCard {
-                        Button {
-                            SankaHaptics.tap()
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                showAdminSection.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "shield.checkered")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(SankaColors.brandPrimary)
-                                Text("Server Administration").font(.headline).foregroundStyle(SankaColors.ink)
-                                Spacer()
-                                Image(systemName: showAdminSection ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(SankaColors.muted)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if showAdminSection {
-                            Divider()
-                            Text("Manage accounts, invite links, and server settings.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Button {
-                                SankaHaptics.tap()
-                                vm.showAdminConsole = true
-                            } label: {
-                                Label(
-                                    activeLinks > 0 ? "Open Admin Console (\(activeLinks) active)" : "Open Admin Console",
-                                    systemImage: "shield.checkered"
-                                )
-                            }
-                            .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
-                        }
-                    }
-                }
-
-                // Always-visible About card with app icon, version, and Cloud vs Self-hosted indicator
-                SankaCard {
-                    Text("About").font(.headline)
-                    HStack(spacing: 12) {
-                        Canvas { ctx, size in
-                            let unit = min(size.width, size.height) / 108.0
-                            var g = ctx
-                            g.scaleBy(x: unit, y: unit)
-                            g.translateBy(x: 54, y: 54)
-                            g.scaleBy(x: 1.24, y: 1.24)
-                            g.translateBy(x: -54, y: -54)
-                            g.draw(Image("SankaMark"), in: SankaSplashOverlay.markBounds)
-                        }
-                        .frame(width: 48, height: 48)
-                        .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .stroke(SankaColors.borderSubtle, lineWidth: 1)
-                        )
-                        .accessibilityLabel("Sanka App Icon")
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Sanka").font(.sanka(16, weight: .bold)).foregroundStyle(SankaColors.ink)
-                            Text("Version \(appVersion)").font(.footnote).foregroundStyle(.secondary)
-                            let modeTint = isSelfHostedServer ? SankaColors.ghostViolet : SankaColors.activityWalking
-                            HStack(spacing: 5) {
-                                Image(systemName: isSelfHostedServer ? "server.rack" : "icloud.fill")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(modeTint)
-                                Text(isSelfHostedServer ? "Self-hosted · \(serverHostLabel)" : "Sanka Cloud")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(modeTint)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-
-                    HStack(spacing: 14) {
-                        if let url = URL(string: vm.privacyURL) {
-                            Link("Privacy Policy", destination: url).font(.footnote)
-                        }
-                        if let url = URL(string: vm.termsURL) {
-                            Link("Terms", destination: url).font(.footnote)
-                        }
-                        if let url = URL(string: vm.supportURL) {
-                            Link("Support", destination: url).font(.footnote)
-                        }
-                    }
-                    .padding(.top, 2)
+                Group {
+                    locationHistoryCard
+                    personalPlaceAlertsCard
+                    appTourCard
+                    accountCard
+                    aboutFooter
                 }
             }
             .padding(16)
@@ -415,6 +138,291 @@ struct SettingsView: View {
             showDeleteAccount: $showDeleteAccount,
             deletePassword: $deletePassword
         ))
+    }
+
+    private func profileCard(user: UserDto) -> some View {
+        let avatarURL = AvatarImageCache.resolveFullURL(serverURL: vm.serverURL, avatarURL: user.avatarURL)
+        return SankaCard {
+            HStack(spacing: 12) {
+                PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
+                    ZStack(alignment: .bottomTrailing) {
+                        MemberAvatarView(
+                            displayName: user.displayName,
+                            colorHex: user.avatarColor,
+                            avatarURL: avatarURL,
+                            size: 56
+                        )
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 24, height: 24)
+                            .background(SankaColors.brandPrimary, in: Circle())
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(user.displayName).font(.title3.bold())
+                    Text("@\(user.username) • \(user.role.capitalized)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text("Shown on your live map PhotoPin")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
+                    Label(avatarURL != nil ? "Change Photo" : "Add Profile Photo", systemImage: "camera.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                if avatarURL != nil {
+                    Button {
+                        SankaHaptics.tap()
+                        confirmRemoveAvatar = true
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                    }
+                    .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+                    .frame(maxWidth: 130)
+                }
+            }
+
+            if !(user.usernameChanged ?? false) {
+                Button {
+                    newUsername = user.username
+                    showChangeUsername = true
+                } label: {
+                    Label("Change Username (One-Time)", systemImage: "at")
+                }
+                .buttonStyle(SankaSecondaryButtonStyle())
+            } else {
+                Text("Username already changed once (locked)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onChange(of: pickedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self) {
+                    await vm.uploadAvatar(rawData: data)
+                }
+                pickedPhotoItem = nil
+            }
+        }
+    }
+
+    private var proStatusCard: some View {
+        Button {
+            SankaHaptics.tap()
+            vm.showPaywall = true
+        } label: {
+            SankaCard {
+                HStack(spacing: 12) {
+                    Image(systemName: vm.entitlements?.isPro == true ? "checkmark.seal.fill" : "sparkles")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                        .frame(width: 40, height: 40)
+                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(vm.entitlements?.isPro == true ? "Sanka Pro Active" : "Upgrade to Sanka Pro")
+                            .font(.headline)
+                            .foregroundStyle(SankaColors.ink)
+                        Text(subscriptionSubtitle)
+                            .font(.caption)
+                            .foregroundStyle(SankaColors.muted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(SankaColors.muted)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var appearanceCard: some View {
+        SankaCard {
+            Text("Appearance").font(.sanka(15, weight: .semibold))
+            Picker("Theme", selection: Binding(
+                get: { vm.themeMode },
+                set: { SankaHaptics.tick(); vm.setTheme($0) }
+            )) {
+                ForEach(SankaThemeMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Text("Accent Color").font(.sanka(12.5, weight: .semibold)).foregroundStyle(SankaColors.muted)
+            HStack(spacing: 0) {
+                ForEach(Array(SANKA_ACCENT_PRESETS.enumerated()), id: \.element.id) { idx, preset in
+                    let selected = vm.accentColorHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                    Button {
+                        SankaHaptics.tick()
+                        vm.setAccentColor(preset.hex)
+                    } label: {
+                        Circle()
+                            .fill(Color(hex: preset.hex))
+                            .frame(width: 26, height: 26)
+                            .overlay(
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .opacity(selected ? 1 : 0)
+                            )
+                            .overlay(
+                                Circle().stroke(SankaColors.ink, lineWidth: selected ? 2 : 0)
+                                    .padding(-3)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    if idx < SANKA_ACCENT_PRESETS.count - 1 {
+                        Spacer(minLength: 4)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            .padding(.horizontal, 2)
+        }
+    }
+
+    private var locationHistoryCard: some View {
+        SankaCard {
+            Text("Location History").font(.headline)
+            HStack(spacing: 8) {
+                Button("Clear >7d") {
+                    SankaHaptics.tap()
+                    confirmClearOlder = true
+                }
+                .buttonStyle(SankaSecondaryButtonStyle())
+                Button("Wipe All") {
+                    SankaHaptics.tap()
+                    confirmWipe = true
+                }
+                .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+            }
+        }
+    }
+
+    private var appTourCard: some View {
+        SankaCard {
+            Text("App Tour").font(.headline)
+            Text("Take a quick animated tour of Sanka's live map, journey replay, and place alerts.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button {
+                SankaHaptics.tap()
+                vm.openSetupWizard(startAtTour: true)
+            } label: {
+                Label("Take Quick Tour", systemImage: "safari.fill")
+            }
+            .buttonStyle(SankaSecondaryButtonStyle())
+        }
+    }
+
+    private var accountCard: some View {
+        let isAdmin = vm.currentUser?.role == "admin"
+        let activeLinks = vm.adminInvites.filter { $0.revokedAt == nil && $0.useCount < $0.maxUses }.count
+        return SankaCard {
+            Text("Account").font(.headline)
+
+            if isAdmin {
+                Button {
+                    SankaHaptics.tap()
+                    vm.showAdminConsole = true
+                } label: {
+                    Label(
+                        activeLinks > 0 ? "Admin Console (\(activeLinks) active)" : "Admin Console",
+                        systemImage: "shield.checkered"
+                    )
+                }
+                .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
+            }
+
+            Button {
+                SankaHaptics.tap()
+                confirmSignOut = true
+            } label: {
+                Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+            }
+            .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+
+            if !isAdmin {
+                Button {
+                    deletePassword = ""
+                    showDeleteAccount = true
+                } label: {
+                    Label("Delete Account", systemImage: "trash.fill")
+                }
+                .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+            }
+        }
+    }
+
+    private var aboutFooter: some View {
+        let modeTint = isSelfHostedServer ? SankaColors.ghostViolet : SankaColors.activityWalking
+        return VStack(spacing: 8) {
+            Canvas { ctx, size in
+                let unit = min(size.width, size.height) / 108.0
+                var g = ctx
+                g.scaleBy(x: unit, y: unit)
+                g.translateBy(x: 54, y: 54)
+                g.scaleBy(x: 1.24, y: 1.24)
+                g.translateBy(x: -54, y: -54)
+                g.draw(Image("SankaMark"), in: SankaSplashOverlay.markBounds)
+            }
+            .frame(width: 56, height: 56)
+            .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .stroke(SankaColors.borderSubtle, lineWidth: 1)
+            )
+            .accessibilityLabel("Sanka App Icon")
+
+            VStack(spacing: 2) {
+                Text("Sanka")
+                    .font(.sanka(17, weight: .bold))
+                    .foregroundStyle(SankaColors.ink)
+                Text("Version \(appVersion)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 5) {
+                Image(systemName: isSelfHostedServer ? "server.rack" : "icloud.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(modeTint)
+                Text(isSelfHostedServer ? "Self-hosted · \(serverHostLabel)" : "Sanka Cloud")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(modeTint)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(modeTint.opacity(0.10), in: Capsule())
+
+            HStack(spacing: 14) {
+                if let url = URL(string: vm.privacyURL) {
+                    Link("Privacy Policy", destination: url).font(.footnote)
+                }
+                if let url = URL(string: vm.termsURL) {
+                    Link("Terms", destination: url).font(.footnote)
+                }
+                if let url = URL(string: vm.supportURL) {
+                    Link("Support", destination: url).font(.footnote)
+                }
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 14)
+        .padding(.bottom, 22)
     }
 
     @ViewBuilder
