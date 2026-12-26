@@ -1,6 +1,7 @@
 import CoreLocation
 import CoreTelephony
 import MapLibre
+import SwiftUI
 import UIKit
 import XCTest
 @testable import Sanka
@@ -1246,28 +1247,89 @@ final class SankaTests: XCTestCase {
     }
 
     func testMemberSheetScrollAutoExpanderExpandsOnDownwardScrollWithoutFightingDragBack() {
-        var expander = MemberSheetScrollAutoExpander(threshold: 18)
+        var expander = MemberSheetScrollAutoExpander(expandThreshold: 14, collapseOverscrollThreshold: -48)
 
-        // Fresh open at .mid (offset 0): tiny movement does not expand; >= 18pt downward scroll expands.
-        XCTAssertFalse(expander.update(offset: 0, isExpanded: false, isDraggingSheet: false))
-        XCTAssertFalse(expander.update(offset: -12, isExpanded: false, isDraggingSheet: false))
-        XCTAssertTrue(expander.update(offset: -20, isExpanded: false, isDraggingSheet: false))
+        // Fresh open at .mid: fast single-callback scroll from 0 -> 24 expands immediately.
+        XCTAssertEqual(expander.update(oldScrollY: 0, newScrollY: 24, isExpanded: false, isDraggingSheet: false, isUserInteracting: true), .expand)
 
-        // While already expanded, never triggers again.
-        XCTAssertFalse(expander.update(offset: -200, isExpanded: true, isDraggingSheet: false))
-        XCTAssertFalse(expander.update(offset: -320, isExpanded: true, isDraggingSheet: false))
-
-        // User drags sheet back down to .mid while scrolled at -240: minor jitter must NOT re-expand.
-        XCTAssertFalse(expander.update(offset: -240, isExpanded: false, isDraggingSheet: true))
-        XCTAssertFalse(expander.update(offset: -240, isExpanded: false, isDraggingSheet: false))
-        XCTAssertFalse(expander.update(offset: -246, isExpanded: false, isDraggingSheet: false))
-        // Deliberately scrolling further down past threshold from -240 DOES expand again.
-        XCTAssertTrue(expander.update(offset: -260, isExpanded: false, isDraggingSheet: false))
-
-        // Overscroll bounce-back at the top (+25 -> 0) must NOT falsely expand.
+        // Gradual scroll from 0 -> 5 -> 10 -> 15 expands once crossing threshold.
         expander.reset()
-        XCTAssertFalse(expander.update(offset: 0, isExpanded: false, isDraggingSheet: false))
-        XCTAssertFalse(expander.update(offset: 25, isExpanded: false, isDraggingSheet: false))
-        XCTAssertFalse(expander.update(offset: 0, isExpanded: false, isDraggingSheet: false))
+        XCTAssertEqual(expander.update(oldScrollY: 0, newScrollY: 5, isExpanded: false, isDraggingSheet: false, isUserInteracting: true), .none)
+        XCTAssertEqual(expander.update(oldScrollY: 5, newScrollY: 10, isExpanded: false, isDraggingSheet: false, isUserInteracting: true), .none)
+        XCTAssertEqual(expander.update(oldScrollY: 10, newScrollY: 15, isExpanded: false, isDraggingSheet: false, isUserInteracting: true), .expand)
+
+        // While already expanded, scrolling further down never re-triggers expand; momentum overscroll at top does not collapse.
+        XCTAssertEqual(expander.update(oldScrollY: 15, newScrollY: 200, isExpanded: true, isDraggingSheet: false, isUserInteracting: true), .none)
+        XCTAssertEqual(expander.update(oldScrollY: -20, newScrollY: -60, isExpanded: true, isDraggingSheet: false, isUserInteracting: false), .none)
+
+        // Pulling down past the top while actively interacting collapses back to .mid.
+        XCTAssertEqual(expander.update(oldScrollY: -30, newScrollY: -52, isExpanded: true, isDraggingSheet: false, isUserInteracting: true), .collapseToMid)
+
+        // Bounce-back from -52 -> 0 after collapsing to .mid must NOT falsely re-expand.
+        expander.reset()
+        XCTAssertEqual(expander.update(oldScrollY: -52, newScrollY: -20, isExpanded: false, isDraggingSheet: false, isUserInteracting: false), .none)
+        XCTAssertEqual(expander.update(oldScrollY: -20, newScrollY: 0, isExpanded: false, isDraggingSheet: false, isUserInteracting: false), .none)
+
+        // User drags sheet back down to .mid while scrolled at 240: minor jitter does not re-expand, deliberate scroll down does.
+        XCTAssertEqual(expander.update(oldScrollY: 240, newScrollY: 240, isExpanded: false, isDraggingSheet: true, isUserInteracting: false), .none)
+        XCTAssertEqual(expander.update(oldScrollY: 240, newScrollY: 245, isExpanded: false, isDraggingSheet: false, isUserInteracting: false), .none)
+        XCTAssertEqual(expander.update(oldScrollY: 245, newScrollY: 256, isExpanded: false, isDraggingSheet: false, isUserInteracting: true), .expand)
+
+        // Programmatic scroll (allowExpand: false, e.g. replay activeSegment tracking) must not auto-expand.
+        expander.reset()
+        XCTAssertEqual(expander.update(oldScrollY: 0, newScrollY: 80, isExpanded: false, isDraggingSheet: false, isUserInteracting: false, allowExpand: false), .none)
+    }
+
+    @MainActor
+    func testMemberScrollAutoExpandModifierFiresOnRealScrollView() {
+        var expanded = false
+        let host = UIHostingController(rootView:
+            ScrollView {
+                VStack(spacing: 12) {
+                    ForEach(0..<30, id: \.self) { idx in
+                        Text("Journey \(idx)")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
+            }
+            .modifier(MemberScrollAutoExpandModifier(
+                isExpanded: false,
+                isDraggingSheet: false,
+                isReplayPlaying: false,
+                onExpand: { expanded = true },
+                onCollapseToMid: nil
+            ))
+            .frame(width: 360, height: 340)
+        )
+
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        } else {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        }
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+        func findScrollView(in view: UIView) -> UIScrollView? {
+            if let sv = view as? UIScrollView { return sv }
+            for sub in view.subviews {
+                if let found = findScrollView(in: sub) { return found }
+            }
+            return nil
+        }
+
+        let scrollView = findScrollView(in: host.view)
+        XCTAssertNotNil(scrollView, "SwiftUI ScrollView should expose a backing UIScrollView")
+        scrollView?.setContentOffset(CGPoint(x: 0, y: 48), animated: false)
+        scrollView?.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+        XCTAssertTrue(expanded, "Scrolling down inside MemberScrollAutoExpandModifier must trigger onExpand on iOS")
+        window.isHidden = true
     }
 }

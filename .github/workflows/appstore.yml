@@ -69,6 +69,7 @@ jobs:
           INPUT_BUNDLE_ID: ${{ inputs.bundle_id }}
           SECRET_BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
           SECRET_GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+          IOS_BUILD_NUMBER_SUFFIX: ${{ github.run_number }}
         run: |
           chmod +x ios/sync-version.sh
           ./ios/sync-version.sh

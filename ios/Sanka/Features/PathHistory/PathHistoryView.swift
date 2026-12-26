@@ -1,46 +1,198 @@
 import SwiftUI
+import UIKit
 
-/// Tracks scroll offset inside a member sheet so scrolling down through details or journeys
-/// smoothly expands the sheet to full height without fighting manual drags back down.
+enum MemberSheetScrollAction: Equatable {
+    case none
+    case expand
+    case collapseToMid
+}
+
+/// Tracks positive-downward scroll offset (`contentOffset.y + contentInsets.top`) inside a member
+/// sheet so scrolling down through details or journeys expands the sheet to full height without
+/// fighting manual drags back down, and pulling down past the top collapses back to half height.
 struct MemberSheetScrollAutoExpander {
-    private(set) var anchorOffset: CGFloat?
-    let threshold: CGFloat
+    private(set) var anchorScrollY: CGFloat?
+    let expandThreshold: CGFloat
+    let collapseOverscrollThreshold: CGFloat
 
-    init(threshold: CGFloat = 18) {
-        self.threshold = threshold
+    init(expandThreshold: CGFloat = 14, collapseOverscrollThreshold: CGFloat = -48) {
+        self.expandThreshold = expandThreshold
+        self.collapseOverscrollThreshold = collapseOverscrollThreshold
     }
 
     mutating func reset() {
-        anchorOffset = nil
+        anchorScrollY = nil
     }
 
-    /// Pass the content's `minY` inside the ScrollView's coordinate space (`0` at top, negative when scrolled down).
-    /// Returns `true` when the sheet should auto-expand to `.full`.
-    mutating func update(offset: CGFloat, isExpanded: Bool, isDraggingSheet: Bool) -> Bool {
-        if isExpanded || isDraggingSheet {
-            anchorOffset = nil
-            return false
+    mutating func update(
+        oldScrollY: CGFloat,
+        newScrollY: CGFloat,
+        isExpanded: Bool,
+        isDraggingSheet: Bool,
+        isUserInteracting: Bool,
+        allowExpand: Bool = true
+    ) -> MemberSheetScrollAction {
+        if isDraggingSheet {
+            anchorScrollY = nil
+            return .none
         }
-        guard let anchor = anchorOffset else {
-            anchorOffset = offset
-            return false
+        if isExpanded {
+            anchorScrollY = nil
+            if isUserInteracting && newScrollY <= collapseOverscrollThreshold && newScrollY < oldScrollY {
+                return .collapseToMid
+            }
+            return .none
         }
-        if offset > anchor {
-            anchorOffset = offset
-            return false
+        guard allowExpand else {
+            anchorScrollY = newScrollY
+            return .none
         }
-        if anchor - offset >= threshold && offset < -10 {
-            anchorOffset = nil
-            return true
+        let anchor = anchorScrollY ?? oldScrollY
+        if newScrollY < anchor {
+            anchorScrollY = newScrollY
+            return .none
         }
-        return false
+        anchorScrollY = anchor
+        if newScrollY - anchor >= expandThreshold && newScrollY > 6 {
+            anchorScrollY = nil
+            return .expand
+        }
+        return .none
     }
 }
 
-private struct MemberScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+/// Observes a SwiftUI ScrollView's vertical scroll offset reliably across iOS 17 and iOS 18+/26+:
+/// uses native `onScrollGeometryChange` + `onScrollPhaseChange` on iOS 18+ and a `UIScrollView`
+/// KVO observer on iOS 17.
+struct MemberScrollAutoExpandModifier: ViewModifier {
+    let isExpanded: Bool
+    let isDraggingSheet: Bool
+    let isReplayPlaying: Bool
+    let onExpand: (() -> Void)?
+    let onCollapseToMid: (() -> Void)?
+
+    @State private var expander = MemberSheetScrollAutoExpander()
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .scrollBounceBehavior(.always)
+                .modifier(MemberScrollObserver18(
+                    isExpanded: isExpanded,
+                    isDraggingSheet: isDraggingSheet,
+                    isReplayPlaying: isReplayPlaying,
+                    expander: $expander,
+                    onExpand: onExpand,
+                    onCollapseToMid: onCollapseToMid
+                ))
+        } else {
+            content
+                .scrollBounceBehavior(.always)
+                .onChange(of: isExpanded) { _, _ in expander.reset() }
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct MemberScrollObserver18: ViewModifier {
+    let isExpanded: Bool
+    let isDraggingSheet: Bool
+    let isReplayPlaying: Bool
+    @Binding var expander: MemberSheetScrollAutoExpander
+    let onExpand: (() -> Void)?
+    let onCollapseToMid: (() -> Void)?
+
+    @State private var scrollPhase: ScrollPhase = .idle
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollPhaseChange { _, newPhase in
+                scrollPhase = newPhase
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { oldY, newY in
+                let userScrolling = scrollPhase == .interacting || scrollPhase == .decelerating || scrollPhase == .tracking
+                let allowExpand = scrollPhase != .animating && (!isReplayPlaying || userScrolling)
+                switch expander.update(
+                    oldScrollY: oldY,
+                    newScrollY: newY,
+                    isExpanded: isExpanded,
+                    isDraggingSheet: isDraggingSheet,
+                    isUserInteracting: scrollPhase == .interacting,
+                    allowExpand: allowExpand
+                ) {
+                case .expand:
+                    onExpand?()
+                case .collapseToMid:
+                    onCollapseToMid?()
+                case .none:
+                    break
+                }
+            }
+            .onChange(of: isExpanded) { _, _ in
+                expander.reset()
+            }
+    }
+}
+
+/// iOS 17 fallback placed inside ScrollView content to observe the backing `UIScrollView.contentOffset`.
+struct LegacyScrollOffsetObserver: UIViewRepresentable {
+    let onOffsetChange: (_ oldY: CGFloat, _ newY: CGFloat, _ isDragging: Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onOffsetChange: onOffsetChange) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onOffsetChange = onOffsetChange
+        DispatchQueue.main.async {
+            context.coordinator.attachIfNeeded(from: uiView)
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        var onOffsetChange: (_ oldY: CGFloat, _ newY: CGFloat, _ isDragging: Bool) -> Void
+        private var observation: NSKeyValueObservation?
+        private weak var observedScrollView: UIScrollView?
+        private var lastY: CGFloat = 0
+
+        init(onOffsetChange: @escaping (_ oldY: CGFloat, _ newY: CGFloat, _ isDragging: Bool) -> Void) {
+            self.onOffsetChange = onOffsetChange
+        }
+
+        func attachIfNeeded(from view: UIView) {
+            var cursor: UIView? = view.superview
+            while let candidate = cursor {
+                if let scrollView = candidate as? UIScrollView {
+                    if observedScrollView !== scrollView {
+                        observation?.invalidate()
+                        observedScrollView = scrollView
+                        lastY = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+                        observation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self, weak scrollView] _, _ in
+                            Task { @MainActor [weak self, weak scrollView] in
+                                guard let self, let scrollView else { return }
+                                let newY = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+                                let oldY = self.lastY
+                                guard abs(newY - oldY) > 0.5 else { return }
+                                self.lastY = newY
+                                let dragging = scrollView.isDragging || scrollView.isTracking
+                                self.onOffsetChange(oldY, newY, dragging)
+                            }
+                        }
+                    }
+                    return
+                }
+                cursor = candidate.superview
+            }
+        }
     }
 }
 
@@ -53,11 +205,12 @@ struct MemberPageView: View {
     var isSheetExpanded: Bool = true
     var isDraggingSheet: Bool = false
     var onScrollExpand: (() -> Void)? = nil
+    var onScrollCollapseToMid: (() -> Void)? = nil
     var onHeaderDragChanged: ((DragGesture.Value) -> Void)? = nil
     var onHeaderDragEnded: ((DragGesture.Value) -> Void)? = nil
 
     @State private var showDirections = false
-    @State private var scrollExpander = MemberSheetScrollAutoExpander()
+    @State private var legacyExpander = MemberSheetScrollAutoExpander()
     @Environment(\.openURL) private var openURL
 
     private var journey: TimelineEntryDto? { vm.selectedJourney }
@@ -89,21 +242,36 @@ struct MemberPageView: View {
                         }
                     }
                     .padding(.bottom, 16)
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear.preference(
-                                key: MemberScrollOffsetKey.self,
-                                value: geo.frame(in: .named("memberPageScroll")).minY
-                            )
+                    .background {
+                        if #unavailable(iOS 18.0) {
+                            LegacyScrollOffsetObserver { oldY, newY, isDragging in
+                                let allowExpand = !vm.replay.playing || isDragging
+                                switch legacyExpander.update(
+                                    oldScrollY: oldY,
+                                    newScrollY: newY,
+                                    isExpanded: isSheetExpanded,
+                                    isDraggingSheet: isDraggingSheet,
+                                    isUserInteracting: isDragging,
+                                    allowExpand: allowExpand
+                                ) {
+                                case .expand:
+                                    onScrollExpand?()
+                                case .collapseToMid:
+                                    onScrollCollapseToMid?()
+                                case .none:
+                                    break
+                                }
+                            }
                         }
-                    )
-                }
-                .coordinateSpace(name: "memberPageScroll")
-                .onPreferenceChange(MemberScrollOffsetKey.self) { offset in
-                    if scrollExpander.update(offset: offset, isExpanded: isSheetExpanded, isDraggingSheet: isDraggingSheet) {
-                        onScrollExpand?()
                     }
                 }
+                .modifier(MemberScrollAutoExpandModifier(
+                    isExpanded: isSheetExpanded,
+                    isDraggingSheet: isDraggingSheet,
+                    isReplayPlaying: vm.replay.playing,
+                    onExpand: onScrollExpand,
+                    onCollapseToMid: onScrollCollapseToMid
+                ))
                 // A fresh scroll position per mode: picking a journey far down the list used to
                 // leave the view scrolled past its now single card, so it looked empty.
                 .id(journey.map { "journey-\($0.startedAt)" } ?? "page-\(member.userId)")
@@ -112,9 +280,9 @@ struct MemberPageView: View {
         .padding(.horizontal, 14)
         .padding(.top, 2)
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.selectedJourneyId)
-        .onChange(of: member.userId) { _, _ in scrollExpander.reset() }
-        .onChange(of: vm.selectedJourneyId) { _, _ in scrollExpander.reset() }
-        .onChange(of: isSheetExpanded) { _, _ in scrollExpander.reset() }
+        .onChange(of: member.userId) { _, _ in legacyExpander.reset() }
+        .onChange(of: vm.selectedJourneyId) { _, _ in legacyExpander.reset() }
+        .onChange(of: isSheetExpanded) { _, _ in legacyExpander.reset() }
         // Travel time follows both of you (about every 100 m moved).
         .task(id: etaKey) {
             if !isSelf { vm.refreshMemberEta(member) }

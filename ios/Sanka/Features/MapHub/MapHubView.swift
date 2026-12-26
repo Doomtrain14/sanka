@@ -233,11 +233,19 @@ struct MapHubView: View {
                         member: vm.displayMembers.first { $0.userId == member.userId } ?? member,
                         vm: vm,
                         isSheetExpanded: detent == .full,
-                        isDraggingSheet: dragIsVertical == true || dragTranslation != 0,
+                        isDraggingSheet: abs(dragTranslation) > 1,
                         onScrollExpand: {
                             guard detent != .full else { return }
                             withAnimation(sheetSpring) {
                                 detent = .full
+                                dragTranslation = 0
+                            }
+                            SankaHaptics.tick()
+                        },
+                        onScrollCollapseToMid: {
+                            guard detent == .full else { return }
+                            withAnimation(sheetSpring) {
+                                detent = .mid
                                 dragTranslation = 0
                             }
                             SankaHaptics.tick()
