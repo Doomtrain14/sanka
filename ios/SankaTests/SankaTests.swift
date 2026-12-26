@@ -1283,6 +1283,11 @@ final class SankaTests: XCTestCase {
     @MainActor
     func testMemberScrollAutoExpandModifierFiresOnRealScrollView() {
         var expanded = false
+        let bridge = MemberSheetBridge()
+        bridge.isExpanded = false
+        bridge.isDraggingSheet = false
+        bridge.onExpand = { expanded = true }
+
         let host = UIHostingController(rootView:
             ScrollView {
                 VStack(spacing: 12) {
@@ -1293,11 +1298,8 @@ final class SankaTests: XCTestCase {
                 }
             }
             .modifier(MemberScrollAutoExpandModifier(
-                isExpanded: false,
-                isDraggingSheet: false,
-                isReplayPlaying: false,
-                onExpand: { expanded = true },
-                onCollapseToMid: nil
+                sheetBridge: bridge,
+                isReplayPlaying: false
             ))
             .frame(width: 360, height: 340)
         )

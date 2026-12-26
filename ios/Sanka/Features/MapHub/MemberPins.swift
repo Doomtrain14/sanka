@@ -200,7 +200,14 @@ final class MemberPinsController: NSObject {
     }
 
     /// Panning keeps everyone's relative screen positions, so only zooming or rotating regroups.
+    /// Throttled in flight so camera fly-to animations don't re-cluster on every 120Hz frame.
     func cameraChanged(mapView: MLNMapView, style: MLNStyle) {
+        guard abs(mapView.zoomLevel - lastZoom) > 0.18 || abs(mapView.direction - lastDirection) > 2.0 else { return }
+        _ = refresh(mapView: mapView, style: style, dataChanged: false)
+    }
+
+    /// Runs an exact clustering pass once the camera finishes moving.
+    func cameraSettled(mapView: MLNMapView, style: MLNStyle) {
         guard abs(mapView.zoomLevel - lastZoom) > 0.005 || abs(mapView.direction - lastDirection) > 0.5 else { return }
         _ = refresh(mapView: mapView, style: style, dataChanged: false)
     }

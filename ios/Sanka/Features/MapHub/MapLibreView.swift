@@ -819,14 +819,22 @@ struct MapLibreView: UIViewRepresentable {
 
     /// Walk / run / drive paths + stops. With `highlightedSegments` set, only those are drawn (glowing).
     private func applyPaths(to style: MLNStyle, coordinator: Coordinator) {
-        // Rounded corners are worked out once per history; picking a journey only regroups them.
+        if let highlighted = highlightedSegments, highlighted.isEmpty {
+            // Opening a member's overview draws no routes until a journey is picked — skip smoothing 30 days of GPS points.
+            (style.source(withIdentifier: "sanka-dim-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: [])
+            (style.source(withIdentifier: "sanka-glow-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: [])
+            (style.source(withIdentifier: "sanka-walk-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: [])
+            (style.source(withIdentifier: "sanka-drive-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: [])
+            (style.source(withIdentifier: "sanka-other-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: [])
+            (style.source(withIdentifier: "sanka-stops-src") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: [])
+            return
+        }
+
+        // Smooth each visible segment lazily once per history instead of eagerly smoothing every segment in 30 days.
         let linesKey = Self.historySignature(historySegments, highlighted: nil)
         if coordinator.smoothedKey != linesKey {
             coordinator.smoothedKey = linesKey
-            coordinator.smoothedLines = historySegments.map { seg in
-                seg.isStop || seg.points.count < 2 ? nil
-                    : PathSmoothing.smooth(seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) })
-            }
+            coordinator.smoothedLines.removeAll(keepingCapacity: true)
         }
         var walkLines: [MLNPolylineFeature] = []
         var driveLines: [MLNPolylineFeature] = []
@@ -842,7 +850,14 @@ struct MapLibreView: UIViewRepresentable {
                 stopPts.append(pt)
                 continue
             }
-            guard var coords = coordinator.smoothedLines.indices.contains(i) ? coordinator.smoothedLines[i] : nil else { continue }
+            guard seg.points.count >= 2 else { continue }
+            var coords: [CLLocationCoordinate2D]
+            if let cached = coordinator.smoothedLines[i] {
+                coords = cached
+            } else {
+                coords = PathSmoothing.smooth(seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) })
+                coordinator.smoothedLines[i] = coords
+            }
             if highlightedSegments != nil {
                 glowLines.append(MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count)))
             }
@@ -903,6 +918,7 @@ struct MapLibreView: UIViewRepresentable {
     }
 
     private static func historySignature(_ segments: [ActivitySegmentDto], highlighted: Set<Int>?) -> Int {
+        if let highlighted, highlighted.isEmpty { return 0 }
         var h = Hasher()
         h.combine(segments.count)
         for s in segments {
@@ -961,7 +977,7 @@ struct MapLibreView: UIViewRepresentable {
         var bubbleSignature: Int?
         var historySignature: Int?
         var smoothedKey: Int?
-        var smoothedLines: [[CLLocationCoordinate2D]?] = []
+        var smoothedLines: [Int: [CLLocationCoordinate2D]] = [:]
         var drawnDraft: BubbleDraft?
         var draftDrawn = false
         var layersInstalled = false
@@ -1282,7 +1298,7 @@ struct MapLibreView: UIViewRepresentable {
         func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
             let c = mapView.centerCoordinate
             onCameraIdleCenter?(c.latitude, c.longitude)
-            if styleLoaded, let style = mapView.style { pins.cameraChanged(mapView: mapView, style: style) }
+            if styleLoaded, let style = mapView.style { pins.cameraSettled(mapView: mapView, style: style) }
             placeReplayMarker(mapView)
             viewport?.changed()
             onUserMoving?(false)

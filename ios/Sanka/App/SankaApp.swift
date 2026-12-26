@@ -190,7 +190,7 @@ struct SankaRootShell: View {
                     }
                 }
                 .tint(accent)
-                .sankaTabBarMinimizeOnScroll()
+                .sankaTabBarMinimizeOnScroll(enabled: vm.activeTab != .map)
             }
 
             // Errors stay visible until dismissed or resolved and are announced by VoiceOver;

@@ -11,6 +11,7 @@ struct MapHubView: View {
     @State private var detent: SheetDetent = .peek
     @State private var dragTranslation: CGFloat = 0
     @State private var dragIsVertical: Bool?
+    @State private var sheetBridge = MemberSheetBridge()
     /// A replay is playing: the sheet shrinks to a compact player so the map gets the screen.
     @State private var replayFocus = false
     @State private var openingMessage = false
@@ -54,13 +55,11 @@ struct MapHubView: View {
             }
         }
         .onChange(of: vm.historyMember?.userId) { _, newValue in
+            let target: SheetDetent = newValue != nil ? .mid : .peek
+            guard detent != target || replayFocus || dragTranslation != 0 else { return }
             withAnimation(sheetSpring) {
                 replayFocus = false
-                if newValue != nil {
-                    detent = .mid
-                } else {
-                    detent = .peek
-                }
+                detent = target
                 dragTranslation = 0
             }
         }
@@ -213,7 +212,29 @@ struct MapHubView: View {
     }
 
     private func peopleSheet(expanded: Bool, hts: SheetHeights, listBottomInset: CGFloat) -> some View {
-        VStack(spacing: 0) {
+        // Keep the non-observed sheet bridge in sync without changing any MemberPageView stored properties.
+        sheetBridge.isExpanded = detent == .full
+        sheetBridge.isDraggingSheet = abs(dragTranslation) > 1
+        sheetBridge.onExpand = {
+            guard detent != .full else { return }
+            withAnimation(sheetSpring) {
+                detent = .full
+                dragTranslation = 0
+            }
+            SankaHaptics.tick()
+        }
+        sheetBridge.onCollapseToMid = {
+            guard detent == .full else { return }
+            withAnimation(sheetSpring) {
+                detent = .mid
+                dragTranslation = 0
+            }
+            SankaHaptics.tick()
+        }
+        sheetBridge.onHeaderDragChanged = { value in handleSheetDragChanged(value) }
+        sheetBridge.onHeaderDragEnded = { value in handleSheetDragEnded(value, hts: hts) }
+
+        return VStack(spacing: 0) {
             VStack(spacing: 0) {
                 sheetHandle(hts: hts)
                 if vm.historyMember == nil {
@@ -242,28 +263,9 @@ struct MapHubView: View {
                     MemberPageView(
                         member: vm.displayMembers.first { $0.userId == member.userId } ?? member,
                         vm: vm,
-                        isSheetExpanded: detent == .full,
-                        isDraggingSheet: abs(dragTranslation) > 1,
-                        onScrollExpand: {
-                            guard detent != .full else { return }
-                            withAnimation(sheetSpring) {
-                                detent = .full
-                                dragTranslation = 0
-                            }
-                            SankaHaptics.tick()
-                        },
-                        onScrollCollapseToMid: {
-                            guard detent == .full else { return }
-                            withAnimation(sheetSpring) {
-                                detent = .mid
-                                dragTranslation = 0
-                            }
-                            SankaHaptics.tick()
-                        },
-                        onHeaderDragChanged: { value in handleSheetDragChanged(value) },
-                        onHeaderDragEnded: { value in handleSheetDragEnded(value, hts: hts) }
+                        sheetBridge: sheetBridge
                     )
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(.opacity)
                 }
             } else if expanded && !vm.groups.isEmpty {
                 memberList(bottomInset: listBottomInset)
@@ -343,10 +345,16 @@ struct MapHubView: View {
     /// Tapping someone (avatar, pin or edge chip) opens their page and takes the map to them.
     private func focus(_ member: GroupMemberLiveDto) {
         SankaHaptics.tap()
+        if member.location != nil {
+            vm.focusOnMember(member)
+        }
         withAnimation(sheetSpring) {
+            replayFocus = false
+            detent = .mid
+            dragTranslation = 0
             vm.historyMember = member
         }
-        Task { await vm.openMemberHistory(member) }
+        Task { await vm.openMemberHistory(member, moveCamera: false) }
     }
 
     // MARK: - Tablet

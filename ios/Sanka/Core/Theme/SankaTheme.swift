@@ -38,9 +38,13 @@ let SANKA_ACCENT_PRESETS: [SankaAccentPreset] = [
 ]
 
 enum SankaHaptics {
-    @MainActor static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-    @MainActor static func medium() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-    @MainActor static func tick() { UISelectionFeedbackGenerator().selectionChanged() }
+    @MainActor private static let lightImpact = UIImpactFeedbackGenerator(style: .light)
+    @MainActor private static let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
+    @MainActor private static let selectionFeedback = UISelectionFeedbackGenerator()
+
+    @MainActor static func tap() { lightImpact.impactOccurred() }
+    @MainActor static func medium() { mediumImpact.impactOccurred() }
+    @MainActor static func tick() { selectionFeedback.selectionChanged() }
 }
 
 extension Font {
@@ -671,6 +675,12 @@ enum SankaFormatting {
         return "Sanka \(badge)"
     }
 
+    private static let isoLock = NSLock()
+    private static let isoCache: NSCache<NSString, NSDate> = {
+        let c = NSCache<NSString, NSDate>()
+        c.countLimit = 4096
+        return c
+    }()
     private static let isoFractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -685,7 +695,17 @@ enum SankaFormatting {
 
     static func parseISO(_ iso: String?) -> Date? {
         guard let iso, !iso.isEmpty else { return nil }
-        return isoFractional.date(from: iso) ?? isoPlain.date(from: iso)
+        let key = iso as NSString
+        if let cached = isoCache.object(forKey: key) {
+            return cached as Date
+        }
+        isoLock.lock()
+        let parsed = isoFractional.date(from: iso) ?? isoPlain.date(from: iso)
+        isoLock.unlock()
+        if let parsed {
+            isoCache.setObject(parsed as NSDate, forKey: key)
+        }
+        return parsed
     }
 
     static func shortTimeString(_ iso: String?) -> String {
@@ -862,11 +882,16 @@ extension View {
         }
     }
 
-    /// Reddit-style floating tab bar: minimizes while scrolling down, restores on scroll up (iOS 26+).
+    /// Reddit-style floating tab bar: minimizes while scrolling down on list tabs (disabled on the
+    /// Map tab so scrolling inside the member sheet never resizes GeometryReader mid-animation).
     @ViewBuilder
-    func sankaTabBarMinimizeOnScroll() -> some View {
+    func sankaTabBarMinimizeOnScroll(enabled: Bool = true) -> some View {
         if #available(iOS 26.0, *) {
-            self.tabBarMinimizeBehavior(.onScrollDown)
+            if enabled {
+                self.tabBarMinimizeBehavior(.onScrollDown)
+            } else {
+                self.tabBarMinimizeBehavior(.never)
+            }
         } else {
             self
         }

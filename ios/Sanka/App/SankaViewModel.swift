@@ -1672,29 +1672,37 @@ final class SankaViewModel: ObservableObject {
     }
     private var historyCache: [String: CachedHistory] = [:]
 
-    private static var historyDiskDir: URL? {
+    private nonisolated static var historyDiskDir: URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let dir = caches.appendingPathComponent("sanka_history", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    private func loadDiskHistory(userId: String) -> MemberHistoryResponse? {
+    private nonisolated static func loadDiskHistorySync(userId: String) -> MemberHistoryResponse? {
         guard let file = Self.historyDiskDir?.appendingPathComponent("\(userId).json"),
               let data = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(MemberHistoryResponse.self, from: data)
     }
 
+    private func loadDiskHistoryAsync(userId: String) async -> MemberHistoryResponse? {
+        await Task.detached(priority: .userInitiated) {
+            Self.loadDiskHistorySync(userId: userId)
+        }.value
+    }
+
     private func saveDiskHistory(_ hist: MemberHistoryResponse, userId: String) {
-        guard let file = Self.historyDiskDir?.appendingPathComponent("\(userId).json"),
-              let data = try? JSONEncoder().encode(hist) else { return }
-        try? data.write(to: file, options: .atomic)
+        guard let file = Self.historyDiskDir?.appendingPathComponent("\(userId).json") else { return }
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(hist) else { return }
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     /// Opens a member's page: the map goes to them, and everything the server keeps for them (the
     /// retention period its admin set) loads as journeys. A history seen in the last few minutes
     /// (or cached on disk from a prior session) shows right away and is refreshed behind it.
-    func openMemberHistory(_ member: GroupMemberLiveDto) async {
+    func openMemberHistory(_ member: GroupMemberLiveDto, moveCamera: Bool = true) async {
         guard let gid = selectedGroupId else { return }
         if member.sharingVisible, member.userId != currentUser?.id {
             Task { await loadGroupLive(gid, trigger: .member(member.userId)) }
@@ -1703,17 +1711,16 @@ final class SankaViewModel: ObservableObject {
         journeyPlacesTask?.cancel()
         journeyPlaces = []
         let cached = historyCache[member.userId].flatMap { $0.groupId == gid && Date().timeIntervalSince($0.at) < 600 ? $0 : nil }
-        let diskCached = cached == nil ? loadDiskHistory(userId: member.userId) : nil
-        historyMember = member
-        historyResponse = cached?.history ?? diskCached
-        historyError = nil
-        selectedJourneyId = nil
-        encounters = nil
-        if memberEta?.userId != member.userId { memberEta = nil }
-        replay.load(nil)
-        centeredOnMe = false
-        centerOnNextFix = false
-        if let loc = member.location {
+        if historyMember?.userId != member.userId { historyMember = member }
+        historyResponse = cached?.history
+        if historyError != nil { historyError = nil }
+        if selectedJourneyId != nil { selectedJourneyId = nil }
+        if encounters != nil { encounters = nil }
+        if memberEta?.userId != member.userId && memberEta != nil { memberEta = nil }
+        if replay.track != nil { replay.load(nil) }
+        if centeredOnMe { centeredOnMe = false }
+        if centerOnNextFix { centerOnNextFix = false }
+        if moveCamera, let loc = member.location {
             cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.5)
         }
         guard member.sharingVisible else {
@@ -1721,6 +1728,13 @@ final class SankaViewModel: ObservableObject {
             let first = member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName
             historyError = "\(first) has paused sharing, so their journeys are hidden."
             return
+        }
+        if cached == nil {
+            if let diskCached = await loadDiskHistoryAsync(userId: member.userId),
+               historyMember?.userId == member.userId,
+               historyResponse == nil {
+                historyResponse = diskCached
+            }
         }
         if member.userId != currentUser?.id { loadEncounters(groupId: gid, memberId: member.userId) }
         if let cached, Date().timeIntervalSince(cached.at) < 30 { return }

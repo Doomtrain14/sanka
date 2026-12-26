@@ -43,26 +43,71 @@ struct JourneyPathPreview: View {
         }
     }
 
+    /// Caches downsampled + smoothed 68×68pt thumbnail geometry so SwiftUI body re-evaluations
+    /// never re-run Chaikin smoothing on thousands of GPS points on the main thread.
+    private final class CachedGeometry {
+        let parts: [([(Double, Double)], Color)]
+        let allPoints: [(Double, Double)]
+        init(parts: [([(Double, Double)], Color)]) {
+            self.parts = parts
+            self.allPoints = parts.flatMap(\.0)
+        }
+    }
+
+    private static let geometryCache: NSCache<NSString, CachedGeometry> = {
+        let c = NSCache<NSString, CachedGeometry>()
+        c.countLimit = 256
+        return c
+    }()
+
+    private static func downsample(_ points: [PathCoordinateDto], maxCount: Int = 48) -> [CLLocationCoordinate2D] {
+        guard points.count > maxCount, maxCount >= 2 else {
+            return points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        }
+        var out: [CLLocationCoordinate2D] = []
+        out.reserveCapacity(maxCount)
+        let lastIdx = points.count - 1
+        let step = Double(lastIdx) / Double(maxCount - 1)
+        for i in 0..<maxCount {
+            let p = points[min(lastIdx, Int((Double(i) * step).rounded()))]
+            out.append(CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude))
+        }
+        return out
+    }
+
+    private static func cachedGeometry(for segments: [ActivitySegmentDto]) -> CachedGeometry {
+        let key = "\(segments.first?.startedAt ?? "")|\(segments.last?.endedAt ?? "")|\(segments.count)" as NSString
+        if let hit = geometryCache.object(forKey: key) {
+            return hit
+        }
+        let parts: [([(Double, Double)], Color)] = segments.filter { !$0.isStop && $0.points.count >= 2 }.map { seg in
+            let reduced = downsample(seg.points)
+            let smoothed = PathSmoothing.smooth(reduced, rounds: 1).map { ($0.latitude, $0.longitude) }
+            return (smoothed, SankaColors.activityColor(seg.activityType))
+        }
+        let entry = CachedGeometry(parts: parts)
+        geometryCache.setObject(entry, forKey: key)
+        return entry
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @State private var map: UIImage?
 
     var body: some View {
-        let parts = segments.filter { !$0.isStop && $0.points.count >= 2 }.map { seg in
-            (PathSmoothing.smooth(seg.points.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) })
-                .map { ($0.latitude, $0.longitude) },
-             SankaColors.activityColor(seg.activityType))
-        }
+        let geom = Self.cachedGeometry(for: segments)
+        let parts = geom.parts
         GeometryReader { geo in
             let size = geo.size
             let dark = colorScheme == .dark
-            let camera = JourneyMapSnapshots.camera(fitting: parts.flatMap(\.0), size: size, padding: 10)
+            let camera = JourneyMapSnapshots.camera(fitting: geom.allPoints, size: size, padding: 10)
             let key = "\(segments.first?.startedAt ?? "")|\(segments.last?.endedAt ?? "")|\(segments.count)|\(Int(size.width))x\(Int(size.height))|\(dark)"
+            let displayMap = map ?? JourneyMapSnapshots.shared.cached(key)
             ZStack {
-                if let map {
-                    Image(uiImage: map).resizable()
+                if let displayMap {
+                    Image(uiImage: displayMap).resizable()
                 }
                 Canvas { ctx, size in
-                    let fitted = map != nil && camera != nil
+                    let fitted = displayMap != nil && camera != nil
                         ? parts.map { JourneyMapSnapshots.project($0.0, camera: camera!, size: size) }
                         : Self.fit(parts.map(\.0), in: size, padding: 8)
                     guard let start = fitted.first?.first, let end = fitted.last?.last else { return }
@@ -88,8 +133,15 @@ struct JourneyPathPreview: View {
                 }
             }
             .task(id: key) {
-                map = JourneyMapSnapshots.shared.cached(key)
-                guard map == nil, let camera, size.width >= 1, size.height >= 1 else { return }
+                if let hit = JourneyMapSnapshots.shared.cached(key) {
+                    if map !== hit { map = hit }
+                    return
+                }
+                guard let camera, size.width >= 1, size.height >= 1 else { return }
+                // Let the map camera fly-to and sheet spring finish before spinning up an offscreen
+                // MLNMapSnapshotter Metal context; SwiftUI cancels this automatically if scrolled past.
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard !Task.isCancelled else { return }
                 map = await JourneyMapSnapshots.shared.render(key: key, camera: camera, size: size, dark: dark)
             }
         }

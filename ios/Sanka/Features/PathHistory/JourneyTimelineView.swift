@@ -191,34 +191,62 @@ struct JourneyTimelineView: View {
         return Self.dayFormatter.string(from: date)
     }
 
-    private var rows: [Row] {
-        if let sel = selectedJourneyId, let i = timeline.firstIndex(where: { $0.isJourney && $0.startedAt == sel }) {
-            return [Row(id: timeline[i].id, index: i)]
+    private final class CachedRows {
+        let rows: [Row]
+        let defaultOpen: Set<Int>
+        init(rows: [Row], defaultOpen: Set<Int>) {
+            self.rows = rows
+            self.defaultOpen = defaultOpen
         }
+    }
+
+    private static let rowsCache: NSCache<NSString, CachedRows> = {
+        let c = NSCache<NSString, CachedRows>()
+        c.countLimit = 64
+        return c
+    }()
+
+    private func cachedLayout() -> CachedRows {
         let cal = Calendar.current
-        let days = timeline.compactMap { SankaFormatting.parseISO($0.endedAt).map { cal.startOfDay(for: $0) } }
-        let multiDay = Set(days).count > 1 || days.first.map { !cal.isDateInToday($0) } == true
-        var out: [Row] = []
-        var lastDay: Date?
-        for i in timeline.indices.reversed() {
-            let e = timeline[i]
-            if multiDay, let end = SankaFormatting.parseISO(e.endedAt) {
-                let day = cal.startOfDay(for: end)
-                if day != lastDay {
-                    out.append(Row(id: "day-\(day.timeIntervalSince1970)", dayTitle: dayTitle(day)))
-                    lastDay = day
-                }
-            }
-            out.append(Row(id: e.id, index: i))
+        let todayKey = Int(cal.startOfDay(for: Date()).timeIntervalSince1970)
+        let cacheKey = "\(history.userId)|\(timeline.count)|\(timeline.first?.startedAt ?? "")|\(timeline.last?.endedAt ?? "")|\(selectedJourneyId ?? "")|\(todayKey)" as NSString
+        if let hit = Self.rowsCache.object(forKey: cacheKey) {
+            return hit
         }
-        return out
+        let defaultOpen = Set(timeline.indices.reversed().filter { timeline[$0].isJourney }.prefix(2))
+        let builtRows: [Row]
+        if let sel = selectedJourneyId, let i = timeline.firstIndex(where: { $0.isJourney && $0.startedAt == sel }) {
+            builtRows = [Row(id: timeline[i].id, index: i)]
+        } else {
+            let days = timeline.compactMap { SankaFormatting.parseISO($0.endedAt).map { cal.startOfDay(for: $0) } }
+            let multiDay = Set(days).count > 1 || days.first.map { !cal.isDateInToday($0) } == true
+            var out: [Row] = []
+            out.reserveCapacity(timeline.count + 8)
+            var lastDay: Date?
+            for i in timeline.indices.reversed() {
+                let e = timeline[i]
+                if multiDay, let end = SankaFormatting.parseISO(e.endedAt) {
+                    let day = cal.startOfDay(for: end)
+                    if day != lastDay {
+                        out.append(Row(id: "day-\(day.timeIntervalSince1970)", dayTitle: dayTitle(day)))
+                        lastDay = day
+                    }
+                }
+                out.append(Row(id: e.id, index: i))
+            }
+            builtRows = out
+        }
+        let result = CachedRows(rows: builtRows, defaultOpen: defaultOpen)
+        Self.rowsCache.setObject(result, forKey: cacheKey)
+        return result
     }
 
     var body: some View {
         // The two most recent journeys start open; the rest open on tap.
-        let defaultOpen = Set(timeline.indices.reversed().filter { timeline[$0].isJourney }.prefix(2))
+        let layout = cachedLayout()
+        let defaultOpen = layout.defaultOpen
         LazyVStack(spacing: 7) {
-            ForEach(rows) { row in
+            ForEach(layout.rows) { row in
                 if let title = row.dayTitle {
                     Text(title)
                         .font(.sanka(12.5, weight: .semibold))

@@ -61,49 +61,76 @@ struct MemberSheetScrollAutoExpander {
     }
 }
 
+/// Non-observed reference bridge between MapHubView's draggable sheet and MemberPageView so
+/// changing `detent` or `dragTranslation` never forces SwiftUI to re-evaluate MemberPageView.body.
+@MainActor
+final class MemberSheetBridge {
+    var isExpanded: Bool = true
+    var isDraggingSheet: Bool = false
+    var onExpand: (() -> Void)?
+    var onCollapseToMid: (() -> Void)?
+    var onHeaderDragChanged: ((DragGesture.Value) -> Void)?
+    var onHeaderDragEnded: ((DragGesture.Value) -> Void)?
+
+    nonisolated init() {}
+}
+
 /// Observes a SwiftUI ScrollView's vertical scroll offset reliably across iOS 17 and iOS 18+/26+:
 /// uses native `onScrollGeometryChange` + `onScrollPhaseChange` on iOS 18+ and a `UIScrollView`
 /// KVO observer on iOS 17.
 struct MemberScrollAutoExpandModifier: ViewModifier {
-    let isExpanded: Bool
-    let isDraggingSheet: Bool
+    let sheetBridge: MemberSheetBridge?
     let isReplayPlaying: Bool
-    let onExpand: (() -> Void)?
-    let onCollapseToMid: (() -> Void)?
 
     @State private var expander = MemberSheetScrollAutoExpander()
 
+    init(sheetBridge: MemberSheetBridge?, isReplayPlaying: Bool = false) {
+        self.sheetBridge = sheetBridge
+        self.isReplayPlaying = isReplayPlaying
+    }
+
+    @MainActor
+    init(
+        isExpanded: Bool,
+        isDraggingSheet: Bool,
+        isReplayPlaying: Bool,
+        onExpand: (() -> Void)?,
+        onCollapseToMid: (() -> Void)?
+    ) {
+        let bridge = MemberSheetBridge()
+        bridge.isExpanded = isExpanded
+        bridge.isDraggingSheet = isDraggingSheet
+        bridge.onExpand = onExpand
+        bridge.onCollapseToMid = onCollapseToMid
+        self.sheetBridge = bridge
+        self.isReplayPlaying = isReplayPlaying
+    }
+
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
+        if #available(iOS 18.0, *), let sheetBridge {
             content
                 .scrollBounceBehavior(.always)
                 .modifier(MemberScrollObserver18(
-                    isExpanded: isExpanded,
-                    isDraggingSheet: isDraggingSheet,
+                    sheetBridge: sheetBridge,
                     isReplayPlaying: isReplayPlaying,
-                    expander: $expander,
-                    onExpand: onExpand,
-                    onCollapseToMid: onCollapseToMid
+                    expander: $expander
                 ))
         } else {
             content
                 .scrollBounceBehavior(.always)
-                .onChange(of: isExpanded) { _, _ in expander.reset() }
         }
     }
 }
 
 @available(iOS 18.0, *)
 private struct MemberScrollObserver18: ViewModifier {
-    let isExpanded: Bool
-    let isDraggingSheet: Bool
+    let sheetBridge: MemberSheetBridge
     let isReplayPlaying: Bool
     @Binding var expander: MemberSheetScrollAutoExpander
-    let onExpand: (() -> Void)?
-    let onCollapseToMid: (() -> Void)?
 
     @State private var scrollPhase: ScrollPhase = .idle
+    @State private var lastKnownExpanded: Bool = false
 
     func body(content: Content) -> some View {
         content
@@ -113,26 +140,28 @@ private struct MemberScrollObserver18: ViewModifier {
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top
             } action: { oldY, newY in
+                let isExpanded = sheetBridge.isExpanded
+                if isExpanded != lastKnownExpanded {
+                    lastKnownExpanded = isExpanded
+                    expander.reset()
+                }
                 let userScrolling = scrollPhase == .interacting || scrollPhase == .decelerating || scrollPhase == .tracking
                 let allowExpand = scrollPhase != .animating && (!isReplayPlaying || userScrolling)
                 switch expander.update(
                     oldScrollY: oldY,
                     newScrollY: newY,
                     isExpanded: isExpanded,
-                    isDraggingSheet: isDraggingSheet,
+                    isDraggingSheet: sheetBridge.isDraggingSheet,
                     isUserInteracting: scrollPhase == .interacting,
                     allowExpand: allowExpand
                 ) {
                 case .expand:
-                    onExpand?()
+                    sheetBridge.onExpand?()
                 case .collapseToMid:
-                    onCollapseToMid?()
+                    sheetBridge.onCollapseToMid?()
                 case .none:
                     break
                 }
-            }
-            .onChange(of: isExpanded) { _, _ in
-                expander.reset()
             }
     }
 }
@@ -202,15 +231,11 @@ struct LegacyScrollOffsetObserver: UIViewRepresentable {
 struct MemberPageView: View {
     let member: GroupMemberLiveDto
     @ObservedObject var vm: SankaViewModel
-    var isSheetExpanded: Bool = true
-    var isDraggingSheet: Bool = false
-    var onScrollExpand: (() -> Void)? = nil
-    var onScrollCollapseToMid: (() -> Void)? = nil
-    var onHeaderDragChanged: ((DragGesture.Value) -> Void)? = nil
-    var onHeaderDragEnded: ((DragGesture.Value) -> Void)? = nil
+    var sheetBridge: MemberSheetBridge? = nil
 
     @State private var showDirections = false
     @State private var legacyExpander = MemberSheetScrollAutoExpander()
+    @State private var legacyLastExpanded = false
     @Environment(\.openURL) private var openURL
 
     private var journey: TimelineEntryDto? { vm.selectedJourney }
@@ -223,8 +248,8 @@ struct MemberPageView: View {
                 .contentShape(Rectangle())
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                        .onChanged { onHeaderDragChanged?($0) }
-                        .onEnded { onHeaderDragEnded?($0) }
+                        .onChanged { sheetBridge?.onHeaderDragChanged?($0) }
+                        .onEnded { sheetBridge?.onHeaderDragEnded?($0) }
                 )
             ScrollViewReader { proxy in
                 ScrollView {
@@ -243,21 +268,26 @@ struct MemberPageView: View {
                     }
                     .padding(.bottom, 16)
                     .background {
-                        if #unavailable(iOS 18.0) {
+                        if #unavailable(iOS 18.0), let sheetBridge {
                             LegacyScrollOffsetObserver { oldY, newY, isDragging in
+                                let isExpanded = sheetBridge.isExpanded
+                                if isExpanded != legacyLastExpanded {
+                                    legacyLastExpanded = isExpanded
+                                    legacyExpander.reset()
+                                }
                                 let allowExpand = !vm.replay.playing || isDragging
                                 switch legacyExpander.update(
                                     oldScrollY: oldY,
                                     newScrollY: newY,
-                                    isExpanded: isSheetExpanded,
-                                    isDraggingSheet: isDraggingSheet,
+                                    isExpanded: isExpanded,
+                                    isDraggingSheet: sheetBridge.isDraggingSheet,
                                     isUserInteracting: isDragging,
                                     allowExpand: allowExpand
                                 ) {
                                 case .expand:
-                                    onScrollExpand?()
+                                    sheetBridge.onExpand?()
                                 case .collapseToMid:
-                                    onScrollCollapseToMid?()
+                                    sheetBridge.onCollapseToMid?()
                                 case .none:
                                     break
                                 }
@@ -266,11 +296,8 @@ struct MemberPageView: View {
                     }
                 }
                 .modifier(MemberScrollAutoExpandModifier(
-                    isExpanded: isSheetExpanded,
-                    isDraggingSheet: isDraggingSheet,
-                    isReplayPlaying: vm.replay.playing,
-                    onExpand: onScrollExpand,
-                    onCollapseToMid: onScrollCollapseToMid
+                    sheetBridge: sheetBridge,
+                    isReplayPlaying: vm.replay.playing
                 ))
                 // A fresh scroll position per mode: picking a journey far down the list used to
                 // leave the view scrolled past its now single card, so it looked empty.
@@ -282,7 +309,6 @@ struct MemberPageView: View {
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: vm.selectedJourneyId)
         .onChange(of: member.userId) { _, _ in legacyExpander.reset() }
         .onChange(of: vm.selectedJourneyId) { _, _ in legacyExpander.reset() }
-        .onChange(of: isSheetExpanded) { _, _ in legacyExpander.reset() }
         // Travel time follows both of you (about every 100 m moved).
         .task(id: etaKey) {
             if !isSelf { vm.refreshMemberEta(member) }
@@ -607,9 +633,32 @@ struct MemberPageView: View {
         StatsColumn(symbol: "mappin", label: "Stops", tint: SankaColors.activityRunning)
     ]
 
+    private final class CachedDayTotals {
+        let totals: MemberPageMath.DayTotals
+        init(_ totals: MemberPageMath.DayTotals) { self.totals = totals }
+    }
+
+    private static let dayTotalsCache: NSCache<NSString, CachedDayTotals> = {
+        let c = NSCache<NSString, CachedDayTotals>()
+        c.countLimit = 64
+        return c
+    }()
+
+    private static func cachedTodayTotals(_ hist: MemberHistoryResponse) -> MemberPageMath.DayTotals {
+        let cal = Calendar.current
+        let dayKey = Int(cal.startOfDay(for: Date()).timeIntervalSince1970)
+        let key = "\(hist.userId)|\(hist.segments.count)|\(hist.segments.last?.endedAt ?? "")|\(dayKey)" as NSString
+        if let hit = dayTotalsCache.object(forKey: key) {
+            return hit.totals
+        }
+        let computed = MemberPageMath.dayTotals(hist.segments, day: Date(), calendar: cal)
+        dayTotalsCache.setObject(CachedDayTotals(computed), forKey: key)
+        return computed
+    }
+
     /// Today's and the whole period's distances and stops, as one small table.
     private func periodStats(_ hist: MemberHistoryResponse) -> some View {
-        let today = MemberPageMath.dayTotals(hist.segments, day: Date(), calendar: .current)
+        let today = Self.cachedTodayTotals(hist)
         let s = hist.summary
         var rows = [StatsRow(index: 0, label: "Today", totals: today)]
         if hist.coveredDays > 1 {
