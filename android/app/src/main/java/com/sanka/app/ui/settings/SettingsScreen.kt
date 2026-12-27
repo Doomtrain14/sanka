@@ -314,6 +314,30 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider()
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Liquid Glass", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            if (state.liquidGlassEnabled)
+                                "Frosted floating tab bar & glass map controls"
+                            else
+                                "Pure Android Material 3 navigation bar & surfaces",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.liquidGlassEnabled,
+                        onCheckedChange = vm::setLiquidGlassEnabled
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider()
                 Spacer(Modifier.height(12.dp))
                 Text("Text Size", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
@@ -695,14 +719,6 @@ fun SettingsScreen(
                         icon = Icons.Rounded.AdminPanelSettings,
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = { vm.openAdminConsole(true) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SankaSecondaryButton(
-                        text = if (state.isFakeLocationActive) "Fake Location • Active" else "Fake Location",
-                        icon = Icons.Rounded.LocationOn,
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = { vm.startFakeLocationPicker() },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))

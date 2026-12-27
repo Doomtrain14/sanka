@@ -1433,6 +1433,16 @@ final class SankaTests: XCTestCase {
         XCTAssertNil(FakeLocationPickerView.parseCoordinates("95.0, 139.7"))
         XCTAssertNil(FakeLocationPickerView.parseCoordinates("not coords"))
 
+        // Press-anchored map popup stays near finger and clamps cleanly inside screen edges.
+        let container = CGSize(width: 390, height: 800)
+        let menu = CGSize(width: 242, height: 108)
+        let midPos = MapHubView.clampedPopupCenter(anchor: CGPoint(x: 195, y: 400), containerSize: container, menuSize: menu)
+        XCTAssertEqual(midPos.x, 195, accuracy: 0.5)
+        XCTAssertLessThan(midPos.y, 400, "Popup should prefer appearing above the press point")
+        let leftEdge = MapHubView.clampedPopupCenter(anchor: CGPoint(x: 20, y: 70), containerSize: container, menuSize: menu)
+        XCTAssertGreaterThanOrEqual(leftEdge.x, menu.width / 2 + 14)
+        XCTAssertGreaterThan(leftEdge.y, 70, "Popup near top edge should flip below the press point")
+
         // Verify presence & split-line views wrap and expand cleanly at the largest accessibility text size (AX5).
         let loc = LiveLocationDto(
             latitude: 14.5547, longitude: 121.0244, accuracyM: 8, altitudeM: 0,

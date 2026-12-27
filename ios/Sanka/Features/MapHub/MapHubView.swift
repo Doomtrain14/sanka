@@ -20,7 +20,38 @@ struct MapHubView: View {
     /// Screen frames of the floating buttons, so off-screen indicators stay clear of them.
     @State private var railFrame: CGRect?
     @State private var locateFrame: CGRect?
-    @State private var adminLongPressCoord: (Double, Double)?
+    @State private var adminLongPress: MapPressAnchor?
+
+    private struct MapPressAnchor: Equatable {
+        let latitude: Double
+        let longitude: Double
+        /// Press coordinates in the full-screen MapLibre view space.
+        let mapPoint: CGPoint
+    }
+
+    /// Computes a popup card center anchored near `anchor`, preferring above the finger and flipping
+    /// below when near the top edge, clamped cleanly inside `containerSize`.
+    static func clampedPopupCenter(
+        anchor: CGPoint,
+        containerSize: CGSize,
+        menuSize: CGSize,
+        topClearance: CGFloat = 68,
+        bottomClearance: CGFloat = 110
+    ) -> CGPoint {
+        let margin: CGFloat = 14
+        let halfW = menuSize.width / 2
+        let halfH = menuSize.height / 2
+        let gap: CGFloat = 22
+        let minX = min(containerSize.width / 2, halfW + margin)
+        let maxX = max(containerSize.width / 2, containerSize.width - halfW - margin)
+        let x = min(max(anchor.x, minX), maxX)
+        let minY = topClearance + halfH
+        let maxY = max(minY, containerSize.height - bottomClearance - halfH)
+        let preferredAbove = anchor.y - halfH - gap
+        let preferredBelow = anchor.y + halfH + gap
+        let y = preferredAbove >= minY ? min(preferredAbove, maxY) : min(max(preferredBelow, minY), maxY)
+        return CGPoint(x: x, y: y)
+    }
 
     private enum SheetDetent { case peek, mid, full }
 
@@ -49,11 +80,19 @@ struct MapHubView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if isTablet {
-                tabletLayout(geo)
-            } else {
-                phoneLayout(geo)
+            ZStack(alignment: .topLeading) {
+                if isTablet {
+                    tabletLayout(geo)
+                } else {
+                    phoneLayout(geo)
+                }
+                if let press = adminLongPress {
+                    adminMapPressPopup(press, geo: geo)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .zIndex(50)
+                }
             }
+            .animation(.spring(response: 0.24, dampingFraction: 0.86), value: adminLongPress)
         }
         .onChange(of: vm.historyMember?.userId) { _, newValue in
             let target: SheetDetent = newValue != nil ? .mid : .peek
@@ -111,33 +150,110 @@ struct MapHubView: View {
         .onAppear {
             vm.promptWhenInUseOnMapIfNeeded()
         }
-        .onDisappear { vm.mapImmersive = false }
-        .confirmationDialog(
-            "Map Action",
-            isPresented: Binding(
-                get: { adminLongPressCoord != nil },
-                set: { if !$0 { adminLongPressCoord = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Create Place Alert Here") {
-                if let (lat, lng) = adminLongPressCoord {
-                    adminLongPressCoord = nil
+        .onDisappear {
+            vm.mapImmersive = false
+            adminLongPress = nil
+        }
+    }
+
+    @ViewBuilder
+    private func adminMapPressPopup(_ press: MapPressAnchor, geo: GeometryProxy) -> some View {
+        let safe = geo.safeAreaInsets
+        let anchor = CGPoint(
+            x: press.mapPoint.x - safe.leading,
+            y: press.mapPoint.y - safe.top
+        )
+        let menuSize = CGSize(width: 242, height: 108)
+        let center = Self.clampedPopupCenter(
+            anchor: anchor,
+            containerSize: geo.size,
+            menuSize: menuSize,
+            topClearance: 68,
+            bottomClearance: isTablet ? 24 : 112
+        )
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.08)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { adminLongPress = nil }
+
+            // Glowing pin beacon exactly under the user's press point
+            ZStack {
+                Circle()
+                    .fill(SankaColors.brandPrimary.opacity(0.24))
+                    .frame(width: 34, height: 34)
+                Circle()
+                    .fill(SankaColors.brandPrimary)
+                    .frame(width: 14, height: 14)
+                    .overlay(Circle().stroke(.white, lineWidth: 2.5))
+                    .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+            }
+            .position(anchor)
+            .allowsHitTesting(false)
+
+            // Floating Liquid Glass action menu anchored at the press spot
+            VStack(spacing: 0) {
+                Button {
+                    SankaHaptics.tap()
+                    let lat = press.latitude
+                    let lng = press.longitude
+                    adminLongPress = nil
                     vm.startBubbleStudio(
                         lat: lat,
                         lng: lng,
                         scope: vm.selectedGroupId != nil ? "group" : "personal",
                         groupId: vm.selectedGroupId
                     )
+                } label: {
+                    HStack(spacing: 11) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                            .frame(width: 24)
+                        Text("Create Place Alert Here")
+                            .font(.sanka(.subheadline, weight: .semibold))
+                            .foregroundStyle(SankaColors.ink)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 48)
+                    .contentShape(Rectangle())
                 }
-            }
-            Button("Set Fake Location Here") {
-                if let (lat, lng) = adminLongPressCoord {
-                    adminLongPressCoord = nil
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 46)
+
+                Button {
+                    SankaHaptics.tap()
+                    let lat = press.latitude
+                    let lng = press.longitude
+                    adminLongPress = nil
                     vm.startFakeLocationPicker(lat: lat, lng: lng)
+                } label: {
+                    HStack(spacing: 11) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                            .frame(width: 24)
+                        Text("Set Fake Location Here")
+                            .font(.sanka(.subheadline, weight: .semibold))
+                            .foregroundStyle(SankaColors.ink)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 48)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
-            Button("Cancel", role: .cancel) { adminLongPressCoord = nil }
+            .frame(width: menuSize.width)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.14), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.20), radius: 16, y: 8)
+            .position(center)
         }
     }
 
@@ -488,11 +604,11 @@ struct MapHubView: View {
                     focus(member)
                 }
             },
-            onMapLongPress: { lat, lng in
+            onMapLongPressAt: { lat, lng, screenPt in
                 guard vm.historyMember == nil else { return }
                 SankaHaptics.medium()
                 if vm.currentUser?.role == "admin" {
-                    adminLongPressCoord = (lat, lng)
+                    adminLongPress = MapPressAnchor(latitude: lat, longitude: lng, mapPoint: screenPt)
                 } else {
                     vm.startBubbleStudio(
                         lat: lat,

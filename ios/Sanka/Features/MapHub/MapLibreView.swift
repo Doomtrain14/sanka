@@ -621,6 +621,8 @@ struct MapLibreView: UIViewRepresentable {
     var onMapTap: ((Double, Double) -> Void)? = nil
     /// Called with (lat, lng) when the user long-presses an empty spot on the map (to create a place alert).
     var onMapLongPress: ((Double, Double) -> Void)? = nil
+    /// Called with (lat, lng, screenPointInMapView) on long-press so callers can anchor a menu where the finger pressed.
+    var onMapLongPressAt: ((Double, Double, CGPoint) -> Void)? = nil
     /// Draw the bubble circles (the center icons always show while bubbles are on).
     var showBubbleRadius: Bool = true
     /// Indexes of history segments to draw, highlighted (a selected journey); the rest stays hidden.
@@ -665,7 +667,9 @@ struct MapLibreView: UIViewRepresentable {
         mapView.addGestureRecognizer(tap)
 
         let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleMapLongPress(_:)))
-        longPress.minimumPressDuration = 0.55
+        longPress.minimumPressDuration = 0.5
+        longPress.allowableMovement = 14
+        longPress.delegate = context.coordinator
         context.coordinator.longPressRecognizer = longPress
         mapView.addGestureRecognizer(longPress)
 
@@ -684,6 +688,7 @@ struct MapLibreView: UIViewRepresentable {
         context.coordinator.onMemberTap = onMemberTap
         context.coordinator.onMapTap = onMapTap
         context.coordinator.onMapLongPress = onMapLongPress
+        context.coordinator.onMapLongPressAt = onMapLongPressAt
         context.coordinator.cameraInsets = cameraInsets
         context.coordinator.historySegments = historySegments
         context.coordinator.replay = replay
@@ -966,6 +971,7 @@ struct MapLibreView: UIViewRepresentable {
         var onMemberTap: ((String) -> Void)?
         var onMapTap: ((Double, Double) -> Void)?
         var onMapLongPress: ((Double, Double) -> Void)?
+        var onMapLongPressAt: ((Double, Double, CGPoint) -> Void)?
         weak var mapView: MLNMapView?
         weak var replay: JourneyReplayController?
         weak var viewport: MapViewportModel?
@@ -1119,11 +1125,12 @@ struct MapLibreView: UIViewRepresentable {
 
         @objc func handleMapLongPress(_ gesture: UILongPressGestureRecognizer) {
             guard gesture.state == .began,
-                  let onMapLongPress,
+                  (onMapLongPress != nil || onMapLongPressAt != nil),
                   let mapView = gesture.view as? MLNMapView else { return }
             let point = gesture.location(in: mapView)
             let coord = mapView.convert(point, toCoordinateFrom: mapView)
-            onMapLongPress(coord.latitude, coord.longitude)
+            onMapLongPressAt?(coord.latitude, coord.longitude, point)
+            onMapLongPress?(coord.latitude, coord.longitude)
         }
 
         private func zoomToSplit(_ mapView: MLNMapView, _ encoded: String) {

@@ -376,8 +376,37 @@ fun SankaAppShell(
                 snackbar(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
             }
         }
+    } else if (!state.liquidGlassEnabled) {
+        // Pure Android Material 3: docked NavigationBar below content, zero floating blur
+        val barHidden = state.bubbleDraft.active || state.fakeLocationDraft.active || (navState.hidden && state.activeTab == SankaTab.MAP)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    CompositionLocalProvider(
+                        LocalFloatingNav provides navState,
+                        LocalBottomBarClearance provides 16.dp
+                    ) {
+                        contentBody(Modifier.fillMaxSize())
+                    }
+                }
+                if (!barHidden) {
+                    SankaMaterial3NavBar(
+                        items = destinations,
+                        badges = badges,
+                        activeTab = state.activeTab,
+                        onSelect = { tab -> vm.selectTab(tab) }
+                    )
+                }
+            }
+            overlays()
+            snackbar(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
+        }
     } else {
-        // Floating glass tab bar that minimizes on scroll down and restores on scroll up (Reddit-style)
+        // Floating Liquid Glass tab bar that minimizes on scroll down and restores on scroll up
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val barHidden = state.bubbleDraft.active || state.fakeLocationDraft.active || (navState.hidden && state.activeTab == SankaTab.MAP)
         val shellHaze = remember { HazeState() }

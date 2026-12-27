@@ -796,5 +796,9 @@ class SankaLogicTest {
         assertEquals(35.6812 to 139.7671, com.sanka.app.ui.admin.parseFakeCoordinates("35.6812, 139.7671"))
         assertNull(com.sanka.app.ui.admin.parseFakeCoordinates("95.0, 139.7"))
         assertNull(com.sanka.app.ui.admin.parseFakeCoordinates("invalid"))
+
+        // Liquid Glass defaults to enabled; turning it off switches to pure Material 3 state cleanly.
+        assertTrue(com.sanka.app.ui.SankaUiState().liquidGlassEnabled)
+        assertFalse(com.sanka.app.ui.SankaUiState(liquidGlassEnabled = false).liquidGlassEnabled)
     }
 }

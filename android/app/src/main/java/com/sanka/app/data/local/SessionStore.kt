@@ -72,6 +72,11 @@ class SessionStore(context: Context) {
         get() = prefs.getString("accent_color_hex", "#448AFF") ?: "#448AFF"
         set(value) = prefs.edit().putString("accent_color_hex", value).apply()
 
+    /** When true, uses frosted iOS-style Liquid Glass floating bar & controls; when false, pure Android Material 3. */
+    var liquidGlassEnabled: Boolean
+        get() = prefs.getBoolean("liquid_glass_enabled", true)
+        set(value) = prefs.edit().putBoolean("liquid_glass_enabled", value).apply()
+
     /** Preferred text sizing mode (`SYSTEM` follows Android Font Size; `DEFAULT`/`LARGE`/`EXTRA_LARGE` lock or preview size). */
     var textSizePreference: TextSizePreference
         get() {

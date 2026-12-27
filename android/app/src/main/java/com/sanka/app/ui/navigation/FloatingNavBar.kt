@@ -14,6 +14,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,8 +36,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -64,7 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.components.LocalShellHaze
-import com.sanka.app.ui.components.sankaGlass
+import com.sanka.app.ui.components.sankaLiquidGlassBar
 
 /** Shared state for the floating tab bar so screens (e.g. the map sheet) can minimize/restore it. */
 class FloatingNavState {
@@ -156,7 +164,7 @@ fun SankaFloatingNavBar(
                 color = Color.Transparent,
                 // A transparent surface would otherwise inherit black text, unreadable on dark glass.
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.sankaGlass(LocalShellHaze.current, CircleShape, darkTheme)
+                modifier = Modifier.sankaLiquidGlassBar(LocalShellHaze.current, CircleShape, darkTheme)
             ) {
                 Row(
                     modifier = Modifier.height(50.dp).padding(start = 7.dp, end = 14.dp),
@@ -190,14 +198,23 @@ fun SankaFloatingNavBar(
             }
             }
         } else {
+            val pillShape = RoundedCornerShape(32.dp)
+            val lensFill = Brush.verticalGradient(
+                0f to (if (darkTheme) primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.78f)),
+                1f to primary.copy(alpha = if (darkTheme) 0.18f else 0.16f)
+            )
+            val lensRim = Brush.verticalGradient(
+                0f to (if (darkTheme) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.95f)),
+                1f to primary.copy(alpha = if (darkTheme) 0.28f else 0.26f)
+            )
             Surface(
-                shape = RoundedCornerShape(30.dp),
+                shape = pillShape,
                 color = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()
-                    .sankaGlass(LocalShellHaze.current, RoundedCornerShape(30.dp), darkTheme)
+                    .sankaLiquidGlassBar(LocalShellHaze.current, pillShape, darkTheme)
             ) {
                 BoxWithConstraints(modifier = Modifier.height(FloatingNavBarHeight).padding(horizontal = 6.dp)) {
                     val itemWidth = maxWidth / items.size.coerceAtLeast(1)
@@ -206,14 +223,16 @@ fun SankaFloatingNavBar(
                         animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
                         label = "navIndicator"
                     )
+                    val indicatorShape = RoundedCornerShape(24.dp)
                     Box(
                         modifier = Modifier
                             .offset(x = indicatorX)
                             .width(itemWidth)
                             .fillMaxHeight()
-                            .padding(horizontal = 3.dp, vertical = 7.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(primary.copy(alpha = 0.15f))
+                            .padding(horizontal = 3.dp, vertical = 6.dp)
+                            .clip(indicatorShape)
+                            .background(lensFill)
+                            .border(1.dp, lensRim, indicatorShape)
                     )
                     Row(modifier = Modifier.fillMaxSize()) {
                         items.forEachIndexed { i, item ->
@@ -288,6 +307,67 @@ fun SankaFloatingNavBar(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Pure Android Material 3 docked bottom NavigationBar (used when Liquid Glass is turned off). */
+@Composable
+fun SankaMaterial3NavBar(
+    items: List<FloatingNavItem>,
+    activeTab: SankaTab,
+    badges: Map<SankaTab, Int> = emptyMap(),
+    onSelect: (SankaTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    NavigationBar(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 3.dp,
+        windowInsets = NavigationBarDefaults.windowInsets
+    ) {
+        items.forEach { item ->
+            val selected = item.tab == activeTab
+            val badge = badges[item.tab] ?: 0
+            NavigationBarItem(
+                selected = selected,
+                onClick = {
+                    if (!selected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect(item.tab)
+                },
+                icon = {
+                    BadgedBox(
+                        badge = {
+                            if (badge > 0) {
+                                Badge(containerColor = SankaColors.PhotoPinRed) {
+                                    Text(if (badge > 99) "99+" else badge.toString())
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                            contentDescription = item.label
+                        )
+                    }
+                },
+                label = {
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
         }
     }
 }

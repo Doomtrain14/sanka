@@ -124,6 +124,7 @@ data class SankaUiState(
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val accentColorHex: String = "#448AFF",
     val textSizePreference: TextSizePreference = TextSizePreference.SYSTEM,
+    val liquidGlassEnabled: Boolean = true,
     val showSetupWizard: Boolean = false,
     val setupWizardInitialStep: Int = 0,
     val showAlwaysLocationPrompt: Boolean = false,
@@ -320,6 +321,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             themeMode = repo.store.themeMode,
             accentColorHex = repo.store.accentColorHex,
             textSizePreference = repo.store.textSizePreference,
+            liquidGlassEnabled = repo.store.liquidGlassEnabled,
             showSetupWizard = false,
             trackingEnabled = repo.store.trackingEnabled,
             highPrecision = repo.store.highPrecisionTracking,
@@ -367,6 +369,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 themeMode = repo.store.themeMode,
                 accentColorHex = repo.store.accentColorHex,
                 textSizePreference = repo.store.textSizePreference,
+                liquidGlassEnabled = repo.store.liquidGlassEnabled,
                 errorMessage = message
             )
         }
@@ -808,6 +811,11 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(textSizePreference = pref) }
     }
 
+    fun setLiquidGlassEnabled(enabled: Boolean) {
+        repo.store.liquidGlassEnabled = enabled
+        _state.update { it.copy(liquidGlassEnabled = enabled) }
+    }
+
     fun openSetupWizard(startAtTour: Boolean = false) {
         _state.update { it.copy(showSetupWizard = true, setupWizardInitialStep = if (startAtTour) 1 else 0) }
     }
@@ -1073,6 +1081,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         themeMode = repo.store.themeMode,
                         accentColorHex = repo.store.accentColorHex,
                         textSizePreference = repo.store.textSizePreference,
+                        liquidGlassEnabled = repo.store.liquidGlassEnabled,
                         bannerMessage = "Your account and all data have been permanently deleted."
                     )
                 }
@@ -1150,7 +1159,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     serverChecked = false,
                     themeMode = repo.store.themeMode,
                     accentColorHex = repo.store.accentColorHex,
-                    textSizePreference = repo.store.textSizePreference
+                    textSizePreference = repo.store.textSizePreference,
+                    liquidGlassEnabled = repo.store.liquidGlassEnabled
                 )
             }
             if (targetServer.isNotBlank()) checkServer(targetServer)

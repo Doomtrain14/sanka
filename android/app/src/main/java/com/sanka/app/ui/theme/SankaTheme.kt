@@ -11,7 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalConfiguration
+import com.sanka.app.ui.components.LocalLiquidGlassEnabled
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -223,7 +225,7 @@ private fun ProvideComfortableDensity(
     }
 }
 
-// Exact Piks crisp radii
+// Exact Piks crisp radii (Liquid Glass mode)
 private val SankaShapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),
     small = RoundedCornerShape(6.dp),
@@ -232,11 +234,21 @@ private val SankaShapes = Shapes(
     extraLarge = RoundedCornerShape(14.dp)
 )
 
+// Pure Android Material 3 rounded shapes
+private val Material3Shapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(28.dp)
+)
+
 @Composable
 fun SankaTheme(
     themeMode: ThemeMode = ThemeMode.LIGHT,
     accentColorHex: String = "#448AFF",
     textSizePreference: TextSizePreference = TextSizePreference.SYSTEM,
+    liquidGlassEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val useDark = when (themeMode) {
@@ -246,7 +258,73 @@ fun SankaTheme(
     }
     val accent = SankaColors.parseHex(accentColorHex, SankaColors.DefaultAccent)
 
-    val scheme = if (useDark) {
+    val scheme = if (!liquidGlassEnabled) {
+        // Pure Material 3 tonal surface hierarchy harmonized with the selected accent color.
+        if (useDark) {
+            val baseBg = Color(0xFF121318)
+            val surf = accent.copy(alpha = 0.04f).compositeOver(Color(0xFF14151B))
+            val surfLow = accent.copy(alpha = 0.05f).compositeOver(Color(0xFF1A1C23))
+            val surfCont = accent.copy(alpha = 0.08f).compositeOver(Color(0xFF1E2028))
+            val surfHigh = accent.copy(alpha = 0.11f).compositeOver(Color(0xFF272A34))
+            val surfHighest = accent.copy(alpha = 0.14f).compositeOver(Color(0xFF313440))
+            darkColorScheme(
+                primary = accent,
+                onPrimary = Color.White,
+                primaryContainer = accent.copy(alpha = 0.24f).compositeOver(Color(0xFF1A1C23)),
+                onPrimaryContainer = Color(0xFFE0ECFF),
+                secondary = SankaColors.IndigoSecondary,
+                onSecondary = Color.White,
+                secondaryContainer = accent.copy(alpha = 0.22f).compositeOver(Color(0xFF222530)),
+                onSecondaryContainer = Color(0xFFE4EAFF),
+                background = baseBg,
+                onBackground = Color(0xFFE4E6EC),
+                surface = surf,
+                onSurface = Color(0xFFE4E6EC),
+                surfaceVariant = surfHigh,
+                onSurfaceVariant = Color(0xFFC2C6D2),
+                surfaceContainerLowest = Color(0xFF0D0E12),
+                surfaceContainerLow = surfLow,
+                surfaceContainer = surfCont,
+                surfaceContainerHigh = surfHigh,
+                surfaceContainerHighest = surfHighest,
+                outline = Color(0xFF8C919E).copy(alpha = 0.36f),
+                outlineVariant = Color(0xFF8C919E).copy(alpha = 0.22f),
+                error = Color(0xFFF2B8B5),
+                onError = Color(0xFF601410)
+            )
+        } else {
+            val baseBg = accent.copy(alpha = 0.025f).compositeOver(Color(0xFFFBFBFF))
+            val surfLow = accent.copy(alpha = 0.04f).compositeOver(Color(0xFFF6F7FB))
+            val surfCont = accent.copy(alpha = 0.065f).compositeOver(Color(0xFFF1F3F9))
+            val surfHigh = accent.copy(alpha = 0.09f).compositeOver(Color(0xFFEBEEF6))
+            val surfHighest = accent.copy(alpha = 0.12f).compositeOver(Color(0xFFE4E8F2))
+            lightColorScheme(
+                primary = accent,
+                onPrimary = Color.White,
+                primaryContainer = accent.copy(alpha = 0.16f).compositeOver(Color.White),
+                onPrimaryContainer = Color(0xFF0F172A),
+                secondary = SankaColors.IndigoSecondary,
+                onSecondary = Color.White,
+                secondaryContainer = accent.copy(alpha = 0.15f).compositeOver(Color(0xFFEEF2FF)),
+                onSecondaryContainer = Color(0xFF0F172A),
+                background = baseBg,
+                onBackground = Color(0xFF1A1C22),
+                surface = Color.White,
+                onSurface = Color(0xFF1A1C22),
+                surfaceVariant = surfHigh,
+                onSurfaceVariant = Color(0xFF454A57),
+                surfaceContainerLowest = Color.White,
+                surfaceContainerLow = surfLow,
+                surfaceContainer = surfCont,
+                surfaceContainerHigh = surfHigh,
+                surfaceContainerHighest = surfHighest,
+                outline = Color(0xFF747885).copy(alpha = 0.34f),
+                outlineVariant = Color(0xFF747885).copy(alpha = 0.18f),
+                error = Color(0xFFBA1A1A),
+                onError = Color.White
+            )
+        }
+    } else if (useDark) {
         darkColorScheme(
             primary = accent,
             onPrimary = Color.White,
@@ -284,11 +362,13 @@ fun SankaTheme(
         )
     }
 
-    MaterialTheme(
-        colorScheme = scheme,
-        typography = SankaTypography,
-        shapes = SankaShapes
-    ) {
-        ProvideComfortableDensity(textSizePreference = textSizePreference, content = content)
+    CompositionLocalProvider(LocalLiquidGlassEnabled provides liquidGlassEnabled) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = SankaTypography,
+            shapes = if (liquidGlassEnabled) SankaShapes else Material3Shapes
+        ) {
+            ProvideComfortableDensity(textSizePreference = textSizePreference, content = content)
+        }
     }
 }

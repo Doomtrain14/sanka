@@ -62,6 +62,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
+import com.sanka.app.ui.components.LocalLiquidGlassEnabled
 import com.sanka.app.ui.components.sankaGlass
 import com.sanka.app.data.model.BubbleDto
 import com.sanka.app.data.model.GroupMemberLiveDto
@@ -177,7 +178,7 @@ fun MapHubScreen(
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit
 ) {
-    val mapHaze = remember { HazeState() }
+    val mapHaze = if (LocalLiquidGlassEnabled.current) remember { HazeState() } else null
     var adminLongPressCoord by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     CompositionLocalProvider(LocalMapHaze provides mapHaze) {
         if (isTablet) {

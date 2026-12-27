@@ -267,161 +267,163 @@ struct FakeLocationPickerView: View {
         .onDisappear { searchTask?.cancel() }
 
         let quickPickBubbles = vm.bubbles.filter(\.isActive)
-        let formPane = ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(displayPlaceTitle)
-                            .font(.sanka(.headline, weight: .bold))
-                            .foregroundStyle(SankaColors.ink)
-                            .lineLimit(2)
-                        Text("Tap or drag the map, or search any place above")
-                            .font(.caption)
-                            .foregroundStyle(SankaColors.muted)
-                    }
-                    Spacer(minLength: 4)
-                    if vm.isFakeLocationActive {
-                        Text("Active")
-                            .font(.sanka(.caption2, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(SankaColors.brandPrimary, in: Capsule())
-                    }
+        let formContent = VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(displayPlaceTitle)
+                        .font(.sanka(.headline, weight: .bold))
+                        .foregroundStyle(SankaColors.ink)
+                        .lineLimit(2)
+                    Text("Tap or drag the map, or search any place above")
+                        .font(.caption)
+                        .foregroundStyle(SankaColors.muted)
                 }
-
-                // One-tap Quick Picks: current real GPS + saved Place Alerts (Bubbles)
-                if vm.ownLocation != nil || !quickPickBubbles.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            if let real = vm.ownLocation {
-                                Button {
-                                    SankaHaptics.tap()
-                                    selectSpot(lat: real.latitude, lng: real.longitude, name: "My Current Spot", zoom: 16.0)
-                                } label: {
-                                    Label("Pin Real GPS", systemImage: "location.fill")
-                                        .font(.sanka(.caption, weight: .semibold))
-                                        .padding(.horizontal, 11)
-                                        .frame(height: 32)
-                                        .foregroundStyle(SankaColors.brandPrimary)
-                                        .background(SankaColors.brandPrimary.opacity(0.12), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            ForEach(quickPickBubbles) { b in
-                                let tint = Color(hex: b.color)
-                                Button {
-                                    SankaHaptics.tap()
-                                    selectSpot(lat: b.centerLat, lng: b.centerLng, name: b.name, zoom: 16.0)
-                                } label: {
-                                    Label(b.name, systemImage: SankaIconCatalog.bubbleSymbol(b.icon))
-                                        .font(.sanka(.caption, weight: .semibold))
-                                        .padding(.horizontal, 11)
-                                        .frame(height: 32)
-                                        .foregroundStyle(tint)
-                                        .background(tint.opacity(0.13), in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
+                Spacer(minLength: 4)
+                if vm.isFakeLocationActive {
+                    Text("Active")
+                        .font(.sanka(.caption2, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(SankaColors.brandPrimary, in: Capsule())
                 }
+            }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Activity").font(.sanka(.caption, weight: .semibold)).foregroundStyle(SankaColors.muted)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(activities, id: \.id) { item in
-                                let sel = vm.fakeLocationDraft.activityType == item.id
-                                Button {
-                                    SankaHaptics.tick()
-                                    vm.fakeLocationDraft.activityType = item.id
-                                } label: {
-                                    Label(item.label, systemImage: item.symbol)
-                                        .font(.sanka(.caption, weight: .semibold))
-                                        .padding(.horizontal, 12)
-                                        .frame(height: 34)
-                                        .foregroundStyle(sel ? .white : SankaColors.ink)
-                                        .background(sel ? SankaColors.brandPrimary : SankaColors.bgElevated, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Auto-stop").font(.sanka(.caption, weight: .semibold)).foregroundStyle(SankaColors.muted)
-                    HStack(spacing: 6) {
-                        ForEach(durations, id: \.minutes) { d in
-                            let sel = vm.fakeLocationDraft.durationMinutes == d.minutes
+            // One-tap Quick Picks: current real GPS + saved Place Alerts (Bubbles)
+            if vm.ownLocation != nil || !quickPickBubbles.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if let real = vm.ownLocation {
                             Button {
-                                SankaHaptics.tick()
-                                vm.fakeLocationDraft.durationMinutes = d.minutes
+                                SankaHaptics.tap()
+                                selectSpot(lat: real.latitude, lng: real.longitude, name: "My Current Spot", zoom: 16.0)
                             } label: {
-                                Text(d.label)
+                                Label("Pin Real GPS", systemImage: "location.fill")
                                     .font(.sanka(.caption, weight: .semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 32)
-                                    .foregroundStyle(sel ? .white : SankaColors.ink)
-                                    .background(sel ? SankaColors.brandPrimary : SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    .padding(.horizontal, 11)
+                                    .frame(height: 30)
+                                    .foregroundStyle(SankaColors.brandPrimary)
+                                    .background(SankaColors.brandPrimary.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        ForEach(quickPickBubbles) { b in
+                            let tint = Color(hex: b.color)
+                            Button {
+                                SankaHaptics.tap()
+                                selectSpot(lat: b.centerLat, lng: b.centerLng, name: b.name, zoom: 16.0)
+                            } label: {
+                                Label(b.name, systemImage: SankaIconCatalog.bubbleSymbol(b.icon))
+                                    .font(.sanka(.caption, weight: .semibold))
+                                    .padding(.horizontal, 11)
+                                    .frame(height: 30)
+                                    .foregroundStyle(tint)
+                                    .background(tint.opacity(0.13), in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
+            }
 
-                HStack(spacing: 10) {
-                    if vm.isFakeLocationActive {
-                        Button("Turn Off") {
-                            SankaHaptics.tap()
-                            saving = true
-                            Task {
-                                await vm.disableFakeLocation()
-                                saving = false
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Activity").font(.sanka(.caption, weight: .semibold)).foregroundStyle(SankaColors.muted)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(activities, id: \.id) { item in
+                            let sel = vm.fakeLocationDraft.activityType == item.id
+                            Button {
+                                SankaHaptics.tick()
+                                vm.fakeLocationDraft.activityType = item.id
+                            } label: {
+                                Label(item.label, systemImage: item.symbol)
+                                    .font(.sanka(.caption, weight: .semibold))
+                                    .padding(.horizontal, 11)
+                                    .frame(height: 32)
+                                    .foregroundStyle(sel ? .white : SankaColors.ink)
+                                    .background(sel ? SankaColors.brandPrimary : SankaColors.bgElevated, in: Capsule())
                             }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
-                        .disabled(saving)
-                    } else {
-                        Button("Cancel") {
-                            vm.fakeLocationDraft.active = false
-                        }
-                        .buttonStyle(SankaSecondaryButtonStyle())
                     }
-
-                    Button {
-                        SankaHaptics.medium()
-                        saving = true
-                        Task {
-                            await vm.saveFakeLocation()
-                            saving = false
-                        }
-                    } label: {
-                        Label(
-                            vm.isFakeLocationActive ? "Update Spot" : "Set Fake Location",
-                            systemImage: "checkmark.circle.fill"
-                        )
-                    }
-                    .buttonStyle(SankaPrimaryButtonStyle())
-                    .disabled(saving)
                 }
             }
-            .padding(16)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Auto-stop").font(.sanka(.caption, weight: .semibold)).foregroundStyle(SankaColors.muted)
+                HStack(spacing: 6) {
+                    ForEach(durations, id: \.minutes) { d in
+                        let sel = vm.fakeLocationDraft.durationMinutes == d.minutes
+                        Button {
+                            SankaHaptics.tick()
+                            vm.fakeLocationDraft.durationMinutes = d.minutes
+                        } label: {
+                            Text(d.label)
+                                .font(.sanka(.caption, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .foregroundStyle(sel ? .white : SankaColors.ink)
+                                .background(sel ? SankaColors.brandPrimary : SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                if vm.isFakeLocationActive {
+                    Button("Turn Off") {
+                        SankaHaptics.tap()
+                        saving = true
+                        Task {
+                            await vm.disableFakeLocation()
+                            saving = false
+                        }
+                    }
+                    .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+                    .disabled(saving)
+                } else {
+                    Button("Cancel") {
+                        vm.fakeLocationDraft.active = false
+                    }
+                    .buttonStyle(SankaSecondaryButtonStyle())
+                }
+
+                Button {
+                    SankaHaptics.medium()
+                    saving = true
+                    Task {
+                        await vm.saveFakeLocation()
+                        saving = false
+                    }
+                } label: {
+                    Label(
+                        vm.isFakeLocationActive ? "Update Spot" : "Set Fake Location",
+                        systemImage: "checkmark.circle.fill"
+                    )
+                }
+                .buttonStyle(SankaPrimaryButtonStyle())
+                .disabled(saving)
+            }
         }
-        .background(SankaColors.bgCanvas)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
 
         return Group {
             if isTablet {
                 HStack(spacing: 0) {
-                    formPane.frame(width: 370)
+                    ScrollView { formContent }
+                        .background(SankaColors.bgCanvas)
+                        .frame(width: 370)
                     Divider()
                     mapPane.ignoresSafeArea()
                 }
             } else {
                 VStack(spacing: 0) {
                     mapPane.frame(maxHeight: .infinity).ignoresSafeArea(edges: .top)
-                    formPane.frame(height: 300)
+                    Divider()
+                    formContent
+                        .background(SankaColors.bgCanvas.ignoresSafeArea(edges: .bottom))
                 }
             }
         }

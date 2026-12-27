@@ -330,14 +330,12 @@ fun FakeLocationPickerScreen(
         }
     }
 
-    val formContent: @Composable () -> Unit = {
+    val formOptions: @Composable (Modifier) -> Unit = { mod ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = mod
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -345,7 +343,7 @@ fun FakeLocationPickerScreen(
                         displayPlaceTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
@@ -379,11 +377,11 @@ fun FakeLocationPickerScreen(
                             color = primary.copy(alpha = 0.12f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = primary, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = primary, modifier = Modifier.size(14.dp))
                                 Text("Pin Real GPS", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = primary)
                             }
                         }
@@ -396,11 +394,11 @@ fun FakeLocationPickerScreen(
                             color = tint.copy(alpha = 0.13f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(bubbleIconVector(b.icon), contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+                                Icon(bubbleIconVector(b.icon), contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
                                 Text(b.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = tint)
                             }
                         }
@@ -408,24 +406,43 @@ fun FakeLocationPickerScreen(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Activity", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     activities.forEach { item ->
-                        FilterChip(
-                            selected = draft.activityType == item.id,
+                        val sel = draft.activityType == item.id
+                        Surface(
                             onClick = { vm.updateFakeLocationDraft { it.copy(activityType = item.id) } },
-                            leadingIcon = { Icon(item.icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text(item.label) }
-                        )
+                            shape = CircleShape,
+                            color = if (sel) primary else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(
+                                modifier = Modifier.height(32.dp).padding(horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    item.icon,
+                                    contentDescription = null,
+                                    tint = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    item.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Auto-stop", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     durations.forEach { (mins, label) ->
@@ -434,7 +451,7 @@ fun FakeLocationPickerScreen(
                             onClick = { vm.updateFakeLocationDraft { it.copy(durationMinutes = mins) } },
                             shape = RoundedCornerShape(10.dp),
                             color = if (sel) primary else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.weight(1f).height(34.dp)
+                            modifier = Modifier.weight(1f).height(32.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
@@ -448,30 +465,37 @@ fun FakeLocationPickerScreen(
                     }
                 }
             }
+        }
+    }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (state.isFakeLocationActive) {
-                    SankaSecondaryButton(
-                        text = "Turn Off",
-                        icon = Icons.Rounded.LocationOff,
-                        tint = MaterialTheme.colorScheme.error,
-                        onClick = { vm.disableFakeLocation() },
-                        modifier = Modifier.weight(1f)
-                    )
-                } else {
-                    SankaSecondaryButton(
-                        text = "Cancel",
-                        onClick = { vm.updateFakeLocationDraft { it.copy(active = false) } },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                SankaPrimaryButton(
-                    text = if (state.isFakeLocationActive) "Update Spot" else "Set Fake Location",
-                    icon = Icons.Rounded.CheckCircle,
-                    onClick = { vm.saveFakeLocation() },
-                    modifier = Modifier.weight(1.3f)
+    val actionBar: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (state.isFakeLocationActive) {
+                SankaSecondaryButton(
+                    text = "Turn Off",
+                    icon = Icons.Rounded.LocationOff,
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = { vm.disableFakeLocation() },
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                SankaSecondaryButton(
+                    text = "Cancel",
+                    onClick = { vm.updateFakeLocationDraft { it.copy(active = false) } },
+                    modifier = Modifier.weight(1f)
                 )
             }
+            SankaPrimaryButton(
+                text = if (state.isFakeLocationActive) "Update Spot" else "Set Fake Location",
+                icon = Icons.Rounded.CheckCircle,
+                onClick = { vm.saveFakeLocation() },
+                modifier = Modifier.weight(1.3f)
+            )
         }
     }
 
@@ -482,7 +506,11 @@ fun FakeLocationPickerScreen(
                 color = MaterialTheme.colorScheme.background,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                formContent()
+                Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+                    formOptions(Modifier.weight(1f).verticalScroll(rememberScrollState()))
+                    HorizontalDivider()
+                    actionBar()
+                }
             }
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                 mapContent()
@@ -494,8 +522,14 @@ fun FakeLocationPickerScreen(
                 mapContent()
             }
             HorizontalDivider()
-            Box(modifier = Modifier.fillMaxWidth().height(310.dp)) {
-                formContent()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .navigationBarsPadding()
+            ) {
+                formOptions(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()))
+                actionBar()
             }
         }
     }
