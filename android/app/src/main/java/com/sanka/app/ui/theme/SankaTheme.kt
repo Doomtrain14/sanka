@@ -1,7 +1,11 @@
 package com.sanka.app.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -9,6 +13,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -362,9 +367,35 @@ fun SankaTheme(
         )
     }
 
+    val colorSpec = tween<Color>(durationMillis = 320, easing = FastOutSlowInEasing)
+    val animPrimary by animateColorAsState(scheme.primary, colorSpec, label = "schemePrimary")
+    val animPrimaryContainer by animateColorAsState(scheme.primaryContainer, colorSpec, label = "schemePrimaryContainer")
+    val animSecondaryContainer by animateColorAsState(scheme.secondaryContainer, colorSpec, label = "schemeSecondaryContainer")
+    val animBackground by animateColorAsState(scheme.background, colorSpec, label = "schemeBackground")
+    val animSurface by animateColorAsState(scheme.surface, colorSpec, label = "schemeSurface")
+    val animSurfaceVariant by animateColorAsState(scheme.surfaceVariant, colorSpec, label = "schemeSurfaceVariant")
+    val animSurfaceContainerLow by animateColorAsState(scheme.surfaceContainerLow, colorSpec, label = "schemeSurfaceContainerLow")
+    val animSurfaceContainer by animateColorAsState(scheme.surfaceContainer, colorSpec, label = "schemeSurfaceContainer")
+    val animSurfaceContainerHigh by animateColorAsState(scheme.surfaceContainerHigh, colorSpec, label = "schemeSurfaceContainerHigh")
+    val animOutline by animateColorAsState(scheme.outline, colorSpec, label = "schemeOutline")
+    val animOutlineVariant by animateColorAsState(scheme.outlineVariant, colorSpec, label = "schemeOutlineVariant")
+    val animatedScheme: ColorScheme = scheme.copy(
+        primary = animPrimary,
+        primaryContainer = animPrimaryContainer,
+        secondaryContainer = animSecondaryContainer,
+        background = animBackground,
+        surface = animSurface,
+        surfaceVariant = animSurfaceVariant,
+        surfaceContainerLow = animSurfaceContainerLow,
+        surfaceContainer = animSurfaceContainer,
+        surfaceContainerHigh = animSurfaceContainerHigh,
+        outline = animOutline,
+        outlineVariant = animOutlineVariant
+    )
+
     CompositionLocalProvider(LocalLiquidGlassEnabled provides liquidGlassEnabled) {
         MaterialTheme(
-            colorScheme = scheme,
+            colorScheme = animatedScheme,
             typography = SankaTypography,
             shapes = if (liquidGlassEnabled) SankaShapes else Material3Shapes
         ) {

@@ -63,6 +63,9 @@ import dev.chrisbanes.haze.haze
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
 import com.sanka.app.ui.components.LocalLiquidGlassEnabled
+import com.sanka.app.ui.components.glassAccentColor
+import com.sanka.app.ui.components.glassContentColor
+import com.sanka.app.ui.components.glassMutedColor
 import com.sanka.app.ui.components.sankaGlass
 import com.sanka.app.data.model.BubbleDto
 import com.sanka.app.data.model.GroupMemberLiveDto
@@ -178,7 +181,8 @@ fun MapHubScreen(
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit
 ) {
-    val mapHaze = if (LocalLiquidGlassEnabled.current) remember { HazeState() } else null
+    val mapHazeState = remember { HazeState() }
+    val mapHaze = if (LocalLiquidGlassEnabled.current) mapHazeState else null
     var adminLongPressCoord by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     CompositionLocalProvider(LocalMapHaze provides mapHaze) {
         if (isTablet) {
@@ -805,7 +809,7 @@ private fun MapActions(
                     Icon(
                         if (everyone) Icons.Rounded.Groups else Icons.Rounded.MyLocation,
                         contentDescription = if (everyone) "Show everyone" else "Center on me",
-                        tint = if (everyone || state.ownLocation != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        tint = if (everyone || state.ownLocation != null) glassAccentColor(darkTheme) else glassContentColor(darkTheme),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -867,13 +871,13 @@ private fun GlassCircleButton(
         modifier = modifier.size(48.dp).sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
         shape = CircleShape,
         color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        contentColor = glassContentColor(darkTheme),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 icon,
                 contentDescription = contentDescription,
-                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                tint = if (active) glassAccentColor(darkTheme) else glassContentColor(darkTheme),
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -893,12 +897,15 @@ private fun GroupSwitcherPill(
     val liveCount = members.count { it.sharingVisible && it.location != null }
     val accent = group?.let { SankaColors.parseHex(it.accentColor) } ?: MaterialTheme.colorScheme.primary
 
+    val inkColor = if (elevated) glassContentColor(darkTheme) else MaterialTheme.colorScheme.onSurface
+    val subColor = if (elevated) glassMutedColor(darkTheme) else MaterialTheme.colorScheme.onSurfaceVariant
+
     Box {
         Surface(
             onClick = { if (state.groups.isEmpty()) vm.selectTab(SankaTab.GROUPS) else menuOpen = true },
             shape = RoundedCornerShape(24.dp),
             color = if (elevated) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            contentColor = inkColor,
             border = if (elevated) null else BorderStroke(1.dp, glassHairline(darkTheme)),
             modifier = if (elevated) Modifier.sankaGlass(LocalMapHaze.current, RoundedCornerShape(24.dp), darkTheme) else Modifier
         ) {
@@ -923,13 +930,14 @@ private fun GroupSwitcherPill(
                         text = group?.name ?: "Create or join a group",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        color = inkColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = if (group != null) "$liveCount live · ${members.size} members" else "Private circles only",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = subColor,
                         maxLines = 1
                     )
                 }
@@ -937,7 +945,7 @@ private fun GroupSwitcherPill(
                 Icon(
                     if (state.groups.isEmpty()) Icons.Rounded.ChevronRight else Icons.Rounded.UnfoldMore,
                     contentDescription = "Switch group",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = subColor,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1025,12 +1033,15 @@ private fun LiveStatusPill(
     val (summaryTitle, summaryDetail) = SharingStatusHelper.statusSummary(eff)
     var menuOpen by remember { mutableStateOf(false) }
 
+    val pillInk = glassContentColor(darkTheme)
+    val pillMuted = glassMutedColor(darkTheme)
+
     Box {
         Surface(
             onClick = { menuOpen = true },
             shape = CircleShape,
             color = if (paused) SankaColors.GhostViolet else Color.Transparent,
-            contentColor = if (paused) Color.White else MaterialTheme.colorScheme.onSurface,
+            contentColor = if (paused) Color.White else pillInk,
             border = if (paused) BorderStroke(1.dp, glassHairline(darkTheme)) else null,
             modifier = if (paused) Modifier else Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
         ) {
@@ -1047,7 +1058,7 @@ private fun LiveStatusPill(
                     is SharingEffectiveState.GpsOff ->
                         Icon(Icons.Rounded.LocationOff, contentDescription = null, tint = SankaColors.BatteryMedium, modifier = Modifier.size(16.dp))
                     is SharingEffectiveState.NoGroupsEnabled ->
-                        Icon(Icons.Rounded.GroupOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.GroupOff, contentDescription = null, tint = pillMuted, modifier = Modifier.size(16.dp))
                     is SharingEffectiveState.SharingLive ->
                         PulsingLiveDot(color = SankaColors.ActivityWalking, size = 8.dp)
                 }
@@ -1055,12 +1066,12 @@ private fun LiveStatusPill(
                     text = SharingStatusHelper.mapPillTitle(eff),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (paused) Color.White else MaterialTheme.colorScheme.onSurface
+                    color = if (paused) Color.White else pillInk
                 )
                 Icon(
                     Icons.Rounded.ExpandMore,
                     contentDescription = "Sharing options",
-                    tint = if (paused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (paused) Color.White else pillMuted,
                     modifier = Modifier.size(16.dp).offset(x = (-3).dp)
                 )
             }
@@ -1164,7 +1175,7 @@ private fun MapControlRail(
         modifier = modifier.sankaGlass(LocalMapHaze.current, RoundedCornerShape(18.dp), darkTheme),
         shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        contentColor = glassContentColor(darkTheme),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             // Folded while the map is being moved: one small button that brings the tools back.
@@ -1173,7 +1184,7 @@ private fun MapControlRail(
                 enter = fadeIn(tween(160)) + expandVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)),
                 exit = fadeOut(tween(120)) + shrinkVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
             ) {
-                RailButton(icon = Icons.Rounded.Layers, contentDescription = "Show map tools", active = false, onClick = onUnfold)
+                RailButton(icon = Icons.Rounded.Layers, contentDescription = "Show map tools", active = false, darkTheme = darkTheme, onClick = onUnfold)
             }
             AnimatedVisibility(
                 visible = !folded,
@@ -1185,6 +1196,7 @@ private fun MapControlRail(
                 icon = Icons.Rounded.Radar,
                 contentDescription = "Show place alerts",
                 active = state.showBubblesOnMap,
+                darkTheme = darkTheme,
                 onClick = { vm.toggleBubblesOnMap() }
             )
             AnimatedVisibility(visible = state.showBubblesOnMap) {
@@ -1192,6 +1204,7 @@ private fun MapControlRail(
                     icon = Icons.Rounded.TripOrigin,
                     contentDescription = if (state.showBubbleRadius) "Hide place alert circles" else "Show place alert circles",
                     active = state.showBubbleRadius,
+                    darkTheme = darkTheme,
                     onClick = { vm.toggleBubbleRadius() }
                 )
             }
@@ -1200,6 +1213,7 @@ private fun MapControlRail(
                 icon = Icons.Rounded.AddLocationAlt,
                 contentDescription = "Create place alert here",
                 active = false,
+                darkTheme = darkTheme,
                 onClick = onAddBubble
             )
             }
@@ -1209,8 +1223,9 @@ private fun MapControlRail(
 }
 
 @Composable
-private fun RailButton(icon: ImageVector, contentDescription: String, active: Boolean, onClick: () -> Unit) {
-    val primary = MaterialTheme.colorScheme.primary
+private fun RailButton(icon: ImageVector, contentDescription: String, active: Boolean, darkTheme: Boolean, onClick: () -> Unit) {
+    val accent = glassAccentColor(darkTheme)
+    val ink = glassContentColor(darkTheme)
     Box(
         modifier = Modifier
             .size(46.dp)
@@ -1222,13 +1237,13 @@ private fun RailButton(icon: ImageVector, contentDescription: String, active: Bo
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(if (active) primary.copy(alpha = 0.16f) else Color.Transparent),
+                .background(if (active) accent.copy(alpha = if (darkTheme) 0.24f else 0.16f) else Color.Transparent),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 icon,
                 contentDescription = contentDescription,
-                tint = if (active) primary else MaterialTheme.colorScheme.onSurface,
+                tint = if (active) accent else ink,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -1240,7 +1255,7 @@ private fun ActivityLegend(darkTheme: Boolean) {
     Surface(
         shape = CircleShape,
         color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        contentColor = glassContentColor(darkTheme),
         modifier = Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme),
     ) {
         Row(

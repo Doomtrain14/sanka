@@ -2,10 +2,12 @@ package com.sanka.app.ui.components
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -248,17 +250,28 @@ fun SankaCard(
             )
         }
     }
-    val shape = RoundedCornerShape(12.dp)
+    val liquidGlass = LocalLiquidGlassEnabled.current
+    val cornerRadius by animateDpAsState(
+        targetValue = if (liquidGlass) 12.dp else 20.dp,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+        label = "cardRadius"
+    )
+    val cardColor by animateColorAsState(
+        targetValue = if (liquidGlass) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
+        animationSpec = tween(280),
+        label = "cardColor"
+    )
+    val shape = RoundedCornerShape(cornerRadius)
     val border = BorderStroke(
         1.dp,
-        accent?.copy(alpha = 0.24f) ?: MaterialTheme.colorScheme.outline
+        accent?.copy(alpha = if (liquidGlass) 0.24f else 0.18f) ?: MaterialTheme.colorScheme.outline
     )
     if (onClick != null) {
         Surface(
             onClick = onClick,
             modifier = modifier.fillMaxWidth(),
             shape = shape,
-            color = MaterialTheme.colorScheme.surface,
+            color = cardColor,
             border = border,
             content = body
         )
@@ -266,7 +279,7 @@ fun SankaCard(
         Surface(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
-            color = MaterialTheme.colorScheme.surface,
+            color = cardColor,
             border = border,
             content = body
         )

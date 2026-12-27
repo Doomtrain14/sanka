@@ -800,5 +800,17 @@ class SankaLogicTest {
         // Liquid Glass defaults to enabled; turning it off switches to pure Material 3 state cleanly.
         assertTrue(com.sanka.app.ui.SankaUiState().liquidGlassEnabled)
         assertFalse(com.sanka.app.ui.SankaUiState(liquidGlassEnabled = false).liquidGlassEnabled)
+
+        // Liquid Glass styles stay sheer (<= 30% tint) and use luminous white frost in dark mode too.
+        val lightControls = com.sanka.app.ui.components.glassStyle(darkTheme = false)
+        val darkControls = com.sanka.app.ui.components.glassStyle(darkTheme = true)
+        val lightBar = com.sanka.app.ui.components.liquidGlassBarStyle(darkTheme = false)
+        val darkBar = com.sanka.app.ui.components.liquidGlassBarStyle(darkTheme = true)
+        assertTrue(lightControls.tints.last().color.alpha <= 0.25f)
+        assertTrue(darkControls.tints.last().color.alpha <= 0.25f)
+        assertTrue(darkControls.tints.last().color.red > 0.9f && darkControls.tints.last().color.blue > 0.9f)
+        assertTrue(lightBar.tints.last().color.alpha <= 0.30f)
+        assertTrue(darkBar.tints.last().color.alpha <= 0.25f)
+        assertTrue(darkBar.tints.last().color.red > 0.9f && darkBar.tints.last().color.blue > 0.9f)
     }
 }

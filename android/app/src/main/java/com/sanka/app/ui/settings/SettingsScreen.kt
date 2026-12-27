@@ -321,15 +321,44 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Liquid Glass", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            if (state.liquidGlassEnabled)
-                                "Frosted floating tab bar & glass map controls"
-                            else
-                                "Pure Android Material 3 navigation bar & surfaces",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Liquid Glass", style = MaterialTheme.typography.labelLarge)
+                            androidx.compose.animation.AnimatedContent(
+                                targetState = state.liquidGlassEnabled,
+                                label = "glassModeBadge"
+                            ) { glassOn ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (glassOn) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    else MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        if (glassOn) "Glass" else "Material 3",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (glassOn) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        androidx.compose.animation.AnimatedContent(
+                            targetState = state.liquidGlassEnabled,
+                            label = "glassModeSubtitle"
+                        ) { glassOn ->
+                            Text(
+                                if (glassOn)
+                                    "Translucent floating glass bar & frosted map controls"
+                                else
+                                    "Pure Android Material 3 navigation bar & tonal surfaces",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     Switch(
                         checked = state.liquidGlassEnabled,

@@ -3,9 +3,14 @@ package com.sanka.app.ui.navigation
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -26,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -376,78 +384,101 @@ fun SankaAppShell(
                 snackbar(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
             }
         }
-    } else if (!state.liquidGlassEnabled) {
-        // Pure Android Material 3: docked NavigationBar below content, zero floating blur
-        val barHidden = state.bubbleDraft.active || state.fakeLocationDraft.active || (navState.hidden && state.activeTab == SankaTab.MAP)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    CompositionLocalProvider(
-                        LocalFloatingNav provides navState,
-                        LocalBottomBarClearance provides 16.dp
-                    ) {
-                        contentBody(Modifier.fillMaxSize())
-                    }
-                }
-                if (!barHidden) {
-                    SankaMaterial3NavBar(
-                        items = destinations,
-                        badges = badges,
-                        activeTab = state.activeTab,
-                        onSelect = { tab -> vm.selectTab(tab) }
-                    )
-                }
-            }
-            overlays()
-            snackbar(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
-        }
     } else {
-        // Floating Liquid Glass tab bar that minimizes on scroll down and restores on scroll up
+        // Unified phone shell so toggling Liquid Glass ↔ pure Material 3 animates smoothly
+        // without remounting the active screen or losing scroll position.
+        val density = LocalDensity.current
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val barHidden = state.bubbleDraft.active || state.fakeLocationDraft.active || (navState.hidden && state.activeTab == SankaTab.MAP)
         val shellHaze = remember { HazeState() }
-        val clearance = if (barHidden) navInset + 12.dp else navInset + FloatingNavBarHeight + FloatingNavBarBottomMargin + 12.dp
+        var m3BarHeightPx by remember { mutableIntStateOf(0) }
+        val m3BarHeightDp = if (m3BarHeightPx > 0) with(density) { m3BarHeightPx.toDp() } else 80.dp + navInset
+
+        val dockedContentPad by animateDpAsState(
+            targetValue = if (!state.liquidGlassEnabled && !barHidden) m3BarHeightDp else 0.dp,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+            label = "m3DockedPad"
+        )
+        val floatingClearance = if (barHidden) navInset + 12.dp else navInset + FloatingNavBarHeight + FloatingNavBarBottomMargin + 12.dp
+        val effectiveClearance by animateDpAsState(
+            targetValue = if (state.liquidGlassEnabled) floatingClearance else 16.dp,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+            label = "bottomBarClearance"
+        )
+
+        LaunchedEffect(state.liquidGlassEnabled) {
+            if (!state.liquidGlassEnabled) navState.minimized = false
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .nestedScroll(navScroll)
+                .then(if (state.liquidGlassEnabled) Modifier.nestedScroll(navScroll) else Modifier)
         ) {
             CompositionLocalProvider(
                 LocalFloatingNav provides navState,
-                LocalBottomBarClearance provides clearance
+                LocalBottomBarClearance provides effectiveClearance
             ) {
-                contentBody(Modifier.fillMaxSize().haze(shellHaze))
+                contentBody(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = dockedContentPad)
+                        .then(if (state.liquidGlassEnabled) Modifier.haze(shellHaze) else Modifier)
+                )
             }
+
+            // Floating Liquid Glass capsule
             AnimatedVisibility(
-                visible = !barHidden,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
+                visible = !barHidden && state.liquidGlassEnabled,
+                enter = slideInVertically(spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)) { it } +
+                    scaleIn(initialScale = 0.88f, animationSpec = tween(260, easing = FastOutSlowInEasing)) +
+                    fadeIn(tween(240)),
+                exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it } +
+                    scaleOut(targetScale = 0.90f, animationSpec = tween(180)) +
+                    fadeOut(tween(170)),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
                 CompositionLocalProvider(LocalShellHaze provides shellHaze) {
-                SankaFloatingNavBar(
+                    SankaFloatingNavBar(
+                        items = destinations,
+                        badges = badges,
+                        activeTab = state.activeTab,
+                        minimized = navState.minimized,
+                        darkTheme = darkTheme,
+                        onSelect = { tab ->
+                            if (tab == state.activeTab) navState.minimized = false else vm.selectTab(tab)
+                        },
+                        onExpand = { navState.minimized = false },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = FloatingNavBarBottomMargin)
+                    )
+                }
+            }
+
+            // Pure Android Material 3 docked NavigationBar
+            AnimatedVisibility(
+                visible = !barHidden && !state.liquidGlassEnabled,
+                enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) { it } +
+                    fadeIn(tween(240)),
+                exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it } +
+                    fadeOut(tween(170)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { if (it.height > 0) m3BarHeightPx = it.height }
+            ) {
+                SankaMaterial3NavBar(
                     items = destinations,
                     badges = badges,
                     activeTab = state.activeTab,
-                    minimized = navState.minimized,
-                    darkTheme = darkTheme,
-                    onSelect = { tab ->
-                        if (tab == state.activeTab) navState.minimized = false else vm.selectTab(tab)
-                    },
-                    onExpand = { navState.minimized = false },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = FloatingNavBarBottomMargin)
+                    onSelect = { tab -> vm.selectTab(tab) }
                 )
-                }
             }
+
             overlays()
             snackbar(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
         }

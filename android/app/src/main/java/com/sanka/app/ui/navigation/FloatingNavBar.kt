@@ -71,6 +71,9 @@ import androidx.compose.ui.unit.sp
 import com.sanka.app.ui.SankaTab
 import com.sanka.app.ui.theme.SankaColors
 import com.sanka.app.ui.components.LocalShellHaze
+import com.sanka.app.ui.components.glassAccentColor
+import com.sanka.app.ui.components.glassContentColor
+import com.sanka.app.ui.components.glassMutedColor
 import com.sanka.app.ui.components.sankaLiquidGlassBar
 
 /** Shared state for the floating tab bar so screens (e.g. the map sheet) can minimize/restore it. */
@@ -133,9 +136,10 @@ fun SankaFloatingNavBar(
 ) {
     val haptics = LocalHapticFeedback.current
     val primary = MaterialTheme.colorScheme.primary
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    // Crisp iOS-style chrome: near-opaque glass with a visible hairline instead of a drop shadow.
-    val glass = if (darkTheme) Color(0xFF21252B).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.97f)
+    val activeTint = glassAccentColor(darkTheme)
+    val contentInk = glassContentColor(darkTheme)
+    val muted = glassMutedColor(darkTheme)
+    val glass = if (darkTheme) Color(0xFF343B48).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.97f)
     val activeIndex = items.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)
     val activeItem = items.getOrNull(activeIndex)
 
@@ -160,8 +164,7 @@ fun SankaFloatingNavBar(
                 },
                 shape = CircleShape,
                 color = Color.Transparent,
-                // A transparent surface would otherwise inherit black text, unreadable on dark glass.
-                contentColor = MaterialTheme.colorScheme.onSurface,
+                contentColor = contentInk,
                 modifier = Modifier.sankaLiquidGlassBar(LocalShellHaze.current, CircleShape, darkTheme)
             ) {
                 Row(
@@ -199,12 +202,12 @@ fun SankaFloatingNavBar(
             val pillShape = RoundedCornerShape(32.dp)
             // Uniform neutral frosted pill (iOS 26 Liquid Glass style — no gradient) so the
             // active accent-colored icon and label sit crisply on a clean floating glass platter.
-            val activePillFill = if (darkTheme) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.78f)
-            val activePillRim = if (darkTheme) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.08f)
+            val activePillFill = if (darkTheme) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.74f)
+            val activePillRim = if (darkTheme) Color.White.copy(alpha = 0.34f) else Color(0xFF0F172A).copy(alpha = 0.08f)
             Surface(
                 shape = pillShape,
                 color = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.onSurface,
+                contentColor = contentInk,
                 modifier = Modifier
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()
@@ -244,7 +247,7 @@ fun SankaFloatingNavBar(
                     Row(modifier = Modifier.fillMaxSize()) {
                         items.forEachIndexed { i, item ->
                             val selected = i == activeIndex
-                            val tint by animateColorAsState(if (selected) primary else muted, label = "navTint")
+                            val tint by animateColorAsState(if (selected) activeTint else muted, label = "navTint")
                             val iconScale by animateFloatAsState(
                                 targetValue = if (selected) 1.10f else 1f,
                                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
