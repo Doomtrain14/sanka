@@ -267,4 +267,12 @@ interface SankaApi {
 
     @DELETE("api/v1/admin/my-location")
     suspend fun adminDeleteMyLocation(): AdminFakeLocationDto
+
+    @GET("api/v1/places/search")
+    suspend fun searchPlaces(
+        @Query("q") query: String,
+        @Query("lat") lat: Double? = null,
+        @Query("lng") lng: Double? = null,
+        @Query("limit") limit: Int = 6
+    ): PlaceSearchResponse
 }

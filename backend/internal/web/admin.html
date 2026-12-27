@@ -437,15 +437,16 @@
               </div>
               <span class="pill pill-muted" id="fakeLocBadge">Off</span>
             </div>
+            <div class="field">
+              <label for="fakePlaceQuery">Search a place, landmark, or address</label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <input class="input" id="fakePlaceQuery" type="search" autocomplete="off" placeholder="e.g. SM North EDSA, Starbucks Makati, Tokyo Station..." style="flex:1;min-width:200px" />
+                <button class="btn btn-secondary" type="button" id="fakeUseGeoBtn">Use my location</button>
+              </div>
+              <div id="fakeSearchResults" class="stack" style="gap:6px;margin-top:8px" hidden></div>
+              <p class="muted" id="fakeSelectedSpot" style="margin-top:6px;font-size:12.5px"></p>
+            </div>
             <div class="config-grid">
-              <div class="field">
-                <label for="fakeLat">Latitude</label>
-                <input class="input" id="fakeLat" type="number" step="any" min="-90" max="90" placeholder="e.g. 35.6812" required />
-              </div>
-              <div class="field">
-                <label for="fakeLng">Longitude</label>
-                <input class="input" id="fakeLng" type="number" step="any" min="-180" max="180" placeholder="e.g. 139.7671" required />
-              </div>
               <div class="field">
                 <label for="fakeActivity">Activity</label>
                 <select class="select" id="fakeActivity">
@@ -470,6 +471,19 @@
                 <input class="input" id="fakeLabel" type="text" maxlength="80" placeholder="Optional, e.g. Home" />
               </div>
             </div>
+            <details>
+              <summary class="muted" style="cursor:pointer;font-size:12.5px">Advanced: view or edit coordinates</summary>
+              <div class="config-grid" style="margin-top:8px">
+                <div class="field">
+                  <label for="fakeLat">Latitude</label>
+                  <input class="input" id="fakeLat" type="number" step="any" min="-90" max="90" placeholder="Auto-filled from search" required />
+                </div>
+                <div class="field">
+                  <label for="fakeLng">Longitude</label>
+                  <input class="input" id="fakeLng" type="number" step="any" min="-180" max="180" placeholder="Auto-filled from search" required />
+                </div>
+              </div>
+            </details>
             <div class="split">
               <p class="muted">Server-side override for your own account only. Invisible to all other users across every app version.</p>
               <div class="actions">
@@ -1894,22 +1908,103 @@
         if (fl.latitude || fl.longitude) {
           $("fakeLat").value = fl.latitude;
           $("fakeLng").value = fl.longitude;
+          const note = fl.label ? `${fl.label} · ` : "";
+          $("fakeSelectedSpot").textContent = `Selected: ${note}${Number(fl.latitude).toFixed(5)}, ${Number(fl.longitude).toFixed(5)}`;
+        } else {
+          $("fakeSelectedSpot").textContent = "Search for any place above or use your current location.";
         }
         $("fakeActivity").value = fl.activity_type || "stationary";
         $("fakeLabel").value = fl.label || "";
       }
     }
 
+    let fakeSearchTimer = null;
+    $("fakePlaceQuery").addEventListener("input", () => {
+      clearTimeout(fakeSearchTimer);
+      const q = $("fakePlaceQuery").value.trim();
+      const box = $("fakeSearchResults");
+      if (q.length < 2) {
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+      }
+      fakeSearchTimer = setTimeout(async () => {
+        try {
+          const lat = parseFloat($("fakeLat").value);
+          const lng = parseFloat($("fakeLng").value);
+          const bias = (!isNaN(lat) && !isNaN(lng)) ? `&lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}` : "";
+          const data = await api("GET", `/api/v1/places/search?q=${encodeURIComponent(q)}&limit=6${bias}`);
+          const results = data.results || [];
+          if ($("fakePlaceQuery").value.trim() !== q) return;
+          if (!results.length) {
+            box.innerHTML = `<p class="muted" style="font-size:12.5px">No places found for "${esc(q)}".</p>`;
+            box.hidden = false;
+            return;
+          }
+          box.innerHTML = results.map((r, i) => `
+            <button type="button" class="btn btn-secondary" data-fake-pick="${i}" style="justify-content:flex-start;text-align:left;width:100%;height:auto;padding:8px 12px">
+              <span><strong>${esc(r.name)}</strong>${r.subtitle ? `<br><span class="muted" style="font-size:12px;font-weight:400">${esc(r.subtitle)}</span>` : ""}</span>
+            </button>
+          `).join("");
+          box._results = results;
+          box.hidden = false;
+        } catch {
+          box.hidden = true;
+        }
+      }, 320);
+    });
+
+    $("fakeSearchResults").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-fake-pick]");
+      if (!btn) return;
+      const box = $("fakeSearchResults");
+      const r = (box._results || [])[parseInt(btn.dataset.fakePick, 10)];
+      if (!r) return;
+      $("fakeLat").value = r.latitude;
+      $("fakeLng").value = r.longitude;
+      if (!$("fakeLabel").value.trim()) $("fakeLabel").value = r.name.slice(0, 80);
+      $("fakePlaceQuery").value = r.name;
+      $("fakeSelectedSpot").textContent = `Selected: ${r.name}${r.subtitle ? ` (${r.subtitle})` : ""} · ${Number(r.latitude).toFixed(5)}, ${Number(r.longitude).toFixed(5)}`;
+      state.fakeLocDirty = true;
+      box.hidden = true;
+      box.innerHTML = "";
+    });
+
+    $("fakeUseGeoBtn").addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        showToast("Browser location unavailable", true);
+        return;
+      }
+      $("fakeUseGeoBtn").disabled = true;
+      navigator.geolocation.getCurrentPosition((pos) => {
+        $("fakeUseGeoBtn").disabled = false;
+        $("fakeLat").value = pos.coords.latitude.toFixed(6);
+        $("fakeLng").value = pos.coords.longitude.toFixed(6);
+        $("fakeSelectedSpot").textContent = `Selected: Current location · ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
+        state.fakeLocDirty = true;
+      }, () => {
+        $("fakeUseGeoBtn").disabled = false;
+        showToast("Could not get browser location", true);
+      }, { enableHighAccuracy: true, timeout: 10000 });
+    });
+
     $("fakeLocationForm").addEventListener("input", () => { state.fakeLocDirty = true; });
     $("fakeLocationForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const lat = parseFloat($("fakeLat").value);
+      const lng = parseFloat($("fakeLng").value);
+      if (isNaN(lat) || isNaN(lng)) {
+        showToast("Search and select a place first", true);
+        $("fakePlaceQuery").focus();
+        return;
+      }
       $("saveFakeLocBtn").disabled = true;
       try {
         const dur = parseInt($("fakeDuration").value, 10) || 0;
         const payload = {
           enabled: true,
-          latitude: parseFloat($("fakeLat").value),
-          longitude: parseFloat($("fakeLng").value),
+          latitude: lat,
+          longitude: lng,
           activity_type: $("fakeActivity").value || "stationary",
           label: $("fakeLabel").value.trim()
         };

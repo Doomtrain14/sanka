@@ -8,11 +8,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
@@ -26,14 +29,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.sanka.app.data.model.PlaceSearchResultDto
+import com.sanka.app.service.TrackingPolicy
 import com.sanka.app.ui.CameraTarget
 import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
 import com.sanka.app.ui.maphub.MapLibreMapView
 import com.sanka.app.ui.maphub.PlaceNameCache
+import com.sanka.app.ui.maphub.bubbleContaining
+import com.sanka.app.ui.theme.SankaColors
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 internal fun parseFakeCoordinates(raw: String): Pair<Double, Double>? {
@@ -60,18 +71,67 @@ fun FakeLocationPickerScreen(
     darkTheme: Boolean
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val draft = state.fakeLocationDraft
     val primary = MaterialTheme.colorScheme.primary
 
-    var coordInput by remember { mutableStateOf("") }
-    var coordError by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<PlaceSearchResultDto>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var pickedPlaceName by remember { mutableStateOf<String?>(null) }
     var pickerCamera by remember { mutableStateOf<CameraTarget?>(CameraTarget(draft.latitude, draft.longitude, 15.2)) }
-    var placeName by remember { mutableStateOf<String?>(null) }
+    var geocodedPlace by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(draft.latitude, draft.longitude) {
-        placeName = PlaceNameCache.cached(draft.latitude, draft.longitude)
+        geocodedPlace = PlaceNameCache.cached(draft.latitude, draft.longitude)
             ?: PlaceNameCache.lookup(context, draft.latitude, draft.longitude)
     }
+
+    LaunchedEffect(searchQuery) {
+        val trimmed = searchQuery.trim()
+        if (trimmed.length < 2) {
+            searching = false
+            searchResults = emptyList()
+            return@LaunchedEffect
+        }
+        val parsed = parseFakeCoordinates(trimmed)
+        if (parsed != null) {
+            searching = false
+            searchResults = listOf(
+                PlaceSearchResultDto(
+                    name = String.format(Locale.US, "%.5f, %.5f", parsed.first, parsed.second),
+                    subtitle = "Jump to coordinates",
+                    latitude = parsed.first,
+                    longitude = parsed.second
+                )
+            )
+            return@LaunchedEffect
+        }
+        searching = true
+        delay(280)
+        val found = vm.searchPlaces(trimmed, draft.latitude, draft.longitude)
+        searchResults = found
+        searching = false
+    }
+
+    val selectSpot: (Double, Double, String?, Double) -> Unit = { lat, lng, name, zoom ->
+        pickedPlaceName = name
+        vm.updateFakeLocationDraft { cur ->
+            val nextLabel = if (!name.isNullOrBlank() && cur.label.isBlank()) name.take(80) else cur.label
+            cur.copy(latitude = lat, longitude = lng, label = nextLabel)
+        }
+        pickerCamera = CameraTarget(lat, lng, zoom)
+        searchResults = emptyList()
+        focusManager.clearFocus()
+    }
+
+    val containingBubble = remember(draft.latitude, draft.longitude, state.bubbles) {
+        bubbleContaining(draft.latitude, draft.longitude, state.bubbles)
+    }
+    val displayPlaceTitle = pickedPlaceName?.takeIf { it.isNotBlank() }
+        ?: containingBubble?.name
+        ?: geocodedPlace?.takeIf { it.isNotBlank() }
+        ?: "Selected spot on map"
 
     val activities = remember {
         listOf(
@@ -84,6 +144,7 @@ fun FakeLocationPickerScreen(
     val durations = remember {
         listOf(0 to "Manual", 60 to "1h", 180 to "3h", 480 to "8h", 1440 to "24h")
     }
+    val quickPickBubbles = remember(state.bubbles) { state.bubbles.filter { it.isActive } }
 
     val mapContent: @Composable () -> Unit = {
         val pulseTransition = rememberInfiniteTransition(label = "fakeLocPulse")
@@ -112,7 +173,13 @@ fun FakeLocationPickerScreen(
                 cameraTarget = pickerCamera,
                 darkTheme = darkTheme,
                 onCameraIdleCenter = { lat, lng ->
+                    if (TrackingPolicy.distanceMeters(draft.latitude, draft.longitude, lat, lng) > 25.0) {
+                        pickedPlaceName = null
+                    }
                     vm.updateFakeLocationDraft { it.copy(latitude = lat, longitude = lng) }
+                },
+                onMapTap = { lat, lng ->
+                    selectSpot(lat, lng, null, 15.8)
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -139,48 +206,123 @@ fun FakeLocationPickerScreen(
                 }
             }
 
-            Row(
+            // Floating Search Bar + Live Results Dropdown
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .padding(horizontal = 12.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                placeName?.takeIf { it.isNotBlank() }?.let { place ->
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        shadowElevation = 4.dp
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        TextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = {
+                                Text(
+                                    "Search place, mall, cafe, or address…",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                searchResults.firstOrNull()?.let { first ->
+                                    searchQuery = first.name
+                                    selectSpot(first.latitude, first.longitude, first.name, 15.8)
+                                } ?: focusManager.clearFocus()
+                            }),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (searching) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                        } else if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    searchResults = emptyList()
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(
+                            onClick = { vm.updateFakeLocationDraft { it.copy(active = false) } },
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Icon(Icons.Rounded.Place, contentDescription = null, tint = primary, modifier = Modifier.size(15.dp))
-                            Text(place, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Rounded.Close, contentDescription = "Close fake location picker")
                         }
                     }
-                } ?: Spacer(Modifier.width(1.dp))
+                }
 
-                state.ownLocation?.let { real ->
+                if (searchResults.isNotEmpty()) {
                     Surface(
-                        onClick = {
-                            vm.updateFakeLocationDraft { it.copy(latitude = real.latitude, longitude = real.longitude) }
-                            pickerCamera = CameraTarget(real.latitude, real.longitude, 16.0)
-                        },
-                        shape = CircleShape,
-                        color = primary,
-                        shadowElevation = 4.dp
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                            Text("Pin Real GPS", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            searchResults.forEachIndexed { idx, item ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            searchQuery = item.name
+                                            selectSpot(item.latitude, item.longitude, item.name, 15.8)
+                                        }
+                                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Place, contentDescription = null, tint = primary, modifier = Modifier.size(18.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            item.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (item.subtitle.isNotBlank()) {
+                                            Text(
+                                                item.subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                if (idx < searchResults.lastIndex) {
+                                    HorizontalDivider(modifier = Modifier.padding(start = 41.dp))
+                                }
+                            }
                         }
                     }
                 }
@@ -197,58 +339,73 @@ fun FakeLocationPickerScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        if (state.isFakeLocationActive) "Update Fake Location" else "Set Fake Location",
+                        displayPlaceTitle,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        String.format(Locale.US, "%.5f, %.5f", draft.latitude, draft.longitude),
-                        style = MaterialTheme.typography.labelMedium,
+                        "Tap or drag the map, or search any place above",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = { vm.updateFakeLocationDraft { it.copy(active = false) } }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close fake location picker")
+                if (state.isFakeLocationActive) {
+                    Surface(shape = CircleShape, color = primary) {
+                        Text(
+                            "Active",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = coordInput,
-                    onValueChange = {
-                        coordInput = it
-                        coordError = null
-                    },
-                    placeholder = { Text("Jump to lat, lng (e.g. 35.6812, 139.7671)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                FilledTonalButton(
-                    onClick = {
-                        val parsed = parseFakeCoordinates(coordInput)
-                        if (parsed != null) {
-                            coordError = null
-                            vm.updateFakeLocationDraft { it.copy(latitude = parsed.first, longitude = parsed.second) }
-                            pickerCamera = CameraTarget(parsed.first, parsed.second, 15.5)
-                        } else {
-                            coordError = "Enter valid coordinates as lat, lng"
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp)
+            if (state.ownLocation != null || quickPickBubbles.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Jump")
+                    state.ownLocation?.let { real ->
+                        Surface(
+                            onClick = { selectSpot(real.latitude, real.longitude, "My Current Spot", 16.0) },
+                            shape = CircleShape,
+                            color = primary.copy(alpha = 0.12f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = primary, modifier = Modifier.size(15.dp))
+                                Text("Pin Real GPS", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = primary)
+                            }
+                        }
+                    }
+                    quickPickBubbles.forEach { b ->
+                        val tint = SankaColors.parseHex(b.color)
+                        Surface(
+                            onClick = { selectSpot(b.centerLat, b.centerLng, b.name, 16.0) },
+                            shape = CircleShape,
+                            color = tint.copy(alpha = 0.13f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(bubbleIconVector(b.icon), contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+                                Text(b.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = tint)
+                            }
+                        }
+                    }
                 }
-            }
-            coordError?.let { err ->
-                Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -291,21 +448,6 @@ fun FakeLocationPickerScreen(
                     }
                 }
             }
-
-            OutlinedTextField(
-                value = draft.label,
-                onValueChange = { v -> vm.updateFakeLocationDraft { it.copy(label = v.take(80)) } },
-                placeholder = { Text("Private note (optional, only visible to you)") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Text(
-                "Runs server-side so other members—including older app versions—see this spot naturally while your real GPS is ignored.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (state.isFakeLocationActive) {
@@ -352,7 +494,7 @@ fun FakeLocationPickerScreen(
                 mapContent()
             }
             HorizontalDivider()
-            Box(modifier = Modifier.fillMaxWidth().height(370.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().height(310.dp)) {
                 formContent()
             }
         }

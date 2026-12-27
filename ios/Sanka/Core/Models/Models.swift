@@ -846,6 +846,18 @@ struct AdminFakeLocationDto: Codable, Equatable {
     }
 }
 
+struct PlaceSearchResultDto: Codable, Identifiable, Equatable {
+    var id: String { "\(name)|\(latitude)|\(longitude)" }
+    let name: String
+    let subtitle: String?
+    let latitude: Double
+    let longitude: Double
+}
+
+struct PlaceSearchResponse: Codable {
+    let results: [PlaceSearchResultDto]
+}
+
 // MARK: - Notification inbox
 
 struct NotificationActorDto: Codable, Hashable {

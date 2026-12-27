@@ -105,6 +105,7 @@ fun MapLibreMapView(
     cameraInsets: () -> MapCameraInsets = { MapCameraInsets() },
     attributionMarginsPx: MapCameraInsets? = null,
     onMemberTap: ((String) -> Unit)? = null,
+    onMapTap: ((Double, Double) -> Unit)? = null,
     onMapLongPress: ((Double, Double) -> Unit)? = null,
     /** Told about every camera change and whether the user is moving the map by hand. */
     viewport: MapViewport? = null,
@@ -116,6 +117,7 @@ fun MapLibreMapView(
     val mapView = remember { MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true)) }
     val latestInsets = rememberUpdatedState(cameraInsets)
     val latestMemberTap = rememberUpdatedState(onMemberTap)
+    val latestMapTap = rememberUpdatedState(onMapTap)
     val latestMapLongPress = rememberUpdatedState(onMapLongPress)
     val latestReplay = rememberUpdatedState(replay)
     val latestViewport = rememberUpdatedState(viewport)
@@ -568,21 +570,23 @@ fun MapLibreMapView(
                 map.addOnMapClickListener { latLng ->
                     val screenPt = map.projection.toScreenLocation(latLng)
                     val hit = map.queryRenderedFeatures(screenPt, "sanka-members-photopin").firstOrNull()
-                        ?: return@addOnMapClickListener false
-                    val zoomTo = if (hit.hasProperty("zoom_to")) hit.getStringProperty("zoom_to") else null
-                    if (!zoomTo.isNullOrBlank()) {
-                        // People merged only because the map is zoomed out: zoom in until they split.
-                        zoomToSplit(map, zoomTo, latestInsets.value(), density)
-                        return@addOnMapClickListener true
+                    if (hit != null) {
+                        val zoomTo = if (hit.hasProperty("zoom_to")) hit.getStringProperty("zoom_to") else null
+                        if (!zoomTo.isNullOrBlank()) {
+                            // People merged only because the map is zoomed out: zoom in until they split.
+                            zoomToSplit(map, zoomTo, latestInsets.value(), density)
+                            return@addOnMapClickListener true
+                        }
+                        val onTap = latestMemberTap.value
+                        val uid = if (hit.hasProperty("user_id")) hit.getStringProperty("user_id") else null
+                        if (onTap != null && uid != null) {
+                            onTap(uid)
+                            return@addOnMapClickListener true
+                        }
                     }
-                    val onTap = latestMemberTap.value ?: return@addOnMapClickListener false
-                    val uid = if (hit.hasProperty("user_id")) hit.getStringProperty("user_id") else null
-                    if (uid != null) {
-                        onTap(uid)
-                        true
-                    } else {
-                        false
-                    }
+                    val onEmptyTap = latestMapTap.value ?: return@addOnMapClickListener false
+                    onEmptyTap(latLng.latitude, latLng.longitude)
+                    true
                 }
                 map.addOnMapLongClickListener { latLng ->
                     val onLong = latestMapLongPress.value ?: return@addOnMapLongClickListener false

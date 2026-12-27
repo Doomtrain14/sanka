@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import MapKit
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -2258,6 +2259,60 @@ final class SankaViewModel: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Searches places, landmarks, and addresses by name using Apple Maps first, with backend fallback.
+    func searchPlaces(query: String, biasLat: Double? = nil, biasLng: Double? = nil) async -> [PlaceSearchResultDto] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return [] }
+
+        let req = MKLocalSearch.Request()
+        req.naturalLanguageQuery = trimmed
+        if let lat = biasLat, let lng = biasLng {
+            req.region = MKCoordinateRegion(
+                center: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                latitudinalMeters: 60_000,
+                longitudinalMeters: 60_000
+            )
+        }
+        if let response = try? await MKLocalSearch(request: req).start(), !response.mapItems.isEmpty {
+            let mapped: [PlaceSearchResultDto] = response.mapItems.prefix(6).compactMap { item in
+                let coord = item.placemark.coordinate
+                guard coord.latitude.isFinite, coord.longitude.isFinite else { return nil }
+                let rawName = item.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallbackName = item.placemark.locality ?? item.placemark.name
+                guard let name = (rawName?.isEmpty == false ? rawName : fallbackName), !name.isEmpty else { return nil }
+                let parts = [
+                    item.placemark.thoroughfare,
+                    item.placemark.subLocality,
+                    item.placemark.locality,
+                    item.placemark.administrativeArea
+                ]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && $0.caseInsensitiveCompare(name) != .orderedSame }
+                var unique: [String] = []
+                for p in parts where !unique.contains(where: { $0.caseInsensitiveCompare(p) == .orderedSame }) {
+                    unique.append(p)
+                }
+                return PlaceSearchResultDto(
+                    name: name,
+                    subtitle: unique.isEmpty ? nil : unique.joined(separator: ", "),
+                    latitude: coord.latitude,
+                    longitude: coord.longitude
+                )
+            }
+            if !mapped.isEmpty { return mapped }
+        }
+
+        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return [] }
+        var path = "/api/v1/places/search?q=\(encoded)&limit=6"
+        if let lat = biasLat, let lng = biasLng {
+            path += String(format: "&lat=%.5f&lng=%.5f", lat, lng)
+        }
+        if let res: PlaceSearchResponse = try? await api.request("GET", path: path) {
+            return res.results
+        }
+        return []
     }
 
     func adminSetDisplayName(id: String, displayName: String) async {

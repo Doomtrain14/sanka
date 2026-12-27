@@ -64,6 +64,7 @@ type Server struct {
 	inbox     *inbox.Service
 	chat      *chat.Service
 	routing   *routing.Service
+	places    *places.Service
 	billing   *billing.Service
 	rdb       *redis.Client
 	opts      ServerOptions
@@ -77,6 +78,11 @@ func (s *Server) SetOAuth(v *auth.OAuthVerifier) {
 // SetRouting enables travel times (optional).
 func (s *Server) SetRouting(r *routing.Service) {
 	s.routing = r
+}
+
+// SetPlaces enables forward place/address search (optional).
+func (s *Server) SetPlaces(p *places.Service) {
+	s.places = p
 }
 
 // SetBilling attaches optional Sanka Cloud subscription & tier enforcement.
@@ -224,6 +230,7 @@ func (s *Server) Router() http.Handler {
 			r.With(middleware.Compress(5, "application/json")).Get("/groups/{groupId}/members/{userId}/history", s.handleMemberHistory)
 			r.Get("/groups/{groupId}/members/{userId}/encounters", s.handleMemberEncounters)
 			r.Post("/places/lookup", s.handleLookupPlaces)
+			r.Get("/places/search", s.handleSearchPlaces)
 			r.Get("/routes/eta", s.handleRouteETA)
 
 			// Bubble Map Spaces (Geofences)
@@ -2043,6 +2050,36 @@ func (s *Server) handleLookupPlaces(w http.ResponseWriter, r *http.Request) {
 	}
 	found, pending := s.locations.LookupPlaces(r.Context(), coords)
 	writeJSON(w, http.StatusOK, map[string]any{"places": found, "pending": pending})
+}
+
+// handleSearchPlaces forward-geocodes a place name or address (public map data only).
+func (s *Server) handleSearchPlaces(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len([]rune(q)) < 2 || s.places == nil || !s.places.Enabled() {
+		writeJSON(w, http.StatusOK, map[string]any{"results": []places.SearchResult{}})
+		return
+	}
+	var biasLat, biasLng float64
+	hasBias := false
+	if latStr, lngStr := strings.TrimSpace(r.URL.Query().Get("lat")), strings.TrimSpace(r.URL.Query().Get("lng")); latStr != "" && lngStr != "" {
+		if la, err1 := strconv.ParseFloat(latStr, 64); err1 == nil && la >= -90 && la <= 90 {
+			if ln, err2 := strconv.ParseFloat(lngStr, 64); err2 == nil && ln >= -180 && ln <= 180 {
+				biasLat, biasLng, hasBias = la, ln, true
+			}
+		}
+	}
+	limit := 6
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 10 {
+			limit = n
+		}
+	}
+	results, err := s.places.Search(r.Context(), q, biasLat, biasLng, hasBias, limit)
+	if err != nil && len(results) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"results": []places.SearchResult{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
 func (s *Server) handleMemberHistory(w http.ResponseWriter, r *http.Request) {

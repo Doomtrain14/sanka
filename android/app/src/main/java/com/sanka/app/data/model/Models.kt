@@ -798,6 +798,19 @@ data class SetAdminFakeLocationRequest(
 )
 
 @Serializable
+data class PlaceSearchResultDto(
+    val name: String,
+    val subtitle: String = "",
+    val latitude: Double,
+    val longitude: Double
+)
+
+@Serializable
+data class PlaceSearchResponse(
+    val results: List<PlaceSearchResultDto> = emptyList()
+)
+
+@Serializable
 data class ChatThreadsResponse(
     val threads: List<ChatThreadDto> = emptyList(),
     @SerialName("unread_total") val unreadTotal: Int = 0

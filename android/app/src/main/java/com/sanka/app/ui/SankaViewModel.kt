@@ -2274,6 +2274,14 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    suspend fun searchPlaces(query: String, biasLat: Double? = null, biasLng: Double? = null): List<PlaceSearchResultDto> {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return emptyList()
+        return runCatching {
+            repo.apiFor().searchPlaces(query = trimmed, lat = biasLat, lng = biasLng, limit = 6).results
+        }.getOrDefault(emptyList())
+    }
+
     fun adminSetDisplayName(userId: String, displayName: String) {
         viewModelScope.launch {
             runCatching { repo.apiFor().adminSetUserActive(userId, SetUserActiveRequest(displayName = displayName.trim())) }

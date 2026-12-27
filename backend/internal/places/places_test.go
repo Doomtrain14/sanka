@@ -314,3 +314,38 @@ func TestParsePhotonEnclosingHandlesRetailBuildingsLanduseMarginAndNodeMalls(t *
 		t.Fatalf("want point-node mall within 90 m, got %q (%s)", name, kind)
 	}
 }
+
+func TestForwardPlaceSearchPhotonAndNominatimFallback(t *testing.T) {
+	photonBody := []byte(`{"features":[
+		{"geometry":{"coordinates":[121.0305,14.6565]},"properties":{"name":"SM City North EDSA","street":"North Avenue","district":"Bagong Pag-asa","city":"Quezon City","country":"Philippines"}},
+		{"geometry":{"coordinates":[121.0305,14.6565]},"properties":{"name":"SM City North EDSA","street":"North Avenue","district":"Bagong Pag-asa","city":"Quezon City","country":"Philippines"}}
+	]}`)
+	got, err := ParsePhotonSearch(photonBody, 6)
+	if err != nil || len(got) != 1 || got[0].Name != "SM City North EDSA" || !strings.Contains(got[0].Subtitle, "Quezon City") {
+		t.Fatalf("unexpected photon search parse: %+v %v", got, err)
+	}
+
+	nomBody := []byte(`[
+		{"lat":"35.6812","lon":"139.7671","name":"Tokyo Station","display_name":"Tokyo Station, Marunouchi, Chiyoda, Tokyo, Japan","address":{"suburb":"Marunouchi","city":"Tokyo","country":"Japan"}}
+	]`)
+	gotNom, err := ParseNominatimSearch(nomBody, 6)
+	if err != nil || len(gotNom) != 1 || gotNom[0].Name != "Tokyo Station" || gotNom[0].Subtitle != "Marunouchi, Tokyo, Japan" {
+		t.Fatalf("unexpected nominatim search parse: %+v %v", gotNom, err)
+	}
+
+	// End-to-end fallback when Photon returns 502.
+	photon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer photon.Close()
+	nom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(nomBody)
+	}))
+	defer nom.Close()
+
+	svc := NewService(nil, Config{Enabled: true, PhotonURL: photon.URL, NominatimURL: nom.URL, UserAgent: "SankaTest/1"})
+	res, err := svc.Search(context.Background(), "Tokyo Station", 35.68, 139.76, true, 5)
+	if err != nil || len(res) != 1 || res[0].Name != "Tokyo Station" {
+		t.Fatalf("expected Nominatim fallback search result, got %+v %v", res, err)
+	}
+}

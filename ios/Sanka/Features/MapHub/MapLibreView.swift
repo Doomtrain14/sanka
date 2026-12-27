@@ -617,6 +617,8 @@ struct MapLibreView: UIViewRepresentable {
     var cameraInsets: UIEdgeInsets = .zero
     var attributionMargins: CGPoint? = nil
     var onMemberTap: ((String) -> Void)? = nil
+    /// Called with (lat, lng) when the user taps an empty spot on the map.
+    var onMapTap: ((Double, Double) -> Void)? = nil
     /// Called with (lat, lng) when the user long-presses an empty spot on the map (to create a place alert).
     var onMapLongPress: ((Double, Double) -> Void)? = nil
     /// Draw the bubble circles (the center icons always show while bubbles are on).
@@ -680,6 +682,7 @@ struct MapLibreView: UIViewRepresentable {
     func updateUIView(_ mapView: MLNMapView, context: Context) {
         context.coordinator.onCameraIdleCenter = onCameraIdleCenter
         context.coordinator.onMemberTap = onMemberTap
+        context.coordinator.onMapTap = onMapTap
         context.coordinator.onMapLongPress = onMapLongPress
         context.coordinator.cameraInsets = cameraInsets
         context.coordinator.historySegments = historySegments
@@ -961,6 +964,7 @@ struct MapLibreView: UIViewRepresentable {
         var pendingUpdate: ((MLNStyle) -> Void)?
         var onCameraIdleCenter: ((Double, Double) -> Void)?
         var onMemberTap: ((String) -> Void)?
+        var onMapTap: ((Double, Double) -> Void)?
         var onMapLongPress: ((Double, Double) -> Void)?
         weak var mapView: MLNMapView?
         weak var replay: JourneyReplayController?
@@ -1096,14 +1100,20 @@ struct MapLibreView: UIViewRepresentable {
             guard gesture.state == .ended,
                   let mapView = gesture.view as? MLNMapView else { return }
             let point = gesture.location(in: mapView)
-            guard let hit = mapView.visibleFeatures(at: point, styleLayerIdentifiers: ["sanka-members-photopin"]).first else { return }
-            if let encoded = hit.attribute(forKey: "zoom_to") as? String, !encoded.isEmpty {
-                // People merged only because the map is zoomed out: zoom in until they split.
-                zoomToSplit(mapView, encoded)
-                return
+            if let hit = mapView.visibleFeatures(at: point, styleLayerIdentifiers: ["sanka-members-photopin"]).first {
+                if let encoded = hit.attribute(forKey: "zoom_to") as? String, !encoded.isEmpty {
+                    // People merged only because the map is zoomed out: zoom in until they split.
+                    zoomToSplit(mapView, encoded)
+                    return
+                }
+                if let uid = hit.attribute(forKey: "user_id") as? String, let onMemberTap {
+                    onMemberTap(uid)
+                    return
+                }
             }
-            if let uid = hit.attribute(forKey: "user_id") as? String {
-                onMemberTap?(uid)
+            if let onMapTap {
+                let coord = mapView.convert(point, toCoordinateFrom: mapView)
+                onMapTap(coord.latitude, coord.longitude)
             }
         }
 

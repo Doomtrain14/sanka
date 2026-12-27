@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Interactive full-screen map picker for an admin's self-only server-side fake location.
-/// Pan the map to place the crosshair anywhere, pin your current real GPS before leaving,
-/// or jump directly to pasted "lat, lng" coordinates.
+/// Search any place/address by name, tap a saved Place Alert chip, tap anywhere on the map,
+/// pan the crosshair, or freeze your current real GPS with one tap — zero coordinate typing required.
 struct FakeLocationPickerView: View {
     @ObservedObject var vm: SankaViewModel
     let isTablet: Bool
@@ -10,10 +10,14 @@ struct FakeLocationPickerView: View {
     @ObservedObject private var placeCache = PlaceNameCache.shared
 
     @State private var pulse = false
-    @State private var coordInput = ""
-    @State private var coordError: String?
+    @State private var searchQuery = ""
+    @State private var searchResults: [PlaceSearchResultDto] = []
+    @State private var searching = false
+    @State private var searchTask: Task<Void, Never>?
+    @State private var pickedPlaceName: String?
     @State private var pickerCamera: CameraTarget?
     @State private var saving = false
+    @FocusState private var searchFocused: Bool
 
     private let activities: [(id: String, label: String, symbol: String)] = [
         ("stationary", "Stationary", "figure.stand"),
@@ -47,6 +51,73 @@ struct FakeLocationPickerView: View {
         return (lat, lng)
     }
 
+    private var displayPlaceTitle: String {
+        if let picked = pickedPlaceName, !picked.isEmpty { return picked }
+        if let bubble = MemberPresence.bubbleContaining(
+            latitude: vm.fakeLocationDraft.latitude,
+            longitude: vm.fakeLocationDraft.longitude,
+            bubbles: vm.bubbles
+        ) {
+            return bubble.name
+        }
+        if let cached = placeCache.name(
+            latitude: vm.fakeLocationDraft.latitude,
+            longitude: vm.fakeLocationDraft.longitude
+        ), !cached.isEmpty {
+            return cached
+        }
+        return "Selected spot on map"
+    }
+
+    private func selectSpot(lat: Double, lng: Double, name: String? = nil, zoom: Double = 15.8) {
+        vm.fakeLocationDraft.latitude = lat
+        vm.fakeLocationDraft.longitude = lng
+        pickedPlaceName = name
+        if let name, !name.isEmpty, vm.fakeLocationDraft.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            vm.fakeLocationDraft.label = String(name.prefix(80))
+        }
+        pickerCamera = CameraTarget(latitude: lat, longitude: lng, zoom: zoom)
+        searchResults = []
+        searchFocused = false
+    }
+
+    private func scheduleSearch(_ query: String, immediate: Bool = false) {
+        searchTask?.cancel()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count < 2 {
+            searching = false
+            searchResults = []
+            return
+        }
+        if let (lat, lng) = Self.parseCoordinates(trimmed) {
+            searching = false
+            searchResults = [
+                PlaceSearchResultDto(
+                    name: String(format: "%.5f, %.5f", lat, lng),
+                    subtitle: "Jump to coordinates",
+                    latitude: lat,
+                    longitude: lng
+                )
+            ]
+            return
+        }
+        searching = true
+        let biasLat = vm.fakeLocationDraft.latitude
+        let biasLng = vm.fakeLocationDraft.longitude
+        searchTask = Task {
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 280_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            let results = await vm.searchPlaces(query: trimmed, biasLat: biasLat, biasLng: biasLng)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self.searching = false
+                self.searchResults = results
+            }
+        }
+    }
+
     var body: some View {
         let mapPane = ZStack {
             MapLibreView(
@@ -60,8 +131,15 @@ struct FakeLocationPickerView: View {
                 cameraTarget: pickerCamera,
                 isDark: colorScheme == .dark,
                 onCameraIdleCenter: { lat, lng in
+                    if MemberPresence.distanceMeters(vm.fakeLocationDraft.latitude, vm.fakeLocationDraft.longitude, lat, lng) > 25 {
+                        pickedPlaceName = nil
+                    }
                     vm.fakeLocationDraft.latitude = lat
                     vm.fakeLocationDraft.longitude = lng
+                },
+                onMapTap: { lat, lng in
+                    SankaHaptics.tick()
+                    selectSpot(lat: lat, lng: lng, name: nil, zoom: 15.8)
                 }
             )
             Circle()
@@ -69,6 +147,7 @@ struct FakeLocationPickerView: View {
                 .frame(width: 58, height: 58)
                 .scaleEffect(pulse ? 1.7 : 0.8)
                 .animation(.easeOut(duration: 1.5).repeatForever(autoreverses: false), value: pulse)
+                .allowsHitTesting(false)
             Image(systemName: "mappin.and.ellipse")
                 .font(.body.weight(.bold))
                 .foregroundStyle(.white)
@@ -76,41 +155,106 @@ struct FakeLocationPickerView: View {
                 .background(SankaColors.brandPrimary, in: Circle())
                 .overlay(Circle().stroke(.white, lineWidth: 2.5))
                 .shadow(color: .black.opacity(0.24), radius: 5, y: 2)
+                .allowsHitTesting(false)
 
-            VStack {
-                HStack {
-                    if let place = placeCache.name(latitude: vm.fakeLocationDraft.latitude, longitude: vm.fakeLocationDraft.longitude) {
-                        Label(place, systemImage: "mappin.circle.fill")
-                            .font(.sanka(.caption, weight: .semibold))
-                            .foregroundStyle(SankaColors.ink)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
-                    }
-                    Spacer()
-                    if let real = vm.ownLocation {
+            // Floating Search Bar + Live Results Dropdown
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                    TextField("Search place, mall, cafe, or address…", text: $searchQuery)
+                        .focused($searchFocused)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .onChange(of: searchQuery) { _, val in
+                            scheduleSearch(val)
+                        }
+                        .onSubmit {
+                            if let first = searchResults.first {
+                                SankaHaptics.tap()
+                                searchQuery = first.name
+                                selectSpot(lat: first.latitude, lng: first.longitude, name: first.name)
+                            } else {
+                                scheduleSearch(searchQuery, immediate: true)
+                            }
+                        }
+                    if searching {
+                        ProgressView().scaleEffect(0.8)
+                    } else if !searchQuery.isEmpty {
                         Button {
-                            SankaHaptics.tap()
-                            vm.fakeLocationDraft.latitude = real.latitude
-                            vm.fakeLocationDraft.longitude = real.longitude
-                            pickerCamera = CameraTarget(latitude: real.latitude, longitude: real.longitude, zoom: 16.0)
+                            searchQuery = ""
+                            searchResults = []
                         } label: {
-                            Label("Pin Real GPS", systemImage: "location.fill")
-                                .font(.sanka(.caption, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(SankaColors.brandPrimary, in: Capsule())
-                                .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(SankaColors.muted)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
                     }
+                    Button {
+                        vm.fakeLocationDraft.active = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(SankaColors.ink)
+                            .frame(width: 28, height: 28)
+                            .background(Color(.secondarySystemBackground), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close fake location picker")
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 54)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+
+                if !searchResults.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(searchResults.enumerated()), id: \.element.id) { idx, item in
+                            Button {
+                                SankaHaptics.tap()
+                                searchQuery = item.name
+                                selectSpot(lat: item.latitude, lng: item.longitude, name: item.name)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "mappin.circle.fill")
+                                        .font(.body)
+                                        .foregroundStyle(SankaColors.brandPrimary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name)
+                                            .font(.sanka(.subheadline, weight: .semibold))
+                                            .foregroundStyle(SankaColors.ink)
+                                            .lineLimit(1)
+                                        if let sub = item.subtitle, !sub.isEmpty {
+                                            Text(sub)
+                                                .font(.caption)
+                                                .foregroundStyle(SankaColors.muted)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                }
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if idx < searchResults.count - 1 {
+                                Divider().padding(.leading, 40)
+                            }
+                        }
+                    }
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                }
                 Spacer()
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 54)
         }
         .onAppear {
             pulse = true
@@ -120,59 +264,66 @@ struct FakeLocationPickerView: View {
                 zoom: 15.2
             )
         }
+        .onDisappear { searchTask?.cancel() }
 
+        let quickPickBubbles = vm.bubbles.filter(\.isActive)
         let formPane = ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
+            VStack(alignment: .leading, spacing: 13) {
+                HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(vm.isFakeLocationActive ? "Update Fake Location" : "Set Fake Location")
+                        Text(displayPlaceTitle)
                             .font(.sanka(.headline, weight: .bold))
-                        Text(String(format: "%.5f, %.5f", vm.fakeLocationDraft.latitude, vm.fakeLocationDraft.longitude))
-                            .font(.sanka(.caption, weight: .medium).monospacedDigit())
+                            .foregroundStyle(SankaColors.ink)
+                            .lineLimit(2)
+                        Text("Tap or drag the map, or search any place above")
+                            .font(.caption)
                             .foregroundStyle(SankaColors.muted)
                     }
-                    Spacer()
-                    Button { vm.fakeLocationDraft.active = false } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if vm.isFakeLocationActive {
+                        Text("Active")
+                            .font(.sanka(.caption2, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(SankaColors.brandPrimary, in: Capsule())
                     }
-                    .accessibilityLabel("Close fake location picker")
                 }
 
-                // Optional direct coordinate jump
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        TextField("Jump to lat, lng (e.g. 35.6812, 139.7671)", text: $coordInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.numbersAndPunctuation)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color(.separator), lineWidth: 1))
-                        Button("Jump") {
-                            SankaHaptics.tap()
-                            if let (lat, lng) = Self.parseCoordinates(coordInput) {
-                                coordError = nil
-                                vm.fakeLocationDraft.latitude = lat
-                                vm.fakeLocationDraft.longitude = lng
-                                pickerCamera = CameraTarget(latitude: lat, longitude: lng, zoom: 15.5)
-                            } else {
-                                coordError = "Enter valid coordinates as lat, lng"
+                // One-tap Quick Picks: current real GPS + saved Place Alerts (Bubbles)
+                if vm.ownLocation != nil || !quickPickBubbles.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            if let real = vm.ownLocation {
+                                Button {
+                                    SankaHaptics.tap()
+                                    selectSpot(lat: real.latitude, lng: real.longitude, name: "My Current Spot", zoom: 16.0)
+                                } label: {
+                                    Label("Pin Real GPS", systemImage: "location.fill")
+                                        .font(.sanka(.caption, weight: .semibold))
+                                        .padding(.horizontal, 11)
+                                        .frame(height: 32)
+                                        .foregroundStyle(SankaColors.brandPrimary)
+                                        .background(SankaColors.brandPrimary.opacity(0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            ForEach(quickPickBubbles) { b in
+                                let tint = Color(hex: b.color)
+                                Button {
+                                    SankaHaptics.tap()
+                                    selectSpot(lat: b.centerLat, lng: b.centerLng, name: b.name, zoom: 16.0)
+                                } label: {
+                                    Label(b.name, systemImage: SankaIconCatalog.bubbleSymbol(b.icon))
+                                        .font(.sanka(.caption, weight: .semibold))
+                                        .padding(.horizontal, 11)
+                                        .frame(height: 32)
+                                        .foregroundStyle(tint)
+                                        .background(tint.opacity(0.13), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
-                        .font(.sanka(.footnote, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 40)
-                        .background(SankaColors.brandPrimary.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .buttonStyle(.plain)
-                    }
-                    if let err = coordError {
-                        Text(err)
-                            .font(.caption)
-                            .foregroundStyle(.red)
                     }
                 }
 
@@ -219,16 +370,6 @@ struct FakeLocationPickerView: View {
                         }
                     }
                 }
-
-                TextField("Private note (optional, only visible to you)", text: $vm.fakeLocationDraft.label)
-                    .padding(11)
-                    .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color(.separator), lineWidth: 1))
-
-                Text("Runs server-side so other members—including older app versions—see this spot naturally while your real GPS is ignored.")
-                    .font(.caption)
-                    .foregroundStyle(SankaColors.muted)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 10) {
                     if vm.isFakeLocationActive {
@@ -280,7 +421,7 @@ struct FakeLocationPickerView: View {
             } else {
                 VStack(spacing: 0) {
                     mapPane.frame(maxHeight: .infinity).ignoresSafeArea(edges: .top)
-                    formPane.frame(height: 365)
+                    formPane.frame(height: 300)
                 }
             }
         }
