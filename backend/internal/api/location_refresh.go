@@ -87,6 +87,21 @@ func (s *Server) handleRequestLocationRefresh(w http.ResponseWriter, r *http.Req
 	for _, target := range targets {
 		go s.sendLocationRequest(target)
 	}
+	if fakeUsers, histWrote, fErr := s.locations.RefreshFakeGroupSubjects(r.Context(), claims.UserID, group, body.Member, minAge); fErr == nil {
+		for _, subject := range fakeUsers {
+			if histWrote {
+				s.bumpHistoryCacheVersion(r.Context(), subject)
+			}
+			viewers, vErr := s.privacy.EligibleViewersForSubject(r.Context(), subject)
+			if vErr == nil && len(viewers) > 0 {
+				ids := make([]uuid.UUID, 0, len(viewers))
+				for id := range viewers {
+					ids = append(ids, id)
+				}
+				s.hub.Publish(r.Context(), ids, "member.location", map[string]uuid.UUID{"user_id": subject})
+			}
+		}
+	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
 }
 

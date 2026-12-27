@@ -650,6 +650,83 @@ func (s *Service) EvaluateLocationUpdate(ctx context.Context, subjectID uuid.UUI
 	return alerts, nil
 }
 
+// SyncStatesSilent updates bubble_states (inside/outside) for subjectID at (lat, lng)
+// without recording bubble_events or emitting alerts. Used when an admin sets or moves
+// a fake location so no suspicious simultaneous exit+enter teleport notifications fire.
+func (s *Service) SyncStatesSilent(ctx context.Context, subjectID uuid.UUID, lat, lng float64) error {
+	eligibleViewers, err := s.privacy.EligibleViewersForSubject(ctx, subjectID)
+	if err != nil {
+		return err
+	}
+	viewerIDs := make([]uuid.UUID, 0, len(eligibleViewers))
+	groupSet := make(map[uuid.UUID]struct{})
+	for vid, gids := range eligibleViewers {
+		if vid == subjectID {
+			continue
+		}
+		viewerIDs = append(viewerIDs, vid)
+		for _, gid := range gids {
+			groupSet[gid] = struct{}{}
+		}
+	}
+	if len(viewerIDs) == 0 {
+		return nil
+	}
+	groupIDs := make([]uuid.UUID, 0, len(groupSet))
+	for gid := range groupSet {
+		groupIDs = append(groupIDs, gid)
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT b.id, b.center_lat, b.center_lng, b.radius_m
+		FROM bubbles b
+		WHERE b.is_active = TRUE
+		  AND (
+		      (b.scope = 'group' AND b.group_id = ANY($2))
+		      OR (
+		          b.scope = 'personal'
+		          AND b.owner_user_id = ANY($3)
+		          AND (
+		              NOT EXISTS(SELECT 1 FROM personal_bubble_targets t WHERE t.bubble_id = b.id)
+		              OR EXISTS(SELECT 1 FROM personal_bubble_targets t WHERE t.bubble_id = b.id AND t.watched_user_id = $1)
+		          )
+		      )
+		  )
+	`, subjectID, groupIDs, viewerIDs)
+	if err != nil {
+		return err
+	}
+	type item struct {
+		id                 uuid.UUID
+		lat, lng, radiusM  float64
+	}
+	var items []item
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.lat, &it.lng, &it.radiusM); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, it := range items {
+		inside := locations.HaversineMeters(lat, lng, it.lat, it.lng) <= it.radiusM
+		_, _ = s.pool.Exec(ctx, `
+			INSERT INTO bubble_states (bubble_id, subject_user_id, is_inside, updated_at)
+			VALUES ($1, $2, $3, NOW())
+			ON CONFLICT (bubble_id, subject_user_id) DO UPDATE SET
+				is_inside = EXCLUDED.is_inside,
+				updated_at = NOW()
+		`, it.id, subjectID, inside)
+	}
+	return nil
+}
+
 func (s *Service) resolveRecipients(
 	ctx context.Context,
 	bubbleID uuid.UUID,

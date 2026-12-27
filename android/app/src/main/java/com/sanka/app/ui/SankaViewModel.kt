@@ -98,6 +98,16 @@ data class BubbleDraft(
     val canChangeSharing: Boolean = true
 )
 
+data class FakeLocationDraft(
+    val active: Boolean = false,
+    val latitude: Double = 14.5995,
+    val longitude: Double = 120.9842,
+    val activityType: String = "stationary",
+    val label: String = "",
+    /** 0 = active until turned off manually. */
+    val durationMinutes: Int = 0
+)
+
 data class SankaUiState(
     val serverUrl: String = "",
     val serverChecked: Boolean = false,
@@ -174,6 +184,8 @@ data class SankaUiState(
     val adminUsers: List<AdminUserDto> = emptyList(),
     val adminOverview: AdminOverviewResponse? = null,
     val adminLogs: List<AdminAuditLogDto> = emptyList(),
+    val adminFakeLocation: AdminFakeLocationDto? = null,
+    val fakeLocationDraft: FakeLocationDraft = FakeLocationDraft(),
     val latestGroupJoinCode: String? = null,
 
     // Inbox & chat navigation (data lives in SankaInbox)
@@ -209,6 +221,41 @@ data class SankaUiState(
             return j.segments.filter { segs.getOrNull(it) != null }
         }
 
+    val isFakeLocationActive: Boolean
+        get() = currentUser?.role == "admin" && adminFakeLocation?.isActiveNow() == true
+
+    /**
+     * Effective location for the signed-in user: reflects an active admin fake location so
+     * Map, Locate Me, ETA, and Chat location sharing stay consistent with what members see.
+     */
+    val effectiveOwnLocation: LiveLocationDto?
+        get() {
+            if (isFakeLocationActive) {
+                val fl = adminFakeLocation
+                if (fl != null) {
+                    val serverLoc = liveMembers.firstOrNull { it.userId == currentUser?.id }?.location
+                    val near = serverLoc != null && com.sanka.app.service.TrackingPolicy.distanceMeters(
+                        fl.latitude, fl.longitude, serverLoc.latitude, serverLoc.longitude
+                    ) <= 120.0
+                    return LiveLocationDto(
+                        latitude = fl.latitude,
+                        longitude = fl.longitude,
+                        accuracyM = if (fl.accuracyM > 0) fl.accuracyM else 10.0,
+                        altitudeM = fl.altitudeM,
+                        speedMps = 0.0,
+                        headingDeg = 0.0,
+                        activityType = fl.activityType.ifBlank { "stationary" },
+                        activityConfidence = "high",
+                        recordedAt = (if (near) serverLoc?.recordedAt else null)
+                            ?: fl.updatedAt
+                            ?: Instant.now().toString(),
+                        place = if (near) serverLoc?.place else null
+                    )
+                }
+            }
+            return ownLocation
+        }
+
     /**
      * Members to display on the map & friend list, always including the signed-in user's
      * latest avatar and live GPS fix so your own PhotoPin is always visible.
@@ -216,6 +263,7 @@ data class SankaUiState(
     val displayMembers: List<GroupMemberLiveDto>
         get() {
             val me = currentUser ?: return liveMembers
+            val selfLoc = effectiveOwnLocation
             val myVersion = ownDevice?.appVersion?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
             val merged = liveMembers.map { m ->
                 if (m.userId == me.id) {
@@ -225,7 +273,7 @@ data class SankaUiState(
                         avatarUrl = me.avatarUrl ?: m.avatarUrl,
                         sharingVisible = true,
                         appVersion = myVersion,
-                        location = ownLocation?.let { own ->
+                        location = selfLoc?.let { own ->
                             // Keep the server's place name while still near the spot it describes.
                             val serverLoc = m.location
                             val near = serverLoc != null && com.sanka.app.service.TrackingPolicy.distanceMeters(
@@ -251,7 +299,7 @@ data class SankaUiState(
                 role = me.role,
                 sharingVisible = true,
                 appVersion = myVersion,
-                location = ownLocation,
+                location = selfLoc,
                 device = ownDevice
             )
             return listOf(selfEntry) + merged
@@ -394,7 +442,9 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                             cur.copy(
                                 ownLocation = loc,
                                 ownDevice = dev,
-                                cameraTarget = cur.cameraTarget ?: CameraTarget(loc.latitude, loc.longitude, 15.0)
+                                cameraTarget = if (!cur.isFakeLocationActive && cur.cameraTarget == null) {
+                                    CameraTarget(loc.latitude, loc.longitude, 15.0)
+                                } else cur.cameraTarget
                             )
                         }
                     }
@@ -433,7 +483,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 cur.copy(
                     ownLocation = live,
                     ownDevice = dev,
-                    cameraTarget = if (centerCamera || cur.cameraTarget == null) {
+                    cameraTarget = if (!cur.isFakeLocationActive && (centerCamera || cur.cameraTarget == null)) {
                         CameraTarget(live.latitude, live.longitude, 15.2)
                     } else cur.cameraTarget
                 )
@@ -471,9 +521,21 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun locateMe(): Boolean {
+        val cur = _state.value
+        if (cur.isFakeLocationActive) {
+            val target = cur.effectiveOwnLocation
+                ?: cur.displayMembers.firstOrNull { it.userId == cur.currentUser?.id }?.location
+            _state.update {
+                it.copy(
+                    cameraTarget = target?.let { e -> CameraTarget(e.latitude, e.longitude, 15.8) } ?: it.cameraTarget,
+                    centeredOnMe = true
+                )
+            }
+            return true
+        }
         if (!hasLocationPermission()) return false
-        val existing = _state.value.ownLocation
-            ?: _state.value.displayMembers.firstOrNull { it.userId == _state.value.currentUser?.id }?.location
+        val existing = cur.effectiveOwnLocation
+            ?: cur.displayMembers.firstOrNull { it.userId == cur.currentUser?.id }?.location
         _state.update {
             it.copy(
                 cameraTarget = existing?.let { e -> CameraTarget(e.latitude, e.longitude, 15.8) } ?: it.cameraTarget,
@@ -1891,7 +1953,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         val s = _state.value
         val meId = s.currentUser?.id ?: return
         if (member.userId == meId) return
-        val here = s.ownLocation ?: s.displayMembers.firstOrNull { it.userId == meId }?.location ?: return
+        val here = s.effectiveOwnLocation ?: s.displayMembers.firstOrNull { it.userId == meId }?.location ?: return
         val there = member.location ?: return
         fun dist(aLat: Double, aLng: Double, bLat: Double, bLng: Double) =
             com.sanka.app.service.TrackingPolicy.distanceMeters(aLat, aLng, bLat, bLng)
@@ -1959,7 +2021,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         scope: String? = null,
         groupId: String? = null
     ) {
-        val fallback = _state.value.ownLocation
+        val fallback = _state.value.effectiveOwnLocation
             ?: _state.value.liveMembers.firstOrNull { it.location != null }?.location
         val lat = centerLat ?: fallback?.latitude ?: 14.5995
         val lng = centerLng ?: fallback?.longitude ?: 120.9842
@@ -2107,6 +2169,108 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             launch { runCatching { repo.apiFor().adminListInvites().invites }.onSuccess { list -> _state.update { it.copy(adminInvites = list) } } }
             launch { runCatching { repo.apiFor().adminListUsers().users }.onSuccess { list -> _state.update { it.copy(adminUsers = list) } } }
             launch { runCatching { repo.apiFor().adminListLogs(60).logs }.onSuccess { list -> _state.update { it.copy(adminLogs = list) } } }
+            launch { runCatching { repo.apiFor().adminGetMyLocation() }.onSuccess { fl -> _state.update { it.copy(adminFakeLocation = fl) } } }
+        }
+    }
+
+    fun startFakeLocationPicker(lat: Double? = null, lng: Double? = null) {
+        val cur = _state.value
+        if (cur.currentUser?.role != "admin") return
+        val saved = cur.adminFakeLocation
+        val fallback = cur.effectiveOwnLocation ?: cur.liveMembers.firstOrNull { it.location != null }?.location
+        val cLat = lat ?: saved?.takeIf { it.hasSavedCoordinates }?.latitude ?: fallback?.latitude ?: 14.5995
+        val cLng = lng ?: saved?.takeIf { it.hasSavedCoordinates }?.longitude ?: fallback?.longitude ?: 120.9842
+        _state.update {
+            it.copy(
+                showAdminConsole = false,
+                fakeLocationDraft = FakeLocationDraft(
+                    active = true,
+                    latitude = cLat,
+                    longitude = cLng,
+                    activityType = saved?.activityType?.takeIf { a -> a.isNotBlank() } ?: "stationary",
+                    label = saved?.label ?: "",
+                    durationMinutes = 0
+                ),
+                cameraTarget = CameraTarget(cLat, cLng, 15.2)
+            )
+        }
+    }
+
+    fun updateFakeLocationDraft(transform: (FakeLocationDraft) -> FakeLocationDraft) {
+        _state.update { it.copy(fakeLocationDraft = transform(it.fakeLocationDraft)) }
+    }
+
+    fun saveFakeLocation() {
+        val cur = _state.value
+        if (cur.currentUser?.role != "admin") return
+        val d = cur.fakeLocationDraft
+        viewModelScope.launch {
+            runCatching {
+                repo.apiFor().adminSetMyLocation(
+                    SetAdminFakeLocationRequest(
+                        enabled = true,
+                        latitude = d.latitude,
+                        longitude = d.longitude,
+                        activityType = d.activityType,
+                        label = d.label.trim(),
+                        durationMinutes = d.durationMinutes.takeIf { it > 0 }
+                    )
+                )
+            }.onSuccess { saved ->
+                _state.update {
+                    it.copy(
+                        adminFakeLocation = saved,
+                        fakeLocationDraft = it.fakeLocationDraft.copy(active = false),
+                        cameraTarget = CameraTarget(saved.latitude, saved.longitude, 15.4),
+                        bannerMessage = "Fake location active"
+                    )
+                }
+                refreshLiveNow()
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.apiMessage()) }
+            }
+        }
+    }
+
+    fun reEnableLastFakeLocation() {
+        val saved = _state.value.adminFakeLocation
+        if (saved == null || !saved.hasSavedCoordinates) {
+            startFakeLocationPicker()
+            return
+        }
+        _state.update {
+            it.copy(
+                fakeLocationDraft = FakeLocationDraft(
+                    active = false,
+                    latitude = saved.latitude,
+                    longitude = saved.longitude,
+                    activityType = saved.activityType.ifBlank { "stationary" },
+                    label = saved.label,
+                    durationMinutes = 0
+                )
+            )
+        }
+        saveFakeLocation()
+    }
+
+    fun disableFakeLocation() {
+        if (_state.value.currentUser?.role != "admin") return
+        viewModelScope.launch {
+            runCatching { repo.apiFor().adminDeleteMyLocation() }
+                .onSuccess { res ->
+                    _state.update {
+                        it.copy(
+                            adminFakeLocation = res,
+                            fakeLocationDraft = it.fakeLocationDraft.copy(active = false),
+                            bannerMessage = "Fake location turned off"
+                        )
+                    }
+                    fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
+                    refreshLiveNow()
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(errorMessage = err.apiMessage()) }
+                }
         }
     }
 

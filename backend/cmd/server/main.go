@@ -26,6 +26,7 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/realtime"
 	"github.com/Doomtrain14/sanka/backend/internal/routing"
 	"github.com/Doomtrain14/sanka/backend/internal/version"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -109,6 +110,24 @@ func main() {
 	})
 	placeSvc.Start(ctx)
 	locSvc.SetPlaceResolver(placeSvc)
+	locSvc.StartFakeHeartbeatWorker(ctx, 5*time.Minute, func(wCtx context.Context, uid uuid.UUID, live *locations.LiveLocation) {
+		if rdb != nil {
+			_ = rdb.Incr(wCtx, "sanka:histver:"+uid.String()).Err()
+		}
+		viewers, err := privSvc.EligibleViewersForSubject(wCtx, uid)
+		if err != nil || len(viewers) == 0 {
+			return
+		}
+		ids := make([]uuid.UUID, 0, len(viewers))
+		for vid := range viewers {
+			ids = append(ids, vid)
+		}
+		hub.Publish(wCtx, ids, "member.location", map[string]any{
+			"user_id":  uid,
+			"location": live,
+			"device":   nil,
+		})
+	})
 
 	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier, inbox.NewService(pool), chat.NewService(pool))
 	srv.SetRouting(routing.NewService(cfg.RouterEnabled, cfg.RouterOSRMURL, geocoderUserAgent(cfg.GeocoderUserAgent)))

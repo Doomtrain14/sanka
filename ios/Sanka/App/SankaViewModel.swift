@@ -71,6 +71,16 @@ struct BubbleDraft: Equatable {
     var canChangeSharing: Bool = true
 }
 
+struct FakeLocationDraft: Equatable {
+    var active: Bool = false
+    var latitude: Double = 14.5995
+    var longitude: Double = 120.9842
+    var activityType: String = "stationary"
+    var label: String = ""
+    /// 0 = active until turned off manually.
+    var durationMinutes: Int = 0
+}
+
 @MainActor
 final class SankaViewModel: ObservableObject {
     let store = SessionStore()
@@ -213,6 +223,8 @@ final class SankaViewModel: ObservableObject {
     @Published var adminUsers: [AdminUserDto] = []
     @Published var adminOverview: AdminOverviewResponse?
     @Published var adminLogs: [AdminAuditLogDto] = []
+    @Published var adminFakeLocation: AdminFakeLocationDto?
+    @Published var fakeLocationDraft: FakeLocationDraft = FakeLocationDraft()
     @Published var latestGroupJoinCode: String?
     @Published var showAdminConsole = false
 
@@ -246,9 +258,38 @@ final class SankaViewModel: ObservableObject {
         return journey.segments.filter { segs.indices.contains($0) }
     }
 
+    var isFakeLocationActive: Bool {
+        currentUser?.role == "admin" && adminFakeLocation?.isActiveNow == true
+    }
+
+    /// Location to display for the signed-in user: reflects an active admin fake location so
+    /// the admin's own map, Locate Me, ETA, and chat location pin stay consistent with what members see.
+    var effectiveOwnLocation: LiveLocationDto? {
+        if isFakeLocationActive, let fl = adminFakeLocation {
+            let serverLoc = liveMembers.first(where: { $0.userId == currentUser?.id })?.location
+            let serverNear = serverLoc.map {
+                MemberPresence.distanceMeters(fl.latitude, fl.longitude, $0.latitude, $0.longitude) <= 120
+            } ?? false
+            return LiveLocationDto(
+                latitude: fl.latitude,
+                longitude: fl.longitude,
+                accuracyM: fl.accuracyM > 0 ? fl.accuracyM : 10,
+                altitudeM: fl.altitudeM,
+                speedMPS: 0,
+                headingDeg: 0,
+                activityType: fl.activityType.isEmpty ? "stationary" : fl.activityType,
+                activityConfidence: "high",
+                recordedAt: (serverNear ? serverLoc?.recordedAt : nil) ?? fl.updatedAt ?? ISO8601DateFormatter().string(from: Date()),
+                place: serverNear ? serverLoc?.place : nil
+            )
+        }
+        return ownLocation
+    }
+
     /// Always merges the signed-in user's latest avatar & live GPS fix so your own PhotoPin is always visible on the map.
     var displayMembers: [GroupMemberLiveDto] {
         guard let me = currentUser else { return liveMembers }
+        let selfLoc = effectiveOwnLocation
         let selfAppVersion = [ownDevice?.appVersion, Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first(where: { !$0.isEmpty })
@@ -262,7 +303,7 @@ final class SankaViewModel: ObservableObject {
                     avatarURL: me.avatarURL ?? m.avatarURL,
                     role: m.role,
                     sharingVisible: true,
-                    location: ownLocation.map { own in
+                    location: selfLoc.map { own in
                         // Keep the server's place name while still near the spot it describes.
                         guard own.place == nil, let server = m.location,
                               MemberPresence.distanceMeters(own.latitude, own.longitude, server.latitude, server.longitude) <= 120 else { return own }
@@ -296,7 +337,7 @@ final class SankaViewModel: ObservableObject {
             avatarURL: me.avatarURL,
             role: me.role,
             sharingVisible: true,
-            location: ownLocation,
+            location: selfLoc,
             device: ownDevice,
             appVersion: selfAppVersion
         )
@@ -387,7 +428,7 @@ final class SankaViewModel: ObservableObject {
                 )
                 self.ownLocation = live
                 self.ownDevice = self.deviceMonitor.collect(deviceID: self.store.deviceID, authStatus: self.locationTracker.authorizationStatus)
-                if self.cameraTarget == nil || self.centerOnNextFix {
+                if !self.isFakeLocationActive && (self.cameraTarget == nil || self.centerOnNextFix) {
                     self.cameraTarget = CameraTarget(latitude: live.latitude, longitude: live.longitude, zoom: self.centerOnNextFix ? 15.8 : 15.2)
                     self.centerOnNextFix = false
                 }
@@ -503,14 +544,16 @@ final class SankaViewModel: ObservableObject {
     }
 
     func locateMe() {
-        if let loc = ownLocation ?? displayMembers.first(where: { $0.userId == currentUser?.id })?.location {
+        if let loc = effectiveOwnLocation ?? displayMembers.first(where: { $0.userId == currentUser?.id })?.location {
             cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.8)
-        } else {
+        } else if !isFakeLocationActive {
             // Nothing known yet: center as soon as the fix below arrives.
             centerOnNextFix = true
         }
         centeredOnMe = true
-        locationTracker.requestOneShotFix()
+        if !isFakeLocationActive {
+            locationTracker.requestOneShotFix()
+        }
     }
 
     /// Fits everyone in the group who shares a location on the map.
@@ -1133,6 +1176,8 @@ final class SankaViewModel: ObservableObject {
         inbox.reset()
         activeChatThreadId = nil
         showAdminConsole = false
+        adminFakeLocation = nil
+        fakeLocationDraft = FakeLocationDraft()
         store.clearSession()
         serverChecked = false
         isAuthenticated = false
@@ -1830,7 +1875,7 @@ final class SankaViewModel: ObservableObject {
     /// traffic (the server's router, then a rough guess, if Apple Maps can't route).
     func refreshMemberEta(_ member: GroupMemberLiveDto) {
         guard let meId = currentUser?.id, member.userId != meId,
-              let here = ownLocation ?? displayMembers.first(where: { $0.userId == meId })?.location,
+              let here = effectiveOwnLocation ?? displayMembers.first(where: { $0.userId == meId })?.location,
               let there = member.location else { return }
         let now = Date()
         if let prev = memberEta, prev.userId == member.userId, !prev.estimated, now.timeIntervalSince(prev.at) < 300,
@@ -1976,7 +2021,7 @@ final class SankaViewModel: ObservableObject {
     }
 
     func startBubbleStudio(lat: Double? = nil, lng: Double? = nil, scope: String? = nil, groupId: String? = nil) {
-        let fallback = ownLocation ?? liveMembers.compactMap { $0.location }.first
+        let fallback = effectiveOwnLocation ?? liveMembers.compactMap { $0.location }.first
         let cLat = lat ?? fallback?.latitude ?? 14.5995
         let cLng = lng ?? fallback?.longitude ?? 120.9842
         let targetGroup = groupId ?? selectedGroupId
@@ -2116,11 +2161,103 @@ final class SankaViewModel: ObservableObject {
         async let invReq: AdminInvitesListResponse? = try? api.request("GET", path: "/api/v1/admin/invites")
         async let usrReq: AdminUsersListResponse? = try? api.request("GET", path: "/api/v1/admin/users")
         async let logReq: AdminLogsResponse? = try? api.request("GET", path: "/api/v1/admin/logs?limit=60")
-        let (ov, inv, usr, log) = await (ovReq, invReq, usrReq, logReq)
+        async let fakeReq: AdminFakeLocationDto? = try? api.request("GET", path: "/api/v1/admin/my-location")
+        let (ov, inv, usr, log, fake) = await (ovReq, invReq, usrReq, logReq, fakeReq)
         if let ov { adminOverview = ov }
         if let inv { adminInvites = inv.invites }
         if let usr { adminUsers = usr.users }
         if let log { adminLogs = log.logs }
+        if let fake { adminFakeLocation = fake }
+    }
+
+    func startFakeLocationPicker(lat: Double? = nil, lng: Double? = nil) {
+        guard currentUser?.role == "admin" else { return }
+        let saved = adminFakeLocation
+        let fallback = effectiveOwnLocation ?? liveMembers.compactMap { $0.location }.first
+        let cLat = lat ?? (saved?.hasSavedCoordinates == true ? saved?.latitude : nil) ?? fallback?.latitude ?? 14.5995
+        let cLng = lng ?? (saved?.hasSavedCoordinates == true ? saved?.longitude : nil) ?? fallback?.longitude ?? 120.9842
+        let draft = FakeLocationDraft(
+            active: true,
+            latitude: cLat,
+            longitude: cLng,
+            activityType: (saved?.activityType.isEmpty == false ? saved?.activityType : nil) ?? "stationary",
+            label: saved?.label ?? "",
+            durationMinutes: 0
+        )
+        cameraTarget = CameraTarget(latitude: cLat, longitude: cLng, zoom: 15.2)
+        if showAdminConsole {
+            showAdminConsole = false
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 280_000_000)
+                self.fakeLocationDraft = draft
+            }
+        } else {
+            fakeLocationDraft = draft
+        }
+    }
+
+    func saveFakeLocation() async {
+        guard currentUser?.role == "admin" else { return }
+        struct Req: Encodable {
+            let enabled: Bool
+            let latitude: Double
+            let longitude: Double
+            let activity_type: String
+            let label: String
+            let duration_minutes: Int?
+        }
+        let d = fakeLocationDraft
+        do {
+            let saved: AdminFakeLocationDto = try await api.request(
+                "PUT",
+                path: "/api/v1/admin/my-location",
+                body: Req(
+                    enabled: true,
+                    latitude: d.latitude,
+                    longitude: d.longitude,
+                    activity_type: d.activityType,
+                    label: d.label.trimmingCharacters(in: .whitespacesAndNewlines),
+                    duration_minutes: d.durationMinutes > 0 ? d.durationMinutes : nil
+                )
+            )
+            adminFakeLocation = saved
+            fakeLocationDraft.active = false
+            cameraTarget = CameraTarget(latitude: saved.latitude, longitude: saved.longitude, zoom: 15.4)
+            bannerMessage = "Fake location active"
+            await refreshLiveNow()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func reEnableLastFakeLocation() async {
+        guard currentUser?.role == "admin", let saved = adminFakeLocation, saved.hasSavedCoordinates else {
+            startFakeLocationPicker()
+            return
+        }
+        fakeLocationDraft = FakeLocationDraft(
+            active: false,
+            latitude: saved.latitude,
+            longitude: saved.longitude,
+            activityType: saved.activityType.isEmpty ? "stationary" : saved.activityType,
+            label: saved.label ?? "",
+            durationMinutes: 0
+        )
+        await saveFakeLocation()
+    }
+
+    func disableFakeLocation() async {
+        guard currentUser?.role == "admin" else { return }
+        do {
+            let res: AdminFakeLocationDto = try await api.request("DELETE", path: "/api/v1/admin/my-location")
+            adminFakeLocation = res
+            fakeLocationDraft.active = false
+            bannerMessage = "Fake location turned off"
+            locationTracker.requestOneShotFix()
+            await refreshLiveNow()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func adminSetDisplayName(id: String, displayName: String) async {

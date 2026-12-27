@@ -485,6 +485,14 @@ func BuildActivitySegmentsAt(points []PointInput, refNow time.Time) ([]ActivityS
 }
 
 func (s *Service) IngestBatch(ctx context.Context, userID uuid.UUID, raw []PointInput) (*LiveLocation, int, error) {
+	if fake, err := s.ActiveFakeLocation(ctx, userID); err == nil && fake != nil {
+		live, _, rErr := s.RefreshFakeLocation(ctx, userID, fake, true)
+		if rErr != nil {
+			return nil, 0, rErr
+		}
+		return live, len(raw), nil
+	}
+
 	cleaned := FilterLocationBatch(raw)
 	if len(cleaned) == 0 {
 		return nil, 0, nil
@@ -573,11 +581,16 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 			(u.id = $1 OR (u.global_sharing_enabled = TRUE AND (u.sharing_paused_until IS NULL OR u.sharing_paused_until <= NOW()) AND gm.sharing_enabled = TRUE)) AS visible,
 			l.latitude, l.longitude, l.accuracy_m, l.altitude_m, l.speed_mps, l.heading_deg, l.activity_type, l.activity_confidence, l.recorded_at,
 			d.device_id, d.device_model, d.os_name, d.os_version, d.app_version, d.battery_level, d.is_charging, d.low_power_mode, d.network_type, d.location_permission, d.updated_at,
-			l.activity_recorded_at, d.battery_recorded_at
+			l.activity_recorded_at, d.battery_recorded_at,
+			fl.enabled, fl.latitude, fl.longitude, fl.accuracy_m, fl.altitude_m, fl.activity_type
 		FROM group_members gm
 		JOIN users u ON u.id = gm.user_id
 		LEFT JOIN user_latest_locations l ON l.user_id = u.id
 		LEFT JOIN device_status d ON d.user_id = u.id
+		LEFT JOIN user_fake_locations fl ON fl.user_id = u.id
+			AND u.role = 'admin'
+			AND fl.enabled = TRUE
+			AND (fl.expires_at IS NULL OR fl.expires_at > NOW())
 		WHERE gm.group_id = $2 AND u.is_active = TRUE
 		ORDER BY u.display_name ASC
 	`, viewerID, groupID)
@@ -585,6 +598,14 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 		return nil, err
 	}
 	defer rows.Close()
+
+	type pendingFakeRefresh struct {
+		idx int
+		uid uuid.UUID
+		fl  FakeLocation
+	}
+	var staleFakes []pendingFakeRefresh
+	now := time.Now().UTC()
 
 	members := make([]GroupMemberLive, 0)
 	for rows.Next() {
@@ -599,11 +620,16 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 		var charging, lowPow *bool
 		var devUpdated, activityAt, batteryAt *time.Time
 
+		var flEnabled *bool
+		var flLat, flLng, flAcc, flAlt *float64
+		var flAct *string
+
 		if err := rows.Scan(
 			&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &avatarUpdatedAt, &m.Role, &m.SharingVisible,
 			&lat, &lng, &acc, &alt, &spd, &hdg, &act, &conf, &recAt,
 			&devID, &devModel, &osName, &osVer, &appVer, &batt, &charging, &lowPow, &netType, &locPerm, &devUpdated,
 			&activityAt, &batteryAt,
+			&flEnabled, &flLat, &flLng, &flAcc, &flAlt, &flAct,
 		); err != nil {
 			return nil, err
 		}
@@ -630,6 +656,22 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 					m.Location.ActivityType = "unknown"
 				}
 			}
+			if flEnabled != nil && *flEnabled && flLat != nil && flLng != nil {
+				fl := FakeLocation{
+					Enabled:      true,
+					Latitude:     *flLat,
+					Longitude:    *flLng,
+					AccuracyM:    derefFloat(flAcc),
+					AltitudeM:    derefFloat(flAlt),
+					ActivityType: derefStr(flAct),
+				}
+				needsRefresh := m.Location == nil ||
+					now.Sub(m.Location.RecordedAt) > fakeAutoHeartbeatInterval ||
+					HaversineMeters(m.Location.Latitude, m.Location.Longitude, fl.Latitude, fl.Longitude) > 25
+				if needsRefresh {
+					staleFakes = append(staleFakes, pendingFakeRefresh{idx: len(members), uid: m.UserID, fl: fl})
+				}
+			}
 			if devUpdated != nil {
 				m.Device = &devices.DeviceStatus{
 					DeviceID:           derefStr(devID),
@@ -652,6 +694,14 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
+
+	for _, sf := range staleFakes {
+		if live, _, rErr := s.RefreshFakeLocation(ctx, sf.uid, &sf.fl, true); rErr == nil && live != nil {
+			members[sf.idx].Location = live
+		}
+	}
+
 	s.annotateLivePlaces(ctx, members)
 	return members, nil
 }
@@ -766,12 +816,17 @@ func (s *Service) DeleteOwnHistory(ctx context.Context, userID uuid.UUID, before
 			return 0, err
 		}
 		_, _ = s.pool.Exec(ctx, `DELETE FROM user_latest_locations WHERE user_id = $1`, userID)
+		s.invalidateEncounterCache(userID)
+		if fake, fErr := s.ActiveFakeLocation(ctx, userID); fErr == nil && fake != nil {
+			_, _, _ = s.RefreshFakeLocation(ctx, userID, fake, true)
+		}
 		return tag.RowsAffected(), nil
 	}
 	tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE user_id = $1 AND recorded_at <= $2`, userID, *before)
 	if err != nil {
 		return 0, err
 	}
+	s.invalidateEncounterCache(userID)
 	return tag.RowsAffected(), nil
 }
 

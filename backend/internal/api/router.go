@@ -276,6 +276,9 @@ func (s *Server) Router() http.Handler {
 				r.Post("/users/{userId}/password", s.handleAdminResetUserPassword)
 				r.Post("/users/{userId}/subscription", s.handleAdminSetUserSubscription)
 				r.Delete("/users/{userId}", s.handleAdminDeleteUser)
+				r.Get("/my-location", s.handleAdminGetMyLocation)
+				r.Put("/my-location", s.handleAdminSetMyLocation)
+				r.Delete("/my-location", s.handleAdminDeleteMyLocation)
 			})
 		})
 	})
@@ -1550,6 +1553,70 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+func (s *Server) publishLiveLocation(ctx context.Context, subjectID uuid.UUID, live *locations.LiveLocation, dev *devices.DeviceStatus) {
+	if live == nil || s.hub == nil {
+		return
+	}
+	viewers, err := s.privacy.EligibleViewersForSubject(ctx, subjectID)
+	if err != nil || len(viewers) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(viewers))
+	for vid := range viewers {
+		ids = append(ids, vid)
+	}
+	s.hub.Publish(ctx, ids, "member.location", map[string]any{
+		"user_id":  subjectID,
+		"location": live,
+		"device":   dev,
+	})
+}
+
+func (s *Server) handleAdminGetMyLocation(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	fl, err := s.locations.GetFakeLocation(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load location override")
+		return
+	}
+	writeJSON(w, http.StatusOK, fl)
+}
+
+func (s *Server) handleAdminSetMyLocation(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body locations.SetFakeLocationInput
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid location override payload")
+		return
+	}
+	fl, live, err := s.locations.SetFakeLocation(r.Context(), claims.UserID, body)
+	if err != nil {
+		if errors.Is(err, locations.ErrInvalid) {
+			writeErr(w, http.StatusBadRequest, "invalid coordinates or activity")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to update location override")
+		return
+	}
+	s.bumpHistoryCacheVersion(r.Context(), claims.UserID)
+	if live != nil {
+		_ = s.bubbles.SyncStatesSilent(r.Context(), claims.UserID, live.Latitude, live.Longitude)
+		s.publishLiveLocation(r.Context(), claims.UserID, live, nil)
+	}
+	writeJSON(w, http.StatusOK, fl)
+}
+
+func (s *Server) handleAdminDeleteMyLocation(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	fl, err := s.locations.DisableFakeLocation(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to disable location override")
+		return
+	}
+	s.bumpHistoryCacheVersion(r.Context(), claims.UserID)
+	writeJSON(w, http.StatusOK, fl)
+}
+
 func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	if s.billing != nil {
@@ -1865,6 +1932,27 @@ func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// If this admin has an active fake location, drop incoming real GPS coordinates and emit a
+	// fresh synthetic check-in at the fake spot instead so real GPS never leaks to other members.
+	if fake, fErr := s.locations.ActiveFakeLocation(r.Context(), claims.UserID); fErr == nil && fake != nil {
+		latest, histWrote, err := s.locations.RefreshFakeLocation(r.Context(), claims.UserID, fake, true)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to ingest locations")
+			return
+		}
+		if histWrote {
+			s.bumpHistoryCacheVersion(r.Context(), claims.UserID)
+		}
+		if latest != nil {
+			s.publishLiveLocation(r.Context(), claims.UserID, latest, savedDevice)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"accepted":         len(body.Points),
+			"bubbles_notified": 0,
+		})
+		return
+	}
+
 	latest, accepted, err := s.locations.IngestBatch(r.Context(), claims.UserID, body.Points)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "failed to ingest locations")
@@ -1876,18 +1964,7 @@ func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
 
 	triggeredCount := 0
 	if latest != nil {
-		viewers, err := s.privacy.EligibleViewersForSubject(r.Context(), claims.UserID)
-		if err == nil && len(viewers) > 0 {
-			ids := make([]uuid.UUID, 0, len(viewers))
-			for vid := range viewers {
-				ids = append(ids, vid)
-			}
-			s.hub.Publish(r.Context(), ids, "member.location", map[string]any{
-				"user_id":  claims.UserID,
-				"location": latest,
-				"device":   savedDevice,
-			})
-		}
+		s.publishLiveLocation(r.Context(), claims.UserID, latest, savedDevice)
 
 		alerts, err := s.bubbles.EvaluateLocationUpdate(
 			r.Context(), claims.UserID, latest.Latitude, latest.Longitude, latest.AccuracyM, latest.RecordedAt,

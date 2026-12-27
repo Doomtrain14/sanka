@@ -178,12 +178,41 @@ fun MapHubScreen(
     onRequestStartTracking: () -> Unit
 ) {
     val mapHaze = remember { HazeState() }
+    var adminLongPressCoord by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     CompositionLocalProvider(LocalMapHaze provides mapHaze) {
         if (isTablet) {
-            TabletMapHub(state, vm, darkTheme, onRequestStartTracking)
+            TabletMapHub(state, vm, darkTheme, onRequestStartTracking, onAdminLongPress = { lat, lng -> adminLongPressCoord = lat to lng })
         } else {
-            PhoneMapHub(state, vm, darkTheme, onRequestStartTracking)
+            PhoneMapHub(state, vm, darkTheme, onRequestStartTracking, onAdminLongPress = { lat, lng -> adminLongPressCoord = lat to lng })
         }
+    }
+    adminLongPressCoord?.let { (lat, lng) ->
+        AlertDialog(
+            onDismissRequest = { adminLongPressCoord = null },
+            title = { Text("Map Action") },
+            text = { Text("Choose what to do at this spot.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    adminLongPressCoord = null
+                    vm.startFakeLocationPicker(lat = lat, lng = lng)
+                }) {
+                    Text("Set Fake Location Here")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    adminLongPressCoord = null
+                    vm.startBubbleStudio(
+                        centerLat = lat,
+                        centerLng = lng,
+                        scope = if (state.selectedGroupId != null) "group" else "personal",
+                        groupId = state.selectedGroupId
+                    )
+                }) {
+                    Text("Create Place Alert Here")
+                }
+            }
+        )
     }
 }
 
@@ -195,7 +224,8 @@ private fun PhoneMapHub(
     state: SankaUiState,
     vm: SankaViewModel,
     darkTheme: Boolean,
-    onRequestStartTracking: () -> Unit
+    onRequestStartTracking: () -> Unit,
+    onAdminLongPress: (Double, Double) -> Unit
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -329,12 +359,16 @@ private fun PhoneMapHub(
             onMapLongPress = { lat, lng ->
                 if (!inHistory) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    vm.startBubbleStudio(
-                        centerLat = lat,
-                        centerLng = lng,
-                        scope = if (state.selectedGroupId != null) "group" else "personal",
-                        groupId = state.selectedGroupId
-                    )
+                    if (state.currentUser?.role == "admin") {
+                        onAdminLongPress(lat, lng)
+                    } else {
+                        vm.startBubbleStudio(
+                            centerLat = lat,
+                            centerLng = lng,
+                            scope = if (state.selectedGroupId != null) "group" else "personal",
+                            groupId = state.selectedGroupId
+                        )
+                    }
                 }
             },
             viewport = viewport,
@@ -539,7 +573,8 @@ private fun TabletMapHub(
     state: SankaUiState,
     vm: SankaViewModel,
     darkTheme: Boolean,
-    onRequestStartTracking: () -> Unit
+    onRequestStartTracking: () -> Unit,
+    onAdminLongPress: (Double, Double) -> Unit
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -599,12 +634,16 @@ private fun TabletMapHub(
             onMapLongPress = { lat, lng ->
                 if (state.historyMember == null) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    vm.startBubbleStudio(
-                        centerLat = lat,
-                        centerLng = lng,
-                        scope = if (state.selectedGroupId != null) "group" else "personal",
-                        groupId = state.selectedGroupId
-                    )
+                    if (state.currentUser?.role == "admin") {
+                        onAdminLongPress(lat, lng)
+                    } else {
+                        vm.startBubbleStudio(
+                            centerLat = lat,
+                            centerLng = lng,
+                            scope = if (state.selectedGroupId != null) "group" else "personal",
+                            groupId = state.selectedGroupId
+                        )
+                    }
                 }
             },
             viewport = viewport,

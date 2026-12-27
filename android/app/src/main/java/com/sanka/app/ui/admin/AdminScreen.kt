@@ -130,6 +130,78 @@ fun AdminScreen(
 
         when (section) {
             AdminSection.OVERVIEW -> {
+                val fl = state.adminFakeLocation
+                val fakeActive = state.isFakeLocationActive
+                item {
+                    SankaCard(accent = if (fakeActive) MaterialTheme.colorScheme.primary else null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                SankaSectionHeader(
+                                    title = "My Fake Location",
+                                    icon = Icons.Rounded.LocationOn,
+                                    tint = if (fakeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    subtitle = if (fakeActive && fl != null) {
+                                        String.format(
+                                            java.util.Locale.US,
+                                            "%.5f, %.5f • %s",
+                                            fl.latitude,
+                                            fl.longitude,
+                                            fl.activityType.replaceFirstChar { it.uppercase() }
+                                        )
+                                    } else {
+                                        "Off — sharing your real GPS when enabled"
+                                    }
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = (if (fakeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    if (fakeActive) "Active" else "Off",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (fakeActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (fakeActive && !fl?.label.isNullOrBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(fl!!.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SankaPrimaryButton(
+                                text = if (fakeActive) "Move on Map" else "Pick on Map",
+                                icon = Icons.Rounded.Map,
+                                onClick = { vm.startFakeLocationPicker() },
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (fakeActive) {
+                                SankaSecondaryButton(
+                                    text = "Turn Off",
+                                    icon = Icons.Rounded.LocationOff,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    onClick = { vm.disableFakeLocation() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else if (fl?.hasSavedCoordinates == true) {
+                                SankaSecondaryButton(
+                                    text = "Last Spot",
+                                    icon = Icons.Rounded.Replay,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    onClick = { vm.reEnableLastFakeLocation() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
                 val ov = state.adminOverview
                 val stats = ov?.stats
                 item {

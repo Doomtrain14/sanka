@@ -1109,7 +1109,7 @@ struct ChatView: View {
 
     private func attachCurrentLocation() {
         SankaHaptics.tap()
-        let current = vm.ownLocation ?? vm.displayMembers.first(where: { $0.userId == vm.currentUser?.id })?.location
+        let current = vm.effectiveOwnLocation ?? vm.displayMembers.first(where: { $0.userId == vm.currentUser?.id })?.location
         guard let loc = current else {
             vm.locationTracker.requestOneShotFix()
             vm.bannerMessage = "Getting your current location… tap again in a moment."

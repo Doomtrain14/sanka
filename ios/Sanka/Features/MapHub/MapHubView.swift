@@ -20,6 +20,7 @@ struct MapHubView: View {
     /// Screen frames of the floating buttons, so off-screen indicators stay clear of them.
     @State private var railFrame: CGRect?
     @State private var locateFrame: CGRect?
+    @State private var adminLongPressCoord: (Double, Double)?
 
     private enum SheetDetent { case peek, mid, full }
 
@@ -111,6 +112,33 @@ struct MapHubView: View {
             vm.promptWhenInUseOnMapIfNeeded()
         }
         .onDisappear { vm.mapImmersive = false }
+        .confirmationDialog(
+            "Map Action",
+            isPresented: Binding(
+                get: { adminLongPressCoord != nil },
+                set: { if !$0 { adminLongPressCoord = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Create Place Alert Here") {
+                if let (lat, lng) = adminLongPressCoord {
+                    adminLongPressCoord = nil
+                    vm.startBubbleStudio(
+                        lat: lat,
+                        lng: lng,
+                        scope: vm.selectedGroupId != nil ? "group" : "personal",
+                        groupId: vm.selectedGroupId
+                    )
+                }
+            }
+            Button("Set Fake Location Here") {
+                if let (lat, lng) = adminLongPressCoord {
+                    adminLongPressCoord = nil
+                    vm.startFakeLocationPicker(lat: lat, lng: lng)
+                }
+            }
+            Button("Cancel", role: .cancel) { adminLongPressCoord = nil }
+        }
     }
 
     private func exitReplayFocus() {
@@ -463,12 +491,16 @@ struct MapHubView: View {
             onMapLongPress: { lat, lng in
                 guard vm.historyMember == nil else { return }
                 SankaHaptics.medium()
-                vm.startBubbleStudio(
-                    lat: lat,
-                    lng: lng,
-                    scope: vm.selectedGroupId != nil ? "group" : "personal",
-                    groupId: vm.selectedGroupId
-                )
+                if vm.currentUser?.role == "admin" {
+                    adminLongPressCoord = (lat, lng)
+                } else {
+                    vm.startBubbleStudio(
+                        lat: lat,
+                        lng: lng,
+                        scope: vm.selectedGroupId != nil ? "group" : "personal",
+                        groupId: vm.selectedGroupId
+                    )
+                }
             },
             showBubbleRadius: vm.showBubbleRadius,
             // Routes show only for a picked journey; a member's page alone keeps the map clear.

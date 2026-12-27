@@ -118,6 +118,8 @@ struct AdminView: View {
 
     @ViewBuilder
     private var overviewSection: some View {
+        myFakeLocationCard
+
         let stats = vm.adminOverview?.stats
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             adminStatTile("Users", value: "\(stats?.totalUsers ?? vm.adminUsers.count)", subtitle: "+\(stats?.newUsers7d ?? 0) last 7d", symbol: "person.3.fill", tint: SankaColors.brandPrimary)
@@ -154,6 +156,62 @@ struct AdminView: View {
                 Label("New Invite", systemImage: "link.badge.plus")
             }
             .buttonStyle(SankaSecondaryButtonStyle())
+        }
+    }
+
+    @ViewBuilder
+    private var myFakeLocationCard: some View {
+        let fl = vm.adminFakeLocation
+        let active = vm.isFakeLocationActive
+        SankaCard(accent: active ? SankaColors.brandPrimary : nil) {
+            HStack(spacing: 10) {
+                SankaSectionHeader(
+                    title: "My Fake Location",
+                    symbol: "mappin.and.ellipse",
+                    tint: active ? SankaColors.brandPrimary : SankaColors.muted,
+                    subtitle: active
+                        ? String(format: "%.5f, %.5f • %@", fl?.latitude ?? 0, fl?.longitude ?? 0, (fl?.activityType ?? "stationary").capitalized)
+                        : "Off — sharing your real GPS when enabled"
+                )
+                badgeChip(active ? "Active" : "Off", color: active ? SankaColors.brandPrimary : SankaColors.muted)
+            }
+            if active, let note = fl?.label, !note.isEmpty {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(SankaColors.muted)
+            }
+            if active, let exp = fl?.expiresAt, let date = SankaFormatting.parseISO(exp) {
+                Text("Auto-stops \(date.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption2)
+                    .foregroundStyle(SankaColors.muted)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    SankaHaptics.tap()
+                    vm.startFakeLocationPicker()
+                } label: {
+                    Label(active ? "Move on Map" : "Pick on Map", systemImage: "map.fill")
+                }
+                .buttonStyle(SankaPrimaryButtonStyle())
+
+                if active {
+                    Button {
+                        SankaHaptics.tap()
+                        Task { await vm.disableFakeLocation() }
+                    } label: {
+                        Label("Turn Off", systemImage: "location.slash.fill")
+                    }
+                    .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+                } else if fl?.hasSavedCoordinates == true {
+                    Button {
+                        SankaHaptics.tap()
+                        Task { await vm.reEnableLastFakeLocation() }
+                    } label: {
+                        Label("Last Spot", systemImage: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
+                }
+            }
         }
     }
 

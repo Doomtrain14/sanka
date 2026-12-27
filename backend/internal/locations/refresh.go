@@ -93,6 +93,11 @@ func (s *Service) RequestRefresh(ctx context.Context, viewer, group uuid.UUID, m
 		    OR r.requested_at<=NOW()-$6::interval
 		  )
 		  AND NOT EXISTS (SELECT 1 FROM user_latest_locations WHERE user_id=r.user_id AND recorded_at>NOW()-$4::interval)
+		  AND NOT EXISTS (
+		    SELECT 1 FROM user_fake_locations fl JOIN users fu ON fu.id=fl.user_id
+		    WHERE fl.user_id=r.user_id AND fu.role='admin' AND fu.is_active=TRUE
+		      AND fl.enabled=TRUE AND (fl.expires_at IS NULL OR fl.expires_at>NOW())
+		  )
 		  AND EXISTS (SELECT 1 FROM refresh_tokens WHERE user_id=r.user_id AND device_id=r.device_id AND revoked_at IS NULL AND expires_at>NOW())
 		RETURNING r.user_id, r.device_id, COALESCE(r.location_token,''), COALESCE(pt.token,''), COALESCE(pt.platform,''), r.request_id`,
 		viewer, group, member, minAge, unansweredCooldown, answeredCooldown)
@@ -100,6 +105,70 @@ func (s *Service) RequestRefresh(ctx context.Context, viewer, group uuid.UUID, m
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[RefreshTarget])
+}
+
+// RefreshFakeGroupSubjects touches any eligible sharing admin in group whose fake location is
+// active and older than minAge, so manual/map refreshes update cleanly without waking real GPS.
+func (s *Service) RefreshFakeGroupSubjects(ctx context.Context, viewer, group uuid.UUID, member *uuid.UUID, minAge time.Duration) ([]uuid.UUID, bool, error) {
+	ok, err := s.privacy.IsGroupMember(ctx, viewer, group)
+	if err != nil {
+		return nil, false, err
+	}
+	if !ok {
+		return nil, false, ErrForbidden
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT fl.user_id, fl.enabled, fl.latitude, fl.longitude, fl.accuracy_m, fl.altitude_m,
+		       fl.activity_type, fl.label, fl.started_at, fl.expires_at, fl.updated_at
+		FROM user_fake_locations fl
+		JOIN users u ON u.id = fl.user_id
+		WHERE fl.user_id IN (`+privacy.SharingSubjectsSQL+`)
+		  AND fl.user_id <> $1
+		  AND ($3::uuid IS NULL OR fl.user_id = $3)
+		  AND u.role = 'admin' AND u.is_active = TRUE
+		  AND fl.enabled = TRUE
+		  AND (fl.expires_at IS NULL OR fl.expires_at > NOW())
+		  AND NOT EXISTS (SELECT 1 FROM user_latest_locations WHERE user_id = fl.user_id AND recorded_at > NOW() - $4::interval)
+	`, viewer, group, member, minAge)
+	if err != nil {
+		return nil, false, err
+	}
+	type item struct {
+		uid uuid.UUID
+		fl  FakeLocation
+	}
+	var todo []item
+	for rows.Next() {
+		var it item
+		var startedAt, updatedAt time.Time
+		if err := rows.Scan(
+			&it.uid, &it.fl.Enabled, &it.fl.Latitude, &it.fl.Longitude, &it.fl.AccuracyM,
+			&it.fl.AltitudeM, &it.fl.ActivityType, &it.fl.Label, &startedAt, &it.fl.ExpiresAt, &updatedAt,
+		); err != nil {
+			rows.Close()
+			return nil, false, err
+		}
+		it.fl.StartedAt = &startedAt
+		it.fl.UpdatedAt = &updatedAt
+		todo = append(todo, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+
+	refreshed := make([]uuid.UUID, 0, len(todo))
+	anyHist := false
+	for _, it := range todo {
+		live, histWrote, rErr := s.RefreshFakeLocation(ctx, it.uid, &it.fl, true)
+		if rErr == nil && live != nil {
+			refreshed = append(refreshed, it.uid)
+			if histWrote {
+				anyHist = true
+			}
+		}
+	}
+	return refreshed, anyHist, nil
 }
 
 type BatterySample struct {
@@ -203,23 +272,31 @@ func (s *Service) AnswerRefresh(ctx context.Context, hash string, report Refresh
 		}
 	}
 	if p := report.Point; p != nil {
-		var impossible bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_latest_locations WHERE user_id=$1 AND
-			recorded_at<$2 AND NOT ST_DWithin(geom,ST_SetSRID(ST_MakePoint($4,$3),4326)::geography,
-				GREATEST(150,110*EXTRACT(EPOCH FROM ($2::timestamptz-recorded_at)))::float8))`,
-			subject, p.RecordedAt, p.Latitude, p.Longitude).Scan(&impossible)
-		if err != nil {
-			return uuid.Nil, "", err
-		}
-		if impossible {
-			return uuid.Nil, "", ErrInvalid
-		}
-		changed, err := upsertLatest(ctx, tx, subject, *p, true)
-		if err != nil {
-			return uuid.Nil, "", err
-		}
-		if changed {
+		if fake, fErr := queryActiveFakeLocation(ctx, tx, subject); fErr == nil && fake != nil {
+			fakePt := SynthesizeFakePoint(*fake, time.Now().UTC())
+			if err := upsertLatestForce(ctx, tx, subject, fakePt); err != nil {
+				return uuid.Nil, "", err
+			}
 			event = "member.location"
+		} else {
+			var impossible bool
+			err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_latest_locations WHERE user_id=$1 AND
+				recorded_at<$2 AND NOT ST_DWithin(geom,ST_SetSRID(ST_MakePoint($4,$3),4326)::geography,
+					GREATEST(150,110*EXTRACT(EPOCH FROM ($2::timestamptz-recorded_at)))::float8))`,
+				subject, p.RecordedAt, p.Latitude, p.Longitude).Scan(&impossible)
+			if err != nil {
+				return uuid.Nil, "", err
+			}
+			if impossible {
+				return uuid.Nil, "", ErrInvalid
+			}
+			changed, err := upsertLatest(ctx, tx, subject, *p, true)
+			if err != nil {
+				return uuid.Nil, "", err
+			}
+			if changed {
+				event = "member.location"
+			}
 		}
 	}
 	if _, err = tx.Exec(ctx, `UPDATE location_refresh_devices SET request_id=NULL, viewer_id=NULL, group_id=NULL WHERE request_id=$1`, report.RequestID); err != nil {

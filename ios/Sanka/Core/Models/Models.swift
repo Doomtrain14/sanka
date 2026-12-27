@@ -811,6 +811,41 @@ struct ClearInvitesResponse: Codable {
     let deleted: Int
 }
 
+struct AdminFakeLocationDto: Codable, Equatable {
+    let enabled: Bool
+    let latitude: Double
+    let longitude: Double
+    let accuracyM: Double
+    let altitudeM: Double
+    let activityType: String
+    let label: String?
+    let startedAt: String?
+    let expiresAt: String?
+    let updatedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, latitude, longitude, label
+        case accuracyM = "accuracy_m"
+        case altitudeM = "altitude_m"
+        case activityType = "activity_type"
+        case startedAt = "started_at"
+        case expiresAt = "expires_at"
+        case updatedAt = "updated_at"
+    }
+
+    var isActiveNow: Bool {
+        guard enabled else { return false }
+        if let raw = expiresAt, let exp = SankaFormatting.parseISO(raw) {
+            return exp > Date()
+        }
+        return true
+    }
+
+    var hasSavedCoordinates: Bool {
+        latitude != 0 || longitude != 0
+    }
+}
+
 // MARK: - Notification inbox
 
 struct NotificationActorDto: Codable, Hashable {

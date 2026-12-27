@@ -3,6 +3,8 @@ package locations
 import (
 	"testing"
 	"time"
+
+	"github.com/Doomtrain14/sanka/backend/internal/places"
 )
 
 func TestRefreshRequiresFreshMeasuredFields(t *testing.T) {
@@ -109,5 +111,66 @@ func TestHistoryWindowKeepsTheAdminsRetentionPeriod(t *testing.T) {
 	from, to = HistoryWindow(now.Add(-24*time.Hour), now.Add(time.Hour), now, 45)
 	if !to.Equal(now) || !from.Equal(now.Add(-24*time.Hour)) {
 		t.Fatalf("24h window = %v..%v", from, to)
+	}
+}
+
+func TestSynthesizeFakePointIsRealisticAndCellStable(t *testing.T) {
+	// Include a coordinate right on a 55m place cell boundary (n + 0.5 / 2000).
+	fl := FakeLocation{
+		Enabled:      true,
+		Latitude:     35.68125,
+		Longitude:    139.76725,
+		AccuracyM:    10.0,
+		AltitudeM:    14.5,
+		ActivityType: "stationary",
+	}
+	baseCell := places.CellKey(fl.Latitude, fl.Longitude)
+	baseTime := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+
+	accuracies := map[float64]bool{}
+	for i := 0; i < 12; i++ {
+		pt := SynthesizeFakePoint(fl, baseTime.Add(time.Duration(i)*time.Minute))
+		if dist := HaversineMeters(fl.Latitude, fl.Longitude, pt.Latitude, pt.Longitude); dist > 2.0 {
+			t.Fatalf("expected sub-2m micro-drift, got %.2fm", dist)
+		}
+		if gotCell := places.CellKey(pt.Latitude, pt.Longitude); gotCell != baseCell {
+			t.Fatalf("micro-drift crossed place geocoder cell %s -> %s", baseCell, gotCell)
+		}
+		if pt.AccuracyM < 5.5 || pt.AccuracyM > 25.0 {
+			t.Fatalf("unrealistic accuracy_m: %v", pt.AccuracyM)
+		}
+		if pt.ActivityType != "stationary" || pt.ActivityConfidence != "high" || pt.SpeedMPS != 0 {
+			t.Fatalf("unexpected activity fields: %+v", pt)
+		}
+		accuracies[pt.AccuracyM] = true
+	}
+	if len(accuracies) < 2 {
+		t.Fatalf("expected natural accuracy variation across samples, got %v", accuracies)
+	}
+
+	flWalk := fl
+	flWalk.ActivityType = "walking"
+	walkPt := SynthesizeFakePoint(flWalk, baseTime)
+	if walkPt.ActivityType != "walking" || walkPt.SpeedMPS <= 0 {
+		t.Fatalf("expected realistic walking speed, got %+v", walkPt)
+	}
+}
+
+func TestFakeLocationIsActiveAt(t *testing.T) {
+	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	past := now.Add(-time.Minute)
+	future := now.Add(time.Hour)
+
+	if (&FakeLocation{Enabled: false}).IsActiveAt(now) {
+		t.Fatal("disabled fake location reported active")
+	}
+	if !(&FakeLocation{Enabled: true}).IsActiveAt(now) {
+		t.Fatal("indefinite fake location should be active")
+	}
+	if (&FakeLocation{Enabled: true, ExpiresAt: &past}).IsActiveAt(now) {
+		t.Fatal("expired fake location reported active")
+	}
+	if !(&FakeLocation{Enabled: true, ExpiresAt: &future}).IsActiveAt(now) {
+		t.Fatal("unexpired fake location should be active")
 	}
 }

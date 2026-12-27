@@ -463,6 +463,24 @@ struct SettingsView: View {
                     )
                 }
                 .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
+
+                Button {
+                    SankaHaptics.tap()
+                    vm.startFakeLocationPicker()
+                } label: {
+                    HStack(spacing: 8) {
+                        Label("Fake Location", systemImage: "mappin.and.ellipse")
+                        if vm.isFakeLocationActive {
+                            Text("Active")
+                                .font(.sanka(.caption2, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(SankaColors.brandPrimary, in: Capsule())
+                        }
+                    }
+                }
+                .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
             }
 
             Button {

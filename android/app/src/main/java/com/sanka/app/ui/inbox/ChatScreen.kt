@@ -861,7 +861,7 @@ fun ChatConversation(
                         onClearReply = { replyingTo = null },
                         onClearLocation = { attachedLocation = null },
                         onPickLocation = {
-                            val liveLoc = state.ownLocation
+                            val liveLoc = state.effectiveOwnLocation
                                 ?: state.displayMembers.firstOrNull { it.userId == myId }?.location
                             if (liveLoc == null) {
                                 vm.fetchOwnLocationOnce(centerCamera = false, uploadToServer = false)

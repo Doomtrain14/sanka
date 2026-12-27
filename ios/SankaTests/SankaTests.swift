@@ -1415,6 +1415,24 @@ final class SankaTests: XCTestCase {
         XCTAssertTrue(JourneyTimelineView.isJourneyExpanded(entryId: "journey-2026-12-27T08:00:00Z", startedAt: "2026-12-27T08:00:00Z", selectedJourneyId: nil, toggled: ["journey-2026-12-27T08:00:00Z"]))
         XCTAssertTrue(JourneyTimelineView.isJourneyExpanded(entryId: "journey-2026-12-27T08:00:00Z", startedAt: "2026-12-27T08:00:00Z", selectedJourneyId: "2026-12-27T08:00:00Z", toggled: []))
 
+        // Admin fake location DTO active/expiry checks & coordinate parser.
+        let iso = ISO8601DateFormatter()
+        let pastISO = iso.string(from: Date().addingTimeInterval(-600))
+        let futureISO = iso.string(from: Date().addingTimeInterval(3600))
+        let flOff = AdminFakeLocationDto(enabled: false, latitude: 35.6812, longitude: 139.7671, accuracyM: 10, altitudeM: 0, activityType: "stationary", label: nil, startedAt: nil, expiresAt: nil, updatedAt: nil)
+        let flExpired = AdminFakeLocationDto(enabled: true, latitude: 35.6812, longitude: 139.7671, accuracyM: 10, altitudeM: 0, activityType: "stationary", label: nil, startedAt: nil, expiresAt: pastISO, updatedAt: nil)
+        let flActive = AdminFakeLocationDto(enabled: true, latitude: 35.6812, longitude: 139.7671, accuracyM: 10, altitudeM: 0, activityType: "stationary", label: "Home", startedAt: nil, expiresAt: futureISO, updatedAt: nil)
+        XCTAssertFalse(flOff.isActiveNow)
+        XCTAssertTrue(flOff.hasSavedCoordinates)
+        XCTAssertFalse(flExpired.isActiveNow)
+        XCTAssertTrue(flActive.isActiveNow)
+        let parsed = FakeLocationPickerView.parseCoordinates("35.6812, 139.7671")
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.0 ?? 0, 35.6812, accuracy: 0.0001)
+        XCTAssertEqual(parsed?.1 ?? 0, 139.7671, accuracy: 0.0001)
+        XCTAssertNil(FakeLocationPickerView.parseCoordinates("95.0, 139.7"))
+        XCTAssertNil(FakeLocationPickerView.parseCoordinates("not coords"))
+
         // Verify presence & split-line views wrap and expand cleanly at the largest accessibility text size (AX5).
         let loc = LiveLocationDto(
             latitude: 14.5547, longitude: 121.0244, accuracyM: 8, altitudeM: 0,

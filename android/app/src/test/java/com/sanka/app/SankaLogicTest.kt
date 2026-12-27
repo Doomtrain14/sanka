@@ -783,5 +783,18 @@ class SankaLogicTest {
         assertFalse(com.sanka.app.ui.history.isJourneyCardExpanded("j-latest", null, emptySet()))
         assertTrue(com.sanka.app.ui.history.isJourneyCardExpanded("j-latest", null, setOf("j-latest")))
         assertTrue(com.sanka.app.ui.history.isJourneyCardExpanded("j-latest", "j-latest", emptySet()))
+
+        // Admin fake location DTO active/expiry checks & coordinate parser.
+        val nowMs = java.time.Instant.parse("2026-12-27T10:00:00Z").toEpochMilli()
+        val flOff = AdminFakeLocationDto(enabled = false, latitude = 35.6812, longitude = 139.7671)
+        val flExpired = AdminFakeLocationDto(enabled = true, latitude = 35.6812, longitude = 139.7671, expiresAt = "2026-12-27T09:50:00Z")
+        val flActive = AdminFakeLocationDto(enabled = true, latitude = 35.6812, longitude = 139.7671, expiresAt = "2026-12-27T12:00:00Z")
+        assertFalse(flOff.isActiveNow(nowMs))
+        assertTrue(flOff.hasSavedCoordinates)
+        assertFalse(flExpired.isActiveNow(nowMs))
+        assertTrue(flActive.isActiveNow(nowMs))
+        assertEquals(35.6812 to 139.7671, com.sanka.app.ui.admin.parseFakeCoordinates("35.6812, 139.7671"))
+        assertNull(com.sanka.app.ui.admin.parseFakeCoordinates("95.0, 139.7"))
+        assertNull(com.sanka.app.ui.admin.parseFakeCoordinates("invalid"))
     }
 }

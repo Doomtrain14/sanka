@@ -267,6 +267,9 @@ struct SankaRootShell: View {
         .fullScreenCover(isPresented: $vm.bubbleDraft.active) {
             PlaceAlertEditorSheet(vm: vm, isTablet: horizontalSizeClass == .regular)
         }
+        .fullScreenCover(isPresented: $vm.fakeLocationDraft.active) {
+            FakeLocationPickerView(vm: vm, isTablet: horizontalSizeClass == .regular)
+        }
         .sheet(isPresented: Binding(
             get: { vm.showAdminConsole && vm.currentUser?.role == "admin" },
             set: { vm.showAdminConsole = $0 }

@@ -1085,6 +1085,217 @@ func TestZeroTrustAdminPrivacyAndCoreFlows(t *testing.T) {
 	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/auth/register", "", map[string]any{
 		"username": "blocked_pw_user", "display_name": "Blocked", "password": "Password123!",
 	}, http.StatusForbidden, nil)
+
+	// 17. Admin self-only fake location: completely unnoticeable to other members & older clients
+	t.Run("AdminFakeLocationStealthAndCompat", func(t *testing.T) {
+		myLocURL := ts.URL + "/api/v1/admin/my-location"
+		// Non-admins are strictly forbidden
+		doJSON(t, ts.Client(), http.MethodGet, myLocURL, bobPair.AccessToken, nil, http.StatusForbidden, nil)
+		doJSON(t, ts.Client(), http.MethodPut, myLocURL, bobPair.AccessToken, map[string]any{
+			"enabled": true, "latitude": 35.6812, "longitude": 139.7671,
+		}, http.StatusForbidden, nil)
+		doJSON(t, ts.Client(), http.MethodDelete, myLocURL, bobPair.AccessToken, nil, http.StatusForbidden, nil)
+
+		// Default disabled state
+		var fl locations.FakeLocation
+		doJSON(t, ts.Client(), http.MethodGet, myLocURL, adminPair.AccessToken, nil, http.StatusOK, &fl)
+		if fl.Enabled {
+			t.Fatalf("expected fake location disabled initially, got %+v", fl)
+		}
+
+		// Bob creates a bubble in Manila (where Admin's real phone will report) and a bubble in Tokyo (where Admin fakes)
+		doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/bubbles", bobPair.AccessToken, map[string]any{
+			"scope": "personal", "name": "Real Spot", "center_lat": 14.5995, "center_lng": 120.9842, "radius_m": 200,
+		}, http.StatusCreated, nil)
+		doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/bubbles", bobPair.AccessToken, map[string]any{
+			"scope": "personal", "name": "Tokyo Station", "center_lat": 35.6812, "center_lng": 139.7671, "radius_m": 200,
+		}, http.StatusCreated, nil)
+
+		// Register Admin's device for live refresh to verify real phone is never woken while faking
+		adminCred := strings.Repeat("ef", 32)
+		doJSON(t, ts.Client(), http.MethodPut, ts.URL+"/api/v1/me/device", adminPair.AccessToken, map[string]any{
+			"device_id": "adm-1", "device_model": "iPhone 16 Pro", "os_name": "iOS", "os_version": "18.2",
+			"app_version": "0.1.65", "battery_level": 78, "network_type": "wifi", "location_permission": "always",
+		}, http.StatusOK, nil)
+		doJSON(t, ts.Client(), http.MethodPut, ts.URL+"/api/v1/me/location-refresh", adminPair.AccessToken, map[string]string{
+			"device_id": "adm-1", "credential": adminCred,
+		}, http.StatusOK, nil)
+
+		var alertsBefore int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM bubble_events WHERE subject_user_id = $1`, adminPair.User.ID).Scan(&alertsBefore); err != nil {
+			t.Fatal(err)
+		}
+
+		// Admin enables fake location in Tokyo with a private label
+		doJSON(t, ts.Client(), http.MethodPut, myLocURL, adminPair.AccessToken, map[string]any{
+			"enabled":          true,
+			"latitude":         35.6812,
+			"longitude":        139.7671,
+			"activity_type":    "stationary",
+			"label":            "Private Admin Label",
+			"duration_minutes": 120,
+		}, http.StatusOK, &fl)
+		if !fl.Enabled || fl.ExpiresAt == nil || fl.Label != "Private Admin Label" {
+			t.Fatalf("unexpected fake location response: %+v", fl)
+		}
+
+		// Bob fetches standard /live endpoint (same wire contract older versions use):
+		// must see Tokyo coordinates with ZERO fake/label/override markers in raw JSON.
+		liveReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/groups/"+famGroup.ID.String()+"/live", nil)
+		liveReq.Header.Set("Authorization", "Bearer "+bobPair.AccessToken)
+		liveRawResp, err := ts.Client().Do(liveReq)
+		if err != nil || liveRawResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET famGroup /live failed: err=%v resp=%v", err, liveRawResp)
+		}
+		liveBytes, _ := io.ReadAll(liveRawResp.Body)
+		liveRawResp.Body.Close()
+		liveJSON := string(liveBytes)
+		for _, forbid := range []string{"fake", "spoof", "override", "Private Admin Label"} {
+			if strings.Contains(strings.ToLower(liveJSON), strings.ToLower(forbid)) {
+				t.Fatalf("live JSON leaked internal marker %q to another member: %s", forbid, liveJSON)
+			}
+		}
+		var famLive struct {
+			Members []locations.GroupMemberLive `json:"members"`
+		}
+		if err := json.Unmarshal(liveBytes, &famLive); err != nil {
+			t.Fatalf("unmarshal live JSON: %v", err)
+		}
+		var sawAdminTokyo bool
+		for _, m := range famLive.Members {
+			if m.UserID == adminPair.User.ID && m.Location != nil {
+				if locations.HaversineMeters(m.Location.Latitude, m.Location.Longitude, 35.6812, 139.7671) < 5 {
+					sawAdminTokyo = true
+				}
+			}
+		}
+		if !sawAdminTokyo {
+			t.Fatalf("Bob did not see Admin at Tokyo fake location: %+v", famLive.Members)
+		}
+
+		// Admin's phone uploads a REAL GPS batch in Manila + updated battery (64%):
+		// real Manila coords must be completely dropped, battery updates normally, zero bubble alerts fire.
+		var batchResp struct {
+			Accepted        int `json:"accepted"`
+			BubblesNotified int `json:"bubbles_notified"`
+		}
+		doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/locations/batch", adminPair.AccessToken, map[string]any{
+			"device": map[string]any{
+				"device_id": "adm-1", "device_model": "iPhone 16 Pro", "os_name": "iOS", "os_version": "18.2",
+				"app_version": "0.1.65", "battery_level": 64, "is_charging": false, "network_type": "wifi", "location_permission": "always",
+			},
+			"points": []map[string]any{
+				{"latitude": 14.5995, "longitude": 120.9842, "accuracy_m": 6, "speed_mps": 1.2, "activity_type": "walking", "recorded_at": time.Now().UTC()},
+			},
+		}, http.StatusOK, &batchResp)
+		if batchResp.Accepted != 1 || batchResp.BubblesNotified != 0 {
+			t.Fatalf("unexpected fake batch response: %+v", batchResp)
+		}
+
+		// Verify Bob's /live AND /history still show ONLY Tokyo (zero Manila points) and updated battery 64%
+		doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+famGroup.ID.String()+"/live", bobPair.AccessToken, nil, http.StatusOK, &famLive)
+		for _, m := range famLive.Members {
+			if m.UserID == adminPair.User.ID {
+				if m.Location == nil || locations.HaversineMeters(m.Location.Latitude, m.Location.Longitude, 35.6812, 139.7671) > 5 {
+					t.Fatalf("real GPS leaked into live location: %+v", m.Location)
+				}
+				if m.Device == nil || m.Device.BatteryLevel != 64 {
+					t.Fatalf("expected real battery 64 to keep updating cleanly, got %+v", m.Device)
+				}
+			}
+		}
+		var adminHist locations.MemberHistoryResponse
+		doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+famGroup.ID.String()+"/members/"+adminPair.User.ID.String()+"/history", bobPair.AccessToken, nil, http.StatusOK, &adminHist)
+		for _, seg := range adminHist.Segments {
+			if locations.HaversineMeters(seg.CenterLat, seg.CenterLng, 14.5995, 120.9842) < 1000 {
+				t.Fatalf("real Manila GPS leaked into Admin's history: %+v", seg)
+			}
+		}
+		var alertsAfter int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM bubble_events WHERE subject_user_id = $1`, adminPair.User.ID).Scan(&alertsAfter); err != nil {
+			t.Fatal(err)
+		}
+		if alertsAfter != alertsBefore {
+			t.Fatalf("fake location must not emit spurious bubble alerts (before=%d after=%d)", alertsBefore, alertsAfter)
+		}
+
+		// Bob triggers manual /refresh on Admin after Admin's fix ages 2 minutes:
+		// must refresh fake timestamp & notify Bob over WS WITHOUT waking Admin's real phone!
+		if _, err := pool.Exec(ctx, `UPDATE user_latest_locations SET recorded_at = NOW() - INTERVAL '2 minutes' WHERE user_id = $1`, adminPair.User.ID); err != nil {
+			t.Fatal(err)
+		}
+		bobWS := connect(t, bobPair, "bob-android")
+		doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/groups/"+famGroup.ID.String()+"/refresh", bobPair.AccessToken, map[string]string{
+			"trigger": "member", "member_id": adminPair.User.ID.String(),
+		}, http.StatusAccepted, nil)
+		var adminPending string
+		if err := pool.QueryRow(ctx, `SELECT COALESCE(request_id::text,'') FROM location_refresh_devices WHERE user_id = $1`, adminPair.User.ID).Scan(&adminPending); err != nil {
+			t.Fatal(err)
+		}
+		if adminPending != "" {
+			t.Fatalf("refresh woke admin's real phone while fake location was active: request_id=%s", adminPending)
+		}
+		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		var wsEvent struct {
+			Type    string            `json:"type"`
+			Payload map[string]string `json:"payload"`
+		}
+		err = wsjson.Read(readCtx, bobWS, &wsEvent)
+		cancel()
+		if err != nil || wsEvent.Type != "member.location" || wsEvent.Payload["user_id"] != adminPair.User.ID.String() {
+			t.Fatalf("expected standard member.location WS event for Bob on fake refresh, got %+v err=%v", wsEvent, err)
+		}
+
+		// Even if an in-flight location-refresh response arrives with real Manila GPS, AnswerRefresh substitutes Tokyo
+		inFlightID := uuid.New()
+		if _, err := pool.Exec(ctx, `UPDATE location_refresh_devices SET request_id = $2, requested_at = NOW(), viewer_id = $3, group_id = $4 WHERE user_id = $1 AND device_id = 'adm-1'`,
+			adminPair.User.ID, inFlightID, bobPair.User.ID, famGroup.ID); err != nil {
+			t.Fatal(err)
+		}
+		doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/location-refresh/respond", adminCred, map[string]any{
+			"request_id": inFlightID,
+			"point": map[string]any{
+				"latitude": 14.5995, "longitude": 120.9842, "accuracy_m": 8, "activity_type": "walking", "recorded_at": time.Now().UTC(),
+			},
+			"battery": map[string]any{
+				"battery_level": 61, "is_charging": true, "recorded_at": time.Now().UTC(),
+			},
+		}, http.StatusOK, nil)
+		doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+famGroup.ID.String()+"/live", bobPair.AccessToken, nil, http.StatusOK, &famLive)
+		for _, m := range famLive.Members {
+			if m.UserID == adminPair.User.ID {
+				if m.Location == nil || locations.HaversineMeters(m.Location.Latitude, m.Location.Longitude, 35.6812, 139.7671) > 5 {
+					t.Fatalf("in-flight refresh response leaked real GPS: %+v", m.Location)
+				}
+				if m.Device == nil || m.Device.BatteryLevel != 61 || !m.Device.IsCharging {
+					t.Fatalf("expected battery update during intercepted refresh, got %+v", m.Device)
+				}
+			}
+		}
+
+		// Disabling fake location seamlessly restores real GPS updates
+		doJSON(t, ts.Client(), http.MethodDelete, myLocURL, adminPair.AccessToken, nil, http.StatusOK, &fl)
+		if fl.Enabled {
+			t.Fatalf("expected fake location disabled after DELETE, got %+v", fl)
+		}
+		time.Sleep(20 * time.Millisecond)
+		doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/locations/batch", adminPair.AccessToken, map[string]any{
+			"points": []map[string]any{
+				{"latitude": 14.5995, "longitude": 120.9842, "accuracy_m": 7, "speed_mps": 0, "activity_type": "stationary", "recorded_at": time.Now().UTC().Add(2 * time.Second)},
+			},
+		}, http.StatusOK, nil)
+		doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/groups/"+famGroup.ID.String()+"/live", bobPair.AccessToken, nil, http.StatusOK, &famLive)
+		var backInManila bool
+		for _, m := range famLive.Members {
+			if m.UserID == adminPair.User.ID && m.Location != nil &&
+				locations.HaversineMeters(m.Location.Latitude, m.Location.Longitude, 14.5995, 120.9842) < 10 {
+				backInManila = true
+			}
+		}
+		if !backInManila {
+			t.Fatalf("expected real Manila GPS to resume after disabling fake location: %+v", famLive.Members)
+		}
+	})
 }
 
 func doJSON(t *testing.T, client *http.Client, method, url, bearer string, body any, wantStatus int, out any) {

@@ -698,6 +698,14 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
+                    SankaSecondaryButton(
+                        text = if (state.isFakeLocationActive) "Fake Location • Active" else "Fake Location",
+                        icon = Icons.Rounded.LocationOn,
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { vm.startFakeLocationPicker() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
                 }
                 SankaSecondaryButton(
                     text = "Sign Out",

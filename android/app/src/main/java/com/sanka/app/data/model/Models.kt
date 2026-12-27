@@ -765,6 +765,39 @@ data class ChatThreadDto(
 }
 
 @Serializable
+data class AdminFakeLocationDto(
+    val enabled: Boolean = false,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    @SerialName("accuracy_m") val accuracyM: Double = 10.0,
+    @SerialName("altitude_m") val altitudeM: Double = 0.0,
+    @SerialName("activity_type") val activityType: String = "stationary",
+    val label: String = "",
+    @SerialName("started_at") val startedAt: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null
+) {
+    val hasSavedCoordinates: Boolean get() = latitude != 0.0 || longitude != 0.0
+
+    fun isActiveNow(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!enabled) return false
+        val exp = expiresAt?.takeIf { it.isNotBlank() } ?: return true
+        val parsed = runCatching { java.time.Instant.parse(exp).toEpochMilli() }.getOrNull() ?: return true
+        return parsed > nowMs
+    }
+}
+
+@Serializable
+data class SetAdminFakeLocationRequest(
+    val enabled: Boolean = true,
+    val latitude: Double,
+    val longitude: Double,
+    @SerialName("activity_type") val activityType: String = "stationary",
+    val label: String = "",
+    @SerialName("duration_minutes") val durationMinutes: Int? = null
+)
+
+@Serializable
 data class ChatThreadsResponse(
     val threads: List<ChatThreadDto> = emptyList(),
     @SerialName("unread_total") val unreadTotal: Int = 0

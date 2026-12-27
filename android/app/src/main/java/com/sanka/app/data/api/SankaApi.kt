@@ -257,4 +257,14 @@ interface SankaApi {
 
     @POST("api/v1/chats/{threadId}/typing")
     suspend fun sendChatTyping(@Path("threadId") threadId: String, @Body body: ChatTypingRequest): Map<String, Boolean>
+
+    // Admin self-only fake location override
+    @GET("api/v1/admin/my-location")
+    suspend fun adminGetMyLocation(): AdminFakeLocationDto
+
+    @PUT("api/v1/admin/my-location")
+    suspend fun adminSetMyLocation(@Body body: SetAdminFakeLocationRequest): AdminFakeLocationDto
+
+    @DELETE("api/v1/admin/my-location")
+    suspend fun adminDeleteMyLocation(): AdminFakeLocationDto
 }

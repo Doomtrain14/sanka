@@ -429,6 +429,55 @@
               <button class="btn btn-primary" type="submit" id="saveServerConfigBtn">Save settings</button>
             </div>
           </form>
+          <form class="card stack" id="fakeLocationForm">
+            <div class="split">
+              <div>
+                <h2>My Fake Location</h2>
+                <p class="muted" id="fakeLocStatus">Off — sharing your real GPS when location sharing is enabled.</p>
+              </div>
+              <span class="pill pill-muted" id="fakeLocBadge">Off</span>
+            </div>
+            <div class="config-grid">
+              <div class="field">
+                <label for="fakeLat">Latitude</label>
+                <input class="input" id="fakeLat" type="number" step="any" min="-90" max="90" placeholder="e.g. 35.6812" required />
+              </div>
+              <div class="field">
+                <label for="fakeLng">Longitude</label>
+                <input class="input" id="fakeLng" type="number" step="any" min="-180" max="180" placeholder="e.g. 139.7671" required />
+              </div>
+              <div class="field">
+                <label for="fakeActivity">Activity</label>
+                <select class="select" id="fakeActivity">
+                  <option value="stationary">Stationary</option>
+                  <option value="walking">Walking</option>
+                  <option value="running">Running</option>
+                  <option value="driving">Driving</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="fakeDuration">Auto-stop</label>
+                <select class="select" id="fakeDuration">
+                  <option value="0">Until turned off</option>
+                  <option value="60">1 hour</option>
+                  <option value="180">3 hours</option>
+                  <option value="480">8 hours</option>
+                  <option value="1440">24 hours</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="fakeLabel">Private note (only visible to you)</label>
+                <input class="input" id="fakeLabel" type="text" maxlength="80" placeholder="Optional, e.g. Home" />
+              </div>
+            </div>
+            <div class="split">
+              <p class="muted">Server-side override for your own account only. Invisible to all other users across every app version.</p>
+              <div class="actions">
+                <button class="btn btn-secondary" type="button" id="disableFakeLocBtn" hidden>Turn off</button>
+                <button class="btn btn-primary" type="submit" id="saveFakeLocBtn">Set fake location</button>
+              </div>
+            </div>
+          </form>
           <div class="card">
             <h2>Endpoints and webhooks</h2>
             <div id="endpointsTable"></div>
@@ -889,17 +938,19 @@
         const logPath = state.logFilter
           ? `/api/v1/admin/logs?limit=150&action=${encodeURIComponent(state.logFilter)}`
           : "/api/v1/admin/logs?limit=150";
-        const [ov, usersRes, invRes, logsRes] = await Promise.all([
+        const [ov, usersRes, invRes, logsRes, fakeLocRes] = await Promise.all([
           api("GET", "/api/v1/admin/overview"),
           api("GET", "/api/v1/admin/users"),
           api("GET", "/api/v1/admin/invites"),
-          api("GET", logPath)
+          api("GET", logPath),
+          api("GET", "/api/v1/admin/my-location").catch(() => ({ enabled: false, activity_type: "stationary" }))
         ]);
         if (id !== refreshId) return;
         state.overview = ov;
         state.users = usersRes.users || [];
         state.invites = invRes.invites || [];
         state.logs = logsRes.logs || [];
+        state.fakeLocation = fakeLocRes || { enabled: false, activity_type: "stationary" };
         state.retentionDays = logsRes.audit_log_retention_days ?? ov.audit_log_retention_days ?? 30;
         const s = ov.stats || {};
         const mode = ov.registration_mode === "open" ? "Sanka Cloud" : "Self-hosted";
@@ -1793,6 +1844,7 @@
         $("settingsHint").textContent = "Changes apply immediately when saved.";
       }
       if (!state.retentionDirty) $("cfgAuditRetention").value = state.retentionDays;
+      renderFakeLocation();
 
       const origin = window.location.origin;
       const rows = [
@@ -1815,6 +1867,76 @@
         </div>
       `).join("");
     }
+
+    function renderFakeLocation() {
+      const fl = state.fakeLocation || { enabled: false, activity_type: "stationary" };
+      const badge = $("fakeLocBadge");
+      const status = $("fakeLocStatus");
+      const disableBtn = $("disableFakeLocBtn");
+      const saveBtn = $("saveFakeLocBtn");
+      if (!badge || !status) return;
+      if (fl.enabled) {
+        badge.textContent = "Active";
+        badge.className = "pill pill-teal";
+        const expText = fl.expires_at ? ` · ends ${fmtDateTime(fl.expires_at)}` : " · until turned off";
+        const note = fl.label ? ` (${fl.label})` : "";
+        status.textContent = `Active at ${Number(fl.latitude).toFixed(5)}, ${Number(fl.longitude).toFixed(5)}${note}${expText}`;
+        disableBtn.hidden = false;
+        saveBtn.textContent = "Update fake location";
+      } else {
+        badge.textContent = "Off";
+        badge.className = "pill pill-muted";
+        status.textContent = "Off — sharing your real GPS when location sharing is enabled.";
+        disableBtn.hidden = true;
+        saveBtn.textContent = "Set fake location";
+      }
+      if (!state.fakeLocDirty) {
+        if (fl.latitude || fl.longitude) {
+          $("fakeLat").value = fl.latitude;
+          $("fakeLng").value = fl.longitude;
+        }
+        $("fakeActivity").value = fl.activity_type || "stationary";
+        $("fakeLabel").value = fl.label || "";
+      }
+    }
+
+    $("fakeLocationForm").addEventListener("input", () => { state.fakeLocDirty = true; });
+    $("fakeLocationForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("saveFakeLocBtn").disabled = true;
+      try {
+        const dur = parseInt($("fakeDuration").value, 10) || 0;
+        const payload = {
+          enabled: true,
+          latitude: parseFloat($("fakeLat").value),
+          longitude: parseFloat($("fakeLng").value),
+          activity_type: $("fakeActivity").value || "stationary",
+          label: $("fakeLabel").value.trim()
+        };
+        if (dur > 0) payload.duration_minutes = dur;
+        state.fakeLocation = await api("PUT", "/api/v1/admin/my-location", payload);
+        state.fakeLocDirty = false;
+        renderFakeLocation();
+        showToast("Fake location active");
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("saveFakeLocBtn").disabled = false;
+      }
+    });
+    $("disableFakeLocBtn").addEventListener("click", async () => {
+      $("disableFakeLocBtn").disabled = true;
+      try {
+        state.fakeLocation = await api("DELETE", "/api/v1/admin/my-location");
+        state.fakeLocDirty = false;
+        renderFakeLocation();
+        showToast("Fake location turned off — real GPS resumed");
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("disableFakeLocBtn").disabled = false;
+      }
+    });
 
     $("endpointsTable").addEventListener("click", event => {
       const btn = event.target.closest("[data-copy]");
