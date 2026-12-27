@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,8 +56,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -137,7 +136,6 @@ fun SankaFloatingNavBar(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     // Crisp iOS-style chrome: near-opaque glass with a visible hairline instead of a drop shadow.
     val glass = if (darkTheme) Color(0xFF21252B).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.97f)
-    val hairline = if (darkTheme) Color.White.copy(alpha = 0.16f) else Color(0xFF0F131A).copy(alpha = 0.14f)
     val activeIndex = items.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)
     val activeItem = items.getOrNull(activeIndex)
 
@@ -199,14 +197,10 @@ fun SankaFloatingNavBar(
             }
         } else {
             val pillShape = RoundedCornerShape(32.dp)
-            val lensFill = Brush.verticalGradient(
-                0f to (if (darkTheme) primary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.78f)),
-                1f to primary.copy(alpha = if (darkTheme) 0.18f else 0.16f)
-            )
-            val lensRim = Brush.verticalGradient(
-                0f to (if (darkTheme) Color.White.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.95f)),
-                1f to primary.copy(alpha = if (darkTheme) 0.28f else 0.26f)
-            )
+            // Uniform neutral frosted pill (iOS 26 Liquid Glass style — no gradient) so the
+            // active accent-colored icon and label sit crisply on a clean floating glass platter.
+            val activePillFill = if (darkTheme) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.78f)
+            val activePillRim = if (darkTheme) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.08f)
             Surface(
                 shape = pillShape,
                 color = Color.Transparent,
@@ -223,16 +217,29 @@ fun SankaFloatingNavBar(
                         animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
                         label = "navIndicator"
                     )
-                    val indicatorShape = RoundedCornerShape(24.dp)
+                    val indicatorShape = RoundedCornerShape(26.dp)
                     Box(
                         modifier = Modifier
                             .offset(x = indicatorX)
                             .width(itemWidth)
                             .fillMaxHeight()
                             .padding(horizontal = 3.dp, vertical = 6.dp)
+                            .then(
+                                if (!darkTheme) {
+                                    Modifier.shadow(
+                                        elevation = 2.5.dp,
+                                        shape = indicatorShape,
+                                        clip = false,
+                                        ambientColor = Color(0xFF0F172A).copy(alpha = 0.14f),
+                                        spotColor = Color(0xFF0F172A).copy(alpha = 0.16f)
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clip(indicatorShape)
-                            .background(lensFill)
-                            .border(1.dp, lensRim, indicatorShape)
+                            .background(activePillFill)
+                            .border(0.75.dp, activePillRim, indicatorShape)
                     )
                     Row(modifier = Modifier.fillMaxSize()) {
                         items.forEachIndexed { i, item ->
