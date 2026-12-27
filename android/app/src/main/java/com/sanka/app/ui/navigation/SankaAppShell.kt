@@ -396,13 +396,13 @@ fun SankaAppShell(
 
         val dockedContentPad by animateDpAsState(
             targetValue = if (!state.liquidGlassEnabled && !barHidden) m3BarHeightDp else 0.dp,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+            animationSpec = tween(260, easing = FastOutSlowInEasing),
             label = "m3DockedPad"
         )
         val floatingClearance = if (barHidden) navInset + 12.dp else navInset + FloatingNavBarHeight + FloatingNavBarBottomMargin + 12.dp
         val effectiveClearance by animateDpAsState(
             targetValue = if (state.liquidGlassEnabled) floatingClearance else 16.dp,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+            animationSpec = tween(260, easing = FastOutSlowInEasing),
             label = "bottomBarClearance"
         )
 
@@ -418,13 +418,13 @@ fun SankaAppShell(
         ) {
             CompositionLocalProvider(
                 LocalFloatingNav provides navState,
-                LocalBottomBarClearance provides effectiveClearance
+                LocalBottomBarClearance provides effectiveClearance.coerceAtLeast(0.dp)
             ) {
                 contentBody(
                     Modifier
                         .fillMaxSize()
-                        .padding(bottom = dockedContentPad)
-                        .then(if (state.liquidGlassEnabled) Modifier.haze(shellHaze) else Modifier)
+                        .padding(bottom = dockedContentPad.coerceAtLeast(0.dp))
+                        .haze(shellHaze)
                 )
             }
 

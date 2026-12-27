@@ -202,8 +202,8 @@ fun SankaFloatingNavBar(
             val pillShape = RoundedCornerShape(32.dp)
             // Uniform neutral frosted pill (iOS 26 Liquid Glass style — no gradient) so the
             // active accent-colored icon and label sit crisply on a clean floating glass platter.
-            val activePillFill = if (darkTheme) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.74f)
-            val activePillRim = if (darkTheme) Color.White.copy(alpha = 0.34f) else Color(0xFF0F172A).copy(alpha = 0.08f)
+            val activePillFill = if (darkTheme) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.74f)
+            val activePillRim = if (darkTheme) Color.White.copy(alpha = 0.15f) else Color(0xFF0F172A).copy(alpha = 0.06f)
             Surface(
                 shape = pillShape,
                 color = Color.Transparent,

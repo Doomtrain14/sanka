@@ -253,7 +253,7 @@ fun SankaCard(
     val liquidGlass = LocalLiquidGlassEnabled.current
     val cornerRadius by animateDpAsState(
         targetValue = if (liquidGlass) 12.dp else 20.dp,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = tween(260),
         label = "cardRadius"
     )
     val cardColor by animateColorAsState(
@@ -261,7 +261,7 @@ fun SankaCard(
         animationSpec = tween(280),
         label = "cardColor"
     )
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp))
     val border = BorderStroke(
         1.dp,
         accent?.copy(alpha = if (liquidGlass) 0.24f else 0.18f) ?: MaterialTheme.colorScheme.outline

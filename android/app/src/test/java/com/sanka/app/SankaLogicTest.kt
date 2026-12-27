@@ -801,16 +801,16 @@ class SankaLogicTest {
         assertTrue(com.sanka.app.ui.SankaUiState().liquidGlassEnabled)
         assertFalse(com.sanka.app.ui.SankaUiState(liquidGlassEnabled = false).liquidGlassEnabled)
 
-        // Liquid Glass styles stay sheer (<= 30% tint) and use luminous white frost in dark mode too.
+        // Liquid Glass styles stay sheer (<= 26% light, <= 10% subtle white frost in dark mode).
         val lightControls = com.sanka.app.ui.components.glassStyle(darkTheme = false)
         val darkControls = com.sanka.app.ui.components.glassStyle(darkTheme = true)
         val lightBar = com.sanka.app.ui.components.liquidGlassBarStyle(darkTheme = false)
         val darkBar = com.sanka.app.ui.components.liquidGlassBarStyle(darkTheme = true)
         assertTrue(lightControls.tints.last().color.alpha <= 0.25f)
-        assertTrue(darkControls.tints.last().color.alpha <= 0.25f)
+        assertTrue(darkControls.tints.last().color.alpha in 0.05f..0.10f)
         assertTrue(darkControls.tints.last().color.red > 0.9f && darkControls.tints.last().color.blue > 0.9f)
-        assertTrue(lightBar.tints.last().color.alpha <= 0.30f)
-        assertTrue(darkBar.tints.last().color.alpha <= 0.25f)
+        assertTrue(lightBar.tints.last().color.alpha <= 0.28f)
+        assertTrue(darkBar.tints.last().color.alpha in 0.06f..0.12f)
         assertTrue(darkBar.tints.last().color.red > 0.9f && darkBar.tints.last().color.blue > 0.9f)
     }
 }
