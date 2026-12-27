@@ -330,36 +330,53 @@ struct SankaSecondaryButtonStyle: ButtonStyle {
 
 struct SankaCard<Content: View>: View {
     let padding: CGFloat
+    var accent: Color? = nil
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var colorScheme
 
-    init(padding: CGFloat = 14, @ViewBuilder content: () -> Content) {
+    init(padding: CGFloat = 14, accent: Color? = nil, @ViewBuilder content: () -> Content) {
         self.padding = padding
+        self.accent = accent
         self.content = content()
     }
 
     var body: some View {
+        let isDark = colorScheme == .dark
         VStack(alignment: .leading, spacing: 10) {
             content
         }
         .padding(padding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(SankaColors.bgSurface)
-                .shadow(
-                    color: colorScheme == .dark ? .black.opacity(0.24) : Color(hex: "#0F131A").opacity(0.06),
-                    radius: colorScheme == .dark ? 8 : 6,
-                    y: 2
-                )
-        )
+        .background {
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(SankaColors.bgSurface)
+                if let accent {
+                    LinearGradient(
+                        colors: [
+                            accent.opacity(isDark ? 0.14 : 0.06),
+                            accent.opacity(0.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 68)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .shadow(
+                color: isDark ? .black.opacity(0.24) : Color(hex: "#0F131A").opacity(0.06),
+                radius: isDark ? 8 : 6,
+                y: 2
+            )
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(
                     LinearGradient(
                         colors: [
-                            colorScheme == .dark ? .white.opacity(0.14) : SankaColors.borderSubtle,
-                            SankaColors.borderSubtle
+                            accent?.opacity(isDark ? 0.36 : 0.24) ?? (isDark ? .white.opacity(0.14) : SankaColors.borderSubtle),
+                            accent?.opacity(isDark ? 0.14 : 0.08) ?? SankaColors.borderSubtle
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -367,6 +384,59 @@ struct SankaCard<Content: View>: View {
                     lineWidth: 1
                 )
         )
+    }
+}
+
+/// Subtle accent-tinted top ambient wash so main screens feel warm and colorful without looking busy.
+struct SankaScreenBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        ZStack(alignment: .top) {
+            SankaColors.bgCanvas
+            LinearGradient(
+                colors: [
+                    SankaColors.brandPrimary.opacity(isDark ? 0.16 : 0.085),
+                    SankaColors.brandPrimary.opacity(isDark ? 0.04 : 0.02),
+                    Color.clear
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 260)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Clean card section header with a subtle colored icon badge (defaults to active accent color).
+struct SankaSectionHeader: View {
+    let title: String
+    let symbol: String
+    var tint: Color = SankaColors.brandPrimary
+    var subtitle: String? = nil
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.sanka(.headline, weight: .semibold))
+                    .foregroundStyle(SankaColors.ink)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
     }
 }
 

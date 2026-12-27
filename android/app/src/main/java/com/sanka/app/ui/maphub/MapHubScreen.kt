@@ -440,7 +440,7 @@ private fun PhoneMapHub(
                 ),
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, glassHairline(darkTheme)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (darkTheme) 0.30f else 0.22f)),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 SheetHandle(onClick = {
@@ -506,7 +506,7 @@ private fun PhoneMapHub(
                             encounters = state.encounters,
                             eta = state.memberEta?.takeIf { it.userId == live.userId },
                             onNeedEta = { vm.refreshMemberEta(live) },
-                            listBottomPadding = clearance
+                            listBottomPadding = clearance + 16.dp
                         )
                         }
                         }
@@ -515,7 +515,7 @@ private fun PhoneMapHub(
                             state = state,
                             expanded = expanded,
                             focusedMemberId = null,
-                            listBottomPadding = clearance,
+                            listBottomPadding = clearance + 16.dp,
                             onFocus = focusMember,
                             onHistory = { m -> vm.openMemberHistory(m) },
                             onRetryGroupLive = {
@@ -808,7 +808,7 @@ private fun SheetHandle(onClick: () -> Unit) {
                 .width(40.dp)
                 .height(5.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.38f))
         )
     }
 }
@@ -1250,13 +1250,30 @@ private fun MembersSheetContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (group != null) "People in ${group.name}" else "Your people",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(
+                        text = if (group != null) "People in ${group.name}" else "Your people",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (group != null && liveCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
+                        ) {
+                            Text(
+                                "$liveCount live",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = if (group != null) "$liveCount of ${members.size} sharing live · tap to locate" else "Join a private group to see friends",
                     style = MaterialTheme.typography.labelSmall,
@@ -1266,10 +1283,19 @@ private fun MembersSheetContent(
             }
             if (onToggleExpand != null && state.groups.isNotEmpty()) {
                 IconButton(onClick = onToggleExpand, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = if (expanded) "Collapse" else "Expand"
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = if (expanded) "Collapse" else "Expand",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             }
         }

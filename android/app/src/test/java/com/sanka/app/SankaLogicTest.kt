@@ -778,5 +778,10 @@ class SankaLogicTest {
 
         // 4-tab navigation excludes standalone Bubbles & Admin tabs.
         assertEquals(listOf(SankaTab.MAP, SankaTab.GROUPS, SankaTab.INBOX, SankaTab.SETTINGS), SankaTab.consumerTabs)
+
+        // All journeys start collapsed by default; only explicit toggle or selection expands them.
+        assertFalse(com.sanka.app.ui.history.isJourneyCardExpanded("j-latest", null, emptySet()))
+        assertTrue(com.sanka.app.ui.history.isJourneyCardExpanded("j-latest", null, setOf("j-latest")))
+        assertTrue(com.sanka.app.ui.history.isJourneyCardExpanded("j-latest", "j-latest", emptySet()))
     }
 }

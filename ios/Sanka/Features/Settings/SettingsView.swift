@@ -124,7 +124,7 @@ struct SettingsView: View {
             }
             .padding(16)
         }
-        .background(SankaColors.bgCanvas.ignoresSafeArea())
+        .background { SankaScreenBackground() }
         .modifier(SettingsAlertsModifier(
             vm: vm,
             confirmRemoveAvatar: $confirmRemoveAvatar,
@@ -278,29 +278,50 @@ struct SettingsView: View {
     }
 
     private var proStatusCard: some View {
-        Button {
+        let isPro = vm.entitlements?.isPro == true
+        return Button {
             SankaHaptics.tap()
             vm.showPaywall = true
         } label: {
-            SankaCard {
+            SankaCard(accent: SankaColors.brandPrimary) {
                 HStack(spacing: 12) {
-                    Image(systemName: vm.entitlements?.isPro == true ? "checkmark.seal.fill" : "sparkles")
+                    Image(systemName: isPro ? "checkmark.seal.fill" : "sparkles")
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .frame(width: 40, height: 40)
-                        .background(SankaColors.brandPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(vm.entitlements?.isPro == true ? "Sanka Pro Active" : "Upgrade to Sanka Pro")
-                            .font(.headline)
-                            .foregroundStyle(SankaColors.ink)
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .background(
+                            LinearGradient(
+                                colors: [SankaColors.brandPrimary, Color(hex: "#5C6BC0")],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                        .shadow(color: SankaColors.brandPrimary.opacity(0.28), radius: 5, y: 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(isPro ? "Sanka Pro Active" : "Upgrade to Sanka Pro")
+                                .font(.sanka(.headline, weight: .bold))
+                                .foregroundStyle(SankaColors.ink)
+                            Text(isPro ? "Pro" : "Save 33%")
+                                .font(.sanka(.caption2, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(
+                                    isPro ? SankaColors.activityWalking : SankaColors.brandPrimary,
+                                    in: Capsule()
+                                )
+                        }
                         Text(subscriptionSubtitle)
                             .font(.caption)
                             .foregroundStyle(SankaColors.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(SankaColors.muted)
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(SankaColors.brandPrimary)
                 }
             }
         }
@@ -308,8 +329,8 @@ struct SettingsView: View {
     }
 
     private var appearanceCard: some View {
-        SankaCard {
-            Text("Appearance").font(.sanka(.body, weight: .semibold))
+        SankaCard(accent: SankaColors.brandPrimary) {
+            SankaSectionHeader(title: "Appearance", symbol: "paintpalette.fill", tint: SankaColors.brandPrimary)
             Picker("Theme", selection: Binding(
                 get: { vm.themeMode },
                 set: { SankaHaptics.tick(); vm.setTheme($0) }
@@ -390,8 +411,8 @@ struct SettingsView: View {
         let buttonLayout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 8))
             : AnyLayout(HStackLayout(spacing: 8))
-        return SankaCard {
-            Text("Location History").font(.headline)
+        return SankaCard(accent: SankaColors.brandPrimary) {
+            SankaSectionHeader(title: "Location History", symbol: "clock.arrow.circlepath", tint: SankaColors.brandPrimary)
             buttonLayout {
                 Button("Clear >7d") {
                     SankaHaptics.tap()
@@ -408,26 +429,28 @@ struct SettingsView: View {
     }
 
     private var appTourCard: some View {
-        SankaCard {
-            Text("App Tour").font(.headline)
-            Text("Take a quick animated tour of Sanka's live map, journey replay, and place alerts.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        SankaCard(accent: SankaColors.brandPrimary) {
+            SankaSectionHeader(
+                title: "App Tour",
+                symbol: "safari.fill",
+                tint: SankaColors.brandPrimary,
+                subtitle: "Take a quick animated tour of Sanka's live map, journey replay, and place alerts."
+            )
             Button {
                 SankaHaptics.tap()
                 vm.openSetupWizard(startAtTour: true)
             } label: {
                 Label("Take Quick Tour", systemImage: "safari.fill")
             }
-            .buttonStyle(SankaSecondaryButtonStyle())
+            .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
         }
     }
 
     private var accountCard: some View {
         let isAdmin = vm.currentUser?.role == "admin"
         let activeLinks = vm.adminInvites.filter { $0.revokedAt == nil && $0.useCount < $0.maxUses }.count
-        return SankaCard {
-            Text("Account").font(.headline)
+        return SankaCard(accent: isAdmin ? SankaColors.brandPrimary : nil) {
+            SankaSectionHeader(title: "Account", symbol: "person.badge.shield.checkmark.fill", tint: SankaColors.brandPrimary)
 
             if isAdmin {
                 Button {
@@ -560,7 +583,7 @@ struct SettingsView: View {
             }
         }()
 
-        return SankaCard {
+        return SankaCard(accent: bannerTint) {
             // Effective status summary banner showing the exact override hierarchy
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: bannerSymbol)
@@ -647,7 +670,7 @@ struct SettingsView: View {
             trackingEnabled: vm.trackingEnabled,
             groups: vm.groups
         )
-        return SankaCard {
+        return SankaCard(accent: vm.trackingEnabled ? SankaColors.brandPrimary : SankaColors.batteryMedium) {
             Toggle(isOn: Binding(
                 get: { vm.trackingEnabled },
                 set: { enabled in
@@ -658,12 +681,12 @@ struct SettingsView: View {
                     }
                 }
             )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("This phone's GPS").font(.headline)
-                    Text("Records & uploads location from this device. Doesn't change your group switches.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                SankaSectionHeader(
+                    title: "This phone's GPS",
+                    symbol: "location.fill",
+                    tint: vm.trackingEnabled ? SankaColors.brandPrimary : SankaColors.batteryMedium,
+                    subtitle: "Records & uploads location from this device. Doesn't change your group switches."
+                )
             }
             .tint(SankaColors.brandPrimary)
 
@@ -710,15 +733,14 @@ struct SettingsView: View {
 
     private var personalPlaceAlertsCard: some View {
         let personal = vm.bubbles.filter { $0.scope == "personal" }
-        return SankaCard {
+        return SankaCard(accent: SankaColors.brandPrimary) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Personal Place Alerts (Bubbles)").font(.headline)
-                    Text("Only visible to you. Shared alerts live inside each group.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+                SankaSectionHeader(
+                    title: "Personal Place Alerts",
+                    symbol: "dot.radiowaves.left.and.right",
+                    tint: SankaColors.brandPrimary,
+                    subtitle: "Only visible to you. Shared alerts live inside each group."
+                )
                 Button {
                     SankaHaptics.tap()
                     vm.startBubbleStudio(scope: "personal", groupId: nil)
@@ -798,16 +820,16 @@ struct SettingsView: View {
     }
 
     private var subscriptionSubtitle: String {
-        guard let ent = vm.entitlements else { return "30-day history, unlimited groups & Family plan (Circle Pass)" }
+        guard let ent = vm.entitlements else { return "30-day route history, unlimited circles & Family Plan (up to 6)" }
         switch ent.tier {
         case "pro_circle":
-            return "Family plan (Circle Pass) • \(ent.historyDays)-day history • Tap to manage group"
+            return "Family Plan (Circle Pass) • \(ent.historyDays)-day history • Tap to choose covered group"
         case "circle_member":
-            return "Unlocked via Family plan (Circle Pass) • \(ent.historyDays)-day history"
+            return "Covered by your group's Family Plan • \(ent.historyDays)-day history"
         case "pro_individual":
-            return "Individual Pro • \(ent.historyDays)-day history"
+            return "Pro Individual • \(ent.historyDays)-day history • Unlimited groups & alerts"
         default:
-            return "Free plan (\(ent.historyDays)-day history, \(ent.maxGroups) groups, \(ent.maxBubbles) place alerts)"
+            return "Unlock 30-day history, unlimited groups & alerts — or cover up to \(ent.circleMaxMembers) with Family Plan"
         }
     }
 }

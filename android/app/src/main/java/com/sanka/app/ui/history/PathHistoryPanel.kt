@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -124,7 +125,7 @@ fun MemberPage(
     androidx.activity.compose.BackHandler {
         if (journey != null) onClearJourney() else onClose()
     }
-    val bottom = listBottomPadding + 8.dp
+    val bottom = listBottomPadding + 28.dp
 
     Box(modifier.fillMaxSize()) {
         Column(
@@ -690,7 +691,13 @@ private fun PeriodStatsCard(history: MemberHistoryResponse) {
         Triple(Icons.Rounded.DirectionsCar, "Driving", SankaColors.ActivityDriving),
         Triple(Icons.Rounded.Place, "Stops", SankaColors.ActivityRunning)
     )
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = primary.copy(alpha = 0.06f).compositeOver(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, primary.copy(alpha = 0.22f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1.25f))

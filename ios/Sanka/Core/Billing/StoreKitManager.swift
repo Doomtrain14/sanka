@@ -23,7 +23,7 @@ final class StoreKitManager: ObservableObject {
     @Published var isPurchasing = false
     @Published var lastError: String?
 
-    var onVerifiedJWS: ((String) async -> Void)?
+    var onVerifiedJWS: ((String) async throws -> Void)?
     private var updatesTask: Task<Void, Never>?
 
     init() {
@@ -31,7 +31,7 @@ final class StoreKitManager: ObservableObject {
             for await verification in Transaction.updates {
                 guard let self else { break }
                 if case .verified(let transaction) = verification {
-                    await self.deliverVerified(jws: verification.jwsRepresentation, transaction: transaction)
+                    try? await self.deliverVerified(jws: verification.jwsRepresentation, transaction: transaction)
                 }
             }
         }
@@ -74,7 +74,7 @@ final class StoreKitManager: ObservableObject {
             case .success(let verification):
                 switch verification {
                 case .verified(let transaction):
-                    await deliverVerified(jws: verification.jwsRepresentation, transaction: transaction)
+                    try await deliverVerified(jws: verification.jwsRepresentation, transaction: transaction)
                     return true
                 case .unverified:
                     lastError = "Could not verify purchase with the App Store."
@@ -103,7 +103,7 @@ final class StoreKitManager: ObservableObject {
             var synced = false
             for await verification in Transaction.currentEntitlements {
                 if case .verified(let transaction) = verification {
-                    await deliverVerified(jws: verification.jwsRepresentation, transaction: transaction)
+                    try await deliverVerified(jws: verification.jwsRepresentation, transaction: transaction)
                     synced = true
                 }
             }
@@ -117,9 +117,9 @@ final class StoreKitManager: ObservableObject {
         }
     }
 
-    private func deliverVerified(jws: String, transaction: Transaction) async {
+    private func deliverVerified(jws: String, transaction: Transaction) async throws {
         if let handler = onVerifiedJWS {
-            await handler(jws)
+            try await handler(jws)
         }
         await transaction.finish()
     }

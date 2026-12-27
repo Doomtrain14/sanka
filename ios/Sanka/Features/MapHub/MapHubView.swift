@@ -157,6 +157,8 @@ struct MapHubView: View {
         let targetSheetBottom = replayCompact ? playerHeight : min(hts.value(for: detent), hts.mid)
         let targetSafeBottom = replayCompact ? min(safe.bottom, 36) : safe.bottom
         let settledBottomInset = max(0, hts.full - hts.value(for: detent))
+        // Keep the last journey/member row comfortably clear of the floating Liquid Glass tab bar.
+        let tabBarClearance = max(safe.bottom, 88) + 24
 
         return ZStack(alignment: .top) {
             mapLayer(insets: UIEdgeInsets(top: safe.top + 64, left: 0, bottom: targetSheetBottom + targetSafeBottom, right: 0), topInset: safe.top)
@@ -205,14 +207,14 @@ struct MapHubView: View {
                 .animation(sheetSpring, value: sheetHigh)
                 .animation(sheetSpring, value: inHistory)
 
-                peopleSheet(expanded: expanded, hts: hts, listBottomInset: settledBottomInset)
+                peopleSheet(expanded: expanded, hts: hts, listBottomInset: settledBottomInset + tabBarClearance, memberBottomClearance: tabBarClearance)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .offset(y: sheetTopOffset)
         }
     }
 
-    private func peopleSheet(expanded: Bool, hts: SheetHeights, listBottomInset: CGFloat) -> some View {
+    private func peopleSheet(expanded: Bool, hts: SheetHeights, listBottomInset: CGFloat, memberBottomClearance: CGFloat) -> some View {
         // Keep the non-observed sheet bridge in sync without changing any MemberPageView stored properties.
         sheetBridge.isExpanded = detent == .full
         sheetBridge.isDraggingSheet = abs(dragTranslation) > 1
@@ -265,7 +267,8 @@ struct MapHubView: View {
                     MemberPageView(
                         member: vm.displayMembers.first { $0.userId == member.userId } ?? member,
                         vm: vm,
-                        sheetBridge: sheetBridge
+                        sheetBridge: sheetBridge,
+                        bottomClearance: memberBottomClearance
                     )
                     .transition(.opacity)
                 }
@@ -285,7 +288,24 @@ struct MapHubView: View {
                 .fill(SankaColors.bgSurface)
                 .overlay(
                     UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-                        .stroke(SankaColors.borderSubtle, lineWidth: 1)
+                        .fill(
+                            LinearGradient(
+                                colors: [SankaColors.brandPrimary.opacity(colorScheme == .dark ? 0.12 : 0.05), .clear],
+                                startPoint: .top,
+                                endPoint: UnitPoint(x: 0.5, y: 0.12)
+                            )
+                        )
+                )
+                .overlay(
+                    UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [SankaColors.brandPrimary.opacity(colorScheme == .dark ? 0.36 : 0.24), SankaColors.borderSubtle],
+                                startPoint: .top,
+                                endPoint: UnitPoint(x: 0.5, y: 0.20)
+                            ),
+                            lineWidth: 1
+                        )
                 )
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.40 : 0.14), radius: 18, y: -2)
                 .ignoresSafeArea(edges: .bottom)
@@ -294,7 +314,7 @@ struct MapHubView: View {
 
     private func sheetHandle(hts: SheetHeights) -> some View {
         Capsule()
-            .fill(SankaColors.muted.opacity(0.35))
+            .fill(SankaColors.brandPrimary.opacity(0.38))
             .frame(width: 40, height: 5)
             .padding(.top, 9)
             .padding(.bottom, 8)
@@ -835,10 +855,20 @@ struct MapHubView: View {
         let live = vm.displayMembers.filter { $0.sharingVisible && $0.location != nil }.count
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(selectedGroup.map { "People in \($0.name)" } ?? "Your people")
-                    .font(.sanka(16, weight: .semibold))
-                    .foregroundStyle(SankaColors.ink)
-                    .lineLimit(1)
+                HStack(spacing: 7) {
+                    Text(selectedGroup.map { "People in \($0.name)" } ?? "Your people")
+                        .font(.sanka(16, weight: .semibold))
+                        .foregroundStyle(SankaColors.ink)
+                        .lineLimit(1)
+                    if selectedGroup != nil && live > 0 {
+                        Text("\(live) live")
+                            .font(.sanka(.caption2, weight: .bold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(SankaColors.brandPrimary.opacity(0.13), in: Capsule())
+                    }
+                }
                 Text(selectedGroup != nil ? "\(live) of \(vm.displayMembers.count) on map · tap to locate" : "Join a private group to see friends")
                     .font(.sanka(11.5))
                     .foregroundStyle(SankaColors.muted)
@@ -851,9 +881,9 @@ struct MapHubView: View {
                 } label: {
                     Image(systemName: expanded ? "chevron.down" : "chevron.up")
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(SankaColors.muted)
+                        .foregroundStyle(SankaColors.brandPrimary)
                         .frame(width: 36, height: 36)
-                        .background(SankaColors.bgElevated, in: Circle())
+                        .background(SankaColors.brandPrimary.opacity(0.12), in: Circle())
                 }
                 .buttonStyle(.plain)
             }

@@ -126,6 +126,10 @@ private sealed interface TimelineRow {
     data class Entry(val index: Int, val entry: TimelineEntryDto) : TimelineRow
 }
 
+/** All journeys start collapsed by default; tapping the chevron or selecting a journey expands it. */
+internal fun isJourneyCardExpanded(journeyKey: String, selectedJourneyId: String?, toggled: Set<String>): Boolean =
+    selectedJourneyId == journeyKey || journeyKey in toggled
+
 /** Newest-first list of stays and journeys ("Home → Office" with its walks, drives and stops). */
 @Composable
 fun JourneyTimeline(
@@ -162,16 +166,12 @@ fun JourneyTimeline(
         }
         out
     }
-    // The two most recent journeys start open; the rest open on tap.
-    val defaultOpen = remember(history) {
-        history.timelineOrEmpty.indices.reversed().filter { history.timelineOrEmpty[it].isJourney }.take(2).toSet()
-    }
     var toggled by remember(history.userId, history.from) { mutableStateOf(setOf<String>()) }
 
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         header()
         items(rows, key = { row ->
@@ -181,18 +181,25 @@ fun JourneyTimeline(
             }
         }) { row ->
             when (row) {
-                is TimelineRow.Day -> Text(
-                    row.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, start = 4.dp).animateItem()
-                )
+                is TimelineRow.Day -> Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp).animateItem()
+                ) {
+                    Text(
+                        row.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
                 is TimelineRow.Entry -> {
                     val e = row.entry
                     if (e.isJourney) {
                         val key = e.startedAt
                         val selected = selectedJourneyId == key
-                        val open = selected || (row.index in defaultOpen) != (key in toggled)
+                        val open = isJourneyCardExpanded(key, selectedJourneyId, toggled)
                         val indexes = e.segments.filter { history.segments.getOrNull(it) != null }
                         JourneyCard(
                             entry = e,
@@ -239,10 +246,17 @@ private fun JourneyCard(
         onClick = onFocus,
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else if (entry.ongoing) tint.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else if (entry.ongoing) tint.copy(alpha = 0.55f) else tint.copy(alpha = 0.24f)),
         modifier = modifier.fillMaxWidth()
     ) {
-        Column {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .fillMaxHeight()
+                    .background(if (selected) MaterialTheme.colorScheme.primary else tint.copy(alpha = 0.78f))
+            )
+            Column(modifier = Modifier.weight(1f)) {
             Row(
                 modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -329,6 +343,7 @@ private fun JourneyCard(
                         )
                     }
                 }
+            }
             }
         }
     }

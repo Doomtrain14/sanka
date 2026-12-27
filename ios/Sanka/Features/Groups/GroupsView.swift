@@ -133,7 +133,7 @@ struct GroupsView: View {
                                 trackingEnabled: vm.trackingEnabled,
                                 groups: vm.groups
                             ).isGloballyPaused
-                            SankaCard {
+                            SankaCard(accent: accent) {
                                 HStack(spacing: 12) {
                                     Image(systemName: SankaIconCatalog.groupSymbol(grp.icon))
                                         .font(.body.weight(.semibold))
@@ -220,7 +220,7 @@ struct GroupsView: View {
             }
         }
         .padding(16)
-        .background(SankaColors.bgCanvas.ignoresSafeArea())
+        .background { SankaScreenBackground() }
         .onChange(of: vm.groups.map(\.id)) { _, ids in
             if let group = manageGroup, !ids.contains(group.id) { manageGroup = nil }
             if let group = inviteGroup, !ids.contains(group.id) { inviteGroup = nil }

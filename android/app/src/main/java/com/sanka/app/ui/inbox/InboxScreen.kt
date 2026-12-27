@@ -97,7 +97,7 @@ fun InboxScreen(
 
     val listPane: @Composable (Modifier) -> Unit = { mod ->
         Column(
-            modifier = mod.padding(top = 16.dp),
+            modifier = mod.sankaScreenBackground().padding(top = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             SankaRadarHeroCard(
@@ -194,8 +194,8 @@ private fun InboxSegmentedControl(
     val primary = MaterialTheme.colorScheme.primary
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        color = primary.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, primary.copy(alpha = 0.20f)),
         modifier = modifier.fillMaxWidth().height(44.dp)
     ) {
         BoxWithConstraints(Modifier.padding(4.dp)) {
@@ -207,8 +207,8 @@ private fun InboxSegmentedControl(
             )
             Surface(
                 shape = RoundedCornerShape(9.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                color = primary,
+                shadowElevation = 2.dp,
                 modifier = Modifier.offset(x = offset).width(segWidth).fillMaxHeight()
             ) {}
             Row(Modifier.fillMaxSize()) {
@@ -218,7 +218,7 @@ private fun InboxSegmentedControl(
                 ).forEach { (seg, label, badge) ->
                     val active = seg == selected
                     val tint by animateColorAsState(
-                        if (active) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         label = "segTint"
                     )
                     Row(
@@ -248,7 +248,7 @@ private fun InboxSegmentedControl(
                         ) {
                             Row {
                                 Spacer(Modifier.width(6.dp))
-                                CountBadge(badge)
+                                CountBadge(badge, color = if (active) Color.White.copy(alpha = 0.28f) else SankaColors.PhotoPinRed)
                             }
                         }
                     }
@@ -489,9 +489,20 @@ private fun ChatThreadRow(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) primary.copy(alpha = 0.10f).compositeOver(MaterialTheme.colorScheme.surface) else MaterialTheme.colorScheme.surface,
+        color = when {
+            selected -> primary.copy(alpha = 0.12f).compositeOver(MaterialTheme.colorScheme.surface)
+            unread -> primary.copy(alpha = 0.055f).compositeOver(MaterialTheme.colorScheme.surface)
+            else -> MaterialTheme.colorScheme.surface
+        },
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, if (selected) primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline),
+        border = BorderStroke(
+            1.dp,
+            when {
+                selected -> primary.copy(alpha = 0.50f)
+                unread -> primary.copy(alpha = 0.28f)
+                else -> MaterialTheme.colorScheme.outline
+            }
+        ),
         modifier = modifier
             .fillMaxWidth()
             .semantics {

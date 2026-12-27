@@ -28,7 +28,7 @@ struct InboxView: View {
                 singlePane
             }
         }
-        .background(SankaColors.bgCanvas.ignoresSafeArea())
+        .background { SankaScreenBackground() }
         .sheet(isPresented: $showNewChat, onDismiss: {
             if let id = messageUserId {
                 messageUserId = nil
@@ -181,18 +181,24 @@ struct InboxView: View {
                             .font(.footnote.weight(.semibold))
                         Text(seg.rawValue).font(.sanka(.subheadline, weight: .semibold))
                         if badge > 0 {
-                            CountBadge(count: badge)
+                            CountBadge(count: badge, color: active ? Color.white.opacity(0.28) : SankaColors.photoPinRed)
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
-                    .foregroundStyle(active ? SankaColors.brandPrimary : SankaColors.muted)
+                    .foregroundStyle(active ? .white : SankaColors.muted)
                     .frame(maxWidth: .infinity)
                     .frame(height: 36)
                     .background {
                         if active {
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(SankaColors.bgSurface)
-                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(SankaColors.borderStrong, lineWidth: 1))
+                                .fill(
+                                    LinearGradient(
+                                        colors: [SankaColors.brandPrimary, SankaColors.brandPrimary.opacity(0.86)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .shadow(color: SankaColors.brandPrimary.opacity(0.28), radius: 5, y: 2)
                                 .matchedGeometryEffect(id: "segment", in: segmentNS)
                         }
                     }
@@ -202,8 +208,8 @@ struct InboxView: View {
             }
         }
         .padding(4)
-        .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
+        .background(SankaColors.brandPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.brandPrimary.opacity(0.18), lineWidth: 1))
     }
 
     // MARK: Chats
@@ -667,11 +673,11 @@ private struct ChatThreadRow: View {
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(selected ? SankaColors.brandPrimary.opacity(0.10) : SankaColors.bgSurface)
+                .fill(selected ? SankaColors.brandPrimary.opacity(0.12) : (unread ? SankaColors.brandPrimary.opacity(0.055) : SankaColors.bgSurface))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(selected ? SankaColors.brandPrimary.opacity(0.45) : SankaColors.borderSubtle, lineWidth: 1)
+                .stroke(selected ? SankaColors.brandPrimary.opacity(0.50) : (unread ? SankaColors.brandPrimary.opacity(0.28) : SankaColors.borderSubtle), lineWidth: 1)
         )
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }

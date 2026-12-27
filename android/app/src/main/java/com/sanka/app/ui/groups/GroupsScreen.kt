@@ -80,7 +80,7 @@ fun GroupsScreen(
     )
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(top = 16.dp),
+        modifier = Modifier.fillMaxSize().sankaScreenBackground().padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SankaRadarHeroCard(
@@ -227,7 +227,7 @@ fun GroupsScreen(
                 items(state.groups, key = { it.id }) { grp ->
                     val accent = SankaColors.parseHex(grp.accentColor)
                     val alertCount = state.bubbles.count { it.scope == "group" && it.groupId == grp.id }
-                    SankaCard {
+                    SankaCard(accent = accent) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

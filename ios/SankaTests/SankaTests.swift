@@ -1410,6 +1410,11 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(groupsH, SankaRadarHeroCard.minBannerHeight, accuracy: 1.0)
         XCTAssertEqual(inboxH, groupsH, accuracy: 1.0, "Groups and Inbox banners must have identical height")
 
+        // All journeys start collapsed by default; only explicit toggle or selection expands them.
+        XCTAssertFalse(JourneyTimelineView.isJourneyExpanded(entryId: "journey-2026-12-27T08:00:00Z", startedAt: "2026-12-27T08:00:00Z", selectedJourneyId: nil, toggled: []))
+        XCTAssertTrue(JourneyTimelineView.isJourneyExpanded(entryId: "journey-2026-12-27T08:00:00Z", startedAt: "2026-12-27T08:00:00Z", selectedJourneyId: nil, toggled: ["journey-2026-12-27T08:00:00Z"]))
+        XCTAssertTrue(JourneyTimelineView.isJourneyExpanded(entryId: "journey-2026-12-27T08:00:00Z", startedAt: "2026-12-27T08:00:00Z", selectedJourneyId: "2026-12-27T08:00:00Z", toggled: []))
+
         // Verify presence & split-line views wrap and expand cleanly at the largest accessibility text size (AX5).
         let loc = LiveLocationDto(
             latitude: 14.5547, longitude: 121.0244, accuracyM: 8, altitudeM: 0,

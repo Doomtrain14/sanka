@@ -93,6 +93,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -218,25 +219,41 @@ fun SankaSecondaryButton(
 fun SankaCard(
     modifier: Modifier = Modifier,
     padding: Dp = 14.dp,
+    accent: Color? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    // Crisp iOS-style card: hairline border, no drop shadow. animateContentSize clips to bounds, so it
-    // stays inside the Surface where the rounded shape already clips.
     val body: @Composable () -> Unit = {
-        Column(
-            modifier = Modifier
-                .animateContentSize(
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (accent != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(accent.copy(alpha = 0.08f), Color.Transparent)
+                            )
+                        )
                 )
-                .padding(padding),
-            content = content
-        )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                    )
+                    .padding(padding),
+                content = content
+            )
+        }
     }
     val shape = RoundedCornerShape(12.dp)
-    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    val border = BorderStroke(
+        1.dp,
+        accent?.copy(alpha = 0.24f) ?: MaterialTheme.colorScheme.outline
+    )
     if (onClick != null) {
-        // Surface(onClick) clips the press ripple to the rounded shape
         Surface(
             onClick = onClick,
             modifier = modifier.fillMaxWidth(),
@@ -253,6 +270,57 @@ fun SankaCard(
             border = border,
             content = body
         )
+    }
+}
+
+/** Subtle top ambient accent wash so main screens feel colorful and layered without looking busy. */
+@Composable
+fun Modifier.sankaScreenBackground(): Modifier {
+    val primary = MaterialTheme.colorScheme.primary
+    val bg = MaterialTheme.colorScheme.background
+    return this.background(
+        Brush.verticalGradient(
+            0.0f to primary.copy(alpha = 0.10f).compositeOver(bg),
+            0.28f to primary.copy(alpha = 0.025f).compositeOver(bg),
+            0.55f to bg,
+            1.0f to bg
+        )
+    )
+}
+
+/** Clean card section header with a subtle 28dp tinted icon badge (follows active accent color by default). */
+@Composable
+fun SankaSectionHeader(
+    title: String,
+    icon: ImageVector,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = tint.copy(alpha = 0.14f),
+            modifier = Modifier.size(28.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 

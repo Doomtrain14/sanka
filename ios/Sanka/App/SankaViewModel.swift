@@ -365,7 +365,8 @@ final class SankaViewModel: ObservableObject {
         }
 
         storeKit.onVerifiedJWS = { [weak self] jws in
-            await self?.verifyApplePurchase(jws: jws)
+            guard let self else { return }
+            try await self.verifyApplePurchase(jws: jws)
         }
 
         locationTracker.onPointRecorded = { [weak self] point, urgent in
@@ -1086,13 +1087,14 @@ final class SankaViewModel: ObservableObject {
         }
     }
 
-    func verifyApplePurchase(jws: String) async {
-        guard isAuthenticated else { return }
-        struct Req: Encodable { let signed_transaction: String }
-        if let ent: EntitlementsDto = try? await api.request("POST", path: "/api/v1/billing/apple/verify", body: Req(signed_transaction: jws)) {
-            entitlements = ent
-            billingEnabled = ent.billingEnabled
+    func verifyApplePurchase(jws: String) async throws {
+        guard isAuthenticated else {
+            throw SankaAPIError.unauthorized
         }
+        struct Req: Encodable { let signed_transaction: String }
+        let ent: EntitlementsDto = try await api.request("POST", path: "/api/v1/billing/apple/verify", body: Req(signed_transaction: jws))
+        entitlements = ent
+        billingEnabled = ent.billingEnabled
     }
 
     func selectCircleGroup(_ groupId: String) async {

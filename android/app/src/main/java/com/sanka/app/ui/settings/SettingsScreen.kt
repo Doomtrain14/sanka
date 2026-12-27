@@ -114,7 +114,7 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().sankaScreenBackground(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalBottomBarClearance.current),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -272,10 +272,10 @@ fun SettingsScreen(
             }
         }
 
-        // Appearance Theme & 8 Piks Accent Presets
+        // Appearance Theme & Accent Presets
         item {
-            SankaCard {
-                Text("Appearance", style = MaterialTheme.typography.titleMedium)
+            SankaCard(accent = MaterialTheme.colorScheme.primary) {
+                SankaSectionHeader(title = "Appearance", icon = Icons.Rounded.Palette)
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark").forEach { (mode, label) ->
@@ -382,7 +382,7 @@ fun SettingsScreen(
                     is SharingEffectiveState.NoGroupsEnabled -> Icons.Rounded.GroupOff
                     is SharingEffectiveState.SharingLive -> Icons.Rounded.MyLocation
                 }
-                SankaCard {
+                SankaCard(accent = bannerTint) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = bannerTint.copy(alpha = 0.10f),
@@ -481,20 +481,20 @@ fun SettingsScreen(
         // This Phone's GPS (Background Tracking & Permissions)
         item {
             var showOptions by rememberSaveable { mutableStateOf(false) }
-            SankaCard {
+            val gpsTint = if (state.trackingEnabled) MaterialTheme.colorScheme.primary else SankaColors.BatteryMedium
+            SankaCard(accent = gpsTint) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("This phone's GPS", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Records & uploads location from this device. Doesn't change your group switches.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    SankaSectionHeader(
+                        title = "This phone's GPS",
+                        icon = Icons.Rounded.MyLocation,
+                        tint = gpsTint,
+                        subtitle = "Records & uploads location from this device. Doesn't change your group switches.",
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
                     Switch(
                         checked = state.trackingEnabled,
                         onCheckedChange = { enabled ->
@@ -567,8 +567,8 @@ fun SettingsScreen(
 
         // History Retention & Self-Wipe
         item {
-            SankaCard {
-                Text("Location History", style = MaterialTheme.typography.titleMedium)
+            SankaCard(accent = MaterialTheme.colorScheme.primary) {
+                SankaSectionHeader(title = "Location History", icon = Icons.Rounded.History)
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SankaSecondaryButton(
@@ -589,20 +589,18 @@ fun SettingsScreen(
         // Personal Place Alerts (Bubbles) — shared group alerts live inside each group
         item {
             val personal = state.bubbles.filter { it.scope == "personal" }
-            SankaCard {
+            SankaCard(accent = MaterialTheme.colorScheme.primary) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Personal Place Alerts (Bubbles)", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Only visible to you. Shared alerts live inside each group.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    SankaSectionHeader(
+                        title = "Personal Place Alerts",
+                        icon = Icons.Rounded.Radar,
+                        subtitle = "Only visible to you. Shared alerts live inside each group.",
+                        modifier = Modifier.weight(1f)
+                    )
                     TextButton(onClick = { vm.startBubbleStudio(scope = "personal", groupId = null) }) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -667,18 +665,17 @@ fun SettingsScreen(
 
         // App Tour
         item {
-            SankaCard {
-                Text("App Tour", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Take a quick animated tour of Sanka's live map, journey replay, and place alerts.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            SankaCard(accent = MaterialTheme.colorScheme.primary) {
+                SankaSectionHeader(
+                    title = "App Tour",
+                    icon = Icons.Rounded.Explore,
+                    subtitle = "Take a quick animated tour of Sanka's live map, journey replay, and place alerts."
                 )
                 Spacer(Modifier.height(10.dp))
                 SankaSecondaryButton(
                     text = "Take Quick Tour",
                     icon = Icons.Rounded.Explore,
+                    tint = MaterialTheme.colorScheme.primary,
                     onClick = { vm.openSetupWizard(startAtTour = true) },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -689,8 +686,8 @@ fun SettingsScreen(
         item {
             val isAdmin = user?.role == "admin"
             val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
-            SankaCard {
-                Text("Account", style = MaterialTheme.typography.titleMedium)
+            SankaCard(accent = if (isAdmin) MaterialTheme.colorScheme.primary else null) {
+                SankaSectionHeader(title = "Account", icon = Icons.Rounded.ManageAccounts)
                 Spacer(Modifier.height(10.dp))
                 if (isAdmin) {
                     SankaSecondaryButton(

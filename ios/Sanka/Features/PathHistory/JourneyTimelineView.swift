@@ -194,10 +194,8 @@ struct JourneyTimelineView: View {
 
     private final class CachedRows {
         let rows: [Row]
-        let defaultOpen: Set<Int>
-        init(rows: [Row], defaultOpen: Set<Int>) {
+        init(rows: [Row]) {
             self.rows = rows
-            self.defaultOpen = defaultOpen
         }
     }
 
@@ -207,6 +205,11 @@ struct JourneyTimelineView: View {
         return c
     }()
 
+    /// All journeys start collapsed by default; tapping the chevron or selecting a journey expands it.
+    static func isJourneyExpanded(entryId: String, startedAt: String, selectedJourneyId: String?, toggled: Set<String>) -> Bool {
+        startedAt == selectedJourneyId || toggled.contains(entryId)
+    }
+
     private func cachedLayout() -> CachedRows {
         let cal = Calendar.current
         let todayKey = Int(cal.startOfDay(for: Date()).timeIntervalSince1970)
@@ -214,7 +217,6 @@ struct JourneyTimelineView: View {
         if let hit = Self.rowsCache.object(forKey: cacheKey) {
             return hit
         }
-        let defaultOpen = Set(timeline.indices.reversed().filter { timeline[$0].isJourney }.prefix(2))
         let builtRows: [Row]
         if let sel = selectedJourneyId, let i = timeline.firstIndex(where: { $0.isJourney && $0.startedAt == sel }) {
             builtRows = [Row(id: timeline[i].id, index: i)]
@@ -237,29 +239,33 @@ struct JourneyTimelineView: View {
             }
             builtRows = out
         }
-        let result = CachedRows(rows: builtRows, defaultOpen: defaultOpen)
+        let result = CachedRows(rows: builtRows)
         Self.rowsCache.setObject(result, forKey: cacheKey)
         return result
     }
 
     var body: some View {
-        // The two most recent journeys start open; the rest open on tap.
         let layout = cachedLayout()
-        let defaultOpen = layout.defaultOpen
-        LazyVStack(spacing: 7) {
+        LazyVStack(spacing: 12) {
             ForEach(layout.rows) { row in
                 if let title = row.dayTitle {
-                    Text(title)
-                        .font(.sanka(12.5, weight: .semibold))
-                        .foregroundStyle(SankaColors.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 6)
-                        .padding(.leading, 4)
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.sanka(.caption, weight: .semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(SankaColors.brandPrimary.opacity(0.11), in: Capsule())
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 8)
+                    .padding(.bottom, 2)
                 } else if let i = row.index {
                     let e = timeline[i]
                     if e.isJourney {
                         let selected = e.startedAt == selectedJourneyId
-                        journeyCard(e, open: selected || defaultOpen.contains(i) != toggled.contains(e.id), selected: selected)
+                        let isOpen = Self.isJourneyExpanded(entryId: e.id, startedAt: e.startedAt, selectedJourneyId: selectedJourneyId, toggled: toggled)
+                        journeyCard(e, open: isOpen, selected: selected)
                             .transition(.opacity)
                     } else {
                         stayCard(e)
@@ -396,8 +402,15 @@ struct JourneyTimelineView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .background(SankaColors.bgSurface, in: shape)
-        .overlay(shape.stroke(selected ? SankaColors.brandPrimary : (e.isOngoing ? tint.opacity(0.55) : SankaColors.borderSubtle), lineWidth: selected ? 2 : 1))
+        .background(
+            ZStack(alignment: .leading) {
+                shape.fill(SankaColors.bgSurface)
+                Rectangle()
+                    .fill(selected ? SankaColors.brandPrimary : tint.opacity(0.75))
+                    .frame(width: 3.5)
+            }
+        )
+        .overlay(shape.stroke(selected ? SankaColors.brandPrimary : (e.isOngoing ? tint.opacity(0.55) : tint.opacity(0.22)), lineWidth: selected ? 2 : 1))
         .clipShape(shape)
     }
 

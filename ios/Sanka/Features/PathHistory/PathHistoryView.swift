@@ -232,6 +232,7 @@ struct MemberPageView: View {
     let member: GroupMemberLiveDto
     @ObservedObject var vm: SankaViewModel
     var sheetBridge: MemberSheetBridge? = nil
+    var bottomClearance: CGFloat = 28
 
     @State private var showDirections = false
     @State private var legacyExpander = MemberSheetScrollAutoExpander()
@@ -267,7 +268,7 @@ struct MemberPageView: View {
                             journeysSection(proxy)
                         }
                     }
-                    .padding(.bottom, 16)
+                    .padding(.bottom, bottomClearance)
                     .background {
                         if #unavailable(iOS 18.0), let sheetBridge {
                             LegacyScrollOffsetObserver { oldY, newY, isDragging in
@@ -720,7 +721,18 @@ struct MemberPageView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(SankaColors.bgElevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(SankaColors.bgElevated.opacity(0.55))
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(SankaColors.brandPrimary.opacity(0.06))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(SankaColors.brandPrimary.opacity(0.20), lineWidth: 1)
+        )
     }
 
     // MARK: - You & them
