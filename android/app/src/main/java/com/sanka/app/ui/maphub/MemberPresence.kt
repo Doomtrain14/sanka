@@ -139,10 +139,44 @@ fun rememberMemberPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>): M
     return name?.let { MemberPlace(it, inBubble = false) }
 }
 
+/** Explains *why* a member has no live location yet instead of one generic placeholder. */
+fun noLocationReason(
+    member: GroupMemberLiveDto,
+    isSelf: Boolean = false,
+    selfTrackingEnabled: Boolean = true,
+    selfPermissionDenied: Boolean = false,
+    selfGloballyPaused: Boolean = false
+): String {
+    if (!member.sharingVisible) return "Sharing paused"
+    if (isSelf) {
+        if (selfPermissionDenied) return "Location permission is off"
+        if (selfGloballyPaused) return "Your sharing is paused"
+        if (!selfTrackingEnabled) return "This phone's GPS is off"
+        return "Waiting for GPS fix…"
+    }
+    val first = member.displayName.trim().substringBefore(' ').ifBlank { member.displayName }
+    val dev = member.device ?: return "$first hasn't opened Sanka yet"
+    when (dev.locationPermission.lowercase()) {
+        "denied", "restricted" -> return "Location access off on $first's phone"
+        "when_in_use" -> return "$first only shares while app is open"
+    }
+    if (dev.networkType.lowercase() == "offline") return "$first's phone is offline"
+    return "Waiting for GPS from $first's phone"
+}
+
 /** Right-aligned "Walking · in Makati" / "Stationary · at Home" label for a member. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, modifier: Modifier = Modifier, compact: Boolean = false) {
+fun MemberActivityPlace(
+    member: GroupMemberLiveDto,
+    bubbles: List<BubbleDto>,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    isSelf: Boolean = false,
+    selfTrackingEnabled: Boolean = true,
+    selfPermissionDenied: Boolean = false,
+    selfGloballyPaused: Boolean = false
+) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val allowWrap = LocalDensity.current.fontScale >= 1.25f
     var showUnknownReason by remember { mutableStateOf(false) }
@@ -156,7 +190,21 @@ fun MemberActivityPlace(member: GroupMemberLiveDto, bubbles: List<BubbleDto>, mo
     }
     val loc = member.location
     if (loc == null) {
-        Text("No location yet", modifier = modifier, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = if (allowWrap) 2 else 1)
+        val reason = noLocationReason(
+            member = member,
+            isSelf = isSelf,
+            selfTrackingEnabled = selfTrackingEnabled,
+            selfPermissionDenied = selfPermissionDenied,
+            selfGloballyPaused = selfGloballyPaused
+        )
+        Text(
+            reason,
+            modifier = modifier,
+            style = MaterialTheme.typography.bodySmall,
+            color = muted,
+            maxLines = if (allowWrap) 3 else 1,
+            overflow = TextOverflow.Ellipsis
+        )
         return
     }
     val place = rememberMemberPlace(member, bubbles)

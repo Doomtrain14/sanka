@@ -264,7 +264,7 @@ class SankaInbox(
     private fun onBubbleTriggered(raw: String) {
         runCatching {
             val obj = json.parseToJsonElement(raw).jsonObject
-            val bubbleName = obj["bubble_name"]?.jsonPrimitive?.content ?: "Bubble"
+            val bubbleName = obj["bubble_name"]?.jsonPrimitive?.content ?: "Place alert"
             val subject = obj["subject_name"]?.jsonPrimitive?.content ?: "Friend"
             val eventType = obj["event_type"]?.jsonPrimitive?.content ?: "enter"
             val verb = if (eventType == "exit") "left" else "arrived at"

@@ -1443,6 +1443,31 @@ final class SankaTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(leftEdge.x, menu.width / 2 + 14)
         XCTAssertGreaterThan(leftEdge.y, 70, "Popup near top edge should flip below the press point")
 
+        // Specific "no location" reasons distinguish permission, GPS off, paused, while-using, offline, and never-opened.
+        let mkMember: (Bool, DeviceStatus?) -> GroupMemberLiveDto = { visible, dev in
+            GroupMemberLiveDto(
+                userId: "u2", username: "ana", displayName: "Ana Cruz", avatarColor: "#448AFF",
+                avatarURL: nil, role: "member", sharingVisible: visible, location: nil, device: dev
+            )
+        }
+        let mkDev: (String, String) -> DeviceStatus = { perm, net in
+            DeviceStatus(
+                userId: "u2", deviceId: "d1", deviceModel: "iPhone", osName: "iOS", osVersion: "18",
+                appVersion: "0.1.69", batteryLevel: 80, isCharging: false, lowPowerMode: false,
+                networkType: net, locationPermission: perm, updatedAt: nil
+            )
+        }
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(false, nil)), "Sharing paused")
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(true, nil), isSelf: true, selfTrackingEnabled: false), "This phone's GPS is off")
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(true, nil), isSelf: true, selfPermissionDenied: true), "Location permission is off")
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(true, nil), isSelf: true, selfGloballyPaused: true), "Your sharing is paused")
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(true, nil), isSelf: true), "Waiting for GPS fix…")
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(true, nil)), "Ana hasn't opened Sanka yet")
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(true, mkDev("denied", "wifi"))), "Location access off on Ana's phone")
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(true, mkDev("when_in_use", "wifi"))), "Ana only shares while app is open")
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(true, mkDev("always", "offline"))), "Ana's phone is offline")
+        XCTAssertEqual(MemberPresence.noLocationReason(member: mkMember(true, mkDev("always", "wifi"))), "Waiting for GPS from Ana's phone")
+
         // Verify presence & split-line views wrap and expand cleanly at the largest accessibility text size (AX5).
         let loc = LiveLocationDto(
             latitude: 14.5547, longitude: 121.0244, accuracyM: 8, altitudeM: 0,

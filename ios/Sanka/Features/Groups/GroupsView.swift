@@ -331,15 +331,25 @@ struct GroupsView: View {
                     Button {
                         submitJoin()
                     } label: {
-                        if joining {
-                            ProgressView().tint(.white)
-                        } else {
-                            Label("Join Group", systemImage: "person.badge.plus")
-                        }
+                        Label(joining ? "Joining…" : "Join Group", systemImage: "person.badge.plus")
                     }
                     .buttonStyle(SankaPrimaryButtonStyle())
                     .disabled(joinCodeInput.filter { $0.isLetter || $0.isNumber }.count < 8 || joining)
                     .opacity(joinCodeInput.filter { $0.isLetter || $0.isNumber }.count < 8 ? 0.55 : 1)
+
+                    if joining {
+                        SankaStagedLoader(
+                            label: "Joining group…",
+                            stillTryingLabel: "Still trying…",
+                            timeoutReason: "Couldn't reach the server to join this group.",
+                            style: .inline,
+                            retryKey: joinCodeInput,
+                            onRetry: {
+                                joining = false
+                                submitJoin()
+                            }
+                        )
+                    }
 
                     Spacer()
                 }
@@ -661,7 +671,7 @@ struct GroupsView: View {
         return SankaCard {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Place Alerts (Bubbles)").font(.sanka(14, weight: .semibold))
+                    Text("Place Alerts").font(.sanka(.subheadline, weight: .semibold))
                     Text("Arrival & departure alerts shared with \(grp.name)")
                         .font(.caption)
                         .foregroundStyle(SankaColors.muted)

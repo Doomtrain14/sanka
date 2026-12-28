@@ -100,7 +100,7 @@ fun SetupWizardScreen(
             TourSlide(
                 badge = "Place Alerts & Privacy",
                 title = "Place alerts, clear privacy control",
-                description = "Long-press anywhere on the map to create a Place Alert (Bubble) for instant arrival and departure notifications. Manage per-group sharing in Groups or pause all sharing anytime.",
+                description = "Long-press anywhere on the map to create a Place Alert for instant arrival and departure notifications. Manage per-group sharing in Groups or pause all sharing anytime.",
                 accent = SankaColors.PhotoPinRed,
                 highlights = listOf("Long-Press Map", "Group & Personal Alerts", "Timed Pause")
             )

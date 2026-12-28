@@ -223,11 +223,11 @@ struct PaywallView: View {
 
     private var billingPeriodToggle: some View {
         HStack(spacing: 4) {
-            periodButton(title: "Yearly", badge: "Save 33%", active: yearly) {
+            periodButton(title: "Yearly", active: yearly) {
                 SankaHaptics.tick()
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { yearly = true }
             }
-            periodButton(title: "Monthly", badge: nil, active: !yearly) {
+            periodButton(title: "Monthly", active: !yearly) {
                 SankaHaptics.tick()
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { yearly = false }
             }
@@ -240,37 +240,27 @@ struct PaywallView: View {
         )
     }
 
-    private func periodButton(title: String, badge: String?, active: Bool, action: @escaping () -> Void) -> some View {
+    private func periodButton(title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.sanka(.subheadline, weight: .semibold))
-                if let badge {
-                    Text(badge)
-                        .font(.sanka(.caption2, weight: .bold))
-                        .foregroundStyle(active ? SankaColors.brandPrimary : .white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(active ? .white : SankaColors.activityWalking, in: Capsule())
-                }
-            }
-            .foregroundStyle(active ? .white : SankaColors.ink)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 38)
-            .background {
-                if active {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [SankaColors.brandPrimary, SankaColors.brandPrimary.opacity(0.86)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+            Text(title)
+                .font(.sanka(.subheadline, weight: .semibold))
+                .foregroundStyle(active ? .white : SankaColors.ink)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 38)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [SankaColors.brandPrimary, SankaColors.brandPrimary.opacity(0.86)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                             )
-                        )
-                        .shadow(color: SankaColors.brandPrimary.opacity(0.28), radius: 5, y: 2)
+                            .shadow(color: SankaColors.brandPrimary.opacity(0.28), radius: 5, y: 2)
+                    }
                 }
-            }
-            .contentShape(Rectangle())
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -402,7 +392,7 @@ struct PaywallView: View {
             featureRow(
                 "dot.radiowaves.left.and.right",
                 tint: SankaColors.activityDriving,
-                title: "Unlimited place alerts (Bubbles)",
+                title: "Unlimited Place Alerts",
                 detail: "Instant arrival & departure alerts for Home, Work, School, and more (vs. 2 on Free)."
             )
             featureRow(
@@ -435,14 +425,20 @@ struct PaywallView: View {
                     }
                 }
             } label: {
-                if storeKit.isPurchasing {
-                    ProgressView().tint(.white)
-                } else {
-                    Text("Continue with \(selectedPlan.rawValue) — \(product.displayPrice) / \(periodWord)")
-                }
+                Text(storeKit.isPurchasing
+                     ? "Completing purchase…"
+                     : "Continue with \(selectedPlan.rawValue) — \(product.displayPrice) / \(periodWord)")
             }
             .buttonStyle(SankaPrimaryButtonStyle())
             .disabled(storeKit.isPurchasing)
+            if storeKit.isPurchasing {
+                SankaStagedLoader(
+                    label: "Contacting App Store…",
+                    stillTryingLabel: "Still waiting for App Store…",
+                    timeoutReason: "App Store is taking longer than expected. If you weren't charged, try again.",
+                    style: .inline
+                )
+            }
         } else if storeKit.isLoadingProducts {
             SankaStagedLoader(
                 label: "Loading App Store plans…",
@@ -523,7 +519,7 @@ struct PaywallView: View {
 
     private func tierTitle(_ tier: String) -> String {
         switch tier {
-        case "pro_circle": return "Family Plan (Circle Pass) Active"
+        case "pro_circle": return "Family Plan Active"
         case "circle_member": return "Pro via Family Plan"
         case "pro_individual": return "Sanka Pro Active"
         default: return "Sanka Free"

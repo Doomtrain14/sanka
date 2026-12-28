@@ -923,32 +923,50 @@ struct MapHubView: View {
     }
 
     private var mapActions: some View {
-        VStack(spacing: 10) {
+        VStack(alignment: .trailing, spacing: 10) {
             if let member = messageMember {
-                Button {
-                    SankaHaptics.tap()
-                    openingMessage = true
-                    Task {
-                        await vm.openChatWith(userId: member.userId)
-                        openingMessage = false
+                HStack(spacing: 8) {
+                    if openingMessage {
+                        SankaStagedLoader(
+                            label: "Opening chat…",
+                            stillTryingLabel: "Still trying…",
+                            timeoutReason: "Couldn't open chat.",
+                            style: .inline,
+                            retryKey: member.userId,
+                            onRetry: {
+                                openingMessage = false
+                                Task {
+                                    openingMessage = true
+                                    await vm.openChatWith(userId: member.userId)
+                                    openingMessage = false
+                                }
+                            }
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .sankaGlass(Capsule())
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
-                } label: {
-                    Group {
-                        if openingMessage {
-                            ProgressView().tint(SankaColors.brandPrimary)
-                        } else {
-                            Image(systemName: "bubble.left.fill")
-                                .font(.headline)
-                                .foregroundStyle(SankaColors.brandPrimary)
+                    Button {
+                        SankaHaptics.tap()
+                        openingMessage = true
+                        Task {
+                            await vm.openChatWith(userId: member.userId)
+                            openingMessage = false
                         }
+                    } label: {
+                        Image(systemName: "bubble.left.fill")
+                            .font(.headline)
+                            .foregroundStyle(SankaColors.brandPrimary)
+                            .opacity(openingMessage ? 0.45 : 1)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                            .sankaGlass(Circle(), interactive: true)
                     }
-                    .frame(width: 48, height: 48)
-                    .contentShape(Circle())
-                    .sankaGlass(Circle(), interactive: true)
+                    .buttonStyle(.plain)
+                    .disabled(openingMessage)
+                    .accessibilityLabel(openingMessage ? "Opening chat with \(member.displayName)" : "Message \(member.displayName)")
                 }
-                .buttonStyle(.plain)
-                .disabled(openingMessage)
-                .accessibilityLabel("Message \(member.displayName)")
                 .transition(.scale.combined(with: .opacity))
             }
             locateButton
@@ -993,7 +1011,7 @@ struct MapHubView: View {
     private func legendItem(_ title: String, _ activity: String) -> some View {
         HStack(spacing: 4) {
             ActivityStatusBadge(activityType: activity, size: 18)
-            Text(title).font(.sanka(11, weight: .semibold))
+            Text(title).font(.sanka(.caption, weight: .semibold))
         }
     }
 
@@ -1005,7 +1023,7 @@ struct MapHubView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 7) {
                     Text(selectedGroup.map { "People in \($0.name)" } ?? "Your people")
-                        .font(.sanka(16, weight: .semibold))
+                        .font(.sanka(.headline, weight: .semibold))
                         .foregroundStyle(SankaColors.ink)
                         .lineLimit(1)
                     if selectedGroup != nil && live > 0 {
@@ -1018,7 +1036,7 @@ struct MapHubView: View {
                     }
                 }
                 Text(selectedGroup != nil ? "\(live) of \(vm.displayMembers.count) on map · tap to locate" : "Join a private group to see friends")
-                    .font(.sanka(11.5))
+                    .font(.sanka(.caption))
                     .foregroundStyle(SankaColors.muted)
                     .lineLimit(1)
             }
@@ -1083,7 +1101,8 @@ struct MapHubView: View {
                             } label: {
                                 MemberStripChip(
                                     member: member,
-                                    checking: vm.checkingMembers[member.userId] != nil,
+                                    checking: vm.checkingMembers[member.userId] != nil && !vm.timedOutMemberChecks.contains(member.userId),
+                                    timedOut: vm.timedOutMemberChecks.contains(member.userId),
                                     isSelf: member.userId == vm.currentUser?.id,
                                     focused: member.userId == vm.historyMember?.userId,
                                     serverURL: vm.serverURL
@@ -1105,9 +1124,9 @@ struct MapHubView: View {
                                         .overlay(Circle().stroke(SankaColors.brandPrimary.opacity(0.45), lineWidth: 1.5))
                                         .frame(width: 56, height: 56)
                                     Text("Invite")
-                                        .font(.sanka(12.5, weight: .semibold))
+                                        .font(.sanka(.footnote, weight: .semibold))
                                         .foregroundStyle(SankaColors.brandPrimary)
-                                    Text(" ").font(.sanka(10.5))
+                                    Text(" ").font(.sanka(.caption2))
                                 }
                                 .frame(width: 72)
                             }
@@ -1144,6 +1163,9 @@ struct MapHubView: View {
                             checking: vm.checkingMembers[member.userId] != nil,
                             timedOut: vm.timedOutMemberChecks.contains(member.userId),
                             isSelf: member.userId == vm.currentUser?.id,
+                            selfTrackingEnabled: vm.trackingEnabled,
+                            selfPermissionDenied: vm.locationAccessDenied,
+                            selfGloballyPaused: SharingStatusHelper.resolve(user: vm.currentUser, trackingEnabled: vm.trackingEnabled, groups: vm.groups).isGloballyPaused,
                             focused: member.userId == vm.historyMember?.userId,
                             serverURL: vm.serverURL,
                             bubbles: vm.bubbles,
@@ -1163,6 +1185,7 @@ struct MapHubView: View {
 private struct MemberStripChip: View {
     let member: GroupMemberLiveDto
     let checking: Bool
+    let timedOut: Bool
     let isSelf: Bool
     let focused: Bool
     let serverURL: String
@@ -1201,16 +1224,22 @@ private struct MemberStripChip: View {
                 .offset(x: 2, y: 2)
             }
             Text(isSelf ? "You" : (member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName))
-                .font(.sanka(12.5, weight: .semibold))
+                .font(.sanka(.footnote, weight: .semibold))
                 .foregroundStyle(SankaColors.ink)
                 .lineLimit(1)
             HStack(spacing: 3) {
-                if checking {
-                    ProgressView().controlSize(.mini).accessibilityLabel("Checking location")
+                if timedOut {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(SankaColors.batteryMedium)
+                        .accessibilityLabel("No reply")
+                } else if checking {
+                    PulsingLiveDotView(color: SankaColors.brandPrimary, size: 5)
+                        .accessibilityLabel("Checking location")
                 }
-                Text(meta)
-                    .font(.sanka(10.5))
-                    .foregroundStyle(SankaColors.muted)
+                Text(timedOut ? "No reply" : (checking && meta == " " ? "Checking…" : meta))
+                    .font(.sanka(.caption2))
+                    .foregroundStyle(timedOut ? SankaColors.batteryMedium : SankaColors.muted)
                     .lineLimit(1)
             }
         }
@@ -1224,6 +1253,9 @@ private struct MemberListRow: View {
     let checking: Bool
     let timedOut: Bool
     let isSelf: Bool
+    let selfTrackingEnabled: Bool
+    let selfPermissionDenied: Bool
+    let selfGloballyPaused: Bool
     let focused: Bool
     let serverURL: String
     let bubbles: [BubbleDto]
@@ -1244,18 +1276,25 @@ private struct MemberListRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 SplitLine {
                     Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
-                        .font(.sanka(14.5, weight: .semibold))
+                        .font(.sanka(.body, weight: .semibold))
                         .foregroundStyle(SankaColors.ink)
                         .lineLimit(1)
                 } trailing: {
-                    MemberActivityPlace(member: member, bubbles: bubbles)
+                    MemberActivityPlace(
+                        member: member,
+                        bubbles: bubbles,
+                        isSelf: isSelf,
+                        selfTrackingEnabled: selfTrackingEnabled,
+                        selfPermissionDenied: selfPermissionDenied,
+                        selfGloballyPaused: selfGloballyPaused
+                    )
                 }
                 if member.sharingVisible && (member.device != nil || !updated.isEmpty) {
                     SplitLine(trailingMaxFraction: 0.48) {
                         MemberDeviceLine(device: member.device)
                     } trailing: {
                         Text(updated)
-                            .font(.sanka(11.5, weight: .medium))
+                            .font(.sanka(.caption, weight: .medium))
                             .foregroundStyle(SankaColors.muted)
                             .lineLimit(1)
                     }

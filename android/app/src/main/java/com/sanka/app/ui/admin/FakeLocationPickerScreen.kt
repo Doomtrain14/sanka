@@ -78,6 +78,7 @@ fun FakeLocationPickerScreen(
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<PlaceSearchResultDto>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+    var searchAttempt by remember { mutableIntStateOf(0) }
     var pickedPlaceName by remember { mutableStateOf<String?>(null) }
     var pickerCamera by remember { mutableStateOf<CameraTarget?>(CameraTarget(draft.latitude, draft.longitude, 15.2)) }
     var geocodedPlace by remember { mutableStateOf<String?>(null) }
@@ -87,7 +88,7 @@ fun FakeLocationPickerScreen(
             ?: PlaceNameCache.lookup(context, draft.latitude, draft.longitude)
     }
 
-    LaunchedEffect(searchQuery) {
+    LaunchedEffect(searchQuery, searchAttempt) {
         val trimmed = searchQuery.trim()
         if (trimmed.length < 2) {
             searching = false
@@ -108,7 +109,7 @@ fun FakeLocationPickerScreen(
             return@LaunchedEffect
         }
         searching = true
-        delay(280)
+        if (searchAttempt == 0) delay(280)
         val found = vm.searchPlaces(trimmed, draft.latitude, draft.longitude)
         searchResults = found
         searching = false
@@ -256,12 +257,10 @@ fun FakeLocationPickerScreen(
                             ),
                             modifier = Modifier.weight(1f)
                         )
-                        if (searching) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(6.dp))
-                        } else if (searchQuery.isNotEmpty()) {
+                        if (searchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = {
+                                    searching = false
                                     searchQuery = ""
                                     searchResults = emptyList()
                                 },
@@ -279,7 +278,26 @@ fun FakeLocationPickerScreen(
                     }
                 }
 
-                if (searchResults.isNotEmpty()) {
+                if (searching) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                    ) {
+                        SankaStagedLoader(
+                            label = "Searching places…",
+                            stillTryingLabel = "Still searching…",
+                            timeoutReason = "Place search is taking too long.",
+                            style = SankaLoaderStyle.INLINE,
+                            stillTryingAfterSec = 4,
+                            timeoutAfterSec = 10,
+                            retryKey = "$searchQuery-$searchAttempt",
+                            onRetry = { searchAttempt += 1 },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp)
+                        )
+                    }
+                } else if (searchResults.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),

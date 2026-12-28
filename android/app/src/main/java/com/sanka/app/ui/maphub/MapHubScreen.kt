@@ -521,11 +521,15 @@ private fun PhoneMapHub(
                         } else {
                         val live = state.displayMembers.firstOrNull { it.userId == histMember.userId } ?: histMember
                         val isSelf = live.userId == state.currentUser?.id
+                        val selfPaused = SharingStatusHelper.resolve(state.currentUser, state.trackingEnabled, state.groups).isGloballyPaused
                         MemberPage(
                             serverUrl = state.serverUrl,
                             member = live,
                             isSelf = isSelf,
-                            myLocation = state.ownLocation,
+                            selfTrackingEnabled = state.trackingEnabled,
+                            selfPermissionDenied = !vm.hasLocationPermission(),
+                            selfGloballyPaused = selfPaused,
+                            myLocation = state.effectiveOwnLocation,
                             history = state.historyResponse,
                             historyError = state.historyError,
                             checkingLocation = live.userId in state.checkingMemberIds,
@@ -690,11 +694,15 @@ private fun TabletMapHub(
                 if (histMember != null) {
                     val live = state.displayMembers.firstOrNull { it.userId == histMember.userId } ?: histMember
                     val isSelf = live.userId == state.currentUser?.id
+                    val selfPaused = SharingStatusHelper.resolve(state.currentUser, state.trackingEnabled, state.groups).isGloballyPaused
                     MemberPage(
                         serverUrl = state.serverUrl,
                         member = live,
                         isSelf = isSelf,
-                        myLocation = state.ownLocation,
+                        selfTrackingEnabled = state.trackingEnabled,
+                        selfPermissionDenied = !vm.hasLocationPermission(),
+                        selfGloballyPaused = selfPaused,
+                        myLocation = state.effectiveOwnLocation,
                         history = state.historyResponse,
                         historyError = state.historyError,
                         checkingLocation = live.userId in state.checkingMemberIds,
@@ -786,15 +794,35 @@ private fun MapActions(
     onRequestStartTracking: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (messageMember != null) {
             val opening = state.openingChatUserId == messageMember.userId
-            MapActionButton(darkTheme, onClick = { if (!opening) vm.openChatWith(messageMember.userId) }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (opening) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Rounded.ChatBubble, contentDescription = "Message ${messageMember.displayName}",
-                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        contentColor = glassContentColor(darkTheme),
+                        modifier = Modifier.sankaGlass(LocalMapHaze.current, CircleShape, darkTheme)
+                    ) {
+                        SankaStagedLoader(
+                            label = "Opening chat…",
+                            stillTryingLabel = "Still trying…",
+                            timeoutReason = "Couldn't open chat.",
+                            style = SankaLoaderStyle.INLINE,
+                            retryKey = messageMember.userId,
+                            onRetry = { vm.openChatWith(messageMember.userId) },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+                MapActionButton(darkTheme, onClick = { if (!opening) vm.openChatWith(messageMember.userId) }) {
+                    Icon(
+                        Icons.Rounded.ChatBubble,
+                        contentDescription = if (opening) "Opening chat with ${messageMember.displayName}" else "Message ${messageMember.displayName}",
+                        tint = glassAccentColor(darkTheme).copy(alpha = if (opening) 0.45f else 1f),
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
         }
@@ -1403,6 +1431,8 @@ private fun MembersSheetContent(
                     }
                 }
             } else {
+                val selfPaused = SharingStatusHelper.resolve(state.currentUser, state.trackingEnabled, state.groups).isGloballyPaused
+                val selfPermDenied = state.ownDevice?.locationPermission?.lowercase() in setOf("denied", "restricted")
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = listBottomPadding),
@@ -1414,6 +1444,9 @@ private fun MembersSheetContent(
                             checking = m.userId in state.checkingMemberIds,
                             timedOut = m.userId in state.timedOutMemberIds,
                             isSelf = m.userId == state.currentUser?.id,
+                            selfTrackingEnabled = state.trackingEnabled,
+                            selfPermissionDenied = selfPermDenied,
+                            selfGloballyPaused = selfPaused,
                             focused = m.userId == focusedMemberId,
                             serverUrl = state.serverUrl,
                             bubbles = state.bubbles,
@@ -1489,7 +1522,7 @@ private fun MemberStripChip(
         )
         Text(
             text = meta.ifBlank { " " },
-            fontSize = 10.sp,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
         )
@@ -1519,7 +1552,7 @@ private fun InviteStripChip(onClick: () -> Unit) {
             }
         }
         Text("Invite", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-        Text(" ", fontSize = 10.sp)
+        Text(" ", style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -1529,6 +1562,9 @@ private fun MemberListRow(
     checking: Boolean,
     timedOut: Boolean,
     isSelf: Boolean,
+    selfTrackingEnabled: Boolean,
+    selfPermissionDenied: Boolean,
+    selfGloballyPaused: Boolean,
     focused: Boolean,
     serverUrl: String,
     bubbles: List<BubbleDto>,
@@ -1571,7 +1607,15 @@ private fun MemberListRow(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(10.dp))
-                        MemberActivityPlace(member, bubbles, modifier = Modifier.widthIn(max = labelMax))
+                        MemberActivityPlace(
+                            member = member,
+                            bubbles = bubbles,
+                            modifier = Modifier.widthIn(max = labelMax),
+                            isSelf = isSelf,
+                            selfTrackingEnabled = selfTrackingEnabled,
+                            selfPermissionDenied = selfPermissionDenied,
+                            selfGloballyPaused = selfGloballyPaused
+                        )
                     }
                 }
                 if (member.sharingVisible) {
@@ -1580,7 +1624,7 @@ private fun MemberListRow(
                         val updated = memberUpdatedLabel(member)
                         if (updated.isNotBlank()) {
                             Spacer(Modifier.width(8.dp))
-                            Text(updated, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp, maxLines = 1)
+                            Text(updated, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                     if (checking || timedOut) {

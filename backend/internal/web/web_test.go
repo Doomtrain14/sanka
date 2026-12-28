@@ -183,7 +183,12 @@ func TestLandingPage(t *testing.T) {
 		RegisterRoutes(r, Options{})
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin", nil))
-		body := rec.Body.String()
+		jsRec := httptest.NewRecorder()
+		r.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/static/admin.js", nil))
+		if jsRec.Code != http.StatusOK || jsRec.Body.Len() == 0 {
+			t.Fatalf("missing /static/admin.js asset: status %d", jsRec.Code)
+		}
+		body := rec.Body.String() + "\n" + jsRec.Body.String()
 		for _, want := range []string{
 			`userBadge("admin", "Admin")`,
 			`userBadge("suspended", "Suspended")`,

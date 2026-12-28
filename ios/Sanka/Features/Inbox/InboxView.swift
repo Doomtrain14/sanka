@@ -572,7 +572,7 @@ struct ChatAvatar: View {
     var body: some View {
         if thread.isGroup {
             Image(systemName: "person.3.fill")
-                .font(.system(size: size * 0.45, weight: .semibold))
+                .font(.sanka(size * 0.45, weight: .semibold))
                 .foregroundStyle(SankaColors.brandPrimary)
                 .frame(width: size, height: size)
                 .background(SankaColors.brandPrimary.opacity(0.14), in: Circle())
@@ -618,7 +618,7 @@ private struct ChatThreadRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
                             Text(thread.peer.nameOrUsername)
-                                .font(.sanka(15.5, weight: unread ? .bold : .semibold))
+                                .font(.sanka(.headline, weight: unread ? .bold : .semibold))
                                 .foregroundStyle(SankaColors.ink)
                                 .lineLimit(1)
                             if thread.muted {
@@ -629,12 +629,12 @@ private struct ChatThreadRow: View {
                             }
                             Spacer(minLength: 6)
                             Text(ChatLogic.listTimestamp(last?.createdAt ?? thread.updatedAt))
-                                .font(.sanka(11.5, weight: unread ? .semibold : .regular))
+                                .font(.sanka(.caption, weight: unread ? .semibold : .regular))
                                 .foregroundStyle(unread ? SankaColors.brandPrimary : SankaColors.muted)
                         }
                         HStack {
                             Text(preview)
-                                .font(.sanka(13.5, weight: unread && !typing ? .medium : .regular))
+                                .font(.sanka(.subheadline, weight: unread && !typing ? .medium : .regular))
                                 .foregroundStyle(typing ? SankaColors.brandPrimary : (unread ? SankaColors.ink : SankaColors.muted))
                                 .lineLimit(1)
                             Spacer(minLength: 6)
@@ -791,7 +791,7 @@ private struct NotificationRow: View {
         let v = visual
         HStack(alignment: .top, spacing: 0) {
             Text(SankaFormatting.shortTimeString(notification.createdAt))
-                .font(.sanka(11, weight: .medium))
+                .font(.sanka(.caption, weight: .medium))
                 .foregroundStyle(SankaColors.muted)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -840,12 +840,12 @@ private struct NotificationRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
                         Text(typeLabel)
-                            .font(.sanka(11.5, weight: .semibold))
+                            .font(.sanka(.caption, weight: .semibold))
                             .foregroundStyle(v.color)
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Text(SankaFormatting.relativeTime(notification.createdAt))
-                            .font(.sanka(11))
+                            .font(.sanka(.caption))
                             .foregroundStyle(SankaColors.muted)
                             .lineLimit(1)
                         if !notification.read {
@@ -889,7 +889,7 @@ private struct NotificationRow: View {
                         .accessibilityLabel("More actions for alert")
                     }
                     Text(notification.body.isEmpty ? notification.title : notification.body)
-                        .font(.sanka(14, weight: .medium))
+                        .font(.sanka(.subheadline, weight: .medium))
                         .foregroundStyle(SankaColors.ink)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -924,7 +924,7 @@ private struct NotificationRow: View {
                 } else {
                     let color = status == "accepted" ? SankaColors.activityWalking : SankaColors.muted
                     Text(status == "accepted" ? "Joined" : (status == "declined" ? "Declined" : "No longer available"))
-                        .font(.sanka(11.5, weight: .semibold))
+                        .font(.sanka(.caption, weight: .semibold))
                         .foregroundStyle(color)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -957,7 +957,7 @@ private struct NotificationRow: View {
     private func actionPill(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
-                .font(.sanka(12.5, weight: .semibold))
+                .font(.sanka(.footnote, weight: .semibold))
                 .foregroundStyle(SankaColors.brandPrimary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)

@@ -506,7 +506,7 @@ object PhotoPinRenderer {
         }
 
         // Compact frosted name pill below badge
-        val shortName = name.trim().let { if (it.length > 13) it.take(12) + "…" else it }.ifBlank { "Bubble" }
+        val shortName = name.trim().let { if (it.length > 13) it.take(12) + "…" else it }.ifBlank { "Place" }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 20f

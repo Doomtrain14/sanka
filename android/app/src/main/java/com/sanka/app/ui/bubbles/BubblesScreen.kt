@@ -84,7 +84,7 @@ fun BubblesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SankaRadarHeroCard(
-            title = "Place alerts (Bubbles)",
+            title = "Place Alerts",
             subtitle = "Mark places like Home or Work for instant arrival & departure alerts",
             icon = Icons.Rounded.Radar,
             badgeText = "${state.bubbles.size} active",
@@ -164,7 +164,7 @@ fun BubblesScreen(
                                 IconButton(onClick = { vm.editBubble(b) }) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Edit bubble",
+                                        contentDescription = "Edit place alert",
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -176,7 +176,7 @@ fun BubblesScreen(
                                     )
                                 }
                                 IconButton(onClick = { confirmDelete = b }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete bubble", tint = MaterialTheme.colorScheme.error)
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete place alert", tint = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
@@ -473,7 +473,7 @@ private fun BubbleStudioView(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = bubbleIconVector(draft.icon),
-                        contentDescription = "Bubble Center",
+                        contentDescription = "Place alert center",
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )

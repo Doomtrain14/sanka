@@ -32,8 +32,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -116,7 +116,7 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize().sankaScreenBackground(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalBottomBarClearance.current),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         if (user != null) {
             item {
@@ -272,8 +272,9 @@ fun SettingsScreen(
             }
         }
 
-        // Appearance Theme & Accent Presets
+        // Category: Appearance
         item {
+            SettingsCategory("Appearance") {
             SankaCard(accent = MaterialTheme.colorScheme.primary) {
                 SankaSectionHeader(title = "Appearance", icon = Icons.Rounded.Palette)
                 Spacer(Modifier.height(10.dp))
@@ -416,26 +417,31 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            }
         }
 
-        // Location Sharing (Global Visibility) & Live Timed Pause
-        if (user != null) {
-            item {
-                val (summaryTitle, summaryDetail) = SharingStatusHelper.statusSummary(sharingEff)
-                val bannerTint = when (sharingEff) {
-                    is SharingEffectiveState.PausedIndefinitely, is SharingEffectiveState.PausedTemporarily -> SankaColors.GhostViolet
-                    is SharingEffectiveState.GpsOff -> SankaColors.BatteryMedium
-                    is SharingEffectiveState.NoGroupsEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                    is SharingEffectiveState.SharingLive -> SankaColors.ActivityWalking
-                }
-                val bannerIcon = when (sharingEff) {
-                    is SharingEffectiveState.PausedIndefinitely -> Icons.Rounded.VisibilityOff
-                    is SharingEffectiveState.PausedTemporarily -> Icons.Rounded.Timer
-                    is SharingEffectiveState.GpsOff -> Icons.Rounded.LocationOff
-                    is SharingEffectiveState.NoGroupsEnabled -> Icons.Rounded.GroupOff
-                    is SharingEffectiveState.SharingLive -> Icons.Rounded.MyLocation
-                }
-                SankaCard(accent = bannerTint) {
+        // Category: Privacy & Location (Visibility + Timed Pause + This Phone's GPS)
+        item {
+            var showOptions by rememberSaveable { mutableStateOf(false) }
+            val (summaryTitle, summaryDetail) = SharingStatusHelper.statusSummary(sharingEff)
+            val bannerTint = when (sharingEff) {
+                is SharingEffectiveState.PausedIndefinitely, is SharingEffectiveState.PausedTemporarily -> SankaColors.GhostViolet
+                is SharingEffectiveState.GpsOff -> SankaColors.BatteryMedium
+                is SharingEffectiveState.NoGroupsEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                is SharingEffectiveState.SharingLive -> SankaColors.ActivityWalking
+            }
+            val bannerIcon = when (sharingEff) {
+                is SharingEffectiveState.PausedIndefinitely -> Icons.Rounded.VisibilityOff
+                is SharingEffectiveState.PausedTemporarily -> Icons.Rounded.Timer
+                is SharingEffectiveState.GpsOff -> Icons.Rounded.LocationOff
+                is SharingEffectiveState.NoGroupsEnabled -> Icons.Rounded.GroupOff
+                is SharingEffectiveState.SharingLive -> Icons.Rounded.MyLocation
+            }
+            val gpsTint = if (state.trackingEnabled) MaterialTheme.colorScheme.primary else SankaColors.BatteryMedium
+
+            SettingsCategory("Privacy & Location") {
+            SankaCard(accent = bannerTint) {
+                if (user != null) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = bannerTint.copy(alpha = 0.10f),
@@ -485,8 +491,6 @@ fun SettingsScreen(
                     }
 
                     Spacer(Modifier.height(12.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(12.dp))
 
                     Text("Timed pause", style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.height(2.dp))
@@ -527,15 +531,12 @@ fun SettingsScreen(
                             SankaPrimaryButton("Resume", { vm.updateGlobalSharing(true, 0) }, Modifier.weight(1f))
                         }
                     }
-                }
-            }
-        }
 
-        // This Phone's GPS (Background Tracking & Permissions)
-        item {
-            var showOptions by rememberSaveable { mutableStateOf(false) }
-            val gpsTint = if (state.trackingEnabled) MaterialTheme.colorScheme.primary else SankaColors.BatteryMedium
-            SankaCard(accent = gpsTint) {
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(14.dp))
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -616,32 +617,13 @@ fun SettingsScreen(
                 }
                 if (state.trackingEnabled) TrackingHealthSection(showDetails = showOptions)
             }
-        }
-
-        // History Retention & Self-Wipe
-        item {
-            SankaCard(accent = MaterialTheme.colorScheme.primary) {
-                SankaSectionHeader(title = "Location History", icon = Icons.Rounded.History)
-                Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SankaSecondaryButton(
-                        text = "Clear >7d",
-                        onClick = { confirmClearOlder = true },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SankaSecondaryButton(
-                        text = "Wipe All",
-                        tint = MaterialTheme.colorScheme.error,
-                        onClick = { confirmWipeAll = true },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
             }
         }
 
-        // Personal Place Alerts (Bubbles) — shared group alerts live inside each group
+        // Category: Places & History (Personal Place Alerts + Location History)
         item {
             val personal = state.bubbles.filter { it.scope == "personal" }
+            SettingsCategory("Places & History") {
             SankaCard(accent = MaterialTheme.colorScheme.primary) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -713,11 +695,35 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(14.dp))
+
+                SankaSectionHeader(title = "Location History", icon = Icons.Rounded.History)
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SankaSecondaryButton(
+                        text = "Clear >7d",
+                        onClick = { confirmClearOlder = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SankaSecondaryButton(
+                        text = "Wipe All",
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = { confirmWipeAll = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
             }
         }
 
-        // App Tour
+        // Category: Account & Help (App Tour + Admin Console / Sign Out / Delete Account)
         item {
+            val isAdmin = user?.role == "admin"
+            val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
+            SettingsCategory("Account & Help") {
             SankaCard(accent = MaterialTheme.colorScheme.primary) {
                 SankaSectionHeader(
                     title = "App Tour",
@@ -732,14 +738,11 @@ fun SettingsScreen(
                     onClick = { vm.openSetupWizard(startAtTour = true) },
                     modifier = Modifier.fillMaxWidth()
                 )
-            }
-        }
 
-        // Account actions (Admin Console for admin accounts; Delete Account hidden for admin accounts)
-        item {
-            val isAdmin = user?.role == "admin"
-            val activeLinks = state.adminInvites.count { it.revokedAt == null && it.useCount < it.maxUses }
-            SankaCard(accent = if (isAdmin) MaterialTheme.colorScheme.primary else null) {
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(14.dp))
+
                 SankaSectionHeader(title = "Account", icon = Icons.Rounded.ManageAccounts)
                 Spacer(Modifier.height(10.dp))
                 if (isAdmin) {
@@ -772,6 +775,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+            }
             }
         }
 
@@ -864,176 +868,48 @@ fun SettingsScreen(
         }
     }
 
-    confirmDeletePersonalBubble?.let { doomed ->
-        AlertDialog(
-            onDismissRequest = { confirmDeletePersonalBubble = null },
-            title = { Text("Delete ${doomed.name}?") },
-            text = { Text("Its arrival and departure alerts stop. This can't be undone.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDeletePersonalBubble = null
-                        vm.deleteBubble(doomed.id)
-                    }
-                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDeletePersonalBubble = null }) { Text("Cancel") }
-            }
-        )
-    }
+    SettingsConfirmationDialogs(
+        state = state,
+        vm = vm,
+        confirmDeletePersonalBubble = confirmDeletePersonalBubble,
+        onDismissDeletePersonalBubble = { confirmDeletePersonalBubble = null },
+        confirmRemoveAvatar = confirmRemoveAvatar,
+        onDismissRemoveAvatar = { confirmRemoveAvatar = false },
+        confirmSignOut = confirmSignOut,
+        onDismissSignOut = { confirmSignOut = false },
+        confirmClearOlder = confirmClearOlder,
+        onDismissClearOlder = { confirmClearOlder = false },
+        confirmWipeAll = confirmWipeAll,
+        onDismissWipeAll = { confirmWipeAll = false },
+        showChangeUsername = showChangeUsername,
+        newUsername = newUsername,
+        onNewUsernameChange = { newUsername = it },
+        onDismissChangeUsername = { showChangeUsername = false },
+        confirmDeleteAccount = confirmDeleteAccount,
+        deletePassword = deletePassword,
+        onDeletePasswordChange = { deletePassword = it },
+        onDismissDeleteAccount = { confirmDeleteAccount = false }
+    )
+}
 
-    if (confirmRemoveAvatar) {
-        AlertDialog(
-            onDismissRequest = { confirmRemoveAvatar = false },
-            title = { Text("Remove Profile Photo?") },
-            text = { Text("Your map pin will switch back to your initials until you add a new photo.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmRemoveAvatar = false
-                        vm.removeAvatar()
-                    }
-                ) { Text("Remove Photo", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRemoveAvatar = false }) { Text("Cancel") }
-            }
+/** Upper-left category heading placed directly above each grouped Settings card. */
+@Composable
+private fun SettingsCategory(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 4.dp)
         )
-    }
-
-    if (confirmSignOut) {
-        AlertDialog(
-            onDismissRequest = { confirmSignOut = false },
-            title = { Text("Sign Out?") },
-            text = { Text("Live location sharing will pause on this device until you sign back in.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmSignOut = false
-                        vm.logout()
-                    }
-                ) { Text("Sign Out", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (confirmClearOlder) {
-        AlertDialog(
-            onDismissRequest = { confirmClearOlder = false },
-            title = { Text("Clear History Older Than 7 Days?") },
-            text = { Text("This permanently deletes your recorded paths older than 7 days from the server.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmClearOlder = false
-                        vm.clearHistory(hoursAgo = 7 * 24)
-                    }
-                ) { Text("Clear >7d", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClearOlder = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (showChangeUsername) {
-        AlertDialog(
-            onDismissRequest = { showChangeUsername = false },
-            title = { Text("Change Username (One-Time)") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("You can only change your @username once. Use 3–32 letters, numbers, _, ., or -.")
-                    OutlinedTextField(
-                        value = newUsername,
-                        onValueChange = { newUsername = it },
-                        label = { Text("New Username") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                SankaPrimaryButton(
-                    text = "Change Username",
-                    onClick = {
-                        val candidate = newUsername
-                        showChangeUsername = false
-                        vm.changeUsernameOnce(candidate)
-                    }
-                )
-            },
-            dismissButton = {
-                SankaSecondaryButton(text = "Cancel", onClick = { showChangeUsername = false })
-            }
-        )
-    }
-
-    if (confirmDeleteAccount) {
-        val hasPassword = state.currentUser?.hasPassword ?: true
-        AlertDialog(
-            onDismissRequest = { confirmDeleteAccount = false },
-            title = { Text("Permanently Delete Account?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        if (hasPassword) {
-                            "Enter your password to permanently erase your account, profile photo, location history, place alerts (Bubbles), and chats."
-                        } else {
-                            "Type DELETE to permanently erase your account, profile photo, location history, place alerts (Bubbles), and chats."
-                        }
-                    )
-                    OutlinedTextField(
-                        value = deletePassword,
-                        onValueChange = { deletePassword = it },
-                        label = { Text(if (hasPassword) "Confirm Password" else "Type DELETE") },
-                        visualTransformation = if (hasPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                SankaPrimaryButton(
-                    text = "Delete Forever",
-                    onClick = {
-                        val input = deletePassword
-                        deletePassword = ""
-                        confirmDeleteAccount = false
-                        if (hasPassword) {
-                            vm.deleteAccount(password = input)
-                        } else {
-                            vm.deleteAccount(password = "", confirm = input)
-                        }
-                    }
-                )
-            },
-            dismissButton = {
-                SankaSecondaryButton(text = "Cancel", onClick = { confirmDeleteAccount = false })
-            }
-        )
-    }
-
-    if (confirmWipeAll) {
-        AlertDialog(
-            onDismissRequest = { confirmWipeAll = false },
-            title = { Text("Delete All Location History?") },
-            text = { Text("This permanently deletes all of your recorded walking and driving paths from the server.") },
-            confirmButton = {
-                SankaPrimaryButton(
-                    text = "Delete All",
-                    onClick = {
-                        vm.clearHistory(null)
-                        confirmWipeAll = false
-                    }
-                )
-            },
-            dismissButton = {
-                SankaSecondaryButton(text = "Cancel", onClick = { confirmWipeAll = false })
-            }
-        )
+        content()
     }
 }

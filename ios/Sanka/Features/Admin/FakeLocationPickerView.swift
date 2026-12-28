@@ -13,6 +13,7 @@ struct FakeLocationPickerView: View {
     @State private var searchQuery = ""
     @State private var searchResults: [PlaceSearchResultDto] = []
     @State private var searching = false
+    @State private var searchAttempt = 0
     @State private var searchTask: Task<Void, Never>?
     @State private var pickedPlaceName: String?
     @State private var pickerCamera: CameraTarget?
@@ -102,6 +103,7 @@ struct FakeLocationPickerView: View {
             return
         }
         searching = true
+        searchAttempt += 1
         let biasLat = vm.fakeLocationDraft.latitude
         let biasLng = vm.fakeLocationDraft.longitude
         searchTask = Task {
@@ -180,10 +182,10 @@ struct FakeLocationPickerView: View {
                                 scheduleSearch(searchQuery, immediate: true)
                             }
                         }
-                    if searching {
-                        ProgressView().scaleEffect(0.8)
-                    } else if !searchQuery.isEmpty {
+                    if !searchQuery.isEmpty {
                         Button {
+                            searchTask?.cancel()
+                            searching = false
                             searchQuery = ""
                             searchResults = []
                         } label: {
@@ -211,7 +213,24 @@ struct FakeLocationPickerView: View {
                 .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
                 .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
 
-                if !searchResults.isEmpty {
+                if searching {
+                    SankaStagedLoader(
+                        label: "Searching places…",
+                        stillTryingLabel: "Still searching…",
+                        timeoutReason: "Place search is taking too long.",
+                        style: .inline,
+                        stillTryingAfter: 4,
+                        timeoutAfter: 10,
+                        retryKey: searchAttempt,
+                        onRetry: { scheduleSearch(searchQuery, immediate: true) }
+                    )
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                } else if !searchResults.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(searchResults.enumerated()), id: \.element.id) { idx, item in
                             Button {

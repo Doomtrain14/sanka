@@ -37,6 +37,41 @@ enum MemberPresence {
         default: return nil
         }
     }
+
+    /// Explains *why* a member has no live location yet instead of showing one generic placeholder.
+    static func noLocationReason(
+        member: GroupMemberLiveDto,
+        isSelf: Bool = false,
+        selfTrackingEnabled: Bool = true,
+        selfPermissionDenied: Bool = false,
+        selfGloballyPaused: Bool = false
+    ) -> String {
+        if !member.sharingVisible {
+            return "Sharing paused"
+        }
+        if isSelf {
+            if selfPermissionDenied { return "Location permission is off" }
+            if selfGloballyPaused { return "Your sharing is paused" }
+            if !selfTrackingEnabled { return "This phone's GPS is off" }
+            return "Waiting for GPS fix…"
+        }
+        let first = member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName
+        guard let dev = member.device else {
+            return "\(first) hasn't opened Sanka yet"
+        }
+        switch dev.locationPermission.lowercased() {
+        case "denied", "restricted":
+            return "Location access off on \(first)'s phone"
+        case "when_in_use":
+            return "\(first) only shares while app is open"
+        default:
+            break
+        }
+        if dev.networkType.lowercased() == "offline" {
+            return "\(first)'s phone is offline"
+        }
+        return "Waiting for GPS from \(first)'s phone"
+    }
 }
 
 /// Cached reverse geocoding (about 110 m buckets) so scrolling the member list stays cheap.
@@ -95,6 +130,10 @@ struct MemberActivityPlace: View {
     let member: GroupMemberLiveDto
     let bubbles: [BubbleDto]
     var compact = false
+    var isSelf = false
+    var selfTrackingEnabled = true
+    var selfPermissionDenied = false
+    var selfGloballyPaused = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var places = PlaceNameCache.shared
     @State private var showUnknownReason = false
@@ -203,10 +242,18 @@ struct MemberActivityPlace: View {
                 Text(SankaFormatting.unknownActivityReason(displayName: member.displayName, location: loc))
             }
         } else {
-            Text("No location yet")
+            let reason = MemberPresence.noLocationReason(
+                member: member,
+                isSelf: isSelf,
+                selfTrackingEnabled: selfTrackingEnabled,
+                selfPermissionDenied: selfPermissionDenied,
+                selfGloballyPaused: selfGloballyPaused
+            )
+            Text(reason)
                 .font(.sanka(.caption))
                 .foregroundStyle(SankaColors.muted)
-                .lineLimit(allowWrap ? 2 : 1)
+                .lineLimit(allowWrap ? 3 : 1)
+                .truncationMode(.tail)
         }
     }
 }

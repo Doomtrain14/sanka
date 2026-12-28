@@ -506,7 +506,9 @@ struct MemberAvatarView: View {
                     .frame(width: size, height: size)
                     .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
                 Text(initials)
-                    .font(.system(size: size * 0.36, weight: .bold))
+                    .font(.sanka(size * 0.36, weight: .bold))
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
                     .foregroundStyle(.white)
             }
         }
@@ -533,7 +535,7 @@ struct ActivityStatusBadge: View {
         if paused || activityType != "unknown" {
             let color = paused ? SankaColors.ghostViolet : SankaColors.activityColor(activityType)
             Image(systemName: paused ? "eye.slash.fill" : SankaColors.activityGlyph(activityType))
-                .font(.system(size: size * 0.5, weight: .bold))
+                .font(.sanka(size * 0.5, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: size * 0.8, height: size * 0.8)
                 .background(color, in: Circle())

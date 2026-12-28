@@ -94,6 +94,9 @@ fun MemberPage(
     serverUrl: String,
     member: GroupMemberLiveDto,
     isSelf: Boolean,
+    selfTrackingEnabled: Boolean = true,
+    selfPermissionDenied: Boolean = false,
+    selfGloballyPaused: Boolean = false,
     myLocation: LiveLocationDto?,
     history: MemberHistoryResponse?,
     historyError: String?,
@@ -136,6 +139,9 @@ fun MemberPage(
                 serverUrl = serverUrl,
                 member = member,
                 isSelf = isSelf,
+                selfTrackingEnabled = selfTrackingEnabled,
+                selfPermissionDenied = selfPermissionDenied,
+                selfGloballyPaused = selfGloballyPaused,
                 bubbles = bubbles,
                 journeyMode = journey != null,
                 history = history,
@@ -211,6 +217,9 @@ private fun MemberPageHeader(
     serverUrl: String,
     member: GroupMemberLiveDto,
     isSelf: Boolean,
+    selfTrackingEnabled: Boolean,
+    selfPermissionDenied: Boolean,
+    selfGloballyPaused: Boolean,
     bubbles: List<BubbleDto>,
     journeyMode: Boolean,
     history: MemberHistoryResponse?,
@@ -284,7 +293,14 @@ private fun MemberPageHeader(
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
-                com.sanka.app.ui.maphub.MemberActivityPlace(member, bubbles)
+                com.sanka.app.ui.maphub.MemberActivityPlace(
+                    member = member,
+                    bubbles = bubbles,
+                    isSelf = isSelf,
+                    selfTrackingEnabled = selfTrackingEnabled,
+                    selfPermissionDenied = selfPermissionDenied,
+                    selfGloballyPaused = selfGloballyPaused
+                )
                 if (member.sharingVisible && loc != null) {
                     val since = if (moving) null else stillSince(history, System.currentTimeMillis())
                     val line = when {

@@ -460,13 +460,25 @@ fun GroupsScreen(
                             Text("Paste")
                         }
                     }
+                    if (joining) {
+                        SankaStagedLoader(
+                            label = "Joining group…",
+                            stillTryingLabel = "Still trying…",
+                            timeoutReason = "Couldn't reach the server to join this group.",
+                            style = SankaLoaderStyle.INLINE,
+                            retryKey = code,
+                            onRetry = {
+                                joining = false
+                                submitJoin()
+                            }
+                        )
+                    }
                 }
             },
             confirmButton = {
                 SankaPrimaryButton(
-                    text = "Join",
-                    loading = joining,
-                    enabled = code.length >= 8,
+                    text = if (joining) "Joining…" else "Join",
+                    enabled = code.length >= 8 && !joining,
                     onClick = submitJoin
                 )
             },

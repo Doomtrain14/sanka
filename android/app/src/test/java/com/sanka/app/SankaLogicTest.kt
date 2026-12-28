@@ -812,5 +812,26 @@ class SankaLogicTest {
         assertTrue(lightBar.tints.last().color.alpha <= 0.28f)
         assertTrue(darkBar.tints.last().color.alpha in 0.06f..0.12f)
         assertTrue(darkBar.tints.last().color.red > 0.9f && darkBar.tints.last().color.blue > 0.9f)
+
+        // Specific "no location" reasons distinguish permission, GPS off, paused, while-using, offline, and never-opened.
+        fun mkMember(visible: Boolean, dev: DeviceStatus? = null) = GroupMemberLiveDto(
+            userId = "u2", username = "ana", displayName = "Ana Cruz", avatarColor = "#448AFF",
+            role = "member", sharingVisible = visible, location = null, device = dev
+        )
+        fun mkDev(perm: String, net: String) = DeviceStatus(
+            userId = "u2", deviceId = "d1", deviceModel = "Pixel", osName = "Android", osVersion = "15",
+            appVersion = "0.1.69", batteryLevel = 80, isCharging = false, lowPowerMode = false,
+            networkType = net, locationPermission = perm
+        )
+        assertEquals("Sharing paused", com.sanka.app.ui.maphub.noLocationReason(mkMember(false)))
+        assertEquals("This phone's GPS is off", com.sanka.app.ui.maphub.noLocationReason(mkMember(true), isSelf = true, selfTrackingEnabled = false))
+        assertEquals("Location permission is off", com.sanka.app.ui.maphub.noLocationReason(mkMember(true), isSelf = true, selfPermissionDenied = true))
+        assertEquals("Your sharing is paused", com.sanka.app.ui.maphub.noLocationReason(mkMember(true), isSelf = true, selfGloballyPaused = true))
+        assertEquals("Waiting for GPS fix…", com.sanka.app.ui.maphub.noLocationReason(mkMember(true), isSelf = true))
+        assertEquals("Ana hasn't opened Sanka yet", com.sanka.app.ui.maphub.noLocationReason(mkMember(true)))
+        assertEquals("Location access off on Ana's phone", com.sanka.app.ui.maphub.noLocationReason(mkMember(true, mkDev("denied", "wifi"))))
+        assertEquals("Ana only shares while app is open", com.sanka.app.ui.maphub.noLocationReason(mkMember(true, mkDev("when_in_use", "wifi"))))
+        assertEquals("Ana's phone is offline", com.sanka.app.ui.maphub.noLocationReason(mkMember(true, mkDev("always", "offline"))))
+        assertEquals("Waiting for GPS from Ana's phone", com.sanka.app.ui.maphub.noLocationReason(mkMember(true, mkDev("always", "wifi"))))
     }
 }

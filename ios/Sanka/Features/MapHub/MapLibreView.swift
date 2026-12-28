@@ -582,7 +582,7 @@ enum PhotoPinRenderer {
 
             // Frosted name pill below badge
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let short = trimmed.isEmpty ? "Bubble" : (trimmed.count > 12 ? String(trimmed.prefix(11)) + "…" : trimmed)
+            let short = trimmed.isEmpty ? "Place" : (trimmed.count > 12 ? String(trimmed.prefix(11)) + "…" : trimmed)
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 8.5, weight: .bold),
                 .foregroundColor: UIColor.white

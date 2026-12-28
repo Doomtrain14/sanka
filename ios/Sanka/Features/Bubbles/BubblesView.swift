@@ -17,7 +17,7 @@ struct BubblesView: View {
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 SankaRadarHeroCard(
-                    title: "Place alerts (Bubbles)",
+                    title: "Place Alerts",
                     subtitle: "Mark places like Home or Work for instant arrival & departure alerts",
                     symbol: "dot.radiowaves.left.and.right",
                     badge: "\(vm.bubbles.count) active"
@@ -62,9 +62,9 @@ struct BubblesView: View {
                                                 .frame(width: 40, height: 40)
                                                 .background(tint.opacity(0.14), in: Circle())
                                             VStack(alignment: .leading, spacing: 2) {
-                                                Text(b.name).font(.sanka(15, weight: .semibold))
+                                                Text(b.name).font(.sanka(.body, weight: .semibold))
                                                 Text("\(b.scope == "personal" ? "Only you" : "Shared with \(groupName(b.groupId))") • \(Int(b.radiusM))m radius")
-                                                    .font(.sanka(11.5))
+                                                    .font(.sanka(.caption))
                                                     .foregroundStyle(SankaColors.muted)
                                             }
                                             Spacer()

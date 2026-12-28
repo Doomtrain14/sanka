@@ -49,7 +49,7 @@ struct SetupWizardView: View {
                 id: 3,
                 badge: "Place Alerts & Privacy",
                 title: "Long-press the map for alerts",
-                description: "Long-press anywhere on the map to create a place alert (Bubble) for arrival & departure notifications. Manage group alerts in Groups, or pause sharing anytime.",
+                description: "Long-press anywhere on the map to create a Place Alert for instant arrival & departure notifications. Manage group alerts in Groups, or pause sharing anytime.",
                 accent: SankaColors.photoPinRed,
                 highlights: ["Long-Press Map", "Group Place Alerts", "Timed Pause"]
             )
@@ -115,7 +115,7 @@ struct SetupWizardView: View {
                                 HStack(spacing: 8) {
                                     ForEach(item.highlights, id: \.self) { chip in
                                         Text(chip)
-                                            .font(.sanka(11.5, weight: .semibold))
+                                            .font(.sanka(.caption, weight: .semibold))
                                             .foregroundStyle(SankaColors.ink)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 6)

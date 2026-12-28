@@ -392,18 +392,29 @@ struct MemberPageView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(isSelf ? "\(member.displayName) (You)" : member.displayName)
-                        .font(.sanka(16, weight: .semibold))
+                        .font(.sanka(.headline, weight: .semibold))
                         .foregroundStyle(SankaColors.ink)
                         .lineLimit(1)
                     AppVersionBadgeView(rawVersion: member.resolvedAppVersion)
                 }
                 if journey != nil {
                     Text("Journey · back to \(isSelf ? "your page" : firstName)")
-                        .font(.sanka(11.5, weight: .medium))
+                        .font(.sanka(.caption, weight: .medium))
                         .foregroundStyle(SankaColors.brandPrimary)
                         .lineLimit(1)
                 } else {
-                    MemberActivityPlace(member: member, bubbles: vm.bubbles)
+                    MemberActivityPlace(
+                        member: member,
+                        bubbles: vm.bubbles,
+                        isSelf: isSelf,
+                        selfTrackingEnabled: vm.trackingEnabled,
+                        selfPermissionDenied: vm.locationAccessDenied,
+                        selfGloballyPaused: SharingStatusHelper.resolve(
+                            user: vm.currentUser,
+                            trackingEnabled: vm.trackingEnabled,
+                            groups: vm.groups
+                        ).isGloballyPaused
+                    )
                     // Third line: how fast they are going, or how long they have been where they are.
                     if member.sharingVisible, let l = member.location, let line = motionLine(l, moving: moving) {
                         HStack(spacing: 4) {
@@ -705,12 +716,12 @@ struct MemberPageView: View {
                 if row.index > 0 { Divider().opacity(0.6) }
                 GridRow {
                     Text(row.label)
-                        .font(.sanka(12, weight: .semibold))
+                        .font(.sanka(.caption, weight: .semibold))
                         .foregroundStyle(SankaColors.muted)
                         .lineLimit(1)
                     ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
                         Text(value)
-                            .font(.sanka(14, weight: .semibold))
+                            .font(.sanka(.subheadline, weight: .semibold))
                             .foregroundStyle(SankaColors.ink)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -748,13 +759,13 @@ struct MemberPageView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("You & \(firstName)")
-                    .font(.sanka(15, weight: .semibold))
+                    .font(.sanka(.body, weight: .semibold))
                     .foregroundStyle(SankaColors.ink)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if let days = stats.days, days > 0 {
                     Text("last \(MemberHistoryResponse.daysLabel(days))")
-                        .font(.sanka(11))
+                        .font(.sanka(.caption))
                         .foregroundStyle(SankaColors.muted)
                 }
             }
@@ -792,16 +803,16 @@ struct MemberPageView: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text("\(count)")
-                        .font(.sanka(21, weight: .bold))
+                        .font(.sanka(.title2, weight: .bold))
                         .foregroundStyle(SankaColors.ink)
                     Text(label)
-                        .font(.sanka(12, weight: .semibold))
+                        .font(.sanka(.caption, weight: .semibold))
                         .foregroundStyle(tint)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
                 Text(detail)
-                    .font(.sanka(11))
+                    .font(.sanka(.caption))
                     .foregroundStyle(SankaColors.muted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -820,7 +831,7 @@ struct MemberPageView: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(tint)
             (Text(label).fontWeight(.semibold) + Text("  " + text))
-                .font(.sanka(12))
+                .font(.sanka(.caption))
                 .foregroundStyle(SankaColors.muted)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -865,7 +876,7 @@ struct MemberPageView: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text("Journeys")
-                    .font(.sanka(15, weight: .semibold))
+                    .font(.sanka(.body, weight: .semibold))
                     .foregroundStyle(SankaColors.ink)
                 Spacer(minLength: 4)
                 if hist.placesPending == true {
@@ -881,12 +892,12 @@ struct MemberPageView: View {
             }
             if hist.timeline == nil && !hist.segments.isEmpty {
                 Text("Your Sanka server needs updating to group these into journeys with place names.")
-                    .font(.sanka(11.5))
+                    .font(.sanka(.caption))
                     .foregroundStyle(SankaColors.batteryMedium)
             } else if !timeline.isEmpty {
                 Text("\(journeys) \(journeys == 1 ? "journey" : "journeys") · \(stays) \(stays == 1 ? "place" : "places")"
                      + (hist.coveredDays > 0 ? " · last \(MemberHistoryResponse.daysLabel(hist.coveredDays))" : ""))
-                    .font(.sanka(11.5))
+                    .font(.sanka(.caption))
                     .foregroundStyle(SankaColors.muted)
             }
         }
@@ -929,7 +940,7 @@ struct MemberPageView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(tint)
             Text(text)
-                .font(.sanka(13))
+                .font(.sanka(.footnote))
                 .foregroundStyle(SankaColors.muted)
                 .multilineTextAlignment(.leading)
             Spacer(minLength: 0)

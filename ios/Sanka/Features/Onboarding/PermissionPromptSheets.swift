@@ -188,13 +188,13 @@ struct PlaceAlertNotificationSheet: View {
                         .background(SankaColors.brandPrimary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Place alert saved")
-                            .font(.sanka(12, weight: .semibold))
+                            .font(.sanka(.caption, weight: .semibold))
                             .foregroundStyle(SankaColors.brandPrimary)
                         Text("Ana arrived at \(placeName.isEmpty ? "Home" : placeName)")
-                            .font(.sanka(14, weight: .bold))
+                            .font(.sanka(.subheadline, weight: .bold))
                             .foregroundStyle(SankaColors.ink)
                         Text("Just now")
-                            .font(.sanka(11))
+                            .font(.sanka(.caption))
                             .foregroundStyle(SankaColors.muted)
                     }
                     Spacer()

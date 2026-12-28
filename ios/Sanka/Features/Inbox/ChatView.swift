@@ -703,7 +703,7 @@ struct ChatView: View {
                         Text(thread.isGroup ? "Group chat" : "@\(thread.peer.username)").foregroundStyle(SankaColors.muted)
                     }
                 }
-                .font(.sanka(11.5))
+                .font(.sanka(.caption))
                 .transition(.opacity)
             }
             .animation(.easeInOut(duration: 0.2), value: typing)
@@ -754,7 +754,20 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if loadingOlder {
-                        ProgressView().padding(8)
+                        SankaStagedLoader(
+                            label: "Loading older messages…",
+                            stillTryingLabel: "Still trying…",
+                            timeoutReason: "Couldn't load earlier messages.",
+                            style: .inline,
+                            retryKey: "\(threadId)-\(rows.count)",
+                            onRetry: {
+                                if let firstId = rows.first?.id {
+                                    loadOlder(anchor: firstId, proxy: proxy)
+                                }
+                            }
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                     }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         let order = max(0, total - 1 - index)
@@ -981,7 +994,7 @@ struct ChatView: View {
         switch row {
         case .day(let label, _):
             Text(label)
-                .font(.sanka(11.5, weight: .medium))
+                .font(.sanka(.caption, weight: .medium))
                 .foregroundStyle(SankaColors.muted)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
@@ -1075,7 +1088,7 @@ struct ChatView: View {
                 if let thread {
                     if thread.isGroup {
                         Image(systemName: "person.3.fill")
-                            .font(.system(size: chatAvatarSize * 0.45, weight: .semibold))
+                            .font(.sanka(chatAvatarSize * 0.45, weight: .semibold))
                             .foregroundStyle(SankaColors.brandPrimary)
                             .frame(width: chatAvatarSize, height: chatAvatarSize)
                             .background(SankaColors.brandPrimary.opacity(0.14), in: Circle())
@@ -1210,11 +1223,11 @@ struct ChatView: View {
                         .foregroundStyle(SankaColors.brandPrimary)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Replying to \(author)")
-                            .font(.sanka(11.5, weight: .semibold))
+                            .font(.sanka(.caption, weight: .semibold))
                             .foregroundStyle(SankaColors.brandPrimary)
                         if !snippet.isEmpty {
                             Text(snippet)
-                                .font(.sanka(11.5))
+                                .font(.sanka(.caption))
                                 .foregroundStyle(SankaColors.muted)
                                 .lineLimit(1)
                         }
@@ -1247,11 +1260,11 @@ struct ChatView: View {
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(label)
-                            .font(.sanka(13.5, weight: .semibold))
+                            .font(.sanka(.subheadline, weight: .semibold))
                             .foregroundStyle(SankaColors.ink)
                             .lineLimit(1)
                         Text(label == coords ? "Ready to share" : coords)
-                            .font(.sanka(11.5))
+                            .font(.sanka(.caption))
                             .foregroundStyle(SankaColors.muted)
                             .lineLimit(1)
                     }
@@ -1399,7 +1412,9 @@ private struct CompactChatAvatar: View {
                 ZStack {
                     Circle().fill(Color(hex: resolvedHex))
                     Text(initials)
-                        .font(.system(size: size * 0.38, weight: .bold))
+                        .font(.sanka(size * 0.38, weight: .bold))
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
                         .foregroundStyle(.white)
                 }
             }
@@ -1489,11 +1504,11 @@ private struct ChatReplyQuoteView: View {
                 .frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(quote.author)
-                    .font(.sanka(11, weight: .semibold))
+                    .font(.sanka(.caption, weight: .semibold))
                     .foregroundStyle(mine ? .white : SankaColors.brandPrimary)
                     .lineLimit(1)
                 Text(quote.snippet)
-                    .font(.sanka(11.5))
+                    .font(.sanka(.caption))
                     .foregroundStyle(mine ? Color.white.opacity(0.85) : SankaColors.muted)
                     .lineLimit(2)
             }
@@ -1537,15 +1552,15 @@ private struct ChatLocationCardView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(innerBorder, lineWidth: 1))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.sanka(13.5, weight: .semibold))
+                    .font(.sanka(.subheadline, weight: .semibold))
                     .foregroundStyle(primaryText)
                     .lineLimit(2)
                 Text(coords)
-                    .font(.sanka(11))
+                    .font(.sanka(.caption))
                     .foregroundStyle(secondaryText)
                     .lineLimit(1)
                 Text("Tap to view")
-                    .font(.sanka(11, weight: .medium))
+                    .font(.sanka(.caption, weight: .medium))
                     .foregroundStyle(mine ? Color.white.opacity(0.9) : SankaColors.brandPrimary)
                     .lineLimit(1)
             }

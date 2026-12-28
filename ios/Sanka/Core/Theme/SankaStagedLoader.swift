@@ -94,7 +94,7 @@ struct SankaStagedLoader: View {
                 ProgressView().controlSize(.small)
                 if !label.isEmpty {
                     Text(label)
-                        .font(.sanka(12.5))
+                        .font(.sanka(.footnote))
                         .foregroundStyle(SankaColors.muted)
                 }
             }
@@ -102,7 +102,7 @@ struct SankaStagedLoader: View {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(stillTryingLabel)
-                    .font(.sanka(12.5, weight: .medium))
+                    .font(.sanka(.footnote, weight: .medium))
                     .foregroundStyle(SankaColors.muted)
             }
         case .timedOut:
@@ -111,7 +111,7 @@ struct SankaStagedLoader: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(SankaColors.batteryMedium)
                 Text(activeReason)
-                    .font(.sanka(12))
+                    .font(.sanka(.caption))
                     .foregroundStyle(SankaColors.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
@@ -122,7 +122,7 @@ struct SankaStagedLoader: View {
                         attempt += 1
                         onRetry()
                     }
-                    .font(.sanka(12, weight: .semibold))
+                    .font(.sanka(.caption, weight: .semibold))
                     .foregroundStyle(SankaColors.brandPrimary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -141,20 +141,20 @@ struct SankaStagedLoader: View {
                 ProgressView()
                 if !label.isEmpty {
                     Text(label)
-                        .font(.sanka(13))
+                        .font(.sanka(.footnote))
                         .foregroundStyle(SankaColors.muted)
                 }
             case .stillTrying:
                 ProgressView()
                 Text(stillTryingLabel)
-                    .font(.sanka(13, weight: .medium))
+                    .font(.sanka(.footnote, weight: .medium))
                     .foregroundStyle(SankaColors.muted)
             case .timedOut:
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(SankaColors.batteryMedium)
                 Text(activeReason)
-                    .font(.sanka(13.5))
+                    .font(.sanka(.subheadline))
                     .foregroundStyle(SankaColors.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

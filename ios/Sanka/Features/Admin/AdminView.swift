@@ -125,7 +125,7 @@ struct AdminView: View {
             adminStatTile("Users", value: "\(stats?.totalUsers ?? vm.adminUsers.count)", subtitle: "+\(stats?.newUsers7d ?? 0) last 7d", symbol: "person.3.fill", tint: SankaColors.brandPrimary)
             adminStatTile("Online Now", value: "\(vm.adminOverview?.onlineWsUsers ?? 0)", subtitle: "Live WebSockets", symbol: "dot.radiowaves.left.and.right", tint: SankaColors.activityWalking)
             adminStatTile("Pro & Circle", value: "\(stats?.totalActiveSubs ?? 0)", subtitle: "\(stats?.proIndividualSubs ?? 0) Pro • \(stats?.proCircleSubs ?? 0) Circle", symbol: "star.fill", tint: Color(red: 0.31, green: 0.27, blue: 0.90))
-            adminStatTile("Groups & Bubbles", value: "\(stats?.totalGroups ?? 0) / \(stats?.totalBubbles ?? 0)", subtitle: "\(stats?.activeInvites ?? 0) active invites", symbol: "mappin.and.ellipse", tint: Color(red: 0.55, green: 0.36, blue: 0.96))
+            adminStatTile("Groups & Places", value: "\(stats?.totalGroups ?? 0) / \(stats?.totalBubbles ?? 0)", subtitle: "\(stats?.activeInvites ?? 0) active invites", symbol: "mappin.and.ellipse", tint: Color(red: 0.55, green: 0.36, blue: 0.96))
         }
 
         if let ov = vm.adminOverview {
@@ -275,7 +275,7 @@ struct AdminView: View {
                         Menu("Manage Plan") {
                             Button("Grant Pro (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 30) } }
                             Button("Grant Pro (1 year)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 365) } }
-                            Button("Grant Family Plan / Circle Pass (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_circle", durationDays: 30) } }
+                            Button("Grant Family Plan (30 days)") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_circle", durationDays: 30) } }
                             Button("Grant Lifetime Pro") { Task { await vm.adminSetSubscription(id: u.id, tier: "pro_individual", durationDays: 0) } }
                             Button("Revoke Manual Plan", role: .destructive) { revokePlanTarget = u }
                         }
@@ -583,7 +583,7 @@ struct AdminView: View {
 
     private func badgeChip(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.sanka(11, weight: .semibold))
+            .font(.sanka(.caption, weight: .semibold))
             .foregroundStyle(color)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
