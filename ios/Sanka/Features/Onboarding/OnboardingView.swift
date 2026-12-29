@@ -75,6 +75,7 @@ struct OnboardingView: View {
                         OnboardingHeroHeader(
                             seconds: seconds,
                             isDark: isDark,
+                            iconPreset: vm.appIconPreset,
                             isSelfHosted: !isCloudURL(vm.serverURL),
                             serverHost: serverLabel
                         )
@@ -557,38 +558,25 @@ private struct OnboardingRadarBackdrop: View {
 private struct OnboardingHeroHeader: View {
     let seconds: Double
     let isDark: Bool
+    let iconPreset: SankaAppIconPreset
     let isSelfHosted: Bool
     let serverHost: String
 
     var body: some View {
-        let tileBg = isDark ? Color(hex: "#21252B") : Color.white
-        let border = isDark ? Color.white.opacity(0.14) : Color(hex: "#0F131A").opacity(0.10)
         let modeTint = isSelfHosted ? SankaColors.ghostViolet : SankaColors.activityWalking
+        let floatY = sin(seconds * 1.8) * 1.6
 
         VStack(spacing: 10) {
-            Canvas { ctx, size in
-                let unit = min(size.width, size.height) / 108.0
-                let floatY = sin(seconds * 1.8) * 1.2
-
-                var g = ctx
-                g.scaleBy(x: unit, y: unit)
-                g.translateBy(x: 54, y: 54)
-                g.scaleBy(x: 1.24, y: 1.24)
-                g.translateBy(x: -54, y: -54)
-                g.translateBy(x: 0, y: floatY)
-                g.draw(Image("SankaMark"), in: SankaSplashOverlay.markBounds)
-            }
-            .frame(width: 88, height: 88)
-            .background(
-                GeometryReader { geo in
-                    let f = geo.frame(in: .named("onboardingRoot"))
-                    Color.clear.preference(key: OnboardingIconCenterKey.self, value: CGPoint(x: f.midX, y: f.midY))
-                }
-            )
-            .background(tileBg, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(border, lineWidth: 1))
-            .shadow(color: .black.opacity(isDark ? 0 : 0.08), radius: 12, y: 4)
-            .accessibilityLabel("Sanka Icon")
+            SankaAppIconBadge(preset: iconPreset, size: 88, cornerRadius: 24, forceDark: isDark)
+                .offset(y: floatY)
+                .background(
+                    GeometryReader { geo in
+                        let f = geo.frame(in: .named("onboardingRoot"))
+                        Color.clear.preference(key: OnboardingIconCenterKey.self, value: CGPoint(x: f.midX, y: f.midY))
+                    }
+                )
+                .shadow(color: iconPreset.primaryColor(isDark: isDark).opacity(isDark ? 0.24 : 0.30), radius: 14, y: 5)
+                .accessibilityLabel("Sanka Icon")
 
             VStack(spacing: 4) {
                 Text("Sanka")

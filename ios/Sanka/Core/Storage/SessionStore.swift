@@ -80,6 +80,11 @@ final class SessionStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: "sanka_accent_hex") }
     }
 
+    var appIconPreset: SankaAppIconPreset {
+        get { SankaAppIconPreset(rawValue: defaults.string(forKey: "sanka_app_icon_preset") ?? "") ?? .coral }
+        set { defaults.set(newValue.rawValue, forKey: "sanka_app_icon_preset") }
+    }
+
     /// Legacy boolean flag kept in sync with `textSizePreference`.
     var dynamicTypeEnabled: Bool {
         get { textSizePreference == .system }

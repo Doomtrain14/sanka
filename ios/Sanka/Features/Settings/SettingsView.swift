@@ -390,6 +390,56 @@ struct SettingsView: View {
 
             Divider()
 
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("App Icon").font(.sanka(.footnote, weight: .semibold)).foregroundStyle(SankaColors.muted)
+                    Spacer()
+                    Text(vm.appIconPreset.displayName)
+                        .font(.sanka(.caption, weight: .semibold))
+                        .foregroundStyle(SankaColors.brandPrimary)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+                    ForEach(SankaAppIconPreset.allCases) { preset in
+                        let selected = vm.appIconPreset == preset
+                        Button {
+                            SankaHaptics.tick()
+                            vm.setAppIcon(preset)
+                        } label: {
+                            VStack(spacing: 5) {
+                                ZStack(alignment: .topTrailing) {
+                                    SankaAppIconBadge(preset: preset, size: 52)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 52 * 0.225, style: .continuous)
+                                                .stroke(SankaColors.ink, lineWidth: selected ? 2.5 : 0)
+                                                .padding(-3)
+                                        )
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(.white, SankaColors.brandPrimary)
+                                            .offset(x: 4, y: -4)
+                                    }
+                                }
+                                Text(preset.displayName)
+                                    .font(.sanka(.caption2, weight: selected ? .bold : .medium))
+                                    .foregroundStyle(selected ? SankaColors.ink : SankaColors.muted)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 2)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(preset.displayName) app icon\(selected ? ", selected" : "")")
+                    }
+                }
+                Text("Changes your Home Screen and in-app icon. Dark mode automatically uses the dark logo.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+
             VStack(alignment: .leading, spacing: 6) {
                 Text("Text Size").font(.sanka(.footnote, weight: .semibold)).foregroundStyle(SankaColors.muted)
                 Picker("Text Size", selection: Binding(
@@ -587,22 +637,9 @@ struct SettingsView: View {
     private var aboutFooter: some View {
         let modeTint = isSelfHostedServer ? SankaColors.ghostViolet : SankaColors.activityWalking
         return VStack(spacing: 8) {
-            Canvas { ctx, size in
-                let unit = min(size.width, size.height) / 108.0
-                var g = ctx
-                g.scaleBy(x: unit, y: unit)
-                g.translateBy(x: 54, y: 54)
-                g.scaleBy(x: 1.24, y: 1.24)
-                g.translateBy(x: -54, y: -54)
-                g.draw(Image("SankaMark"), in: SankaSplashOverlay.markBounds)
-            }
-            .frame(width: 56, height: 56)
-            .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .stroke(SankaColors.borderSubtle, lineWidth: 1)
-            )
-            .accessibilityLabel("Sanka App Icon")
+            SankaAppIconBadge(preset: vm.appIconPreset, size: 58)
+                .shadow(color: .black.opacity(0.14), radius: 7, y: 3)
+                .accessibilityLabel("Sanka App Icon")
 
             VStack(spacing: 2) {
                 Text("Sanka")

@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
                         onRequestNotifications = { requestNotificationsForPlaceAlert() },
                         onRequestStartTracking = { vm.requestStartSharing() }
                     )
-                    SankaSplashOverlay()
+                    SankaSplashOverlay(iconPreset = state.appIconPreset, darkTheme = isDark)
                 }
             }
         }

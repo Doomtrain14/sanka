@@ -219,11 +219,16 @@ func TestLandingPage(t *testing.T) {
 			}
 		}
 
-		// Dedicated dark map asset instead of CSS invert/hue-rotate filter.
+		// Dedicated dark map & dark brand mark assets instead of CSS invert/hue-rotate filter.
 		darkMapRec := httptest.NewRecorder()
 		r.ServeHTTP(darkMapRec, httptest.NewRequest(http.MethodGet, "/static/map-dark.svg", nil))
 		if darkMapRec.Code != http.StatusOK || darkMapRec.Body.Len() == 0 {
 			t.Fatalf("missing /static/map-dark.svg asset: status %d", darkMapRec.Code)
+		}
+		darkMarkRec := httptest.NewRecorder()
+		r.ServeHTTP(darkMarkRec, httptest.NewRequest(http.MethodGet, "/static/sanka-mark-dark.svg", nil))
+		if darkMarkRec.Code != http.StatusOK || darkMarkRec.Body.Len() == 0 {
+			t.Fatalf("missing /static/sanka-mark-dark.svg asset: status %d", darkMarkRec.Code)
 		}
 		webCSSRec := httptest.NewRecorder()
 		r.ServeHTTP(webCSSRec, httptest.NewRequest(http.MethodGet, "/static/web.css", nil))

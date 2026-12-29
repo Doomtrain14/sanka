@@ -10,9 +10,32 @@
     console.warn("Appearance storage is unavailable.", error);
   }
 
+  function syncBrandMarks(theme) {
+    const dark = theme === "dark";
+    const swap = (val) => {
+      if (!val) return val;
+      return dark
+        ? val.replace(/\/static\/sanka-mark(?!-dark)(-|\.)/g, "/static/sanka-mark-dark$1")
+        : val.replace(/\/static\/sanka-mark-dark(-|\.)/g, "/static/sanka-mark$1");
+    };
+    document.querySelectorAll('img[src*="/static/sanka-mark"]').forEach(img => {
+      const nextSrc = swap(img.getAttribute("src"));
+      if (nextSrc && nextSrc !== img.getAttribute("src")) img.setAttribute("src", nextSrc);
+      const nextSrcset = swap(img.getAttribute("srcset"));
+      if (nextSrcset && nextSrcset !== img.getAttribute("srcset")) img.setAttribute("srcset", nextSrcset);
+    });
+    const fav = document.querySelector('link[rel="icon"][href*="/static/sanka-mark"]');
+    if (fav) {
+      const nextHref = swap(fav.getAttribute("href"));
+      if (nextHref && nextHref !== fav.getAttribute("href")) fav.setAttribute("href", nextHref);
+    }
+  }
+
   function apply() {
-    document.documentElement.dataset.theme = preference === "system"
+    const theme = preference === "system"
       ? (device.matches ? "dark" : "light") : preference;
+    document.documentElement.dataset.theme = theme;
+    syncBrandMarks(theme);
   }
 
   // Crossfades the whole page between themes as one GPU snapshot instead of repainting every element's colors.
@@ -36,6 +59,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    syncBrandMarks(document.documentElement.dataset.theme);
     const selectors = document.querySelectorAll(".appearance");
     selectors.forEach(select => {
       select.value = preference;

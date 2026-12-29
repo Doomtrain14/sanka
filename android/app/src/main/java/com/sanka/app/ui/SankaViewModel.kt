@@ -23,6 +23,8 @@ import com.sanka.app.data.repo.parseServerInstant
 import com.sanka.app.ui.components.JOIN_CODE_MAX_USES
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
+import com.sanka.app.ui.theme.SankaAppIconManager
+import com.sanka.app.ui.theme.SankaAppIconPreset
 import com.sanka.app.ui.theme.TextSizePreference
 import com.sanka.app.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
@@ -52,6 +54,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             currentUser = repo.store.loadUser(),
             themeMode = repo.store.themeMode,
             accentColorHex = repo.store.accentColorHex,
+            appIconPreset = repo.store.appIconPreset,
             textSizePreference = repo.store.textSizePreference,
             liquidGlassEnabled = repo.store.liquidGlassEnabled,
             showSetupWizard = false,
@@ -536,6 +539,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun setAccentColor(hex: String) {
         repo.store.accentColorHex = hex
         _state.update { it.copy(accentColorHex = hex) }
+    }
+
+    fun setAppIconPreset(preset: SankaAppIconPreset) {
+        if (_state.value.appIconPreset == preset) return
+        repo.store.appIconPreset = preset
+        _state.update { it.copy(appIconPreset = preset) }
+        SankaAppIconManager.applyLauncherIcon(app, preset)
     }
 
     fun setTextSizePreference(pref: TextSizePreference) {

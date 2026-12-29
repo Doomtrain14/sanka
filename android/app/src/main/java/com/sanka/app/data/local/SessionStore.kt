@@ -3,6 +3,7 @@ package com.sanka.app.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import com.sanka.app.data.model.UserDto
+import com.sanka.app.ui.theme.SankaAppIconPreset
 import com.sanka.app.ui.theme.TextSizePreference
 import com.sanka.app.ui.theme.ThemeMode
 import kotlinx.serialization.encodeToString
@@ -71,6 +72,10 @@ class SessionStore(context: Context) {
     var accentColorHex: String
         get() = prefs.getString("accent_color_hex", "#448AFF") ?: "#448AFF"
         set(value) = prefs.edit().putString("accent_color_hex", value).apply()
+
+    var appIconPreset: SankaAppIconPreset
+        get() = SankaAppIconPreset.fromId(prefs.getString("app_icon_preset", null))
+        set(value) = prefs.edit().putString("app_icon_preset", value.id).apply()
 
     /** When true, uses frosted iOS-style Liquid Glass floating bar & controls; when false, pure Android Material 3. */
     var liquidGlassEnabled: Boolean

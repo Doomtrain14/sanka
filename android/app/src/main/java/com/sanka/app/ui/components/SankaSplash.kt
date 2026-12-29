@@ -16,7 +16,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -29,6 +32,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.sanka.app.R
+import com.sanka.app.ui.theme.SankaAppIconPreset
 import com.sanka.app.ui.theme.SankaColors
 import kotlin.math.PI
 import kotlin.math.cos
@@ -62,7 +66,10 @@ private fun easeOutBack(x: Float, s: Float = 1.9f): Float {
  * zooms away to the map. Skipped when the system's animations are off.
  */
 @Composable
-fun SankaSplashOverlay() {
+fun SankaSplashOverlay(
+    iconPreset: SankaAppIconPreset = SankaAppIconPreset.CORAL,
+    darkTheme: Boolean = false
+) {
     val context = LocalContext.current
     var visible by remember {
         val animationsOff = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -76,7 +83,9 @@ fun SankaSplashOverlay() {
         visible = false
     }
     val background = MaterialTheme.colorScheme.background
-    val pin = ImageBitmap.imageResource(R.drawable.sanka_logo)
+    val pin = ImageBitmap.imageResource(if (darkTheme) R.drawable.sanka_logo_dark else R.drawable.sanka_logo_white)
+    val startCol = iconPreset.startColor(darkTheme)
+    val endCol = iconPreset.endColor(darkTheme)
     Canvas(
         Modifier
             .fillMaxSize()
@@ -91,30 +100,28 @@ fun SankaSplashOverlay() {
             translate(center.x - 54f * unit, center.y - 54f * unit)
             scale(unit * (1f + 0.25f * out), unit * (1f + 0.25f * out), pivot = Offset.Zero)
         }) {
-            drawLogo(t, 1f - out, pin)
+            drawLogo(t, 1f - out, pin, startCol, endCol)
         }
     }
 }
 
-private fun DrawScope.drawLogo(t: Float, alpha: Float, pin: ImageBitmap) {
+private fun DrawScope.drawLogo(t: Float, alpha: Float, pin: ImageBitmap, startCol: Color, endCol: Color) {
     // Everything below is in launcher-icon units, scaled about the icon's center (54, 54).
     val c = Offset(54f, 54f)
-    val blue = SankaColors.DefaultAccent
-    val red = SankaColors.PhotoPinRed
 
     // Radar rings grow out of the center.
     val rings = window(t, 0f, 480f)
     if (rings > 0f) {
         val k = easeOutBack(rings, 1.4f)
-        drawCircle(blue.copy(alpha = 0.26f * alpha * rings), radius = 22f * k, center = c, style = Stroke(1.2f))
-        drawCircle(red.copy(alpha = 0.22f * alpha * rings), radius = 15.5f * k, center = c, style = Stroke(1.0f))
+        drawCircle(startCol.copy(alpha = 0.28f * alpha * rings), radius = 22f * k, center = c, style = Stroke(1.2f))
+        drawCircle(endCol.copy(alpha = 0.22f * alpha * rings), radius = 15.5f * k, center = c, style = Stroke(1.0f))
     }
 
     // A pulse goes out once the pin has landed.
     val pulse = window(t, 720f, 1300f)
     if (pulse > 0f && pulse < 1f) {
         val e = easeOutCubic(pulse)
-        drawCircle(blue.copy(alpha = 0.45f * (1 - e) * alpha), radius = 22f + 20f * e, center = c, style = Stroke(1.6f * (1 - e) + 0.4f))
+        drawCircle(startCol.copy(alpha = 0.45f * (1 - e) * alpha), radius = 22f + 20f * e, center = c, style = Stroke(1.6f * (1 - e) + 0.4f))
     }
 
     // Friends orbit in along the outer ring.
@@ -122,13 +129,13 @@ private fun DrawScope.drawLogo(t: Float, alpha: Float, pin: ImageBitmap) {
     if (orbit > 0f) {
         val turn = (1 - easeOutCubic(orbit)) * PI.toFloat() * 1.1f
         val fade = window(t, 180f, 420f) * alpha
-        listOf(Triple(-0.250f, 1.7f, blue), Triple(2.698f, 1.3f, Color(0xFFCBD5E1))).forEach { (angle, r, color) ->
+        listOf(Triple(-0.250f, 1.7f, startCol), Triple(2.698f, 1.3f, Color(0xFFCBD5E1))).forEach { (angle, r, color) ->
             val a = angle - turn
             drawCircle(color.copy(alpha = fade), radius = r, center = Offset(54f + 22.1f * cos(a), 54f + 22.1f * sin(a)))
         }
     }
 
-    // The pin drops in, overshoots a touch and settles.
+    // The icon tile drops in, overshoots a touch and settles.
     val drop = window(t, 120f, 700f)
     if (drop > 0f) {
         val settle = easeOutBack(drop, 1.6f)
@@ -139,7 +146,23 @@ private fun DrawScope.drawLogo(t: Float, alpha: Float, pin: ImageBitmap) {
             translate(0f, y)
             scale(s, s, pivot = Offset(54f, 80f))
         }) {
-            drawSankaMark(pin, fade)
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(startCol.copy(alpha = fade), endCol.copy(alpha = fade)),
+                    start = Offset(23f + 62f * 0.2f, 23f),
+                    end = Offset(23f + 62f * 0.8f, 85f)
+                ),
+                topLeft = Offset(23f, 23f),
+                size = Size(62f, 62f),
+                cornerRadius = CornerRadius(14f, 14f)
+            )
+            drawImage(
+                pin,
+                dstOffset = IntOffset(30, 30),
+                dstSize = IntSize(48, 48),
+                alpha = fade,
+                filterQuality = FilterQuality.High
+            )
         }
     }
 }

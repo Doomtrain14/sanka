@@ -4,6 +4,7 @@ import com.sanka.app.BuildConfig
 import com.sanka.app.data.model.*
 import com.sanka.app.data.repo.parseServerInstant
 import java.time.Instant
+import com.sanka.app.ui.theme.SankaAppIconPreset
 import com.sanka.app.ui.theme.TextSizePreference
 import com.sanka.app.ui.theme.ThemeMode
 
@@ -105,6 +106,7 @@ data class SankaUiState(
     val currentUser: UserDto? = null,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val accentColorHex: String = "#448AFF",
+    val appIconPreset: SankaAppIconPreset = SankaAppIconPreset.CORAL,
     val textSizePreference: TextSizePreference = TextSizePreference.SYSTEM,
     val liquidGlassEnabled: Boolean = true,
     val showSetupWizard: Boolean = false,

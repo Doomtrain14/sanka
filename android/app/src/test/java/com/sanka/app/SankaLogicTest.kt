@@ -869,4 +869,21 @@ class SankaLogicTest {
         val memberState = com.sanka.app.ui.SankaUiState(currentUser = member, adminFakeJourney = activeJourney)
         assertFalse(memberState.isFakeJourneyActive)
     }
+
+    @Test
+    fun appIconPresetsDefaultToCoralAndRoundTripCleanly() {
+        val defaultState = com.sanka.app.ui.SankaUiState()
+        assertEquals(com.sanka.app.ui.theme.SankaAppIconPreset.CORAL, defaultState.appIconPreset)
+        assertEquals(com.sanka.app.ui.theme.SankaAppIconPreset.CORAL, com.sanka.app.ui.theme.SankaAppIconPreset.fromId(null))
+        assertEquals(com.sanka.app.ui.theme.SankaAppIconPreset.CORAL, com.sanka.app.ui.theme.SankaAppIconPreset.fromId("unknown"))
+
+        val ids = com.sanka.app.ui.theme.SankaAppIconPreset.entries.map { it.id }.toSet()
+        val aliases = com.sanka.app.ui.theme.SankaAppIconPreset.entries.map { it.aliasSimpleName }.toSet()
+        assertEquals(8, ids.size)
+        assertEquals(8, aliases.size)
+        com.sanka.app.ui.theme.SankaAppIconPreset.entries.forEach { preset ->
+            assertEquals(preset, com.sanka.app.ui.theme.SankaAppIconPreset.fromId(preset.id))
+            assertTrue(preset.aliasSimpleName.startsWith("Launcher"))
+        }
+    }
 }

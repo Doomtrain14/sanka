@@ -42,6 +42,7 @@ final class SankaViewModel: ObservableObject {
     @Published var currentUser: UserDto?
     @Published var themeMode: SankaThemeMode
     @Published var accentColorHex: String
+    @Published var appIconPreset: SankaAppIconPreset
     @Published var textSizePreference: SankaTextSizePreference
     @Published var showSetupWizard: Bool
     @Published var setupWizardInitialStep: Int = 0
@@ -308,6 +309,7 @@ final class SankaViewModel: ObservableObject {
         self.isAuthenticated = savedUser != nil && (hasValidTokens || store.isKeychainTemporarilyUnavailable)
         self.themeMode = store.themeMode
         self.accentColorHex = store.accentColorHex
+        self.appIconPreset = store.appIconPreset
         self.textSizePreference = store.textSizePreference
         // Users land directly on the Map first; Theme & Quick Tour remain available in Settings.
         self.showSetupWizard = false
@@ -629,6 +631,24 @@ final class SankaViewModel: ObservableObject {
         store.accentColorHex = hex
         accentColorHex = hex
         SankaColors.activeAccentHex = hex
+    }
+
+    func setAppIcon(_ preset: SankaAppIconPreset) {
+        let previous = appIconPreset
+        store.appIconPreset = preset
+        appIconPreset = preset
+        guard UIApplication.shared.supportsAlternateIcons else { return }
+        let targetName = preset.iosAlternateIconName
+        guard UIApplication.shared.alternateIconName != targetName else { return }
+        Task { @MainActor in
+            do {
+                try await UIApplication.shared.setAlternateIconName(targetName)
+            } catch {
+                self.store.appIconPreset = previous
+                self.appIconPreset = previous
+                self.errorMessage = "Couldn't change app icon: \(error.localizedDescription)"
+            }
+        }
     }
 
     func setTextSizePreference(_ pref: SankaTextSizePreference) {

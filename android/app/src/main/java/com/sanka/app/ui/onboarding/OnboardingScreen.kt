@@ -163,6 +163,7 @@ fun OnboardingScreen(
                     OnboardingHeroHeader(
                         seconds = animSeconds,
                         darkTheme = darkTheme,
+                        iconPreset = state.appIconPreset,
                         customServerHost = customServerHost,
                         onIconPositioned = { pos, sz ->
                             iconCenter = Offset(
@@ -707,12 +708,11 @@ private fun OnboardingRadarBackdrop(
 private fun OnboardingHeroHeader(
     seconds: Float,
     darkTheme: Boolean,
+    iconPreset: com.sanka.app.ui.theme.SankaAppIconPreset,
     customServerHost: String?,
     onIconPositioned: (Offset, androidx.compose.ui.unit.IntSize) -> Unit
 ) {
-    val pin = ImageBitmap.imageResource(R.drawable.sanka_logo)
-    val cardColor = if (darkTheme) Color(0xFF21252B) else Color.White
-    val borderColor = if (darkTheme) Color.White.copy(alpha = 0.14f) else Color(0xFF0F131A).copy(alpha = 0.10f)
+    val floatY = sin(seconds * 1.8f) * 1.6f
     val isSelfHosted = !customServerHost.isNullOrBlank()
     val modeTint = if (isSelfHosted) SankaColors.GhostViolet else SankaColors.ActivityWalking
 
@@ -723,27 +723,19 @@ private fun OnboardingHeroHeader(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = cardColor,
-            border = BorderStroke(1.dp, borderColor),
-            shadowElevation = if (darkTheme) 0.dp else 6.dp,
+            color = Color.Transparent,
+            shadowElevation = if (darkTheme) 2.dp else 8.dp,
             modifier = Modifier
+                .offset(y = floatY.dp)
                 .size(88.dp)
                 .onGloballyPositioned { onIconPositioned(it.positionInRoot(), it.size) }
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val unit = size.minDimension / 108f
-                val floatY = sin(seconds * 1.8f) * 1.2f
-                val c = Offset(54f, 54f)
-
-                withTransform({
-                    scale(unit, unit, pivot = Offset.Zero)
-                    // Trim adaptive-icon outer margin so the S-Pin fills the squircle cleanly
-                    scale(1.24f, 1.24f, pivot = c)
-                    translate(0f, floatY)
-                }) {
-                    drawSankaMark(pin)
-                }
-            }
+            com.sanka.app.ui.theme.SankaAppIconBadge(
+                preset = iconPreset,
+                darkTheme = darkTheme,
+                size = 88.dp,
+                cornerRadius = 24.dp
+            )
         }
 
         Spacer(Modifier.height(2.dp))

@@ -1546,4 +1546,25 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(dto.avgSpeedKMH, 42.5, accuracy: 0.01)
         XCTAssertEqual(dto.remainingSec, 325)
     }
+
+    func testAppIconPresetDefaultCoralAndAlternateIconRoundTrip() {
+        XCTAssertNil(SankaAppIconPreset.coral.iosAlternateIconName)
+        XCTAssertEqual(SankaAppIconPreset.from(alternateIconName: nil), .coral)
+        XCTAssertEqual(SankaAppIconPreset.from(alternateIconName: "UnknownIcon"), .coral)
+        for preset in SankaAppIconPreset.allCases {
+            XCTAssertEqual(SankaAppIconPreset.from(alternateIconName: preset.iosAlternateIconName), preset)
+        }
+
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "sanka_app_icon_preset")
+        defer {
+            if let saved { defaults.set(saved, forKey: "sanka_app_icon_preset") }
+            else { defaults.removeObject(forKey: "sanka_app_icon_preset") }
+        }
+        defaults.removeObject(forKey: "sanka_app_icon_preset")
+        let store = SessionStore(keychainService: "com.sanka.tests.icon.\(UUID().uuidString)")
+        XCTAssertEqual(store.appIconPreset, .coral)
+        store.appIconPreset = .green
+        XCTAssertEqual(store.appIconPreset, .green)
+    }
 }

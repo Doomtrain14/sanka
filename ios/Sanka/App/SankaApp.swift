@@ -118,7 +118,7 @@ private struct SankaAppRoot: View {
         ZStack {
             SankaRootShell(vm: vm, inbox: vm.inbox)
             if !splashDone {
-                SankaSplashOverlay { splashDone = true }
+                SankaSplashOverlay(iconPreset: vm.appIconPreset) { splashDone = true }
             }
         }
             .font(.sanka(.body))
