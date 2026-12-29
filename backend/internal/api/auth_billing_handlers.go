@@ -178,13 +178,24 @@ func (s *Server) handleGetEntitlements(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	if s.billing == nil {
 		writeJSON(w, http.StatusOK, billing.Entitlements{
-			BillingEnabled:   false,
-			Tier:             billing.TierUnlimited,
-			IsPro:            true,
-			HistoryDays:      30,
-			MaxGroups:        0,
-			MaxBubbles:       0,
-			CircleMaxMembers: 6,
+			BillingEnabled:    false,
+			Tier:              billing.TierUnlimited,
+			TierDisplayName:   "Unlimited",
+			IsPro:             true,
+			IsPlus:            true,
+			IsFamilyPro:       true,
+			HistoryDays:       90,
+			FriendHistoryDays: 90,
+			MaxGroups:         0,
+			MaxBubbles:        0,
+			CircleMaxMembers:  10,
+			CanReplayOwn:      true,
+			CanReplayFriends:  true,
+			ReplayDays:        30,
+			CanBatteryAlerts:  true,
+			CanDrivingReports: true,
+			CanPrioritySOS:    true,
+			CanCustomIcons:    true,
 		})
 		return
 	}
@@ -194,6 +205,57 @@ func (s *Server) handleGetEntitlements(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, ent)
+}
+
+func (s *Server) handleVerifyGooglePurchase(w http.ResponseWriter, r *http.Request) {
+	if s.billing == nil || !s.billing.Enabled() {
+		writeErr(w, http.StatusNotImplemented, billing.ErrBillingDisabled.Error())
+		return
+	}
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		ProductID     string `json:"product_id"`
+		PurchaseToken string `json:"purchase_token"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.PurchaseToken) == "" {
+		writeErr(w, http.StatusBadRequest, "purchase_token is required")
+		return
+	}
+	ent, err := s.billing.VerifyAndRecordGooglePurchase(r.Context(), claims.UserID, body.ProductID, body.PurchaseToken)
+	if err != nil {
+		if errors.Is(err, billing.ErrInvalidReceipt) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to verify Google Play purchase")
+		return
+	}
+	writeJSON(w, http.StatusOK, ent)
+}
+
+func (s *Server) handleGoogleWebhook(w http.ResponseWriter, r *http.Request) {
+	if s.billing == nil || !s.billing.Enabled() {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored"})
+		return
+	}
+	if !s.billing.GoogleRTDNTokenValid(r.URL.Query().Get("token")) {
+		writeErr(w, http.StatusUnauthorized, "invalid webhook token")
+		return
+	}
+	var env billing.GooglePubSubEnvelope
+	if err := decodeJSON(r, &env); err != nil || strings.TrimSpace(env.Message.Data) == "" {
+		writeErr(w, http.StatusBadRequest, "invalid pubsub envelope")
+		return
+	}
+	if err := s.billing.HandleGoogleWebhook(r.Context(), env); err != nil {
+		if errors.Is(err, billing.ErrInvalidReceipt) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to process Google Play notification")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Server) handleVerifyApplePurchase(w http.ResponseWriter, r *http.Request) {
@@ -610,6 +672,11 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, vid)
 		}
 		s.hub.Publish(r.Context(), ids, "member.device", saved)
+	}
+	if s.safety != nil && saved != nil {
+		if alerts := s.safety.EvaluateBattery(r.Context(), claims.UserID, saved.BatteryLevel, saved.IsCharging); len(alerts) > 0 {
+			s.DispatchSafetyAlerts(r.Context(), alerts)
+		}
 	}
 	writeJSON(w, http.StatusOK, saved)
 }

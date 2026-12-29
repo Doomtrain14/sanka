@@ -91,12 +91,24 @@ fun BubblesScreen(
             modifier = Modifier.padding(horizontal = 16.dp)
         )
 
-        SankaPrimaryButton(
-            text = "Create Place Alert",
-            icon = Icons.Rounded.AddLocationAlt,
-            onClick = { vm.startBubbleStudio() },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-        )
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            contentAlignment = Alignment.TopEnd
+        ) {
+            SankaPrimaryButton(
+                text = "Create Place Alert",
+                icon = Icons.Rounded.AddLocationAlt,
+                onClick = { vm.startBubbleStudio() },
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (!state.canCreateMoreBubbles) {
+                SankaPaidBadge(
+                    tier = state.requiredTierForMoreBubbles,
+                    compact = true,
+                    modifier = Modifier.offset(x = (-6).dp, y = (-6).dp)
+                )
+            }
+        }
 
         // Aligned equal-width segmented toggle
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

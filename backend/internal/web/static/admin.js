@@ -1201,11 +1201,14 @@ function renderSystem() {
     $("cfgAllowUsernameChange").checked = ov.allow_username_change !== false;
     $("cfgRegMode").value = ov.registration_mode || "invite_only";
     $("cfgSupportEmail").value = ov.support_email || "";
-    $("cfgFreeHistory").value = lim.free_history_days ?? 3;
-    $("cfgProHistory").value = lim.pro_history_days ?? 30;
-    $("cfgFreeGroups").value = lim.free_max_groups ?? 2;
-    $("cfgFreeBubbles").value = lim.free_max_bubbles ?? 2;
-    $("cfgCircleMembers").value = lim.circle_max_members ?? 6;
+    $("cfgFreeHistory").value = lim.free_history_days ?? 2;
+    $("cfgFreeFriendHistory").value = lim.free_friend_history_days ?? 1;
+    $("cfgPlusHistory").value = lim.plus_history_days ?? 30;
+    $("cfgProHistory").value = lim.pro_history_days ?? 90;
+    $("cfgFreeGroups").value = lim.free_max_groups ?? 1;
+    $("cfgFreeBubbles").value = lim.free_max_bubbles ?? 1;
+    $("cfgPlusBubbles").value = lim.plus_max_bubbles ?? 5;
+    $("cfgCircleMembers").value = lim.circle_max_members ?? 10;
     $("settingsHint").textContent = "Changes apply immediately when saved.";
   }
   if (!state.retentionDirty) $("cfgAuditRetention").value = state.retentionDays;
@@ -1217,6 +1220,7 @@ function renderSystem() {
     ["Server Base URL", origin],
     ["System Status", `${origin}/api/v1/system/status`],
     ["Apple App Store Webhook (v2)", `${origin}/api/v1/billing/apple/webhook`],
+    ["Google Play RTDN Webhook", `${origin}/api/v1/billing/google/webhook`],
     ["WebSocket Stream", `${origin.replace(/^http/, "ws")}/api/v1/ws`],
     ["Privacy Policy", `${origin}/privacy`],
     ["Terms of Service", `${origin}/terms`],
@@ -1234,6 +1238,9 @@ function renderSystem() {
   `).join("");
 }
 
+// DEBUGGING / TESTING ONLY: Web Admin fake location controls are kept for debugging,
+// QA testing, and backward compatibility with earlier debug app builds (<= v0.1.71);
+// fake location UI has been removed from the consumer iOS and Android apps.
 function renderFakeLocation() {
   const fl = state.fakeLocation || { enabled: false, activity_type: "stationary" };
   const badge = $("fakeLocBadge");
@@ -1405,6 +1412,9 @@ function fmtJourneyDist(m) {
   return m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`;
 }
 
+// DEBUGGING / TESTING ONLY: Web Admin fake journey simulator controls are kept for
+// debugging, QA testing, and backward compatibility with earlier debug app builds
+// (<= v0.1.71); fake journey UI has been removed from the consumer iOS and Android apps.
 function renderFakeJourney() {
   const fj = state.fakeJourney || { active: false, status: "none" };
   const badge = $("fjBadge");
@@ -2053,9 +2063,12 @@ $("settingsForm").addEventListener("submit", async (event) => {
       allow_username_change: $("cfgAllowUsernameChange").checked,
       support_email: $("cfgSupportEmail").value.trim(),
       free_history_days: $("cfgFreeHistory").valueAsNumber,
+      free_friend_history_days: $("cfgFreeFriendHistory").valueAsNumber,
+      plus_history_days: $("cfgPlusHistory").valueAsNumber,
       pro_history_days: $("cfgProHistory").valueAsNumber,
       free_max_groups: $("cfgFreeGroups").valueAsNumber,
       free_max_bubbles: $("cfgFreeBubbles").valueAsNumber,
+      plus_max_bubbles: $("cfgPlusBubbles").valueAsNumber,
       circle_max_members: $("cfgCircleMembers").valueAsNumber,
       audit_log_retention_days: $("cfgAuditRetention").valueAsNumber
     });

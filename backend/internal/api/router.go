@@ -23,6 +23,7 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
 	"github.com/Doomtrain14/sanka/backend/internal/realtime"
 	"github.com/Doomtrain14/sanka/backend/internal/routing"
+	"github.com/Doomtrain14/sanka/backend/internal/safety"
 	"github.com/Doomtrain14/sanka/backend/internal/version"
 	"github.com/Doomtrain14/sanka/backend/internal/web"
 	"github.com/go-chi/chi/v5"
@@ -61,6 +62,7 @@ type Server struct {
 	routing   *routing.Service
 	places    *places.Service
 	billing   *billing.Service
+	safety    *safety.Service
 	rdb       *redis.Client
 	opts      ServerOptions
 }
@@ -86,6 +88,11 @@ func (s *Server) SetPlaces(p *places.Service) {
 // SetBilling attaches optional Sanka Cloud subscription & tier enforcement.
 func (s *Server) SetBilling(b *billing.Service) {
 	s.billing = b
+}
+
+// SetSafety attaches safety alerts (Low-Battery, Inactivity, High-Speed, SOS, Driving Reports).
+func (s *Server) SetSafety(sf *safety.Service) {
+	s.safety = sf
 }
 
 // SetRedis attaches Redis for distributed auth rate limiting.
@@ -185,6 +192,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/invites/{token}/preview", s.handlePreviewInvite)
 		r.Get("/users/{userId}/avatar", s.handleGetUserAvatar)
 		r.Post("/billing/apple/webhook", s.handleAppleWebhook)
+		r.Post("/billing/google/webhook", s.handleGoogleWebhook)
 
 		// Authenticated endpoints
 		r.Group(func(r chi.Router) {
@@ -193,7 +201,11 @@ func (s *Server) Router() http.Handler {
 			r.Get("/me", s.handleGetMe)
 			r.Delete("/me", s.handleDeleteMe)
 			r.Get("/me/entitlements", s.handleGetEntitlements)
+			r.Get("/me/safety-alerts", s.handleGetSafetyAlertPrefs)
+			r.Put("/me/safety-alerts", s.handleUpdateSafetyAlertPrefs)
+			r.Post("/sos", s.handleTriggerSOS)
 			r.Post("/billing/apple/verify", s.handleVerifyApplePurchase)
+			r.Post("/billing/google/verify", s.handleVerifyGooglePurchase)
 			r.Put("/billing/circle-pass/group", s.handleSetCircleGroup)
 			r.Patch("/me/profile", s.handleUpdateProfile)
 			r.Patch("/me/username", s.handleChangeUsernameOnce)
@@ -227,6 +239,7 @@ func (s *Server) Router() http.Handler {
 			// A month of paths is a large JSON document; it shrinks several times over gzipped.
 			r.With(middleware.Compress(5, "application/json")).Get("/groups/{groupId}/members/{userId}/history", s.handleMemberHistory)
 			r.Get("/groups/{groupId}/members/{userId}/encounters", s.handleMemberEncounters)
+			r.Get("/groups/{groupId}/members/{userId}/driving-summary", s.handleMemberDrivingSummary)
 			r.Post("/places/lookup", s.handleLookupPlaces)
 			r.Get("/places/search", s.handleSearchPlaces)
 			r.Get("/routes/eta", s.handleRouteETA)
@@ -281,6 +294,9 @@ func (s *Server) Router() http.Handler {
 				r.Post("/users/{userId}/password", s.handleAdminResetUserPassword)
 				r.Post("/users/{userId}/subscription", s.handleAdminSetUserSubscription)
 				r.Delete("/users/{userId}", s.handleAdminDeleteUser)
+				// DEBUGGING / TESTING ONLY: Fake location and fake journey endpoints are kept
+				// server-side for debugging, QA testing, Web Admin, and backward compatibility
+				// with earlier debug app builds (<= v0.1.71). Removed from consumer mobile apps.
 				r.Get("/my-location", s.handleAdminGetMyLocation)
 				r.Put("/my-location", s.handleAdminSetMyLocation)
 				r.Delete("/my-location", s.handleAdminDeleteMyLocation)
@@ -309,9 +325,12 @@ type runtimeServerConfig struct {
 	AuditLogRetentionDays int    `json:"audit_log_retention_days"`
 	SupportEmail          string `json:"support_email"`
 	FreeHistoryDays       int    `json:"free_history_days"`
+	FreeFriendHistoryDays int    `json:"free_friend_history_days"`
+	PlusHistoryDays       int    `json:"plus_history_days"`
 	ProHistoryDays        int    `json:"pro_history_days"`
 	FreeMaxGroups         int    `json:"free_max_groups"`
 	FreeMaxBubbles        int    `json:"free_max_bubbles"`
+	PlusMaxBubbles        int    `json:"plus_max_bubbles"`
 	CircleMaxMembers      int    `json:"circle_max_members"`
 }
 
@@ -325,18 +344,24 @@ func (s *Server) loadRuntimeConfig(r *http.Request) runtimeServerConfig {
 		AllowUsernameChange:   true,
 		AuditLogRetentionDays: 30,
 		SupportEmail:          s.opts.SupportEmail,
-		FreeHistoryDays:       3,
-		ProHistoryDays:        30,
-		FreeMaxGroups:         2,
-		FreeMaxBubbles:        2,
-		CircleMaxMembers:      6,
+		FreeHistoryDays:       2,
+		FreeFriendHistoryDays: 1,
+		PlusHistoryDays:       30,
+		ProHistoryDays:        90,
+		FreeMaxGroups:         1,
+		FreeMaxBubbles:        1,
+		PlusMaxBubbles:        5,
+		CircleMaxMembers:      10,
 	}
 	if s.billing != nil {
 		b := s.billing.Settings()
 		cfg.FreeHistoryDays = b.FreeHistoryDays
+		cfg.FreeFriendHistoryDays = b.FreeFriendHistoryDays
+		cfg.PlusHistoryDays = b.PlusHistoryDays
 		cfg.ProHistoryDays = b.ProHistoryDays
 		cfg.FreeMaxGroups = b.FreeMaxGroups
 		cfg.FreeMaxBubbles = b.FreeMaxBubbles
+		cfg.PlusMaxBubbles = b.PlusMaxBubbles
 		cfg.CircleMaxMembers = b.CircleMaxMembers
 	}
 	saved, err := s.auth.GetAllServerSettings(r.Context())
@@ -368,6 +393,16 @@ func (s *Server) loadRuntimeConfig(r *http.Request) runtimeServerConfig {
 			cfg.FreeHistoryDays = n
 		}
 	}
+	if v, ok := saved["free_friend_history_days"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
+			cfg.FreeFriendHistoryDays = n
+		}
+	}
+	if v, ok := saved["plus_history_days"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
+			cfg.PlusHistoryDays = n
+		}
+	}
 	if v, ok := saved["pro_history_days"]; ok {
 		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
 			cfg.ProHistoryDays = n
@@ -381,6 +416,11 @@ func (s *Server) loadRuntimeConfig(r *http.Request) runtimeServerConfig {
 	if v, ok := saved["free_max_bubbles"]; ok {
 		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
 			cfg.FreeMaxBubbles = n
+		}
+	}
+	if v, ok := saved["plus_max_bubbles"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
+			cfg.PlusMaxBubbles = n
 		}
 	}
 	if v, ok := saved["circle_max_members"]; ok {

@@ -28,29 +28,173 @@ struct SystemStatusResponse: Codable {
 struct EntitlementsDto: Codable {
     let billingEnabled: Bool
     let tier: String
+    let tierDisplayName: String?
     let isPro: Bool
+    let isPlus: Bool?
+    let isFamilyPro: Bool?
     let productId: String?
     let status: String?
     let autoRenew: Bool?
     let expiresAt: String?
     let circleGroupId: String?
     let historyDays: Int
+    let friendHistoryDays: Int?
     let maxGroups: Int
     let maxBubbles: Int
     let circleMaxMembers: Int
+    let canReplayOwn: Bool?
+    let canReplayFriends: Bool?
+    let replayDays: Int?
+    let canBatteryAlerts: Bool?
+    let canDrivingReports: Bool?
+    let canPrioritySOS: Bool?
+    let canCustomIcons: Bool?
 
     enum CodingKeys: String, CodingKey {
         case tier, status
         case billingEnabled = "billing_enabled"
+        case tierDisplayName = "tier_display_name"
         case isPro = "is_pro"
+        case isPlus = "is_plus"
+        case isFamilyPro = "is_family_pro"
         case productId = "product_id"
         case autoRenew = "auto_renew"
         case expiresAt = "expires_at"
         case circleGroupId = "circle_group_id"
         case historyDays = "history_days"
+        case friendHistoryDays = "friend_history_days"
         case maxGroups = "max_groups"
         case maxBubbles = "max_bubbles"
         case circleMaxMembers = "circle_max_members"
+        case canReplayOwn = "can_replay_own"
+        case canReplayFriends = "can_replay_friends"
+        case replayDays = "replay_days"
+        case canBatteryAlerts = "can_battery_alerts"
+        case canDrivingReports = "can_driving_reports"
+        case canPrioritySOS = "can_priority_sos"
+        case canCustomIcons = "can_custom_icons"
+    }
+
+    var resolvedDisplayName: String {
+        if let n = tierDisplayName, !n.isEmpty { return n }
+        switch tier {
+        case "pro_circle": return "Sanka Pro"
+        case "circle_member": return "Sanka Pro (Family)"
+        case "pro_individual": return "Sanka Plus"
+        case "unlimited": return "Unlimited"
+        default: return "Free"
+        }
+    }
+
+    var hasPlusOrHigher: Bool { !billingEnabled || (isPlus ?? isPro) }
+    var hasFamilyPro: Bool { !billingEnabled || (isFamilyPro ?? (tier == "pro_circle" || tier == "circle_member" || tier == "unlimited")) }
+    var effectiveFriendHistoryDays: Int { friendHistoryDays ?? (hasPlusOrHigher ? historyDays : 1) }
+    var effectiveReplayDays: Int { replayDays ?? (hasPlusOrHigher ? 30 : historyDays) }
+    var effectiveCanReplayFriends: Bool { !billingEnabled || (canReplayFriends ?? hasPlusOrHigher) }
+    var effectiveCanBatteryAlerts: Bool { !billingEnabled || (canBatteryAlerts ?? hasPlusOrHigher) }
+    var effectiveCanDrivingReports: Bool { !billingEnabled || (canDrivingReports ?? hasFamilyPro) }
+    var effectiveCanPrioritySOS: Bool { !billingEnabled || (canPrioritySOS ?? hasPlusOrHigher) }
+    var effectiveCanCustomIcons: Bool { !billingEnabled || (canCustomIcons ?? hasPlusOrHigher) }
+}
+
+struct SafetyAlertPrefsDto: Codable, Equatable {
+    var lowBatteryEnabled: Bool
+    var lowBatteryThreshold: Int
+    var inactivityEnabled: Bool
+    var inactivityHours: Int
+    var highSpeedEnabled: Bool
+    var highSpeedKMH: Int
+
+    enum CodingKeys: String, CodingKey {
+        case lowBatteryEnabled = "low_battery_enabled"
+        case lowBatteryThreshold = "low_battery_threshold"
+        case inactivityEnabled = "inactivity_enabled"
+        case inactivityHours = "inactivity_hours"
+        case highSpeedEnabled = "high_speed_enabled"
+        case highSpeedKMH = "high_speed_kmh"
+    }
+
+    static let defaults = SafetyAlertPrefsDto(
+        lowBatteryEnabled: true,
+        lowBatteryThreshold: 15,
+        inactivityEnabled: true,
+        inactivityHours: 12,
+        highSpeedEnabled: true,
+        highSpeedKMH: 120
+    )
+}
+
+struct SOSEventDto: Codable, Equatable {
+    let id: String
+    let userId: String
+    let groupId: String?
+    let latitude: Double?
+    let longitude: Double?
+    let message: String?
+    let priority: Bool
+    let notifiedCount: Int
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, latitude, longitude, message, priority
+        case userId = "user_id"
+        case groupId = "group_id"
+        case notifiedCount = "notified_count"
+        case createdAt = "created_at"
+    }
+}
+
+struct DrivingTripSummaryDto: Codable, Identifiable, Equatable {
+    var id: String { "\(startedAt)-\(endedAt)" }
+    let startedAt: String
+    let endedAt: String
+    let durationSec: Int64
+    let distanceM: Double
+    let avgSpeedKMH: Double
+    let topSpeedKMH: Double
+    let highSpeedHit: Bool
+    let hardBrakes: Int
+    let hardAccels: Int
+
+    enum CodingKeys: String, CodingKey {
+        case startedAt = "started_at"
+        case endedAt = "ended_at"
+        case durationSec = "duration_sec"
+        case distanceM = "distance_m"
+        case avgSpeedKMH = "avg_speed_kmh"
+        case topSpeedKMH = "top_speed_kmh"
+        case highSpeedHit = "high_speed_hit"
+        case hardBrakes = "hard_brakes"
+        case hardAccels = "hard_accels"
+    }
+}
+
+struct DrivingSummaryDto: Codable, Equatable {
+    let days: Int
+    let speedLimitKMH: Int
+    let tripCount: Int
+    let totalDistanceM: Double
+    let totalDurationSec: Int64
+    let avgSpeedKMH: Double
+    let topSpeedKMH: Double
+    let highSpeedEvents: Int
+    let hardBrakeEvents: Int
+    let hardAccelEvents: Int
+    let score: Int
+    let recentTrips: [DrivingTripSummaryDto]
+
+    enum CodingKeys: String, CodingKey {
+        case days, score
+        case speedLimitKMH = "speed_limit_kmh"
+        case tripCount = "trip_count"
+        case totalDistanceM = "total_distance_m"
+        case totalDurationSec = "total_duration_sec"
+        case avgSpeedKMH = "avg_speed_kmh"
+        case topSpeedKMH = "top_speed_kmh"
+        case highSpeedEvents = "high_speed_events"
+        case hardBrakeEvents = "hard_brake_events"
+        case hardAccelEvents = "hard_accel_events"
+        case recentTrips = "recent_trips"
     }
 }
 
@@ -809,130 +953,6 @@ struct APIErrorPayload: Codable {
 
 struct ClearInvitesResponse: Codable {
     let deleted: Int
-}
-
-struct AdminFakeLocationDto: Codable, Equatable {
-    let enabled: Bool
-    let latitude: Double
-    let longitude: Double
-    let accuracyM: Double
-    let altitudeM: Double
-    let activityType: String
-    let label: String?
-    let startedAt: String?
-    let expiresAt: String?
-    let updatedAt: String?
-
-    enum CodingKeys: String, CodingKey {
-        case enabled, latitude, longitude, label
-        case accuracyM = "accuracy_m"
-        case altitudeM = "altitude_m"
-        case activityType = "activity_type"
-        case startedAt = "started_at"
-        case expiresAt = "expires_at"
-        case updatedAt = "updated_at"
-    }
-
-    var isActiveNow: Bool {
-        guard enabled else { return false }
-        if let raw = expiresAt, let exp = SankaFormatting.parseISO(raw) {
-            return exp > Date()
-        }
-        return true
-    }
-
-    var hasSavedCoordinates: Bool {
-        latitude != 0 || longitude != 0
-    }
-}
-
-struct JourneyRoutePointDto: Codable, Equatable {
-    let latitude: Double
-    let longitude: Double
-}
-
-struct FakeJourneyPreviewDto: Codable, Equatable {
-    let distanceM: Double
-    let durationSec: Int
-    let avgSpeedKMH: Double
-    let activityType: String
-    let routeSource: String
-    let points: [JourneyRoutePointDto]
-
-    enum CodingKeys: String, CodingKey {
-        case points
-        case distanceM = "distance_m"
-        case durationSec = "duration_sec"
-        case avgSpeedKMH = "avg_speed_kmh"
-        case activityType = "activity_type"
-        case routeSource = "route_source"
-    }
-}
-
-struct AdminFakeJourneyDto: Codable, Equatable {
-    let active: Bool
-    let status: String
-    let fromLatitude: Double
-    let fromLongitude: Double
-    let fromLabel: String?
-    let toLatitude: Double
-    let toLongitude: Double
-    let toLabel: String?
-    let activityType: String
-    let avgSpeedKMH: Double
-    let distanceM: Double
-    let durationSec: Int
-    let holdAtDestination: Bool
-    let startedAt: String?
-    let etaAt: String?
-    let completedAt: String?
-    let progress: Double
-    let remainingSec: Int
-    let currentLatitude: Double?
-    let currentLongitude: Double?
-    let currentSpeedMPS: Double?
-    let currentHeadingDeg: Double?
-    let routePreview: [JourneyRoutePointDto]?
-
-    enum CodingKeys: String, CodingKey {
-        case active, status, progress
-        case fromLatitude = "from_latitude"
-        case fromLongitude = "from_longitude"
-        case fromLabel = "from_label"
-        case toLatitude = "to_latitude"
-        case toLongitude = "to_longitude"
-        case toLabel = "to_label"
-        case activityType = "activity_type"
-        case avgSpeedKMH = "avg_speed_kmh"
-        case distanceM = "distance_m"
-        case durationSec = "duration_sec"
-        case holdAtDestination = "hold_at_destination"
-        case startedAt = "started_at"
-        case etaAt = "eta_at"
-        case completedAt = "completed_at"
-        case remainingSec = "remaining_sec"
-        case currentLatitude = "current_latitude"
-        case currentLongitude = "current_longitude"
-        case currentSpeedMPS = "current_speed_mps"
-        case currentHeadingDeg = "current_heading_deg"
-        case routePreview = "route_preview"
-    }
-
-    var isActiveNow: Bool {
-        active && status == "active"
-    }
-}
-
-struct PlaceSearchResultDto: Codable, Identifiable, Equatable {
-    var id: String { "\(name)|\(latitude)|\(longitude)" }
-    let name: String
-    let subtitle: String?
-    let latitude: Double
-    let longitude: Double
-}
-
-struct PlaceSearchResponse: Codable {
-    let results: [PlaceSearchResultDto]
 }
 
 // MARK: - Notification inbox

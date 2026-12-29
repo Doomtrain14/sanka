@@ -5,7 +5,8 @@ import UIKit
 
 extension SankaViewModel {
     func checkServer(_ rawURL: String) async {
-        let norm = SankaAPIClient.normalizeServerURL(rawURL)
+        let effectiveRaw = SankaFeatureFlags.allowSelfHostedServer ? rawURL : Self.defaultCloudURL
+        let norm = SankaAPIClient.normalizeServerURL(effectiveRaw)
         guard !norm.isEmpty else {
             errorMessage = "Please enter your Sanka server URL"
             return
@@ -386,9 +387,64 @@ extension SankaViewModel {
         do {
             let ent: EntitlementsDto = try await api.request("PUT", path: "/api/v1/billing/circle-pass/group", body: Req(group_id: groupId))
             entitlements = ent
-            bannerMessage = "Family Plan applied to group!"
+            bannerMessage = "Sanka Pro applied to group!"
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    func loadSafetyAlertPrefs() async {
+        if let prefs: SafetyAlertPrefsDto = try? await api.request("GET", path: "/api/v1/me/safety-alerts") {
+            safetyAlertPrefs = prefs
+        }
+    }
+
+    func updateSafetyAlertPrefs(_ prefs: SafetyAlertPrefsDto) async {
+        let prev = safetyAlertPrefs
+        safetyAlertPrefs = prefs
+        do {
+            let saved: SafetyAlertPrefsDto = try await api.request("PUT", path: "/api/v1/me/safety-alerts", body: prefs)
+            safetyAlertPrefs = saved
+        } catch SankaAPIError.upgradeRequired(let msg) {
+            safetyAlertPrefs = prev
+            let tier: SankaPaidTier = msg.localizedCaseInsensitiveContains("Sanka Pro") ? .pro : .plus
+            presentPaywall(for: msg, preferred: tier)
+        } catch {
+            safetyAlertPrefs = prev
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func triggerSOS(groupId: String? = nil, message: String = "") async -> Bool {
+        guard !sendingSOS else { return false }
+        sendingSOS = true
+        defer { sendingSOS = false }
+        struct Req: Encodable {
+            let group_id: String
+            let latitude: Double?
+            let longitude: Double?
+            let message: String
+        }
+        let loc = effectiveOwnLocation ?? ownLocation
+        do {
+            let ev: SOSEventDto = try await api.request(
+                "POST",
+                path: "/api/v1/sos",
+                body: Req(
+                    group_id: groupId ?? "",
+                    latitude: loc?.latitude,
+                    longitude: loc?.longitude,
+                    message: message.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            )
+            let kind = ev.priority ? "Priority SOS" : "SOS"
+            bannerMessage = ev.notifiedCount > 0
+                ? "\(kind) sent to \(ev.notifiedCount) member\(ev.notifiedCount == 1 ? "" : "s")"
+                : "\(kind) recorded (no other group members to notify)"
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -417,16 +473,14 @@ extension SankaViewModel {
         inbox.reset()
         activeChatThreadId = nil
         showAdminConsole = false
-        adminFakeLocation = nil
-        fakeLocationDraft = FakeLocationDraft()
-        adminFakeJourney = nil
-        fakeJourneyDraft = FakeJourneyDraft()
         store.clearSession()
         serverChecked = false
         isAuthenticated = false
         currentUser = nil
         entitlements = nil
         showPaywall = false
+        paywallFeaturePrompt = nil
+        safetyAlertPrefs = .defaults
         groups = []
         liveMembers = []
         bubbles = []
@@ -439,6 +493,7 @@ extension SankaViewModel {
         UIApplication.shared.registerForRemoteNotifications()
         async let meTask: Void = refreshMe()
         async let entTask: Void = loadEntitlements()
+        async let safetyTask: Void = loadSafetyAlertPrefs()
         async let grpTask: Void = loadGroups()
         async let invTask: Void = loadIncomingGroupInvites()
         async let bubTask: Void = loadBubbles()
@@ -446,7 +501,7 @@ extension SankaViewModel {
         async let devTask: Void = pushDeviceStatus()
         inbox.catchUp(postAlerts: false)
         locationTracker.requestOneShotFix()
-        _ = await (meTask, entTask, grpTask, invTask, bubTask, evTask, devTask)
+        _ = await (meTask, entTask, safetyTask, grpTask, invTask, bubTask, evTask, devTask)
         if let token = pendingAPNsToken {
             uploadAPNsToken(token)
         }

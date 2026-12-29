@@ -20,38 +20,8 @@ struct MapHubView: View {
     /// Screen frames of the floating buttons, so off-screen indicators stay clear of them.
     @State private var railFrame: CGRect?
     @State private var locateFrame: CGRect?
-    @State private var adminLongPress: MapPressAnchor?
-
-    private struct MapPressAnchor: Equatable {
-        let latitude: Double
-        let longitude: Double
-        /// Press coordinates in the full-screen MapLibre view space.
-        let mapPoint: CGPoint
-    }
-
-    /// Computes a popup card center anchored near `anchor`, preferring above the finger and flipping
-    /// below when near the top edge, clamped cleanly inside `containerSize`.
-    static func clampedPopupCenter(
-        anchor: CGPoint,
-        containerSize: CGSize,
-        menuSize: CGSize,
-        topClearance: CGFloat = 68,
-        bottomClearance: CGFloat = 110
-    ) -> CGPoint {
-        let margin: CGFloat = 14
-        let halfW = menuSize.width / 2
-        let halfH = menuSize.height / 2
-        let gap: CGFloat = 22
-        let minX = min(containerSize.width / 2, halfW + margin)
-        let maxX = max(containerSize.width / 2, containerSize.width - halfW - margin)
-        let x = min(max(anchor.x, minX), maxX)
-        let minY = topClearance + halfH
-        let maxY = max(minY, containerSize.height - bottomClearance - halfH)
-        let preferredAbove = anchor.y - halfH - gap
-        let preferredBelow = anchor.y + halfH + gap
-        let y = preferredAbove >= minY ? min(preferredAbove, maxY) : min(max(preferredBelow, minY), maxY)
-        return CGPoint(x: x, y: y)
-    }
+    @State private var showSOSSheet = false
+    @State private var sosNote = ""
 
     private enum SheetDetent { case peek, mid, full }
 
@@ -80,19 +50,11 @@ struct MapHubView: View {
 
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
-                if isTablet {
-                    tabletLayout(geo)
-                } else {
-                    phoneLayout(geo)
-                }
-                if let press = adminLongPress {
-                    adminMapPressPopup(press, geo: geo)
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                        .zIndex(50)
-                }
+            if isTablet {
+                tabletLayout(geo)
+            } else {
+                phoneLayout(geo)
             }
-            .animation(.spring(response: 0.24, dampingFraction: 0.86), value: adminLongPress)
         }
         .onChange(of: vm.historyMember?.userId) { _, newValue in
             let target: SheetDetent = newValue != nil ? .mid : .peek
@@ -152,108 +114,92 @@ struct MapHubView: View {
         }
         .onDisappear {
             vm.mapImmersive = false
-            adminLongPress = nil
+        }
+        .sheet(isPresented: $showSOSSheet) {
+            sosConfirmationSheet
+                .presentationDetents([.medium])
         }
     }
 
-    @ViewBuilder
-    private func adminMapPressPopup(_ press: MapPressAnchor, geo: GeometryProxy) -> some View {
-        let safe = geo.safeAreaInsets
-        let anchor = CGPoint(
-            x: press.mapPoint.x - safe.leading,
-            y: press.mapPoint.y - safe.top
-        )
-        let menuSize = CGSize(width: 242, height: 108)
-        let center = Self.clampedPopupCenter(
-            anchor: anchor,
-            containerSize: geo.size,
-            menuSize: menuSize,
-            topClearance: 68,
-            bottomClearance: isTablet ? 24 : 112
-        )
-        ZStack(alignment: .topLeading) {
-            Color.black.opacity(0.08)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { adminLongPress = nil }
-
-            // Glowing pin beacon exactly under the user's press point
-            ZStack {
-                Circle()
-                    .fill(SankaColors.brandPrimary.opacity(0.24))
-                    .frame(width: 34, height: 34)
-                Circle()
-                    .fill(SankaColors.brandPrimary)
-                    .frame(width: 14, height: 14)
-                    .overlay(Circle().stroke(.white, lineWidth: 2.5))
-                    .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
-            }
-            .position(anchor)
-            .allowsHitTesting(false)
-
-            // Floating Liquid Glass action menu anchored at the press spot
-            VStack(spacing: 0) {
-                Button {
-                    SankaHaptics.tap()
-                    let lat = press.latitude
-                    let lng = press.longitude
-                    adminLongPress = nil
-                    vm.startBubbleStudio(
-                        lat: lat,
-                        lng: lng,
-                        scope: vm.selectedGroupId != nil ? "group" : "personal",
-                        groupId: vm.selectedGroupId
-                    )
-                } label: {
-                    HStack(spacing: 11) {
-                        Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(SankaColors.brandPrimary)
-                            .frame(width: 24)
-                        Text("Create Place Alert Here")
-                            .font(.sanka(.subheadline, weight: .semibold))
-                            .foregroundStyle(SankaColors.ink)
-                        Spacer(minLength: 0)
+    private var sosConfirmationSheet: some View {
+        let activeGroupName = vm.groups.first(where: { $0.id == vm.selectedGroupId })?.name
+        return NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    Image(systemName: "sos.circle.fill")
+                        .font(.largeTitle)
+                        .foregroundStyle(Color(hex: "#EA4335"))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(vm.canUsePrioritySOS ? "Send Priority SOS" : "Send SOS Alert")
+                                .font(.sanka(.headline, weight: .bold))
+                            if vm.canUsePrioritySOS {
+                                SankaPaidBadge(tier: .plus, compact: true)
+                            }
+                        }
+                        Text(activeGroupName != nil
+                             ? "Alerts everyone in \(activeGroupName!) with your current location."
+                             : "Alerts everyone in your private groups with your current location.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: 48)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
 
-                Divider().padding(.leading, 46)
+                TextField("Optional note (e.g. Flat tire on EDSA)", text: $sosNote)
+                    .padding(12)
+                    .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                Button {
-                    SankaHaptics.tap()
-                    let lat = press.latitude
-                    let lng = press.longitude
-                    adminLongPress = nil
-                    vm.startFakeLocationPicker(lat: lat, lng: lng)
-                } label: {
-                    HStack(spacing: 11) {
-                        Image(systemName: "mappin.and.ellipse")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(SankaColors.brandPrimary)
-                            .frame(width: 24)
-                        Text("Set Fake Location Here")
-                            .font(.sanka(.subheadline, weight: .semibold))
-                            .foregroundStyle(SankaColors.ink)
-                        Spacer(minLength: 0)
+                if !vm.canUsePrioritySOS && vm.isBillingEnforced {
+                    Button {
+                        showSOSSheet = false
+                        vm.presentPaywall(
+                            for: "Basic SOS is always free. Upgrade to Sanka Plus or Pro for Priority SOS alerts and live safety alerts.",
+                            preferred: .plus
+                        )
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "bell.badge.fill")
+                                .foregroundStyle(SankaPaidTier.plus.tint)
+                            Text("Upgrade for Priority SOS & Low-Battery Alerts")
+                                .font(.sanka(.caption, weight: .semibold))
+                                .foregroundStyle(SankaColors.ink)
+                            Spacer()
+                            SankaPaidBadge(tier: .plus, compact: true)
+                        }
+                        .padding(10)
+                        .background(SankaPaidTier.plus.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: 48)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+
+                Spacer()
+
+                HStack(spacing: 10) {
+                    Button("Cancel") {
+                        showSOSSheet = false
+                    }
+                    .buttonStyle(SankaSecondaryButtonStyle())
+
+                    Button {
+                        SankaHaptics.medium()
+                        let note = sosNote
+                        Task {
+                            let ok = await vm.triggerSOS(groupId: vm.selectedGroupId, message: note)
+                            if ok {
+                                sosNote = ""
+                                showSOSSheet = false
+                            }
+                        }
+                    } label: {
+                        Label(vm.sendingSOS ? "Sending SOS…" : "Send SOS Now", systemImage: "exclamationmark.triangle.fill")
+                    }
+                    .buttonStyle(SankaPrimaryButtonStyle(tint: Color(hex: "#EA4335")))
+                    .disabled(vm.sendingSOS)
+                }
             }
-            .frame(width: menuSize.width)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.14), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.20), radius: 16, y: 8)
-            .position(center)
+            .padding(18)
+            .navigationTitle("Emergency SOS")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 
@@ -604,19 +550,15 @@ struct MapHubView: View {
                     focus(member)
                 }
             },
-            onMapLongPressAt: { lat, lng, screenPt in
+            onMapLongPressAt: { lat, lng, _ in
                 guard vm.historyMember == nil else { return }
                 SankaHaptics.medium()
-                if vm.currentUser?.role == "admin" {
-                    adminLongPress = MapPressAnchor(latitude: lat, longitude: lng, mapPoint: screenPt)
-                } else {
-                    vm.startBubbleStudio(
-                        lat: lat,
-                        lng: lng,
-                        scope: vm.selectedGroupId != nil ? "group" : "personal",
-                        groupId: vm.selectedGroupId
-                    )
-                }
+                vm.startBubbleStudio(
+                    lat: lat,
+                    lng: lng,
+                    scope: vm.selectedGroupId != nil ? "group" : "personal",
+                    groupId: vm.selectedGroupId
+                )
             },
             showBubbleRadius: vm.showBubbleRadius,
             // Routes show only for a picked journey; a member's page alone keeps the map clear.
@@ -890,9 +832,32 @@ struct MapHubView: View {
                     .transition(.scale.combined(with: .opacity))
                 }
                 Divider().frame(width: 26)
-                railButton(systemName: "mappin.and.ellipse", active: false) {
-                    vm.startBubbleStudio(lat: mapCenter.0, lng: mapCenter.1)
+                ZStack(alignment: .topTrailing) {
+                    railButton(systemName: "mappin.and.ellipse", active: false) {
+                        vm.startBubbleStudio(lat: mapCenter.0, lng: mapCenter.1)
+                    }
+                    if !vm.canCreateMoreBubbles {
+                        Image(systemName: "sparkles")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 16, height: 16)
+                            .background(vm.requiredTierForMoreBubbles.tint, in: Circle())
+                            .offset(x: -2, y: 2)
+                            .allowsHitTesting(false)
+                    }
                 }
+                Divider().frame(width: 26)
+                Button {
+                    SankaHaptics.medium()
+                    showSOSSheet = true
+                } label: {
+                    Image(systemName: "sos")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Color(hex: "#EA4335"))
+                        .frame(width: 44, height: 42)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Send emergency SOS alert")
             }
         }
         .sankaGlass(RoundedRectangle(cornerRadius: 18, style: .continuous))

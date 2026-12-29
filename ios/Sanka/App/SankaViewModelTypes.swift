@@ -68,30 +68,6 @@ struct BubbleDraft: Equatable {
     var canChangeSharing: Bool = true
 }
 
-struct FakeLocationDraft: Equatable {
-    var active: Bool = false
-    var latitude: Double = 14.5995
-    var longitude: Double = 120.9842
-    var activityType: String = "stationary"
-    var label: String = ""
-    /// 0 = active until turned off manually.
-    var durationMinutes: Int = 0
-}
-
-struct FakeJourneyDraft: Equatable {
-    var active: Bool = false
-    var fromLatitude: Double = 14.5995
-    var fromLongitude: Double = 120.9842
-    var fromLabel: String = ""
-    var toLatitude: Double = 14.5547
-    var toLongitude: Double = 121.0244
-    var toLabel: String = ""
-    var toPicked: Bool = false
-    var activityType: String = "driving"
-    var avgSpeedKMH: Double = 40.0
-    var holdAtDestination: Bool = true
-}
-
 /// Keeps the app awake until a short piece of work (a location wake or upload) finishes in the
 /// background. Thread-safe so UIKit's expiration callback can run from any queue without trapping.
 final class BackgroundWork: @unchecked Sendable {

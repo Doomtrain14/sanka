@@ -4,6 +4,8 @@ import com.sanka.app.BuildConfig
 import com.sanka.app.data.model.*
 import com.sanka.app.data.repo.parseServerInstant
 import java.time.Instant
+import com.sanka.app.ui.components.SankaPaidTier
+import com.sanka.app.ui.components.isFreeIcon
 import com.sanka.app.ui.theme.SankaAppIconPreset
 import com.sanka.app.ui.theme.TextSizePreference
 import com.sanka.app.ui.theme.ThemeMode
@@ -67,30 +69,6 @@ data class BubbleDraft(
     val canChangeSharing: Boolean = true
 )
 
-data class FakeLocationDraft(
-    val active: Boolean = false,
-    val latitude: Double = 14.5995,
-    val longitude: Double = 120.9842,
-    val activityType: String = "stationary",
-    val label: String = "",
-    /** 0 = active until turned off manually. */
-    val durationMinutes: Int = 0
-)
-
-data class FakeJourneyDraft(
-    val active: Boolean = false,
-    val fromLatitude: Double = 14.5995,
-    val fromLongitude: Double = 120.9842,
-    val fromLabel: String = "",
-    val toLatitude: Double = 14.5547,
-    val toLongitude: Double = 121.0244,
-    val toLabel: String = "",
-    val toPicked: Boolean = false,
-    val activityType: String = "driving",
-    val avgSpeedKmh: Double = 40.0,
-    val holdAtDestination: Boolean = true
-)
-
 data class SankaUiState(
     val serverUrl: String = "",
     val serverChecked: Boolean = false,
@@ -99,6 +77,12 @@ data class SankaUiState(
     val registrationMode: String = "invite_only",
     val passwordSignupEnabled: Boolean = false,
     val billingEnabled: Boolean = false,
+    val entitlements: EntitlementsDto? = null,
+    val showPaywall: Boolean = false,
+    val paywallFeaturePrompt: String? = null,
+    val paywallPreferredPlan: SankaPaidTier = SankaPaidTier.PRO,
+    val safetyAlertPrefs: SafetyAlertPrefsDto = SafetyAlertPrefsDto(),
+    val sendingSOS: Boolean = false,
     val oauthProviders: List<String> = emptyList(),
     val googleClientId: String = "",
     val pendingInviteToken: String = "",
@@ -155,6 +139,9 @@ data class SankaUiState(
     val journeyPlaces: List<com.sanka.app.ui.history.JourneyPlace> = emptyList(),
     /** Hangouts and near misses with the open member (not on your own page). */
     val encounters: EncounterStatsDto? = null,
+    /** Driving safety report for the open member (Sanka Pro). */
+    val drivingSummary: DrivingSummaryDto? = null,
+    val drivingSummaryLoading: Boolean = false,
     /** How long it takes to get to the open member. */
     val memberEta: com.sanka.app.ui.history.MemberEta? = null,
 
@@ -169,10 +156,6 @@ data class SankaUiState(
     val adminUsers: List<AdminUserDto> = emptyList(),
     val adminOverview: AdminOverviewResponse? = null,
     val adminLogs: List<AdminAuditLogDto> = emptyList(),
-    val adminFakeLocation: AdminFakeLocationDto? = null,
-    val fakeLocationDraft: FakeLocationDraft = FakeLocationDraft(),
-    val adminFakeJourney: AdminFakeJourneyDto? = null,
-    val fakeJourneyDraft: FakeJourneyDraft = FakeJourneyDraft(),
     val latestGroupJoinCode: String? = null,
 
     // Inbox & chat navigation (data lives in SankaInbox)
@@ -208,62 +191,63 @@ data class SankaUiState(
             return j.segments.filter { segs.getOrNull(it) != null }
         }
 
-    val isFakeLocationActive: Boolean
-        get() = currentUser?.role == "admin" && (adminFakeLocation?.isActiveNow() == true || adminFakeJourney?.isActiveNow == true)
+    // ---- Subscription Entitlement Helpers (Free / Sanka Plus / Sanka Pro) ----
 
-    val isFakeJourneyActive: Boolean
-        get() = currentUser?.role == "admin" && adminFakeJourney?.isActiveNow == true
+    val isBillingEnforced: Boolean
+        get() = billingEnabled && (entitlements?.billingEnabled ?: true)
 
-    /**
-     * Effective location for the signed-in user: reflects an active admin fake journey or fake location so
-     * Map, Locate Me, ETA, and Chat location sharing stay consistent with what members see.
-     */
-    val effectiveOwnLocation: LiveLocationDto?
+    val hasPlusOrHigher: Boolean
+        get() = !isBillingEnforced || (entitlements?.hasPlusOrHigher ?: false)
+
+    val hasFamilyPro: Boolean
+        get() = !isBillingEnforced || (entitlements?.hasFamilyPro ?: false)
+
+    val ownedBubblesCount: Int
         get() {
-            if (isFakeJourneyActive) {
-                val serverLoc = liveMembers.firstOrNull { it.userId == currentUser?.id }?.location
-                if (serverLoc != null) return serverLoc
-                val fj = adminFakeJourney
-                if (fj?.currentLatitude != null && fj.currentLongitude != null) {
-                    return LiveLocationDto(
-                        latitude = fj.currentLatitude,
-                        longitude = fj.currentLongitude,
-                        accuracyM = 10.0,
-                        altitudeM = 0.0,
-                        speedMps = fj.currentSpeedMps ?: 0.0,
-                        headingDeg = fj.currentHeadingDeg ?: 0.0,
-                        activityType = fj.activityType.ifBlank { "driving" },
-                        activityConfidence = "high",
-                        recordedAt = Instant.now().toString(),
-                        place = null
-                    )
-                }
-            }
-            if (isFakeLocationActive) {
-                val fl = adminFakeLocation
-                if (fl != null) {
-                    val serverLoc = liveMembers.firstOrNull { it.userId == currentUser?.id }?.location
-                    val near = serverLoc != null && com.sanka.app.service.TrackingPolicy.distanceMeters(
-                        fl.latitude, fl.longitude, serverLoc.latitude, serverLoc.longitude
-                    ) <= 120.0
-                    return LiveLocationDto(
-                        latitude = fl.latitude,
-                        longitude = fl.longitude,
-                        accuracyM = if (fl.accuracyM > 0) fl.accuracyM else 10.0,
-                        altitudeM = fl.altitudeM,
-                        speedMps = 0.0,
-                        headingDeg = 0.0,
-                        activityType = fl.activityType.ifBlank { "stationary" },
-                        activityConfidence = "high",
-                        recordedAt = (if (near) serverLoc?.recordedAt else null)
-                            ?: fl.updatedAt
-                            ?: Instant.now().toString(),
-                        place = if (near) serverLoc?.place else null
-                    )
-                }
-            }
-            return ownLocation
+            val me = currentUser?.id ?: return bubbles.size
+            return bubbles.count { it.ownerUserId == me }
         }
+
+    val canCreateMoreGroups: Boolean
+        get() {
+            if (!isBillingEnforced) return true
+            val limit = entitlements?.maxGroups ?: 1
+            return limit == 0 || groups.size < limit
+        }
+
+    val canCreateMoreBubbles: Boolean
+        get() {
+            if (!isBillingEnforced) return true
+            val limit = entitlements?.maxBubbles ?: 1
+            return limit == 0 || ownedBubblesCount < limit
+        }
+
+    val requiredTierForMoreBubbles: SankaPaidTier
+        get() = if (hasPlusOrHigher) SankaPaidTier.PRO else SankaPaidTier.PLUS
+
+    val canUseBatteryAlerts: Boolean
+        get() = !isBillingEnforced || (entitlements?.effectiveCanBatteryAlerts ?: false)
+
+    val canUseDrivingReports: Boolean
+        get() = !isBillingEnforced || (entitlements?.effectiveCanDrivingReports ?: false)
+
+    val canUsePrioritySos: Boolean
+        get() = !isBillingEnforced || (entitlements?.effectiveCanPrioritySos ?: false)
+
+    fun canUseCustomIcon(preset: SankaAppIconPreset): Boolean =
+        preset.isFreeIcon || !isBillingEnforced || (entitlements?.effectiveCanCustomIcons ?: false)
+
+    fun canReplayJourney(isSelf: Boolean, startedAtIso: String?): Boolean {
+        if (!isBillingEnforced) return true
+        if (!isSelf && !(entitlements?.effectiveCanReplayFriends ?: false)) return false
+        val maxDays = entitlements?.effectiveReplayDays ?: if (hasPlusOrHigher) 30 else 2
+        val started = startedAtIso?.let { parseServerInstant(it) } ?: return true
+        return Instant.now().epochSecond - started.epochSecond <= maxDays.toLong() * 86_400L + 3_600L
+    }
+
+    /** Effective location for the signed-in user. */
+    val effectiveOwnLocation: LiveLocationDto?
+        get() = ownLocation
 
     /**
      * Members to display on the map & friend list, always including the signed-in user's

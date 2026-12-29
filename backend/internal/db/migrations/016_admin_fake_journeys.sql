@@ -1,4 +1,7 @@
 -- Admin self-only fake journey simulation.
+-- DEBUGGING / TESTING ONLY: Retained server-side for debugging, QA testing, Web Admin,
+-- and backward compatibility with earlier debug app builds (<= v0.1.71). Consumer iOS
+-- and Android apps no longer expose fake journey controls.
 -- Stored separately from standard location/user responses so other users (including older app versions)
 -- receive completely standard live location updates, path history polylines, and timeline entries.
 CREATE TABLE user_fake_journeys (

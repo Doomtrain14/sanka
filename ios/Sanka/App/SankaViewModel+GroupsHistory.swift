@@ -113,8 +113,7 @@ extension SankaViewModel {
             bannerMessage = "Private group '\(created.name)' created"
             await loadGroups()
         } catch SankaAPIError.upgradeRequired(let msg) {
-            errorMessage = msg
-            if billingEnabled { showPaywall = true }
+            presentPaywall(for: msg, preferred: .plus)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -175,6 +174,8 @@ extension SankaViewModel {
             if accept && sharingEnabled {
                 requestStartSharing(groupName: groupName)
             }
+        } catch SankaAPIError.upgradeRequired(let msg) {
+            presentPaywall(for: msg, preferred: .plus)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -192,6 +193,9 @@ extension SankaViewModel {
             await loadGroups()
             bannerMessage = "Joined \(joined.name)"
             return nil
+        } catch SankaAPIError.upgradeRequired(let msg) {
+            presentPaywall(for: msg, preferred: .plus)
+            return msg
         } catch {
             return error.localizedDescription
         }
@@ -357,6 +361,12 @@ extension SankaViewModel {
             }
         }
         if member.userId != currentUser?.id { loadEncounters(groupId: gid, memberId: member.userId) }
+        if canUseDrivingReports {
+            loadDrivingSummary(groupId: gid, memberId: member.userId)
+        } else {
+            drivingSummary = nil
+            drivingSummaryLoading = false
+        }
         if let cached, Date().timeIntervalSince(cached.at) < 30 { return }
 
         // Ask for everything: the server clamps it to the days it keeps.
@@ -407,6 +417,7 @@ extension SankaViewModel {
         placesRefreshTask?.cancel()
         journeyPlacesTask?.cancel()
         encountersTask?.cancel()
+        drivingSummaryTask?.cancel()
         etaTask?.cancel()
         journeyPlaces = []
         historyMember = nil
@@ -414,7 +425,25 @@ extension SankaViewModel {
         historyError = nil
         selectedJourneyId = nil
         encounters = nil
+        drivingSummary = nil
+        drivingSummaryLoading = false
         replay.load(nil)
+    }
+
+    func loadDrivingSummary(groupId: String, memberId: String) {
+        drivingSummaryTask?.cancel()
+        drivingSummary = nil
+        drivingSummaryLoading = true
+        drivingSummaryTask = Task { [weak self] in
+            guard let self else { return }
+            let res: DrivingSummaryDto? = try? await self.api.request(
+                "GET",
+                path: "/api/v1/groups/\(groupId)/members/\(memberId)/driving-summary"
+            )
+            guard !Task.isCancelled, self.historyMember?.userId == memberId else { return }
+            self.drivingSummary = res
+            self.drivingSummaryLoading = false
+        }
     }
 
 
@@ -584,6 +613,14 @@ extension SankaViewModel {
     }
 
     func startBubbleStudio(lat: Double? = nil, lng: Double? = nil, scope: String? = nil, groupId: String? = nil) {
+        if !canCreateMoreBubbles {
+            let tier = requiredTierForMoreBubbles
+            let msg = tier == .pro
+                ? "Sanka Plus includes up to 5 Place Alerts. Upgrade to Sanka Pro for unlimited Place Alerts."
+                : "Free plan includes 1 Place Alert. Upgrade to Sanka Plus (5 places) or Sanka Pro (unlimited)."
+            presentPaywall(for: msg, preferred: tier)
+            return
+        }
         let fallback = effectiveOwnLocation ?? liveMembers.compactMap { $0.location }.first
         let cLat = lat ?? fallback?.latitude ?? 14.5995
         let cLng = lng ?? fallback?.longitude ?? 120.9842
@@ -686,8 +723,8 @@ extension SankaViewModel {
                 maybePromptNotificationsForPlaceAlert(placeName: created.name)
             }
         } catch SankaAPIError.upgradeRequired(let msg) {
-            errorMessage = msg
-            if billingEnabled { showPaywall = true }
+            bubbleDraft = BubbleDraft(active: false)
+            presentPaywall(for: msg, preferred: requiredTierForMoreBubbles)
         } catch {
             errorMessage = error.localizedDescription
         }

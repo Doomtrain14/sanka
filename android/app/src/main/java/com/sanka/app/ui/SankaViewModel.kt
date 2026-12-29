@@ -13,14 +13,18 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.sanka.app.BuildConfig
 import com.sanka.app.SankaApplication
+import com.sanka.app.data.billing.PlayBillingManager
 import com.sanka.app.data.local.AvatarImageCache
 import com.sanka.app.data.model.*
 import com.sanka.app.data.repo.InboxSignal
 import com.sanka.app.data.repo.InboxState
 import com.sanka.app.data.repo.SankaInbox
 import com.sanka.app.data.repo.apiMessage
+import com.sanka.app.data.repo.isUpgradeRequired
 import com.sanka.app.data.repo.parseServerInstant
 import com.sanka.app.ui.components.JOIN_CODE_MAX_USES
+import com.sanka.app.ui.components.SankaFeatureFlags
+import com.sanka.app.ui.components.SankaPaidTier
 import com.sanka.app.service.DeviceInfoCollector
 import com.sanka.app.service.LocationForegroundService
 import com.sanka.app.ui.theme.SankaAppIconManager
@@ -46,10 +50,21 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     internal val repo = app.repository
     val inbox: SankaInbox = app.inbox
     val inboxState: StateFlow<InboxState> = inbox.state
+    val playBilling: PlayBillingManager = PlayBillingManager(application) { productId, token ->
+        verifyGooglePurchase(productId, token)
+    }
 
     internal val _state = MutableStateFlow(
         SankaUiState(
-            serverUrl = repo.store.serverUrl,
+            serverUrl = if (SankaFeatureFlags.allowSelfHostedServer && repo.store.serverUrl.isNotBlank()) {
+                repo.store.serverUrl
+            } else {
+                BuildConfig.SANKA_CLOUD_URL.trimEnd('/').also {
+                    if (!SankaFeatureFlags.allowSelfHostedServer && repo.store.serverUrl != it) {
+                        repo.store.serverUrl = it
+                    }
+                }
+            },
             isAuthenticated = !repo.store.accessToken.isNullOrBlank() && repo.store.loadUser() != null,
             currentUser = repo.store.loadUser(),
             themeMode = repo.store.themeMode,
@@ -180,7 +195,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                             cur.copy(
                                 ownLocation = loc,
                                 ownDevice = dev,
-                                cameraTarget = if (!cur.isFakeLocationActive && cur.cameraTarget == null) {
+                                cameraTarget = if (cur.cameraTarget == null) {
                                     CameraTarget(loc.latitude, loc.longitude, 15.0)
                                 } else cur.cameraTarget
                             )
@@ -221,7 +236,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                 cur.copy(
                     ownLocation = live,
                     ownDevice = dev,
-                    cameraTarget = if (!cur.isFakeLocationActive && (centerCamera || cur.cameraTarget == null)) {
+                    cameraTarget = if (centerCamera || cur.cameraTarget == null) {
                         CameraTarget(live.latitude, live.longitude, 15.2)
                     } else cur.cameraTarget
                 )
@@ -260,17 +275,6 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun locateMe(): Boolean {
         val cur = _state.value
-        if (cur.isFakeLocationActive) {
-            val target = cur.effectiveOwnLocation
-                ?: cur.displayMembers.firstOrNull { it.userId == cur.currentUser?.id }?.location
-            _state.update {
-                it.copy(
-                    cameraTarget = target?.let { e -> CameraTarget(e.latitude, e.longitude, 15.8) } ?: it.cameraTarget,
-                    centeredOnMe = true
-                )
-            }
-            return true
-        }
         if (!hasLocationPermission()) return false
         val existing = cur.effectiveOwnLocation
             ?: cur.displayMembers.firstOrNull { it.userId == cur.currentUser?.id }?.location
@@ -474,7 +478,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         if (token.isNotBlank()) {
             _state.update { it.copy(pendingInviteToken = token) }
         }
-        if (!serverParam.isNullOrBlank() && !_state.value.isAuthenticated) {
+        if (SankaFeatureFlags.allowSelfHostedServer && !serverParam.isNullOrBlank() && !_state.value.isAuthenticated) {
             checkServer(serverParam)
         }
     }
@@ -542,10 +546,126 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAppIconPreset(preset: SankaAppIconPreset) {
+        if (!_state.value.canUseCustomIcon(preset)) {
+            openPaywall(
+                featurePrompt = "Unlock all 8 custom App Icon colors with Sanka Plus or Pro.",
+                preferredPlan = SankaPaidTier.PLUS
+            )
+            return
+        }
         if (_state.value.appIconPreset == preset) return
         repo.store.appIconPreset = preset
         _state.update { it.copy(appIconPreset = preset) }
         SankaAppIconManager.applyLauncherIcon(app, preset)
+    }
+
+    fun openPaywall(featurePrompt: String? = null, preferredPlan: SankaPaidTier = SankaPaidTier.PRO) {
+        _state.update {
+            it.copy(
+                showPaywall = true,
+                paywallFeaturePrompt = featurePrompt,
+                paywallPreferredPlan = preferredPlan
+            )
+        }
+    }
+
+    fun dismissPaywall() {
+        _state.update { it.copy(showPaywall = false, paywallFeaturePrompt = null) }
+    }
+
+    fun loadEntitlements() {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().getEntitlements() }
+                .onSuccess { ent ->
+                    _state.update { it.copy(entitlements = ent, billingEnabled = ent.billingEnabled) }
+                }
+        }
+    }
+
+    suspend fun verifyGooglePurchase(productId: String, purchaseToken: String) {
+        val ent = repo.apiFor().verifyGooglePurchase(VerifyGooglePurchaseRequest(productId, purchaseToken))
+        _state.update {
+            it.copy(
+                entitlements = ent,
+                billingEnabled = ent.billingEnabled,
+                showPaywall = false,
+                paywallFeaturePrompt = null,
+                bannerMessage = "Welcome to ${ent.resolvedDisplayName}!"
+            )
+        }
+    }
+
+    fun selectCircleGroup(groupId: String) {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().setCircleGroup(SetCircleGroupRequest(groupId)) }
+                .onSuccess { ent ->
+                    _state.update { it.copy(entitlements = ent, bannerMessage = "Sanka Pro applied to group!") }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(errorMessage = err.apiMessage("Failed to update covered group")) }
+                }
+        }
+    }
+
+    fun loadSafetyAlertPrefs() {
+        viewModelScope.launch {
+            runCatching { repo.apiFor().getSafetyAlertPrefs() }
+                .onSuccess { prefs -> _state.update { it.copy(safetyAlertPrefs = prefs) } }
+        }
+    }
+
+    fun updateSafetyAlertPrefs(prefs: SafetyAlertPrefsDto) {
+        val prev = _state.value.safetyAlertPrefs
+        _state.update { it.copy(safetyAlertPrefs = prefs) }
+        viewModelScope.launch {
+            runCatching { repo.apiFor().updateSafetyAlertPrefs(prefs) }
+                .onSuccess { saved -> _state.update { it.copy(safetyAlertPrefs = saved) } }
+                .onFailure { err ->
+                    _state.update { it.copy(safetyAlertPrefs = prev) }
+                    if (err.isUpgradeRequired()) {
+                        val msg = err.apiMessage()
+                        val tier = if (msg.contains("Sanka Pro", ignoreCase = true)) SankaPaidTier.PRO else SankaPaidTier.PLUS
+                        openPaywall(featurePrompt = msg, preferredPlan = tier)
+                    } else {
+                        _state.update { it.copy(errorMessage = err.apiMessage("Failed to save alert settings")) }
+                    }
+                }
+        }
+    }
+
+    fun triggerSOS(groupId: String? = null, message: String = "", onDone: (Boolean) -> Unit = {}) {
+        if (_state.value.sendingSOS) return
+        _state.update { it.copy(sendingSOS = true) }
+        val loc = _state.value.effectiveOwnLocation ?: _state.value.ownLocation
+        viewModelScope.launch {
+            runCatching {
+                repo.apiFor().triggerSOS(
+                    TriggerSOSRequest(
+                        groupId = groupId.orEmpty(),
+                        latitude = loc?.latitude,
+                        longitude = loc?.longitude,
+                        message = message.trim()
+                    )
+                )
+            }.onSuccess { ev ->
+                val kind = if (ev.priority) "Priority SOS" else "SOS"
+                val msg = if (ev.notifiedCount > 0) {
+                    "$kind sent to ${ev.notifiedCount} member${if (ev.notifiedCount == 1) "" else "s"}"
+                } else {
+                    "$kind recorded (no other group members to notify)"
+                }
+                _state.update { it.copy(sendingSOS = false, bannerMessage = msg) }
+                onDone(true)
+            }.onFailure { err ->
+                _state.update { it.copy(sendingSOS = false, errorMessage = err.apiMessage("Failed to send SOS")) }
+                onDone(false)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        playBilling.endConnection()
     }
 
     fun setTextSizePreference(pref: TextSizePreference) {
@@ -653,7 +773,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkServer(rawUrl: String, preserveError: Boolean = false) {
-        val normalized = repo.normalizeServerUrl(rawUrl)
+        val effectiveRaw = if (SankaFeatureFlags.allowSelfHostedServer) rawUrl else BuildConfig.SANKA_CLOUD_URL
+        val normalized = repo.normalizeServerUrl(effectiveRaw)
         if (normalized.isBlank()) {
             _state.update { it.copy(errorMessage = "Please enter your Sanka server URL") }
             return
@@ -911,6 +1032,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshAll() {
         refreshMe()
+        loadEntitlements()
+        loadSafetyAlertPrefs()
         inbox.catchUp(postAlerts = false)
         loadGroups()
         loadIncomingGroupInvites()
@@ -1289,7 +1412,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { it.copy(bannerMessage = "Private group '${created.name}' created", selectedGroupId = created.id) }
                     loadGroups()
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+                .onFailure { err ->
+                    if (err.isUpgradeRequired()) {
+                        openPaywall(err.apiMessage(), SankaPaidTier.PLUS)
+                    } else {
+                        _state.update { it.copy(errorMessage = err.apiMessage()) }
+                    }
+                }
         }
     }
 
@@ -1437,7 +1566,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { it.copy(bannerMessage = if (accept) "Joined private group" else "Invitation declined") }
                     if (accept && sharingEnabled) requestStartSharing(groupName)
                 }
-                .onFailure { err -> _state.update { it.copy(errorMessage = err.apiMessage()) } }
+                .onFailure { err ->
+                    if (err.isUpgradeRequired()) {
+                        openPaywall(err.apiMessage(), SankaPaidTier.PLUS)
+                    } else {
+                        _state.update { it.copy(errorMessage = err.apiMessage()) }
+                    }
+                }
         }
     }
 
@@ -1454,7 +1589,13 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     loadGroups()
                     onResult(null)
                 }
-                .onFailure { err -> onResult(err.apiMessage("Could not join group")) }
+                .onFailure { err ->
+                    val msg = err.apiMessage("Could not join group")
+                    if (err.isUpgradeRequired()) {
+                        openPaywall(msg, SankaPaidTier.PLUS)
+                    }
+                    onResult(msg)
+                }
         }
     }
 
@@ -1478,6 +1619,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     internal var placesRefreshJob: Job? = null
     internal var journeyPlacesJob: Job? = null
     internal var encountersJob: Job? = null
+    internal var drivingSummaryJob: Job? = null
     internal var etaJob: Job? = null
 
     // ---- Delegating forwarders to SankaViewModelHistoryBubbles.kt & SankaViewModelAdmin.kt ----
@@ -1503,18 +1645,6 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteBubble(bubbleId: String) = deleteBubbleImpl(bubbleId)
     fun toggleBubbleMute(bubble: BubbleDto) = toggleBubbleMuteImpl(bubble)
     fun loadAdminData() = loadAdminDataImpl()
-    fun startFakeLocationPicker(lat: Double? = null, lng: Double? = null) = startFakeLocationPickerImpl(lat, lng)
-    fun updateFakeLocationDraft(transform: (FakeLocationDraft) -> FakeLocationDraft) = updateFakeLocationDraftImpl(transform)
-    fun saveFakeLocation() = saveFakeLocationImpl()
-    fun reEnableLastFakeLocation() = reEnableLastFakeLocationImpl()
-    fun disableFakeLocation() = disableFakeLocationImpl()
-    fun startFakeJourneyPicker() = startFakeJourneyPickerImpl()
-    fun updateFakeJourneyDraft(transform: (FakeJourneyDraft) -> FakeJourneyDraft) = updateFakeJourneyDraftImpl(transform)
-    fun refreshFakeJourneyStatus() = refreshFakeJourneyStatusImpl()
-    suspend fun previewFakeJourney(draft: FakeJourneyDraft): Result<FakeJourneyPreviewDto> = previewFakeJourneyImpl(draft)
-    fun startFakeJourney() = startFakeJourneyImpl()
-    fun stopFakeJourney(resumeRealGps: Boolean) = stopFakeJourneyImpl(resumeRealGps)
-    suspend fun searchPlaces(query: String, biasLat: Double? = null, biasLng: Double? = null): List<PlaceSearchResultDto> = searchPlacesImpl(query, biasLat, biasLng)
     fun adminSetDisplayName(userId: String, displayName: String) = adminSetDisplayNameImpl(userId, displayName)
     fun adminCreateUser(username: String, displayName: String, password: String, role: String) = adminCreateUserImpl(username, displayName, password, role)
     fun adminSetUserRole(userId: String, role: String) = adminSetUserRoleImpl(userId, role)

@@ -146,11 +146,14 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	billingEnabled := s.billing != nil && s.billing.Enabled()
 	limits := map[string]any{
-		"free_history_days":  rcfg.FreeHistoryDays,
-		"pro_history_days":   rcfg.ProHistoryDays,
-		"free_max_groups":    rcfg.FreeMaxGroups,
-		"free_max_bubbles":   rcfg.FreeMaxBubbles,
-		"circle_max_members": rcfg.CircleMaxMembers,
+		"free_history_days":        rcfg.FreeHistoryDays,
+		"free_friend_history_days": rcfg.FreeFriendHistoryDays,
+		"plus_history_days":        rcfg.PlusHistoryDays,
+		"pro_history_days":         rcfg.ProHistoryDays,
+		"free_max_groups":          rcfg.FreeMaxGroups,
+		"free_max_bubbles":         rcfg.FreeMaxBubbles,
+		"plus_max_bubbles":         rcfg.PlusMaxBubbles,
+		"circle_max_members":       rcfg.CircleMaxMembers,
 	}
 	redisConnected := false
 	if s.rdb != nil {
@@ -417,9 +420,12 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		AuditLogRetentionDays *int    `json:"audit_log_retention_days"`
 		SupportEmail          *string `json:"support_email"`
 		FreeHistoryDays       *int    `json:"free_history_days"`
+		FreeFriendHistoryDays *int    `json:"free_friend_history_days"`
+		PlusHistoryDays       *int    `json:"plus_history_days"`
 		ProHistoryDays        *int    `json:"pro_history_days"`
 		FreeMaxGroups         *int    `json:"free_max_groups"`
 		FreeMaxBubbles        *int    `json:"free_max_bubbles"`
+		PlusMaxBubbles        *int    `json:"plus_max_bubbles"`
 		CircleMaxMembers      *int    `json:"circle_max_members"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
@@ -498,14 +504,20 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		return true
 	}
 	if !saveIntSetting("free_history_days", body.FreeHistoryDays, 1, 365) ||
+		!saveIntSetting("free_friend_history_days", body.FreeFriendHistoryDays, 1, 365) ||
+		!saveIntSetting("plus_history_days", body.PlusHistoryDays, 1, 365) ||
 		!saveIntSetting("pro_history_days", body.ProHistoryDays, 1, 365) ||
 		!saveIntSetting("free_max_groups", body.FreeMaxGroups, 1, 100) ||
 		!saveIntSetting("free_max_bubbles", body.FreeMaxBubbles, 1, 100) ||
+		!saveIntSetting("plus_max_bubbles", body.PlusMaxBubbles, 1, 100) ||
 		!saveIntSetting("circle_max_members", body.CircleMaxMembers, 2, 50) {
 		return
 	}
 	if s.billing != nil {
-		s.billing.UpdateLimits(body.FreeHistoryDays, body.ProHistoryDays, body.FreeMaxGroups, body.FreeMaxBubbles, body.CircleMaxMembers)
+		s.billing.UpdateAllLimits(
+			body.FreeHistoryDays, body.FreeFriendHistoryDays, body.PlusHistoryDays, body.ProHistoryDays,
+			body.FreeMaxGroups, body.FreeMaxBubbles, body.PlusMaxBubbles, body.CircleMaxMembers,
+		)
 	}
 	if len(changes) > 0 {
 		aid := claims.UserID
@@ -538,6 +550,9 @@ func (s *Server) publishLiveLocation(ctx context.Context, subjectID uuid.UUID, l
 	})
 }
 
+// DEBUGGING / TESTING ONLY: Admin fake location override handlers. Kept on the
+// server for debugging, QA testing, Web Admin, and backward compatibility with
+// earlier debug app builds (<= v0.1.71); removed from consumer mobile apps.
 func (s *Server) handleAdminGetMyLocation(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	fl, err := s.locations.GetFakeLocation(r.Context(), claims.UserID)
@@ -622,6 +637,9 @@ func (s *Server) HandleFakeJourneyUpdate(ctx context.Context, subjectID uuid.UUI
 	}
 }
 
+// DEBUGGING / TESTING ONLY: Admin fake journey simulation handlers. Kept on the
+// server for debugging, QA testing, Web Admin, and backward compatibility with
+// earlier debug app builds (<= v0.1.71); removed from consumer mobile apps.
 func (s *Server) handleAdminGetMyJourney(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	st, err := s.locations.GetFakeJourney(r.Context(), claims.UserID)

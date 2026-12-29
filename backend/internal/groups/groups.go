@@ -407,6 +407,31 @@ func (s *Service) ListIncomingInvites(ctx context.Context, userID uuid.UUID) ([]
 	return list, rows.Err()
 }
 
+// PendingInviteGroupID returns the group ID of a pending invite addressed to userID, if any.
+func (s *Service) PendingInviteGroupID(ctx context.Context, userID, inviteID uuid.UUID) (uuid.UUID, bool) {
+	var gid uuid.UUID
+	if err := s.pool.QueryRow(ctx, `
+		SELECT group_id FROM group_invites
+		WHERE id = $1 AND target_user_id = $2 AND status = 'pending' AND expires_at > NOW()
+	`, inviteID, userID).Scan(&gid); err == nil {
+		return gid, true
+	}
+	return uuid.Nil, false
+}
+
+// JoinCodeGroupID resolves a join code to its group ID without consuming a use.
+func (s *Service) JoinCodeGroupID(ctx context.Context, code string) (uuid.UUID, bool) {
+	clean := NormalizeJoinCode(code)
+	if clean == "" {
+		return uuid.Nil, false
+	}
+	var gid uuid.UUID
+	if err := s.pool.QueryRow(ctx, `SELECT group_id FROM group_invites WHERE join_code = $1 LIMIT 1`, clean).Scan(&gid); err == nil {
+		return gid, true
+	}
+	return uuid.Nil, false
+}
+
 func (s *Service) RespondToInvite(ctx context.Context, userID, inviteID uuid.UUID, accept, initialSharing bool) (*GroupDetail, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

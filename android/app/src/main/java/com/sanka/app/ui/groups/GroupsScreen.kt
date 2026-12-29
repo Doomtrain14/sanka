@@ -97,12 +97,30 @@ fun GroupsScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SankaPrimaryButton(
-                text = "Create",
-                icon = Icons.Rounded.GroupAdd,
-                onClick = { showCreateDialog = true },
-                modifier = Modifier.weight(1f)
-            )
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.TopEnd) {
+                SankaPrimaryButton(
+                    text = "Create",
+                    icon = Icons.Rounded.GroupAdd,
+                    onClick = {
+                        if (state.canCreateMoreGroups) {
+                            showCreateDialog = true
+                        } else {
+                            vm.openPaywall(
+                                featurePrompt = "Free plan includes 1 private group. Upgrade to Sanka Plus or Pro for unlimited groups.",
+                                preferredPlan = SankaPaidTier.PLUS
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!state.canCreateMoreGroups) {
+                    SankaPaidBadge(
+                        tier = SankaPaidTier.PLUS,
+                        compact = true,
+                        modifier = Modifier.offset(x = 4.dp, y = (-6).dp)
+                    )
+                }
+            }
             SankaSecondaryButton(
                 text = "Join Code",
                 icon = Icons.Rounded.Key,
@@ -741,6 +759,10 @@ fun GroupsScreen(
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Add")
+                            if (!state.canCreateMoreBubbles) {
+                                Spacer(Modifier.width(5.dp))
+                                SankaPaidBadge(state.requiredTierForMoreBubbles, compact = true)
+                            }
                         }
                     }
 

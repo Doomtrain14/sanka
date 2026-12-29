@@ -450,7 +450,8 @@ fun OnboardingScreen(
                     )
                 }
 
-                // Advanced → Self-hosted (hidden from consumer sign-in by default)
+                // Advanced → Self-hosted (gated by SankaFeatureFlags.allowSelfHostedServer; set SANKA_ALLOW_SELF_HOSTED=true to re-enable)
+                if (com.sanka.app.ui.components.SankaFeatureFlags.allowSelfHostedServer) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -559,6 +560,7 @@ fun OnboardingScreen(
                             }
                         }
                     }
+                }
                 }
                 }
             }
@@ -752,28 +754,30 @@ private fun OnboardingHeroHeader(
             textAlign = TextAlign.Center
         )
 
-        Surface(
-            shape = CircleShape,
-            color = modeTint.copy(alpha = if (darkTheme) 0.18f else 0.12f),
-            border = BorderStroke(1.dp, modeTint.copy(alpha = 0.32f))
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+        if (com.sanka.app.ui.components.SankaFeatureFlags.allowSelfHostedServer) {
+            Surface(
+                shape = CircleShape,
+                color = modeTint.copy(alpha = if (darkTheme) 0.18f else 0.12f),
+                border = BorderStroke(1.dp, modeTint.copy(alpha = 0.32f))
             ) {
-                Icon(
-                    imageVector = if (isSelfHosted) Icons.Rounded.Dns else Icons.Rounded.Cloud,
-                    contentDescription = null,
-                    tint = modeTint,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = if (isSelfHosted) "Self-hosted · $customServerHost" else "Sanka Cloud",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSelfHosted) Icons.Rounded.Dns else Icons.Rounded.Cloud,
+                        contentDescription = null,
+                        tint = modeTint,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (isSelfHosted) "Self-hosted · $customServerHost" else "Sanka Cloud",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
         }
     }

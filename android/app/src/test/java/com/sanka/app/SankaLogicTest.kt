@@ -20,6 +20,7 @@ import com.sanka.app.ui.components.formatDistance
 import com.sanka.app.ui.components.formatDuration
 import com.sanka.app.ui.components.formatUpdatedRelativeTime
 import com.sanka.app.ui.components.groupJoinDeepLink
+import com.sanka.app.ui.components.isFreeIcon
 import com.sanka.app.ui.components.memberNoCheckInReason
 import com.sanka.app.ui.components.resolveLoadingStage
 import com.sanka.app.ui.components.sanitizeCodeInput
@@ -784,19 +785,6 @@ class SankaLogicTest {
         assertTrue(com.sanka.app.ui.history.isJourneyCardExpanded("j-latest", null, setOf("j-latest")))
         assertTrue(com.sanka.app.ui.history.isJourneyCardExpanded("j-latest", "j-latest", emptySet()))
 
-        // Admin fake location DTO active/expiry checks & coordinate parser.
-        val nowMs = java.time.Instant.parse("2026-12-27T10:00:00Z").toEpochMilli()
-        val flOff = AdminFakeLocationDto(enabled = false, latitude = 35.6812, longitude = 139.7671)
-        val flExpired = AdminFakeLocationDto(enabled = true, latitude = 35.6812, longitude = 139.7671, expiresAt = "2026-12-27T09:50:00Z")
-        val flActive = AdminFakeLocationDto(enabled = true, latitude = 35.6812, longitude = 139.7671, expiresAt = "2026-12-27T12:00:00Z")
-        assertFalse(flOff.isActiveNow(nowMs))
-        assertTrue(flOff.hasSavedCoordinates)
-        assertFalse(flExpired.isActiveNow(nowMs))
-        assertTrue(flActive.isActiveNow(nowMs))
-        assertEquals(35.6812 to 139.7671, com.sanka.app.ui.admin.parseFakeCoordinates("35.6812, 139.7671"))
-        assertNull(com.sanka.app.ui.admin.parseFakeCoordinates("95.0, 139.7"))
-        assertNull(com.sanka.app.ui.admin.parseFakeCoordinates("invalid"))
-
         // Liquid Glass defaults to enabled; turning it off switches to pure Material 3 state cleanly.
         assertTrue(com.sanka.app.ui.SankaUiState().liquidGlassEnabled)
         assertFalse(com.sanka.app.ui.SankaUiState(liquidGlassEnabled = false).liquidGlassEnabled)
@@ -836,41 +824,6 @@ class SankaLogicTest {
     }
 
     @Test
-    fun adminFakeJourneyDtoFormattingAndUiStateEffectiveLocation() {
-        assertEquals("850 m", com.sanka.app.ui.admin.formatFakeJourneyDistance(850.0))
-        assertEquals("4.25 km", com.sanka.app.ui.admin.formatFakeJourneyDistance(4250.0))
-        assertEquals("45s", com.sanka.app.ui.admin.formatFakeJourneyDuration(45))
-        assertEquals("12 min", com.sanka.app.ui.admin.formatFakeJourneyDuration(720))
-        assertEquals("1h 15m", com.sanka.app.ui.admin.formatFakeJourneyDuration(4500))
-
-        val admin = UserDto(id = "a1", username = "admin", displayName = "Admin", role = "admin")
-        val member = UserDto(id = "m1", username = "member", displayName = "Member", role = "member")
-        val activeJourney = AdminFakeJourneyDto(
-            active = true,
-            status = "active",
-            fromLatitude = 14.55,
-            fromLongitude = 121.02,
-            toLatitude = 14.60,
-            toLongitude = 121.05,
-            activityType = "driving",
-            avgSpeedKmh = 45.0,
-            currentLatitude = 14.575,
-            currentLongitude = 121.035,
-            currentSpeedMps = 12.5,
-            currentHeadingDeg = 35.0
-        )
-        val adminState = com.sanka.app.ui.SankaUiState(currentUser = admin, adminFakeJourney = activeJourney)
-        assertTrue(adminState.isFakeJourneyActive)
-        assertTrue(adminState.isFakeLocationActive)
-        assertEquals(14.575, adminState.effectiveOwnLocation?.latitude ?: 0.0, 1e-6)
-        assertEquals(12.5, adminState.effectiveOwnLocation?.speedMps ?: 0.0, 1e-6)
-
-        // Non-admin never reports fake journey active.
-        val memberState = com.sanka.app.ui.SankaUiState(currentUser = member, adminFakeJourney = activeJourney)
-        assertFalse(memberState.isFakeJourneyActive)
-    }
-
-    @Test
     fun appIconPresetsDefaultToCoralAndRoundTripCleanly() {
         val defaultState = com.sanka.app.ui.SankaUiState()
         assertEquals(com.sanka.app.ui.theme.SankaAppIconPreset.CORAL, defaultState.appIconPreset)
@@ -885,5 +838,67 @@ class SankaLogicTest {
             assertEquals(preset, com.sanka.app.ui.theme.SankaAppIconPreset.fromId(preset.id))
             assertTrue(preset.aliasSimpleName.startsWith("Launcher"))
         }
+    }
+
+    @Test
+    fun subscriptionTiersAndSelfHostedFlagEnforceFreePlusProRules() {
+        assertFalse(com.sanka.app.ui.components.SankaFeatureFlags.allowSelfHostedServer)
+        assertTrue(com.sanka.app.ui.theme.SankaAppIconPreset.CORAL.isFreeIcon)
+
+        val me = UserDto(id = "u1", username = "me", displayName = "Me")
+        val oneGroup = listOf(GroupDto(id = "g1", name = "Family"))
+        val oneBubble = listOf(BubbleDto(id = "b1", ownerUserId = "u1", name = "Home", scope = "personal", centerLat = 14.5, centerLng = 121.0, radiusM = 150.0))
+        val fiveBubbles = (1..5).map { i -> BubbleDto(id = "b$i", ownerUserId = "u1", name = "P$i", scope = "personal", centerLat = 14.5, centerLng = 121.0, radiusM = 150.0) }
+
+        val freeEnt = EntitlementsDto(
+            billingEnabled = true, tier = "free", tierDisplayName = "Free", isPro = false, isPlus = false, isFamilyPro = false,
+            historyDays = 2, friendHistoryDays = 1, maxGroups = 1, maxBubbles = 1, circleMaxMembers = 10,
+            canReplayOwn = true, canReplayFriends = false, replayDays = 2,
+            canBatteryAlerts = false, canDrivingReports = false, canPrioritySos = false, canCustomIcons = false
+        )
+        val freeState = com.sanka.app.ui.SankaUiState(
+            billingEnabled = true, currentUser = me, entitlements = freeEnt, groups = oneGroup, bubbles = oneBubble
+        )
+        assertFalse(freeState.canCreateMoreGroups)
+        assertFalse(freeState.canCreateMoreBubbles)
+        assertEquals(com.sanka.app.ui.components.SankaPaidTier.PLUS, freeState.requiredTierForMoreBubbles)
+        assertTrue(freeState.canReplayJourney(isSelf = true, startedAtIso = Instant.now().minusSeconds(3600).toString()))
+        assertFalse(freeState.canReplayJourney(isSelf = false, startedAtIso = Instant.now().minusSeconds(3600).toString()))
+        assertTrue(freeState.canUseCustomIcon(com.sanka.app.ui.theme.SankaAppIconPreset.CORAL))
+        assertTrue(freeState.canUseCustomIcon(com.sanka.app.ui.theme.SankaAppIconPreset.GREEN))
+        assertFalse(freeState.canUseCustomIcon(com.sanka.app.ui.theme.SankaAppIconPreset.BLUE))
+        assertFalse(freeState.canUseBatteryAlerts)
+        assertFalse(freeState.canUseDrivingReports)
+
+        val plusEnt = EntitlementsDto(
+            billingEnabled = true, tier = "pro_individual", tierDisplayName = "Sanka Plus", isPro = true, isPlus = true, isFamilyPro = false,
+            historyDays = 30, friendHistoryDays = 30, maxGroups = 0, maxBubbles = 5, circleMaxMembers = 10,
+            canReplayOwn = true, canReplayFriends = true, replayDays = 30,
+            canBatteryAlerts = true, canDrivingReports = false, canPrioritySos = true, canCustomIcons = true
+        )
+        val plusState = com.sanka.app.ui.SankaUiState(
+            billingEnabled = true, currentUser = me, entitlements = plusEnt, groups = oneGroup, bubbles = fiveBubbles
+        )
+        assertTrue(plusState.canCreateMoreGroups)
+        assertFalse(plusState.canCreateMoreBubbles)
+        assertEquals(com.sanka.app.ui.components.SankaPaidTier.PRO, plusState.requiredTierForMoreBubbles)
+        assertTrue(plusState.canReplayJourney(isSelf = false, startedAtIso = Instant.now().minusSeconds(86_400 * 10L).toString()))
+        assertTrue(plusState.canUseBatteryAlerts)
+        assertFalse(plusState.canUseDrivingReports)
+        assertTrue(plusState.canUseCustomIcon(com.sanka.app.ui.theme.SankaAppIconPreset.PURPLE))
+
+        val proEnt = EntitlementsDto(
+            billingEnabled = true, tier = "pro_circle", tierDisplayName = "Sanka Pro", isPro = true, isPlus = true, isFamilyPro = true,
+            historyDays = 90, friendHistoryDays = 90, maxGroups = 0, maxBubbles = 0, circleMaxMembers = 10,
+            canReplayOwn = true, canReplayFriends = true, replayDays = 30,
+            canBatteryAlerts = true, canDrivingReports = true, canPrioritySos = true, canCustomIcons = true
+        )
+        val proState = com.sanka.app.ui.SankaUiState(
+            billingEnabled = true, currentUser = me, entitlements = proEnt, groups = oneGroup, bubbles = fiveBubbles
+        )
+        assertTrue(proState.canCreateMoreGroups)
+        assertTrue(proState.canCreateMoreBubbles)
+        assertTrue(proState.canUseDrivingReports)
+        assertFalse(proState.canReplayJourney(isSelf = true, startedAtIso = Instant.now().minusSeconds(86_400 * 45L).toString()))
     }
 }

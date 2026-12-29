@@ -786,6 +786,11 @@ func (s *Service) GetMemberHistoryForDays(ctx context.Context, viewerID, groupID
 
 // loadPoints reads someone's points between from and to in time order (the newest
 // maxHistoryPoints of them).
+// LoadPointsWindow exposes chronological stored points for a user in [from, to] (capped at maxHistoryPoints).
+func (s *Service) LoadPointsWindow(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]PointInput, error) {
+	return s.loadPoints(ctx, userID, from, to)
+}
+
 func (s *Service) loadPoints(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]PointInput, error) {
 	// Newest first so a very active member loses their oldest days, not today.
 	rows, err := s.pool.Query(ctx, `
@@ -877,6 +882,92 @@ func (s *Service) PurgeExpiredHistoryTiered(ctx context.Context, freeDays, proDa
 		tagTotal = tag.RowsAffected()
 	}
 	return total + tagTotal, nil
+}
+
+// PurgeExpiredHistoryThreeTier purges points beyond proDays (90d) for everyone, beyond plusDays
+// (30d) for users not in proUserIDs, and beyond freeDays (2d) for users in neither proUserIDs
+// nor plusUserIDs.
+func (s *Service) PurgeExpiredHistoryThreeTier(ctx context.Context, freeDays, plusDays, proDays int, plusUserIDs, proUserIDs []uuid.UUID) (int64, error) {
+	total, err := s.PurgeExpiredHistory(ctx, proDays)
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now().UTC()
+
+	if plusDays < proDays {
+		plusCutoff := now.AddDate(0, 0, -plusDays)
+		var tagTotal int64
+		if len(proUserIDs) == 0 {
+			tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE recorded_at < $1`, plusCutoff)
+			if err != nil {
+				return total, fmt.Errorf("purge plus location_points: %w", err)
+			}
+			tagTotal = tag.RowsAffected()
+		} else {
+			tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE recorded_at < $1 AND NOT (user_id = ANY($2))`, plusCutoff, proUserIDs)
+			if err != nil {
+				return total, fmt.Errorf("purge plus location_points: %w", err)
+			}
+			tagTotal = tag.RowsAffected()
+		}
+		total += tagTotal
+	}
+
+	if freeDays < plusDays {
+		freeCutoff := now.AddDate(0, 0, -freeDays)
+		keep := make([]uuid.UUID, 0, len(proUserIDs)+len(plusUserIDs))
+		keep = append(keep, proUserIDs...)
+		keep = append(keep, plusUserIDs...)
+		var tagTotal int64
+		if len(keep) == 0 {
+			tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE recorded_at < $1`, freeCutoff)
+			if err != nil {
+				return total, fmt.Errorf("purge free location_points: %w", err)
+			}
+			tagTotal = tag.RowsAffected()
+		} else {
+			tag, err := s.pool.Exec(ctx, `DELETE FROM location_points WHERE recorded_at < $1 AND NOT (user_id = ANY($2))`, freeCutoff, keep)
+			if err != nil {
+				return total, fmt.Errorf("purge free location_points: %w", err)
+			}
+			tagTotal = tag.RowsAffected()
+		}
+		total += tagTotal
+	}
+
+	return total, nil
+}
+
+func (s *Service) StartThreeTierRetentionWorker(
+	ctx context.Context,
+	limitsFn func() (freeDays, plusDays, proDays int),
+	interval time.Duration,
+	bucketsFn func(context.Context) (proIDs []uuid.UUID, plusIDs []uuid.UUID, err error),
+) {
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				freeDays, plusDays, proDays := limitsFn()
+				proIDs, plusIDs, err := bucketsFn(ctx)
+				if err != nil {
+					slog.Error("tiered retention lookup failed; falling back to pro retention", "error", err)
+					_, _ = s.PurgeExpiredHistory(ctx, proDays)
+					continue
+				}
+				deleted, err := s.PurgeExpiredHistoryThreeTier(ctx, freeDays, plusDays, proDays, plusIDs, proIDs)
+				if err != nil {
+					slog.Error("tiered retention purge failed", "error", err)
+				} else if deleted > 0 {
+					slog.Info("tiered retention purge completed", "deleted_points", deleted, "free_days", freeDays, "plus_days", plusDays, "pro_days", proDays)
+				}
+			}
+		}
+	}()
 }
 
 func (s *Service) StartTieredRetentionWorker(ctx context.Context, freeDays, proDays int, interval time.Duration, proIDsFn func(context.Context) ([]uuid.UUID, error)) {

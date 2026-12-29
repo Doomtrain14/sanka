@@ -181,39 +181,92 @@ fun MapHubScreen(
     onRequestStartTracking: () -> Unit
 ) {
     val mapHaze = remember { HazeState() }
-    var adminLongPressCoord by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var showSosDialog by remember { mutableStateOf(false) }
+    var sosNote by remember { mutableStateOf("") }
     CompositionLocalProvider(LocalMapHaze provides mapHaze) {
         if (isTablet) {
-            TabletMapHub(state, vm, darkTheme, onRequestStartTracking, onAdminLongPress = { lat, lng -> adminLongPressCoord = lat to lng })
+            TabletMapHub(
+                state, vm, darkTheme, onRequestStartTracking,
+                onTriggerSos = { showSosDialog = true }
+            )
         } else {
-            PhoneMapHub(state, vm, darkTheme, onRequestStartTracking, onAdminLongPress = { lat, lng -> adminLongPressCoord = lat to lng })
+            PhoneMapHub(
+                state, vm, darkTheme, onRequestStartTracking,
+                onTriggerSos = { showSosDialog = true }
+            )
         }
     }
-    adminLongPressCoord?.let { (lat, lng) ->
+
+    if (showSosDialog) {
+        val activeGroupName = state.groups.firstOrNull { it.id == state.selectedGroupId }?.name
         AlertDialog(
-            onDismissRequest = { adminLongPressCoord = null },
-            title = { Text("Map Action") },
-            text = { Text("Choose what to do at this spot.") },
+            onDismissRequest = { if (!state.sendingSOS) showSosDialog = false },
+            icon = { Icon(Icons.Rounded.Sos, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (state.canUsePrioritySos) "Send Priority SOS" else "Send SOS Alert")
+                    if (state.canUsePrioritySos) SankaPaidBadge(SankaPaidTier.PLUS, compact = true)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (activeGroupName != null) {
+                            "Alerts everyone in $activeGroupName with your current location."
+                        } else {
+                            "Alerts everyone in your private groups with your current location."
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = sosNote,
+                        onValueChange = { sosNote = it.take(200) },
+                        label = { Text("Optional note (e.g. Flat tire)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!state.canUsePrioritySos && state.isBillingEnforced) {
+                        Surface(
+                            onClick = {
+                                showSosDialog = false
+                                vm.openPaywall(
+                                    featurePrompt = "Basic SOS is always free. Upgrade to Sanka Plus or Pro for Priority SOS and safety alerts.",
+                                    preferredPlan = SankaPaidTier.PLUS
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = SankaPaidTier.PLUS.tint.copy(alpha = 0.10f)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("Upgrade for Priority SOS", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                SankaPaidBadge(SankaPaidTier.PLUS, compact = true)
+                            }
+                        }
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    adminLongPressCoord = null
-                    vm.startFakeLocationPicker(lat = lat, lng = lng)
-                }) {
-                    Text("Set Fake Location Here")
+                Button(
+                    enabled = !state.sendingSOS,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        vm.triggerSOS(groupId = state.selectedGroupId, message = sosNote) { ok ->
+                            if (ok) {
+                                sosNote = ""
+                                showSosDialog = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (state.sendingSOS) "Sending…" else "Send SOS Now")
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    adminLongPressCoord = null
-                    vm.startBubbleStudio(
-                        centerLat = lat,
-                        centerLng = lng,
-                        scope = if (state.selectedGroupId != null) "group" else "personal",
-                        groupId = state.selectedGroupId
-                    )
-                }) {
-                    Text("Create Place Alert Here")
-                }
+                TextButton(enabled = !state.sendingSOS, onClick = { showSosDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -228,7 +281,7 @@ private fun PhoneMapHub(
     vm: SankaViewModel,
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit,
-    onAdminLongPress: (Double, Double) -> Unit
+    onTriggerSos: () -> Unit
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -362,16 +415,12 @@ private fun PhoneMapHub(
             onMapLongPress = { lat, lng ->
                 if (!inHistory) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    if (state.currentUser?.role == "admin") {
-                        onAdminLongPress(lat, lng)
-                    } else {
-                        vm.startBubbleStudio(
-                            centerLat = lat,
-                            centerLng = lng,
-                            scope = if (state.selectedGroupId != null) "group" else "personal",
-                            groupId = state.selectedGroupId
-                        )
-                    }
+                    vm.startBubbleStudio(
+                        centerLat = lat,
+                        centerLng = lng,
+                        scope = if (state.selectedGroupId != null) "group" else "personal",
+                        groupId = state.selectedGroupId
+                    )
                 }
             },
             viewport = viewport,
@@ -411,6 +460,7 @@ private fun PhoneMapHub(
             vm = vm,
             darkTheme = darkTheme,
             onAddBubble = { vm.startBubbleStudio(mapCenter.first, mapCenter.second) },
+            onTriggerSos = onTriggerSos,
             folded = railFolded,
             onUnfold = { railFolded = false },
             modifier = Modifier
@@ -547,6 +597,14 @@ private fun PhoneMapHub(
                             encounters = state.encounters,
                             eta = state.memberEta?.takeIf { it.userId == live.userId },
                             onNeedEta = { vm.refreshMemberEta(live) },
+                            isBillingEnforced = state.isBillingEnforced,
+                            hasPlusOrHigher = state.hasPlusOrHigher,
+                            hasFamilyPro = state.hasFamilyPro,
+                            canReplaySelectedJourney = state.canReplayJourney(isSelf = isSelf, startedAtIso = state.selectedJourney?.startedAt),
+                            replayDaysLimit = state.entitlements?.effectiveReplayDays ?: 30,
+                            canUseDrivingReports = state.canUseDrivingReports,
+                            drivingSummary = state.drivingSummary,
+                            onRequestUpgrade = { prompt, tier -> vm.openPaywall(prompt, tier) },
                             listBottomPadding = clearance + 16.dp
                         )
                         }
@@ -581,7 +639,7 @@ private fun TabletMapHub(
     vm: SankaViewModel,
     darkTheme: Boolean,
     onRequestStartTracking: () -> Unit,
-    onAdminLongPress: (Double, Double) -> Unit
+    onTriggerSos: () -> Unit
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -641,16 +699,12 @@ private fun TabletMapHub(
             onMapLongPress = { lat, lng ->
                 if (state.historyMember == null) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    if (state.currentUser?.role == "admin") {
-                        onAdminLongPress(lat, lng)
-                    } else {
-                        vm.startBubbleStudio(
-                            centerLat = lat,
-                            centerLng = lng,
-                            scope = if (state.selectedGroupId != null) "group" else "personal",
-                            groupId = state.selectedGroupId
-                        )
-                    }
+                    vm.startBubbleStudio(
+                        centerLat = lat,
+                        centerLng = lng,
+                        scope = if (state.selectedGroupId != null) "group" else "personal",
+                        groupId = state.selectedGroupId
+                    )
                 }
             },
             viewport = viewport,
@@ -720,6 +774,14 @@ private fun TabletMapHub(
                         encounters = state.encounters,
                         eta = state.memberEta?.takeIf { it.userId == live.userId },
                         onNeedEta = { vm.refreshMemberEta(live) },
+                        isBillingEnforced = state.isBillingEnforced,
+                        hasPlusOrHigher = state.hasPlusOrHigher,
+                        hasFamilyPro = state.hasFamilyPro,
+                        canReplaySelectedJourney = state.canReplayJourney(isSelf = isSelf, startedAtIso = state.selectedJourney?.startedAt),
+                        replayDaysLimit = state.entitlements?.effectiveReplayDays ?: 30,
+                        canUseDrivingReports = state.canUseDrivingReports,
+                        drivingSummary = state.drivingSummary,
+                        onRequestUpgrade = { prompt, tier -> vm.openPaywall(prompt, tier) },
                         listBottomPadding = 12.dp
                     )
                 } else {
@@ -759,6 +821,7 @@ private fun TabletMapHub(
                 vm = vm,
                 darkTheme = darkTheme,
                 onAddBubble = { vm.startBubbleStudio(mapCenter.first, mapCenter.second) },
+                onTriggerSos = onTriggerSos,
                 folded = railFolded,
                 onUnfold = { railFolded = false },
                 modifier = Modifier.onGloballyPositioned { controlsRect = it.boundsInRoot() }
@@ -1193,6 +1256,7 @@ private fun MapControlRail(
     vm: SankaViewModel,
     darkTheme: Boolean,
     onAddBubble: () -> Unit,
+    onTriggerSos: () -> Unit,
     folded: Boolean,
     onUnfold: () -> Unit,
     modifier: Modifier = Modifier
@@ -1235,13 +1299,42 @@ private fun MapControlRail(
                 )
             }
             HorizontalDivider(modifier = Modifier.width(26.dp), color = glassHairline(darkTheme))
-            RailButton(
-                icon = Icons.Rounded.AddLocationAlt,
-                contentDescription = "Create place alert here",
-                active = false,
-                darkTheme = darkTheme,
-                onClick = onAddBubble
-            )
+            Box(contentAlignment = Alignment.TopEnd) {
+                RailButton(
+                    icon = Icons.Rounded.AddLocationAlt,
+                    contentDescription = "Create place alert here",
+                    active = false,
+                    darkTheme = darkTheme,
+                    onClick = onAddBubble
+                )
+                if (!state.canCreateMoreBubbles) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 4.dp, end = 4.dp)
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(state.requiredTierForMoreBubbles.tint),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(9.dp))
+                    }
+                }
+            }
+            HorizontalDivider(modifier = Modifier.width(26.dp), color = glassHairline(darkTheme))
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onTriggerSos),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.Sos,
+                    contentDescription = "Send emergency SOS alert",
+                    tint = Color(0xFFEA4335),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
             }
             }
         }

@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var confirmClearOlder = false
     @State private var confirmRemoveAvatar = false
     @State private var confirmSignOut = false
+    @State private var confirmAppIconPreset: SankaAppIconPreset?
     @State private var confirmDeletePersonalBubble: BubbleDto?
     @State private var showDeleteAccount = false
     @State private var deletePassword = ""
@@ -128,6 +129,10 @@ struct SettingsView: View {
                     privacyAndLocationCard
                 }
 
+                settingsCategory("Safety & Alerts") {
+                    safetyAlertsCard
+                }
+
                 settingsCategory("Places & History") {
                     placesAndHistoryCard
                 }
@@ -153,6 +158,24 @@ struct SettingsView: View {
             showDeleteAccount: $showDeleteAccount,
             deletePassword: $deletePassword
         ))
+        .alert(
+            "Change App Icon?",
+            isPresented: Binding(
+                get: { confirmAppIconPreset != nil },
+                set: { if !$0 { confirmAppIconPreset = nil } }
+            ),
+            presenting: confirmAppIconPreset
+        ) { preset in
+            Button("Cancel", role: .cancel) {
+                confirmAppIconPreset = nil
+            }
+            Button("Change Icon") {
+                confirmAppIconPreset = nil
+                vm.setAppIcon(preset)
+            }
+        } message: { preset in
+            Text("Switch the app icon to \(preset.displayName)? Changing the app icon will close the app so your home screen can update.")
+        }
     }
 
     private func profileCard(user: UserDto) -> some View {
@@ -294,14 +317,21 @@ struct SettingsView: View {
     }
 
     private var proStatusCard: some View {
-        let isPro = vm.entitlements?.isPro == true
+        let ent = vm.entitlements
+        let isPaid = ent?.hasPlusOrHigher == true && ent?.tier != "free"
+        let isFamily = ent?.hasFamilyPro == true
+        let title: String = {
+            if isFamily { return "Sanka Pro Active" }
+            if isPaid { return "Sanka Plus Active" }
+            return "Upgrade to Plus or Pro"
+        }()
         return Button {
             SankaHaptics.tap()
-            vm.showPaywall = true
+            vm.presentPaywall(for: nil, preferred: isPaid ? .pro : .pro)
         } label: {
             SankaCard(accent: SankaColors.brandPrimary) {
                 HStack(spacing: 12) {
-                    Image(systemName: isPro ? "checkmark.seal.fill" : "sparkles")
+                    Image(systemName: isFamily ? "crown.fill" : (isPaid ? "checkmark.seal.fill" : "sparkles"))
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 42, height: 42)
@@ -316,16 +346,13 @@ struct SettingsView: View {
                         .shadow(color: SankaColors.brandPrimary.opacity(0.28), radius: 5, y: 2)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(isPro ? "Sanka Pro Active" : "Upgrade to Sanka Pro")
+                            Text(title)
                                 .font(.sanka(.headline, weight: .bold))
                                 .foregroundStyle(SankaColors.ink)
-                            if isPro {
-                                Text("Pro")
-                                    .font(.sanka(.caption2, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(SankaColors.activityWalking, in: Capsule())
+                            if isFamily {
+                                SankaPaidBadge(tier: .pro, compact: true)
+                            } else if isPaid {
+                                SankaPaidBadge(tier: .plus, compact: true)
                             }
                         }
                         Text(subscriptionSubtitle)
@@ -401,13 +428,20 @@ struct SettingsView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                     ForEach(SankaAppIconPreset.allCases) { preset in
                         let selected = vm.appIconPreset == preset
+                        let locked = !vm.canUseCustomIcon(preset)
                         Button {
+                            if selected { return }
                             SankaHaptics.tick()
-                            vm.setAppIcon(preset)
+                            if locked {
+                                vm.setAppIcon(preset)
+                            } else {
+                                confirmAppIconPreset = preset
+                            }
                         } label: {
                             VStack(spacing: 5) {
                                 ZStack(alignment: .topTrailing) {
                                     SankaAppIconBadge(preset: preset, size: 52)
+                                        .opacity(locked ? 0.82 : 1.0)
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 52 * 0.225, style: .continuous)
                                                 .stroke(SankaColors.ink, lineWidth: selected ? 2.5 : 0)
@@ -418,6 +452,9 @@ struct SettingsView: View {
                                             .font(.caption.weight(.bold))
                                             .foregroundStyle(.white, SankaColors.brandPrimary)
                                             .offset(x: 4, y: -4)
+                                    } else if locked {
+                                        SankaPaidBadge(tier: .plus, compact: true)
+                                            .offset(x: 6, y: -5)
                                     }
                                 }
                                 Text(preset.displayName)
@@ -429,7 +466,7 @@ struct SettingsView: View {
                             .padding(.vertical, 2)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(preset.displayName) app icon\(selected ? ", selected" : "")")
+                        .accessibilityLabel("\(preset.displayName) app icon\(selected ? ", selected" : (locked ? ", Sanka Plus feature" : ""))")
                     }
                 }
                 Text("Changes your Home Screen and in-app icon. Dark mode automatically uses the dark logo.")
@@ -489,12 +526,17 @@ struct SettingsView: View {
                     SankaHaptics.tap()
                     vm.startBubbleStudio(scope: "personal", groupId: nil)
                 } label: {
-                    Label("Add", systemImage: "plus")
-                        .font(.sanka(.footnote, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(SankaColors.brandPrimary.opacity(0.14), in: Capsule())
+                    HStack(spacing: 5) {
+                        Label("Add", systemImage: "plus")
+                            .font(.sanka(.footnote, weight: .semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                        if !vm.canCreateMoreBubbles {
+                            SankaPaidBadge(tier: vm.requiredTierForMoreBubbles, compact: true)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(SankaColors.brandPrimary.opacity(0.14), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -650,18 +692,20 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 5) {
-                Image(systemName: isSelfHostedServer ? "server.rack" : "icloud.fill")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(modeTint)
-                Text(isSelfHostedServer ? "Self-hosted · \(serverHostLabel)" : "Sanka Cloud")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(modeTint)
-                    .lineLimit(1)
+            if SankaFeatureFlags.allowSelfHostedServer {
+                HStack(spacing: 5) {
+                    Image(systemName: isSelfHostedServer ? "server.rack" : "icloud.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(modeTint)
+                    Text(isSelfHostedServer ? "Self-hosted · \(serverHostLabel)" : "Sanka Cloud")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(modeTint)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(modeTint.opacity(0.10), in: Capsule())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(modeTint.opacity(0.10), in: Capsule())
 
             HStack(spacing: 14) {
                 if let url = URL(string: vm.privacyURL) {
@@ -860,17 +904,173 @@ struct SettingsView: View {
         }
     }
 
+    private var safetyAlertsCard: some View {
+        let prefs = vm.safetyAlertPrefs
+        let canBatt = vm.canUseBatteryAlerts
+        let canDrive = vm.canUseDrivingReports
+
+        return SankaCard(accent: SankaColors.brandPrimary) {
+            SankaSectionHeader(
+                title: "Safety & Driving Alerts",
+                symbol: "bell.badge.waveform.fill",
+                tint: SankaColors.brandPrimary,
+                subtitle: "Automatic alerts for low battery, phone inactivity, and high-speed driving."
+            )
+
+            // 1. Low-Battery Alert (Plus+)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Low-battery alerts").font(.sanka(.subheadline, weight: .semibold))
+                            if !canBatt { SankaPaidBadge(tier: .plus, compact: true) }
+                        }
+                        Text("Notify me when a group member's phone drops below \(prefs.lowBatteryThreshold)%.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 6)
+                    Toggle("", isOn: Binding(
+                        get: { canBatt && prefs.lowBatteryEnabled },
+                        set: { val in
+                            if !canBatt {
+                                vm.presentPaywall(for: "Low-Battery alerts require Sanka Plus or Pro.", preferred: .plus)
+                            } else {
+                                var next = prefs; next.lowBatteryEnabled = val
+                                Task { await vm.updateSafetyAlertPrefs(next) }
+                            }
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(SankaColors.brandPrimary)
+                }
+                if canBatt && prefs.lowBatteryEnabled {
+                    HStack(spacing: 6) {
+                        ForEach([10, 15, 20, 25], id: \.self) { pct in
+                            let sel = prefs.lowBatteryThreshold == pct
+                            Button("\(pct)%") {
+                                SankaHaptics.tick()
+                                var next = prefs; next.lowBatteryThreshold = pct
+                                Task { await vm.updateSafetyAlertPrefs(next) }
+                            }
+                            .font(.sanka(.caption, weight: .semibold))
+                            .frame(maxWidth: .infinity).frame(height: 28)
+                            .foregroundStyle(sel ? .white : SankaColors.ink)
+                            .background(sel ? SankaColors.brandPrimary : SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 8))
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            // 2. Inactivity Alert (Plus+)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Inactivity alerts").font(.sanka(.subheadline, weight: .semibold))
+                            if !canBatt { SankaPaidBadge(tier: .plus, compact: true) }
+                        }
+                        Text("Notify me if a member's phone hasn't checked in for \(prefs.inactivityHours) hours.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 6)
+                    Toggle("", isOn: Binding(
+                        get: { canBatt && prefs.inactivityEnabled },
+                        set: { val in
+                            if !canBatt {
+                                vm.presentPaywall(for: "Inactivity alerts require Sanka Plus or Pro.", preferred: .plus)
+                            } else {
+                                var next = prefs; next.inactivityEnabled = val
+                                Task { await vm.updateSafetyAlertPrefs(next) }
+                            }
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(SankaColors.brandPrimary)
+                }
+                if canBatt && prefs.inactivityEnabled {
+                    HStack(spacing: 6) {
+                        ForEach([6, 12, 24, 48], id: \.self) { hrs in
+                            let sel = prefs.inactivityHours == hrs
+                            Button("\(hrs)h") {
+                                SankaHaptics.tick()
+                                var next = prefs; next.inactivityHours = hrs
+                                Task { await vm.updateSafetyAlertPrefs(next) }
+                            }
+                            .font(.sanka(.caption, weight: .semibold))
+                            .frame(maxWidth: .infinity).frame(height: 28)
+                            .foregroundStyle(sel ? .white : SankaColors.ink)
+                            .background(sel ? SankaColors.brandPrimary : SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 8))
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            // 3. High-Speed Driving Alert (Pro)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("High-speed driving alerts").font(.sanka(.subheadline, weight: .semibold))
+                            if !canDrive { SankaPaidBadge(tier: .pro, compact: true) }
+                        }
+                        Text("Alert me when a group member drives over \(prefs.highSpeedKMH) km/h.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 6)
+                    Toggle("", isOn: Binding(
+                        get: { canDrive && prefs.highSpeedEnabled },
+                        set: { val in
+                            if !canDrive {
+                                vm.presentPaywall(for: "High-Speed Driving alerts and Driving Reports require Sanka Pro.", preferred: .pro)
+                            } else {
+                                var next = prefs; next.highSpeedEnabled = val
+                                Task { await vm.updateSafetyAlertPrefs(next) }
+                            }
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(SankaColors.brandPrimary)
+                }
+                if canDrive && prefs.highSpeedEnabled {
+                    HStack(spacing: 6) {
+                        ForEach([100, 110, 120, 130], id: \.self) { kmh in
+                            let sel = prefs.highSpeedKMH == kmh
+                            Button("\(kmh) km/h") {
+                                SankaHaptics.tick()
+                                var next = prefs; next.highSpeedKMH = kmh
+                                Task { await vm.updateSafetyAlertPrefs(next) }
+                            }
+                            .font(.sanka(.caption2, weight: .semibold))
+                            .frame(maxWidth: .infinity).frame(height: 28)
+                            .foregroundStyle(sel ? .white : SankaColors.ink)
+                            .background(sel ? SankaColors.brandPrimary : SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 8))
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var subscriptionSubtitle: String {
-        guard let ent = vm.entitlements else { return "30-day route history, unlimited circles & Family Plan (up to 6)" }
+        guard let ent = vm.entitlements else {
+            return "Sanka Plus (30d history, 5 Place Alerts) or Sanka Pro (90d history, Family up to 10)"
+        }
         switch ent.tier {
         case "pro_circle":
-            return "Family Plan • \(ent.historyDays)-day history • Tap to choose covered group"
+            return "Sanka Pro (Family) • \(ent.historyDays)-day history • Tap to choose covered circle"
         case "circle_member":
-            return "Covered by your group's Family Plan • \(ent.historyDays)-day history"
+            return "Covered by your circle's Sanka Pro plan • \(ent.historyDays)-day history"
         case "pro_individual":
-            return "Pro Individual • \(ent.historyDays)-day history • Unlimited groups & alerts"
+            return "Sanka Plus • \(ent.historyDays)-day history • \(ent.maxBubbles) Place Alerts • Upgrade to Pro for Family"
         default:
-            return "Unlock 30-day history, unlimited groups & alerts — or cover up to \(ent.circleMaxMembers) with Family Plan"
+            return "Free: 1 group, 1 Place Alert, 2d own / 24h friend history — Upgrade to Plus or Pro"
         }
     }
 }

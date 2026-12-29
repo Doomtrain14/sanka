@@ -26,7 +26,12 @@ struct BubblesView: View {
                 Button {
                     vm.startBubbleStudio()
                 } label: {
-                    Label("Create Place Alert", systemImage: "plus.circle.fill")
+                    HStack(spacing: 8) {
+                        Label("Create Place Alert", systemImage: "plus.circle.fill")
+                        if !vm.canCreateMoreBubbles {
+                            SankaPaidBadge(tier: vm.requiredTierForMoreBubbles, compact: true)
+                        }
+                    }
                 }
                 .buttonStyle(SankaPrimaryButtonStyle())
 

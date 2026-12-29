@@ -20,6 +20,9 @@ const (
 )
 
 // FakeLocation describes an admin's private self-only location override.
+// DEBUGGING / TESTING ONLY: Server-side fake location support is retained for
+// debugging, QA testing, and backward compatibility with earlier debug app builds
+// (<= v0.1.71); consumer iOS and Android apps no longer expose fake location UI.
 // It is returned exclusively to the owning admin on /api/v1/admin/my-location.
 type FakeLocation struct {
 	Enabled      bool       `json:"enabled"`

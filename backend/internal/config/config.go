@@ -19,15 +19,22 @@ type Config struct {
 	RefreshTokenTTL        time.Duration
 	LocationRetentionDays  int
 	RetentionSweepInterval time.Duration
-	RegistrationMode       string
-	BillingEnabled         bool
-	FreeHistoryDays        int
-	ProHistoryDays         int
-	FreeMaxGroups          int
-	FreeMaxBubbles         int
-	CircleMaxMembers       int
-	AppleBundleID          string
-	AppleAllowSandbox      bool
+	RegistrationMode             string
+	BillingEnabled               bool
+	FreeHistoryDays              int
+	FreeFriendHistoryDays        int
+	PlusHistoryDays              int
+	ProHistoryDays               int
+	FreeMaxGroups                int
+	FreeMaxBubbles               int
+	PlusMaxBubbles               int
+	CircleMaxMembers             int
+	AppleBundleID                string
+	AppleAllowSandbox            bool
+	GooglePlayPackageName        string
+	GooglePlayServiceAccountFile string
+	GooglePlayServiceAccountJSON string
+	GooglePlayRTDNToken          string
 	AppleOAuthEnabled      bool
 	AppleOAuthClientIDs    []string
 	GoogleOAuthClientIDs   []string
@@ -109,15 +116,22 @@ func Load() (*Config, error) {
 		RefreshTokenTTL:        time.Duration(getEnvInt("REFRESH_TOKEN_TTL_DAYS", 30)) * 24 * time.Hour,
 		LocationRetentionDays:  retentionDays,
 		RetentionSweepInterval: time.Duration(getEnvInt("RETENTION_SWEEP_INTERVAL_MIN", 60)) * time.Minute,
-		RegistrationMode:       regMode,
-		BillingEnabled:         getEnvBool("BILLING_ENABLED", false),
-		FreeHistoryDays:        getEnvInt("FREE_HISTORY_DAYS", 3),
-		ProHistoryDays:         getEnvInt("PRO_HISTORY_DAYS", retentionDays),
-		FreeMaxGroups:          getEnvInt("FREE_MAX_GROUPS", 2),
-		FreeMaxBubbles:         getEnvInt("FREE_MAX_BUBBLES", 2),
-		CircleMaxMembers:       getEnvInt("CIRCLE_MAX_MEMBERS", 6),
-		AppleBundleID:          appleBundle,
-		AppleAllowSandbox:      getEnvBool("APPLE_ALLOW_SANDBOX", true),
+		RegistrationMode:             regMode,
+		BillingEnabled:               getEnvBool("BILLING_ENABLED", false),
+		FreeHistoryDays:              getEnvInt("FREE_HISTORY_DAYS", 2),
+		FreeFriendHistoryDays:        getEnvInt("FREE_FRIEND_HISTORY_DAYS", 1),
+		PlusHistoryDays:              getEnvInt("PLUS_HISTORY_DAYS", 30),
+		ProHistoryDays:               getEnvInt("PRO_HISTORY_DAYS", 90),
+		FreeMaxGroups:                getEnvInt("FREE_MAX_GROUPS", 1),
+		FreeMaxBubbles:               getEnvInt("FREE_MAX_BUBBLES", 1),
+		PlusMaxBubbles:               getEnvInt("PLUS_MAX_BUBBLES", 5),
+		CircleMaxMembers:             getEnvInt("CIRCLE_MAX_MEMBERS", 10),
+		AppleBundleID:                appleBundle,
+		AppleAllowSandbox:            getEnvBool("APPLE_ALLOW_SANDBOX", true),
+		GooglePlayPackageName:        getEnv("GOOGLE_PLAY_PACKAGE_NAME", getEnv("ANDROID_PACKAGE_NAME", "com.sanka.app")),
+		GooglePlayServiceAccountFile: getEnv("GOOGLE_PLAY_SERVICE_ACCOUNT_FILE", ""),
+		GooglePlayServiceAccountJSON: getEnv("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", ""),
+		GooglePlayRTDNToken:          getEnv("GOOGLE_PLAY_RTDN_TOKEN", ""),
 		AppleOAuthEnabled:      appleOAuthEnabled && len(appleOAuthIDs) > 0,
 		AppleOAuthClientIDs:    appleOAuthIDs,
 		GoogleOAuthClientIDs:   googleOAuthIDs,
@@ -151,19 +165,28 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("JWT_SECRET must be at least 16 characters")
 	}
 	if cfg.FreeHistoryDays < 1 {
-		cfg.FreeHistoryDays = 3
+		cfg.FreeHistoryDays = 2
 	}
-	if cfg.ProHistoryDays < cfg.FreeHistoryDays {
-		cfg.ProHistoryDays = cfg.FreeHistoryDays
+	if cfg.FreeFriendHistoryDays < 1 {
+		cfg.FreeFriendHistoryDays = 1
+	}
+	if cfg.PlusHistoryDays < cfg.FreeHistoryDays {
+		cfg.PlusHistoryDays = 30
+	}
+	if cfg.ProHistoryDays < cfg.PlusHistoryDays {
+		cfg.ProHistoryDays = cfg.PlusHistoryDays
 	}
 	if cfg.FreeMaxGroups < 1 {
-		cfg.FreeMaxGroups = 2
+		cfg.FreeMaxGroups = 1
 	}
 	if cfg.FreeMaxBubbles < 1 {
-		cfg.FreeMaxBubbles = 2
+		cfg.FreeMaxBubbles = 1
+	}
+	if cfg.PlusMaxBubbles < cfg.FreeMaxBubbles {
+		cfg.PlusMaxBubbles = 5
 	}
 	if cfg.CircleMaxMembers < 2 {
-		cfg.CircleMaxMembers = 6
+		cfg.CircleMaxMembers = 10
 	}
 	return cfg, nil
 }

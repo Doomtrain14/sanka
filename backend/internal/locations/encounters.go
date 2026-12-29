@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/Doomtrain14/sanka/backend/internal/places"
@@ -381,8 +382,16 @@ type cachedEncounters struct {
 // GetEncounters says how often the viewer and a member were together, or nearly, over the
 // history period. Only someone whose history the viewer may see can be compared.
 func (s *Service) GetEncounters(ctx context.Context, viewerID, groupID, subjectID uuid.UUID) (*EncounterStats, error) {
+	return s.GetEncountersForDays(ctx, viewerID, groupID, subjectID, s.historyDays)
+}
+
+// GetEncountersForDays computes encounters over a specific lookback window (e.g., 1d Free, 30d Plus, 90d Pro).
+func (s *Service) GetEncountersForDays(ctx context.Context, viewerID, groupID, subjectID uuid.UUID, days int) (*EncounterStats, error) {
 	if viewerID == subjectID {
 		return nil, ErrInvalid
+	}
+	if days < 1 {
+		days = s.historyDays
 	}
 	allowed, err := s.privacy.CanViewUserTelemetry(ctx, viewerID, subjectID, &groupID)
 	if err != nil {
@@ -391,7 +400,7 @@ func (s *Service) GetEncounters(ctx context.Context, viewerID, groupID, subjectI
 	if !allowed {
 		return nil, ErrForbidden
 	}
-	key := viewerID.String() + "|" + subjectID.String()
+	key := viewerID.String() + "|" + subjectID.String() + "|" + strconv.Itoa(days)
 	now := time.Now().UTC()
 	s.encMu.Lock()
 	if c, ok := s.encCache[key]; ok && now.Sub(c.at) < encounterCacheTTL && !c.stats.PlacesPending {
@@ -401,7 +410,7 @@ func (s *Service) GetEncounters(ctx context.Context, viewerID, groupID, subjectI
 	}
 	s.encMu.Unlock()
 
-	from, to := HistoryWindow(time.Time{}, time.Time{}, now, s.historyDays)
+	from, to := HistoryWindow(time.Time{}, time.Time{}, now, days)
 	a, err := s.loadPoints(ctx, viewerID, from, to)
 	if err != nil {
 		return nil, err
@@ -410,7 +419,7 @@ func (s *Service) GetEncounters(ctx context.Context, viewerID, groupID, subjectI
 	if err != nil {
 		return nil, err
 	}
-	stats := FindEncounters(a, b, from, to, s.historyDays)
+	stats := FindEncounters(a, b, from, to, days)
 	s.annotateEncounters(ctx, &stats)
 
 	s.encMu.Lock()

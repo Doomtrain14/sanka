@@ -1,4 +1,7 @@
 -- Admin self-only fake location override.
+-- DEBUGGING / TESTING ONLY: Retained server-side for debugging, QA testing, Web Admin,
+-- and backward compatibility with earlier debug app builds (<= v0.1.71). Consumer iOS
+-- and Android apps no longer expose fake location controls.
 -- Stored separately from standard location/user responses so other users (including older app versions)
 -- receive standard location payloads with zero protocol changes or detectable markers.
 CREATE TABLE user_fake_locations (

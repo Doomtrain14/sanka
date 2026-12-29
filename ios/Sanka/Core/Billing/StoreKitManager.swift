@@ -2,17 +2,17 @@ import Foundation
 import StoreKit
 
 enum SankaProductID: String, CaseIterable {
-    case proMonthly = "sanka.pro.monthly"
-    case proYearly = "sanka.pro.yearly"
-    case circleMonthly = "sanka.circle.monthly"
-    case circleYearly = "sanka.circle.yearly"
+    case plusMonthly = "sanka.plus.monthly"
+    case plusYearly = "sanka.plus.yearly"
+    case proMonthly = "sanka.circle.monthly"
+    case proYearly = "sanka.circle.yearly"
 
-    var isCirclePass: Bool {
-        self == .circleMonthly || self == .circleYearly
+    var isFamilyPro: Bool {
+        self == .proMonthly || self == .proYearly
     }
 
     var isYearly: Bool {
-        self == .proYearly || self == .circleYearly
+        self == .plusYearly || self == .proYearly
     }
 }
 
@@ -56,6 +56,21 @@ final class StoreKitManager: ObservableObject {
 
     func product(for id: SankaProductID) -> Product? {
         products.first { $0.id == id.rawValue }
+    }
+
+    /// Returns a human-readable introductory free-trial label (e.g. "7-day free trial") when configured in App Store Connect.
+    func freeTrialLabel(for product: Product?) -> String? {
+        guard let intro = product?.subscription?.introductoryOffer, intro.paymentMode == .freeTrial else {
+            return nil
+        }
+        let value = intro.period.value
+        switch intro.period.unit {
+        case .day: return "\(value)-day free trial"
+        case .week: return "\(value * 7)-day free trial"
+        case .month: return "\(value)-month free trial"
+        case .year: return "\(value)-year free trial"
+        @unknown default: return "Free trial included"
+        }
     }
 
     func purchase(_ product: Product, userUUIDString: String?) async -> Bool {

@@ -12,6 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// DEBUGGING / TESTING ONLY: Server-side fake journey simulation is retained for
+// debugging, QA testing, and backward compatibility with earlier debug app builds
+// (<= v0.1.71); consumer iOS and Android apps no longer expose fake journey UI.
+
 // SetRouteProvider wires an OSRM route provider for road-following fake journeys.
 func (s *Service) SetRouteProvider(rp RouteProvider) {
 	s.router = rp

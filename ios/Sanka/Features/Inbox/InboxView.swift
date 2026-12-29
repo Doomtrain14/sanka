@@ -430,8 +430,12 @@ struct InboxView: View {
                             Task { await inbox.markNotificationRead(n.id) }
                             switch n.type {
                             case "member_joined", "removed_from_group": vm.activeTab = .groups
-                            case "bubble_alert":
-                                if let onMap { onMap() } else { vm.activeTab = .map }
+                            case "bubble_alert", "sos_alert", "speed_alert", "battery_alert", "inactivity_alert":
+                                if let onMap { onMap() } else if let lat = Double(n.data["latitude"] ?? ""), let lng = Double(n.data["longitude"] ?? "") {
+                                    vm.focusOnCoordinate(latitude: lat, longitude: lng)
+                                } else {
+                                    vm.activeTab = .map
+                                }
                             default: break
                             }
                         }
@@ -752,6 +756,14 @@ private struct NotificationRow: View {
         case "removed_from_group": return ("person.fill.badge.minus", SankaColors.photoPinRed)
         case "bubble_alert":
             return (isExit ? "rectangle.portrait.and.arrow.right" : "dot.radiowaves.left.and.right", hexColor("bubble_color", SankaColors.activityDriving))
+        case "sos_alert":
+            return ("sos.circle.fill", Color(hex: "#EA4335"))
+        case "battery_alert":
+            return ("battery.25percent", SankaColors.batteryMedium)
+        case "inactivity_alert":
+            return ("moon.zzz.fill", SankaColors.ghostViolet)
+        case "speed_alert":
+            return ("gauge.with.needle.fill", Color(hex: "#EA580C"))
         default: return ("bell.fill", SankaColors.brandPrimary)
         }
     }
@@ -762,6 +774,10 @@ private struct NotificationRow: View {
         case "member_joined": return "New member"
         case "removed_from_group": return "Removed from group"
         case "bubble_alert": return isExit ? "Left a place" : "Arrived at a place"
+        case "sos_alert": return notification.data["priority"] == "true" ? "Priority SOS" : "Emergency SOS"
+        case "battery_alert": return "Low battery"
+        case "inactivity_alert": return "Inactivity alert"
+        case "speed_alert": return "High speed alert"
         default: return notification.title.isEmpty ? "Alert" : notification.title
         }
     }

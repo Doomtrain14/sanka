@@ -8,20 +8,20 @@ struct PaywallView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var yearly = true
-    @State private var selectedPlan: PlanKind = .circle
+    @State private var selectedPlan: PlanKind = .pro
 
     enum PlanKind: String, CaseIterable, Identifiable {
-        case circle = "Family Plan"
-        case individual = "Pro Individual"
+        case pro = "Sanka Pro"
+        case plus = "Sanka Plus"
         var id: String { rawValue }
     }
 
     private var selectedProductID: SankaProductID {
         switch (selectedPlan, yearly) {
-        case (.individual, false): return .proMonthly
-        case (.individual, true): return .proYearly
-        case (.circle, false): return .circleMonthly
-        case (.circle, true): return .circleYearly
+        case (.plus, false): return .plusMonthly
+        case (.plus, true): return .plusYearly
+        case (.pro, false): return .proMonthly
+        case (.pro, true): return .proYearly
         }
     }
 
@@ -30,12 +30,7 @@ struct PaywallView: View {
     }
 
     private var circleMaxMembers: Int {
-        vm.entitlements?.circleMaxMembers ?? 6
-    }
-
-    private var freeHistoryDays: Int {
-        let h = vm.entitlements?.historyDays ?? 3
-        return vm.entitlements?.isPro == true ? 3 : h
+        vm.entitlements?.circleMaxMembers ?? 10
     }
 
     var body: some View {
@@ -44,7 +39,26 @@ struct PaywallView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     heroHeader
 
-                    if let ent = vm.entitlements, ent.isPro {
+                    if let prompt = vm.paywallFeaturePrompt, !prompt.isEmpty {
+                        HStack(spacing: 10) {
+                            Image(systemName: "lock.open.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(SankaColors.brandPrimary)
+                            Text(prompt)
+                                .font(.sanka(.footnote, weight: .semibold))
+                                .foregroundStyle(SankaColors.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(12)
+                        .background(SankaColors.brandPrimary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(SankaColors.brandPrimary.opacity(0.24), lineWidth: 1)
+                        )
+                    }
+
+                    if let ent = vm.entitlements, ent.hasPlusOrHigher {
                         activeSubscriptionCard(ent)
                     }
 
@@ -52,22 +66,22 @@ struct PaywallView: View {
 
                     VStack(spacing: 12) {
                         planCard(
-                            kind: .circle,
+                            kind: .pro,
                             symbol: "person.3.fill",
-                            badge: "Most Popular · Up to \(circleMaxMembers)",
-                            subtitle: "One subscription covers your entire family or group — including members on Android.",
-                            product: storeKit.product(for: yearly ? .circleYearly : .circleMonthly),
-                            fallbackPrice: yearly ? "$39.99" : "$4.99",
-                            fallbackMonthlyEquivalent: "$3.33 / mo"
+                            badge: "Family · Up to \(circleMaxMembers)",
+                            subtitle: "Covers 1 circle up to \(circleMaxMembers) members (iOS & Android), 90-day history, unlimited Place Alerts, Driving Reports & High-Speed alerts.",
+                            product: storeKit.product(for: yearly ? .proYearly : .proMonthly),
+                            fallbackPrice: yearly ? "$64.99" : "$7.99",
+                            fallbackMonthlyEquivalent: "$5.42 / mo"
                         )
                         planCard(
-                            kind: .individual,
+                            kind: .plus,
                             symbol: "person.fill",
-                            badge: "Just for You",
-                            subtitle: "Full 30-day trip history, unlimited circles & place alerts for your personal account.",
-                            product: storeKit.product(for: yearly ? .proYearly : .proMonthly),
-                            fallbackPrice: yearly ? "$24.99" : "$2.99",
-                            fallbackMonthlyEquivalent: "$2.08 / mo"
+                            badge: "Individual · 1 User",
+                            subtitle: "30-day history, unlimited groups, 5 Place Alerts, 30-day friend Route Replay, Battery & Inactivity alerts, and all 8 App Icons.",
+                            product: storeKit.product(for: yearly ? .plusYearly : .plusMonthly),
+                            fallbackPrice: yearly ? "$34.99" : "$3.99",
+                            fallbackMonthlyEquivalent: "$2.92 / mo"
                         )
                     }
 
@@ -94,12 +108,18 @@ struct PaywallView: View {
                 .padding(16)
             }
             .background { SankaScreenBackground() }
-            .navigationTitle("Sanka Pro")
+            .navigationTitle("Upgrade Sanka")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
                 }
+            }
+            .onAppear {
+                selectedPlan = vm.paywallPreferredPlan == .plus ? .plus : .pro
+            }
+            .onDisappear {
+                vm.paywallFeaturePrompt = nil
             }
             .task {
                 if storeKit.products.isEmpty {
@@ -116,7 +136,7 @@ struct PaywallView: View {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles")
                     .font(.caption.weight(.bold))
-                Text("SANKA PRO")
+                Text("SANKA PLUS & PRO")
                     .font(.sanka(.caption2, weight: .bold))
                     .tracking(0.8)
             }
@@ -125,12 +145,12 @@ struct PaywallView: View {
             .padding(.vertical, 5)
             .background(.white.opacity(0.20), in: Capsule())
 
-            Text("Stay effortlessly close to the people who matter")
+            Text("Private family location sharing — always ad-free")
                 .font(.sanka(.title2, weight: .bold))
                 .foregroundStyle(.white)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text("Unlock 30 days of journeys, unlimited private circles and place alerts, and cover your whole family under one plan.")
+            Text("Choose Sanka Plus for yourself or Sanka Pro to cover your whole circle (up to \(circleMaxMembers) people on iOS & Android) with 7 days free.")
                 .font(.sanka(.subheadline))
                 .foregroundStyle(.white.opacity(0.90))
                 .fixedSize(horizontal: false, vertical: true)
@@ -158,7 +178,8 @@ struct PaywallView: View {
                     Text(tierTitle(ent.tier))
                         .font(.sanka(.headline, weight: .bold))
                         .foregroundStyle(SankaColors.ink)
-                    Text("\(ent.historyDays)-day history • Unlimited circles & place alerts")
+                    let placesLabel = ent.maxBubbles == 0 ? "Unlimited Place Alerts" : "\(ent.maxBubbles) Place Alerts"
+                    Text("\(ent.historyDays)-day history • Unlimited groups • \(placesLabel)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -171,7 +192,7 @@ struct PaywallView: View {
                     .font(.sanka(.caption, weight: .semibold))
                     .foregroundStyle(SankaColors.muted)
                 if vm.groups.isEmpty {
-                    Text("Create or join a private group to share your Family Plan benefits with everyone in it.")
+                    Text("Create or join a private group to share your Sanka Pro benefits with everyone in it.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -314,10 +335,10 @@ struct PaywallView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(
-                                    (kind == .circle ? SankaColors.brandPrimary : SankaColors.muted).opacity(0.15),
+                                    (kind == .pro ? SankaColors.brandPrimary : SankaColors.muted).opacity(0.15),
                                     in: Capsule()
                                 )
-                                .foregroundStyle(kind == .circle ? SankaColors.brandPrimary : SankaColors.muted)
+                                .foregroundStyle(kind == .pro ? SankaColors.brandPrimary : SankaColors.muted)
                         }
                         Text(subtitle)
                             .font(.caption)
@@ -375,37 +396,56 @@ struct PaywallView: View {
     }
 
     private var includedBenefitsCard: some View {
-        SankaCard(accent: SankaColors.brandPrimary) {
-            SankaSectionHeader(title: "Everything unlocked with Pro", symbol: "star.fill", tint: SankaColors.brandPrimary)
+        let isProSel = selectedPlan == .pro
+        return SankaCard(accent: SankaColors.brandPrimary) {
+            SankaSectionHeader(
+                title: isProSel ? "Everything in Sanka Pro (Family)" : "Everything in Sanka Plus (Individual)",
+                symbol: isProSel ? "crown.fill" : "star.fill",
+                tint: SankaColors.brandPrimary
+            )
             featureRow(
                 "clock.arrow.circlepath",
                 tint: SankaColors.brandPrimary,
-                title: "30-day route & stop history",
-                detail: "Look back a full month of walks, drives, and stops (vs. \(freeHistoryDays) days on Free)."
+                title: isProSel ? "90-day location history" : "30-day location history",
+                detail: "For both you and your friends (vs. 2 days own / 24h friends on Free)."
             )
             featureRow(
                 "person.3.fill",
                 tint: SankaColors.activityWalking,
-                title: "Unlimited private circles",
-                detail: "Create separate groups for family, close friends, and trips (vs. 2 on Free)."
+                title: "Unlimited private groups",
+                detail: "Create separate groups for family, close friends, and trips (vs. 1 on Free)."
             )
             featureRow(
                 "dot.radiowaves.left.and.right",
                 tint: SankaColors.activityDriving,
-                title: "Unlimited Place Alerts",
-                detail: "Instant arrival & departure alerts for Home, Work, School, and more (vs. 2 on Free)."
+                title: isProSel ? "Unlimited Place Alerts" : "Up to 5 Place Alerts",
+                detail: "Instant arrival & departure alerts for Home, Work, School, and more (vs. 1 on Free)."
             )
             featureRow(
                 "play.circle.fill",
                 tint: Color(hex: "#EC4899"),
-                title: "Time-lapse replays & hangout insights",
-                detail: "Watch smooth route replays and see how often you cross paths with your circle."
+                title: "30-day Route Replay (you & friends)",
+                detail: "Replay your own and friends' journeys over the last 30 days (Free includes own 2-day replay only)."
             )
             featureRow(
-                "heart.circle.fill",
-                tint: SankaColors.activityRunning,
-                title: "One Family Plan covers everyone",
-                detail: "Up to \(circleMaxMembers) people in your group get full Pro — even friends on Android."
+                "battery.25percent",
+                tint: SankaColors.batteryMedium,
+                title: "Low-Battery, Inactivity & Priority SOS alerts",
+                detail: "Get notified when a loved one's battery runs low, their phone goes silent, or they send Priority SOS."
+            )
+            featureRow(
+                "car.fill",
+                tint: isProSel ? Color(hex: "#EA580C") : SankaColors.muted,
+                title: isProSel ? "Driving Reports & High-Speed alerts" : "Driving Reports & High-Speed alerts (Sanka Pro)",
+                detail: "Driving safety score, top speed, harsh braking/acceleration stats, and instant speeding alerts."
+            )
+            featureRow(
+                "app.badge.checkmark.fill",
+                tint: Color(hex: "#8B5CF6"),
+                title: isProSel ? "Covers up to \(circleMaxMembers) members + all 8 App Icons" : "All 8 custom App Icon colors",
+                detail: isProSel
+                    ? "One Sanka Pro plan unlocks full benefits for up to \(circleMaxMembers) people in your circle — including Android."
+                    : "Personalize your Home Screen with every Sanka icon color (Coral & Green are free)."
             )
         }
     }
@@ -414,20 +454,23 @@ struct PaywallView: View {
     private var purchaseActionSection: some View {
         if let product = selectedProduct {
             let periodWord = yearly ? "year" : "month"
+            let trialLabel = storeKit.freeTrialLabel(for: product)
             Button {
                 SankaHaptics.medium()
                 Task {
                     let ok = await storeKit.purchase(product, userUUIDString: vm.currentUser?.id)
                     if ok {
                         await vm.loadEntitlements()
-                        vm.bannerMessage = "Welcome to Sanka Pro!"
+                        vm.bannerMessage = "Welcome to \(selectedPlan.rawValue)!"
                         dismiss()
                     }
                 }
             } label: {
                 Text(storeKit.isPurchasing
                      ? "Completing purchase…"
-                     : "Continue with \(selectedPlan.rawValue) — \(product.displayPrice) / \(periodWord)")
+                     : (trialLabel != nil
+                        ? "Start \(trialLabel!) — then \(product.displayPrice) / \(periodWord)"
+                        : "Continue with \(selectedPlan.rawValue) — \(product.displayPrice) / \(periodWord)"))
             }
             .buttonStyle(SankaPrimaryButtonStyle())
             .disabled(storeKit.isPurchasing)
@@ -519,9 +562,9 @@ struct PaywallView: View {
 
     private func tierTitle(_ tier: String) -> String {
         switch tier {
-        case "pro_circle": return "Family Plan Active"
-        case "circle_member": return "Pro via Family Plan"
-        case "pro_individual": return "Sanka Pro Active"
+        case "pro_circle": return "Sanka Pro (Family) Active"
+        case "circle_member": return "Sanka Pro via Family Circle"
+        case "pro_individual": return "Sanka Plus Active"
         default: return "Sanka Free"
         }
     }

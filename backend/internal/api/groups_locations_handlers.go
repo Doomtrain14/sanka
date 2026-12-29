@@ -203,6 +203,23 @@ func (s *Server) handleRespondGroupInvite(w http.ResponseWriter, r *http.Request
 	if body.SharingEnabled != nil {
 		initialSharing = *body.SharingEnabled
 	}
+	if body.Accept && s.billing != nil && s.billing.Enabled() {
+		var targetPtr *uuid.UUID
+		if gid, ok := s.groups.PendingInviteGroupID(r.Context(), claims.UserID, invID); ok {
+			targetPtr = &gid
+		}
+		if err := s.billing.CanJoinGroup(r.Context(), claims.UserID, targetPtr); err != nil {
+			if errors.Is(err, billing.ErrUpgradeRequired) {
+				writeJSON(w, http.StatusPaymentRequired, map[string]string{
+					"error": err.Error(),
+					"code":  "upgrade_required",
+				})
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "failed to verify subscription limits")
+			return
+		}
+	}
 	detail, err := s.groups.RespondToInvite(r.Context(), claims.UserID, invID, body.Accept, initialSharing)
 	if err != nil {
 		if errors.Is(err, groups.ErrNotFound) {
@@ -240,6 +257,23 @@ func (s *Server) handleJoinGroupByCode(w http.ResponseWriter, r *http.Request) {
 	initialSharing := true
 	if body.SharingEnabled != nil {
 		initialSharing = *body.SharingEnabled
+	}
+	if s.billing != nil && s.billing.Enabled() {
+		var targetPtr *uuid.UUID
+		if gid, ok := s.groups.JoinCodeGroupID(r.Context(), body.JoinCode); ok {
+			targetPtr = &gid
+		}
+		if err := s.billing.CanJoinGroup(r.Context(), claims.UserID, targetPtr); err != nil {
+			if errors.Is(err, billing.ErrUpgradeRequired) {
+				writeJSON(w, http.StatusPaymentRequired, map[string]string{
+					"error": err.Error(),
+					"code":  "upgrade_required",
+				})
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "failed to verify subscription limits")
+			return
+		}
 	}
 	detail, joined, err := s.groups.JoinByCode(r.Context(), claims.UserID, body.JoinCode, initialSharing)
 	if err != nil {
@@ -334,6 +368,11 @@ func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
 	if body.Device != nil {
 		if d, err := s.devices.UpsertDeviceStatus(r.Context(), claims.UserID, body.Device.ToStatus()); err == nil {
 			savedDevice = d
+			if s.safety != nil {
+				if alerts := s.safety.EvaluateBattery(r.Context(), claims.UserID, d.BatteryLevel, d.IsCharging); len(alerts) > 0 {
+					s.DispatchSafetyAlerts(r.Context(), alerts)
+				}
+			}
 		}
 	}
 
@@ -370,6 +409,11 @@ func (s *Server) handleLocationBatch(w http.ResponseWriter, r *http.Request) {
 	triggeredCount := 0
 	if latest != nil {
 		s.publishLiveLocation(r.Context(), claims.UserID, latest, savedDevice)
+		if s.safety != nil {
+			if speedAlerts := s.safety.EvaluateHighSpeed(r.Context(), claims.UserID, body.Points); len(speedAlerts) > 0 {
+				s.DispatchSafetyAlerts(r.Context(), speedAlerts)
+			}
+		}
 
 		alerts, err := s.bubbles.EvaluateLocationUpdate(
 			r.Context(), claims.UserID, latest.Latitude, latest.Longitude, latest.AccuracyM, latest.RecordedAt,
@@ -519,7 +563,11 @@ func (s *Server) handleMemberHistory(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "failed to check subscription entitlements")
 			return
 		}
-		historyDays = ent.HistoryDays
+		if claims.UserID == subjectID {
+			historyDays = ent.HistoryDays
+		} else {
+			historyDays = ent.FriendHistoryDays
+		}
 	}
 
 	// Serve unchanged 30-day histories from Redis (invalidated immediately when subject ingests new points)
@@ -578,7 +626,17 @@ func (s *Server) handleMemberEncounters(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
-	stats, err := s.locations.GetEncounters(r.Context(), claims.UserID, gid, subjectID)
+	var stats *locations.EncounterStats
+	if s.billing != nil && s.billing.Enabled() {
+		ent, entErr := s.billing.GetEntitlements(r.Context(), claims.UserID)
+		if entErr != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to check subscription entitlements")
+			return
+		}
+		stats, err = s.locations.GetEncountersForDays(r.Context(), claims.UserID, gid, subjectID, ent.FriendHistoryDays)
+	} else {
+		stats, err = s.locations.GetEncounters(r.Context(), claims.UserID, gid, subjectID)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, locations.ErrInvalid):

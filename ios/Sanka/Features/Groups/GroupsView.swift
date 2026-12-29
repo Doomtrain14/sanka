@@ -59,9 +59,21 @@ struct GroupsView: View {
 
             HStack(spacing: 10) {
                 Button {
-                    showCreateSheet = true
+                    if vm.canCreateMoreGroups {
+                        showCreateSheet = true
+                    } else {
+                        vm.presentPaywall(
+                            for: "Free plan includes 1 private group. Upgrade to Sanka Plus or Pro for unlimited groups.",
+                            preferred: .plus
+                        )
+                    }
                 } label: {
-                    Label("Create", systemImage: "person.badge.plus")
+                    HStack(spacing: 6) {
+                        Label("Create", systemImage: "person.badge.plus")
+                        if !vm.canCreateMoreGroups {
+                            SankaPaidBadge(tier: .plus, compact: true)
+                        }
+                    }
                 }
                 .buttonStyle(SankaPrimaryButtonStyle())
 
@@ -682,9 +694,14 @@ struct GroupsView: View {
                     pendingPlaceAlertGroupId = grp.id
                     manageGroup = nil
                 } label: {
-                    Label("Add", systemImage: "plus")
-                        .font(.sanka(12.5, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
+                    HStack(spacing: 5) {
+                        Label("Add", systemImage: "plus")
+                            .font(.sanka(12.5, weight: .semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                        if !vm.canCreateMoreBubbles {
+                            SankaPaidBadge(tier: vm.requiredTierForMoreBubbles, compact: true)
+                        }
+                    }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(SankaColors.brandPrimary.opacity(0.14), in: Capsule())

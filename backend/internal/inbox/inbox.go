@@ -24,6 +24,10 @@ const (
 	TypeMemberJoined     = "member_joined"
 	TypeRemovedFromGroup = "removed_from_group"
 	TypeBubbleAlert      = "bubble_alert"
+	TypeBatteryAlert     = "battery_alert"
+	TypeInactivityAlert  = "inactivity_alert"
+	TypeSpeedAlert       = "speed_alert"
+	TypeSOSAlert         = "sos_alert"
 
 	maxTitleLen = 120
 	maxBodyLen  = 280

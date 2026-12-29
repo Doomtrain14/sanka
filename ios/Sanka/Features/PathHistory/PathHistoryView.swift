@@ -242,6 +242,144 @@ struct MemberPageView: View {
 
     private var journey: TimelineEntryDto? { vm.selectedJourney }
     private var isSelf: Bool { member.userId == vm.currentUser?.id }
+    private var historyTierBanner: AnyView? {
+        guard vm.isBillingEnforced else { return nil }
+        let isSelf = member.userId == vm.currentUser?.id
+        if vm.hasFamilyPro { return nil }
+        let tier: SankaPaidTier = vm.hasPlusOrHigher ? .pro : .plus
+        let headline: String
+        let detail: String
+        if !vm.hasPlusOrHigher {
+            headline = isSelf ? "Showing last 2 days of your history" : "Showing last 24 hours of \(firstName)'s history"
+            detail = "Upgrade to Sanka Plus (30 days) or Sanka Pro (90 days)."
+        } else {
+            headline = "Showing last 30 days of history"
+            detail = "Upgrade to Sanka Pro for 90-day history & Family coverage."
+        }
+        return AnyView(
+            Button {
+                SankaHaptics.tap()
+                vm.presentPaywall(for: "\(headline). \(detail)", preferred: tier)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tier.tint)
+                        .frame(width: 30, height: 30)
+                        .background(tier.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(headline)
+                                .font(.sanka(.caption, weight: .bold))
+                                .foregroundStyle(SankaColors.ink)
+                            SankaPaidBadge(tier: tier, compact: true)
+                        }
+                        Text(detail)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(tier.tint)
+                }
+                .padding(10)
+                .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(tier.tint.opacity(0.28), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        )
+    }
+
+    @ViewBuilder
+    private var drivingReportCard: some View {
+        if !vm.canUseDrivingReports {
+            Button {
+                SankaHaptics.tap()
+                vm.presentPaywall(
+                    for: "Driving Reports, safety scores, and High-Speed alerts are included with Sanka Pro.",
+                    preferred: .pro
+                )
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "car.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SankaPaidTier.pro.tint)
+                        .frame(width: 34, height: 34)
+                        .background(SankaPaidTier.pro.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Driving Report & Safety Score")
+                                .font(.sanka(.subheadline, weight: .bold))
+                                .foregroundStyle(SankaColors.ink)
+                            SankaPaidBadge(tier: .pro, compact: true)
+                        }
+                        Text("See top speed, harsh braking, and speeding alerts for \(firstName).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(SankaPaidTier.pro.tint)
+                }
+                .padding(11)
+                .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaPaidTier.pro.tint.opacity(0.28), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        } else if let rep = vm.drivingSummary, rep.tripCount > 0 {
+            let scoreTint: Color = rep.score >= 85 ? SankaColors.activityWalking : (rep.score >= 70 ? SankaColors.batteryMedium : Color(hex: "#EA4335"))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "car.fill")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(scoreTint)
+                    Text("Driving Report (\(rep.days)d)")
+                        .font(.sanka(.subheadline, weight: .bold))
+                        .foregroundStyle(SankaColors.ink)
+                    Spacer()
+                    Text("Score \(rep.score)/100")
+                        .font(.sanka(.caption, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(scoreTint, in: Capsule())
+                }
+                HStack(spacing: 8) {
+                    drivingMetricTile(label: "Drives", value: "\(rep.tripCount)")
+                    drivingMetricTile(label: "Top Speed", value: "\(Int(rep.topSpeedKMH.rounded())) km/h")
+                    drivingMetricTile(label: "Distance", value: SankaFormatting.distance(rep.totalDistanceM))
+                }
+                if rep.highSpeedEvents > 0 || rep.hardBrakeEvents > 0 || rep.hardAccelEvents > 0 {
+                    Text("\(rep.highSpeedEvents) speeding • \(rep.hardBrakeEvents) hard brakes • \(rep.hardAccelEvents) rapid accels")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Smooth driving — no speeding or harsh braking detected.")
+                        .font(.caption2)
+                        .foregroundStyle(SankaColors.activityWalking)
+                }
+            }
+            .padding(11)
+            .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
+        }
+    }
+
+    private func drivingMetricTile(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.sanka(.footnote, weight: .bold)).foregroundStyle(SankaColors.ink)
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(SankaColors.bgElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
     private var firstName: String { member.displayName.split(separator: " ").first.map(String.init) ?? member.displayName }
 
     var body: some View {
@@ -259,12 +397,34 @@ struct MemberPageView: View {
                         if let journey, let hist = vm.historyResponse {
                             journeyStats(journey)
                             if vm.replay.track != nil {
-                                JourneyReplayCard(replay: vm.replay)
+                                let isSelf = member.userId == vm.currentUser?.id
+                                let allowed = vm.canReplayJourney(isSelf: isSelf, startedAtISO: journey.startedAt)
+                                let lockMsg: String = {
+                                    if !isSelf && !vm.hasPlusOrHigher {
+                                        return "Replay friends' journeys with Sanka Plus or Pro"
+                                    }
+                                    return "Replay covers the last \(vm.entitlements?.effectiveReplayDays ?? 30) days"
+                                }()
+                                JourneyReplayCard(
+                                    replay: vm.replay,
+                                    lockedTier: allowed ? nil : (!isSelf && !vm.hasPlusOrHigher ? .plus : nil),
+                                    disabledNotice: allowed ? nil : lockMsg,
+                                    onUpgrade: (!isSelf && !vm.hasPlusOrHigher) ? {
+                                        vm.presentPaywall(
+                                            for: "Unlock 30-day Route Replay for both you and your friends with Sanka Plus or Pro.",
+                                            preferred: .plus
+                                        )
+                                    } : nil
+                                )
                                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
                             }
                             timeline(hist, proxy: proxy)
                         } else {
                             overview
+                            drivingReportCard
+                            if let histBanner = historyTierBanner {
+                                histBanner
+                            }
                             journeysSection(proxy)
                         }
                     }
@@ -1059,6 +1219,9 @@ enum MemberPageMath {
 /// so playback never re-renders the rest of the screen.
 struct JourneyReplayCard: View {
     @ObservedObject var replay: JourneyReplayController
+    var lockedTier: SankaPaidTier? = nil
+    var disabledNotice: String? = nil
+    var onUpgrade: (() -> Void)? = nil
 
     private static let clock: DateFormatter = {
         let f = DateFormatter()
@@ -1068,6 +1231,46 @@ struct JourneyReplayCard: View {
     }()
 
     var body: some View {
+        if let notice = disabledNotice {
+            Button {
+                SankaHaptics.tap()
+                onUpgrade?()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: lockedTier != nil ? "lock.fill" : "clock")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background((lockedTier?.tint ?? SankaColors.muted), in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Route Replay")
+                                .font(.sanka(.subheadline, weight: .bold))
+                                .foregroundStyle(SankaColors.ink)
+                            if let tier = lockedTier {
+                                SankaPaidBadge(tier: tier, compact: true)
+                            }
+                        }
+                        Text(notice)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    if onUpgrade != nil {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(lockedTier?.tint ?? SankaColors.brandPrimary)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke((lockedTier?.tint ?? SankaColors.borderSubtle).opacity(0.35), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(onUpgrade == nil)
+        } else {
         let frame = replay.active ? replay.track?.frame(at: replay.progress, withTrail: false) : nil
         let done = !replay.playing && replay.progress >= 1
         let red = Color(hex: PhotoPinRenderer.pinCoralRedHex)
@@ -1143,6 +1346,7 @@ struct JourneyReplayCard: View {
         .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(SankaColors.borderSubtle, lineWidth: 1))
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: replay.follow)
+        }
     }
 }
 

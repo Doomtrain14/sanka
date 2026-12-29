@@ -47,6 +47,9 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
+/** Returns true when the server responded with HTTP 402 (subscription upgrade required). */
+fun Throwable.isUpgradeRequired(): Boolean = this is HttpException && code() == 402
+
 /** Turns Retrofit/network failures into the server's human-readable `{"error": "..."}` message. */
 fun Throwable.apiMessage(fallback: String = "Something went wrong"): String {
     if (this is HttpException) {

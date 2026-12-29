@@ -43,8 +43,11 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -71,6 +74,7 @@ import com.sanka.app.data.model.ActivitySegmentDto
 import com.sanka.app.data.model.GroupMemberLiveDto
 import com.sanka.app.data.model.MemberHistoryResponse
 import com.sanka.app.data.model.BubbleDto
+import com.sanka.app.data.model.DrivingSummaryDto
 import com.sanka.app.data.model.EncounterStatsDto
 import com.sanka.app.data.model.PlaceDto
 import com.sanka.app.data.model.LiveLocationDto
@@ -115,6 +119,14 @@ fun MemberPage(
     encounters: EncounterStatsDto? = null,
     eta: MemberEta? = null,
     onNeedEta: () -> Unit = {},
+    isBillingEnforced: Boolean = false,
+    hasPlusOrHigher: Boolean = true,
+    hasFamilyPro: Boolean = true,
+    canReplaySelectedJourney: Boolean = true,
+    replayDaysLimit: Int = 30,
+    canUseDrivingReports: Boolean = true,
+    drivingSummary: DrivingSummaryDto? = null,
+    onRequestUpgrade: (String, SankaPaidTier) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     listBottomPadding: Dp = 0.dp
 ) {
@@ -166,9 +178,58 @@ fun MemberPage(
                     header = {
                         if (journey != null) {
                             item(key = "journey-stats") { JourneyStats(journey, journeySegs) }
-                            if (replay != null && replay.track != null) item(key = "journey-replay") { JourneyReplayCard(replay) }
+                            if (replay != null && replay.track != null) {
+                                item(key = "journey-replay") {
+                                    if (canReplaySelectedJourney) {
+                                        JourneyReplayCard(replay)
+                                    } else {
+                                        val isFriendLocked = !isSelf && !hasPlusOrHigher
+                                        LockedJourneyReplayCard(
+                                            tier = if (isFriendLocked) SankaPaidTier.PLUS else null,
+                                            notice = if (isFriendLocked) {
+                                                "Replay friends' journeys with Sanka Plus or Pro"
+                                            } else {
+                                                "Replay covers the last $replayDaysLimit days"
+                                            },
+                                            onUpgrade = if (isFriendLocked) {
+                                                {
+                                                    onRequestUpgrade(
+                                                        "Unlock 30-day Route Replay for both you and your friends with Sanka Plus or Pro.",
+                                                        SankaPaidTier.PLUS
+                                                    )
+                                                }
+                                            } else null
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             item(key = "overview") { MemberOverview(member, isSelf, myLocation, history, eta, encounters) }
+                            item(key = "driving-report") {
+                                val firstName = member.displayName.trim().substringBefore(' ').ifBlank { member.displayName }
+                                DrivingReportCard(
+                                    firstName = firstName,
+                                    canUseDrivingReports = canUseDrivingReports,
+                                    summary = drivingSummary,
+                                    onUpgrade = {
+                                        onRequestUpgrade(
+                                            "Driving Reports, safety scores, and High-Speed alerts are included with Sanka Pro.",
+                                            SankaPaidTier.PRO
+                                        )
+                                    }
+                                )
+                            }
+                            if (isBillingEnforced && !hasFamilyPro) {
+                                item(key = "history-tier-banner") {
+                                    val firstName = member.displayName.trim().substringBefore(' ').ifBlank { member.displayName }
+                                    HistoryTierBanner(
+                                        isSelf = isSelf,
+                                        firstName = firstName,
+                                        hasPlusOrHigher = hasPlusOrHigher,
+                                        onUpgrade = onRequestUpgrade
+                                    )
+                                }
+                            }
                             item(key = "journeys-title") { JourneysTitle(history, member.userId, onRetryHistory) }
                         }
                     }
@@ -995,6 +1056,207 @@ fun ReplayMiniPlayer(
 }
 
 /** Time-lapse controls: play/pause, seek, the moment being shown, and playback speed. */
+@Composable
+internal fun LockedJourneyReplayCard(
+    tier: SankaPaidTier?,
+    notice: String,
+    onUpgrade: (() -> Unit)?
+) {
+    val tint = tier?.tint ?: MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        onClick = { onUpgrade?.invoke() },
+        enabled = onUpgrade != null,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(tint),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (tier != null) Icons.Rounded.Lock else Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Route Replay", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    if (tier != null) SankaPaidBadge(tier, compact = true)
+                }
+                Text(notice, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (onUpgrade != null) {
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = tint)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryTierBanner(
+    isSelf: Boolean,
+    firstName: String,
+    hasPlusOrHigher: Boolean,
+    onUpgrade: (String, SankaPaidTier) -> Unit
+) {
+    val tier = if (hasPlusOrHigher) SankaPaidTier.PRO else SankaPaidTier.PLUS
+    val headline = if (!hasPlusOrHigher) {
+        if (isSelf) "Showing last 2 days of your history" else "Showing last 24 hours of $firstName's history"
+    } else {
+        "Showing last 30 days of history"
+    }
+    val detail = if (!hasPlusOrHigher) {
+        "Upgrade to Sanka Plus (30 days) or Sanka Pro (90 days)."
+    } else {
+        "Upgrade to Sanka Pro for 90-day history & Family coverage."
+    }
+    Surface(
+        onClick = { onUpgrade("$headline. $detail", tier) },
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, tier.tint.copy(alpha = 0.28f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(tier.tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.History, contentDescription = null, tint = tier.tint, modifier = Modifier.size(18.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(headline, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    SankaPaidBadge(tier, compact = true)
+                }
+                Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = tier.tint)
+        }
+    }
+}
+
+@Composable
+private fun DrivingReportCard(
+    firstName: String,
+    canUseDrivingReports: Boolean,
+    summary: DrivingSummaryDto?,
+    onUpgrade: () -> Unit
+) {
+    if (!canUseDrivingReports) {
+        Surface(
+            onClick = onUpgrade,
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, SankaPaidTier.PRO.tint.copy(alpha = 0.28f))
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(SankaPaidTier.PRO.tint.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = SankaPaidTier.PRO.tint, modifier = Modifier.size(18.dp))
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Driving Report & Safety Score", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        SankaPaidBadge(SankaPaidTier.PRO, compact = true)
+                    }
+                    Text(
+                        "See top speed, harsh braking, and speeding alerts for $firstName.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = SankaPaidTier.PRO.tint)
+            }
+        }
+    } else if (summary != null && summary.tripCount > 0) {
+        val scoreTint = when {
+            summary.score >= 85 -> SankaColors.ActivityWalking
+            summary.score >= 70 -> SankaColors.BatteryMedium
+            else -> MaterialTheme.colorScheme.error
+        }
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = scoreTint, modifier = Modifier.size(16.dp))
+                        Text("Driving Report (${summary.days}d)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    Surface(shape = CircleShape, color = scoreTint) {
+                        Text(
+                            "Score ${summary.score}/100",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DrivingStatBox("Drives", "${summary.tripCount}", Modifier.weight(1f))
+                    DrivingStatBox("Top Speed", "${summary.topSpeedKmh.toInt()} km/h", Modifier.weight(1f))
+                    val distText = if (summary.totalDistanceM >= 1000.0) {
+                        String.format(java.util.Locale.US, "%.1f km", summary.totalDistanceM / 1000.0)
+                    } else "${summary.totalDistanceM.toInt()} m"
+                    DrivingStatBox("Distance", distText, Modifier.weight(1f))
+                }
+                Text(
+                    if (summary.highSpeedEvents > 0 || summary.hardBrakeEvents > 0 || summary.hardAccelEvents > 0) {
+                        "${summary.highSpeedEvents} speeding • ${summary.hardBrakeEvents} hard brakes • ${summary.hardAccelEvents} rapid accels"
+                    } else {
+                        "Smooth driving — no speeding or harsh braking detected."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (summary.highSpeedEvents == 0 && summary.hardBrakeEvents == 0 && summary.hardAccelEvents == 0) {
+                        SankaColors.ActivityWalking
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrivingStatBox(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(value, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 internal fun JourneyReplayCard(replay: JourneyReplayController) {
     val frame = replay.track?.frameAt(replay.progress, withTrail = false)

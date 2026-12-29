@@ -36,6 +36,10 @@ final class SankaViewModel: ObservableObject {
     @Published var supportURL: String = ""
     @Published var entitlements: EntitlementsDto?
     @Published var showPaywall: Bool = false
+    @Published var paywallFeaturePrompt: String? = nil
+    @Published var paywallPreferredPlan: SankaPaidTier = .pro
+    @Published var safetyAlertPrefs: SafetyAlertPrefsDto = .defaults
+    @Published var sendingSOS: Bool = false
     @Published var pendingInviteToken: String = ""
 
     @Published var isAuthenticated: Bool
@@ -125,6 +129,9 @@ final class SankaViewModel: ObservableObject {
     @Published var journeyPlaces: [JourneyPlace] = []
     /// Hangouts and near misses with the open member (not on your own page).
     @Published var encounters: EncounterStatsDto?
+    /// Driving safety report for the open member (Sanka Pro).
+    @Published var drivingSummary: DrivingSummaryDto?
+    @Published var drivingSummaryLoading: Bool = false
     /// How long it takes to get to the open member.
     @Published var memberEta: MemberEta?
     /// Time-lapse replay of the selected journey (observed only by the replay controls).
@@ -148,10 +155,6 @@ final class SankaViewModel: ObservableObject {
     @Published var adminUsers: [AdminUserDto] = []
     @Published var adminOverview: AdminOverviewResponse?
     @Published var adminLogs: [AdminAuditLogDto] = []
-    @Published var adminFakeLocation: AdminFakeLocationDto?
-    @Published var fakeLocationDraft: FakeLocationDraft = FakeLocationDraft()
-    @Published var adminFakeJourney: AdminFakeJourneyDto?
-    @Published var fakeJourneyDraft: FakeJourneyDraft = FakeJourneyDraft()
     @Published var latestGroupJoinCode: String?
     @Published var showAdminConsole = false
 
@@ -185,55 +188,80 @@ final class SankaViewModel: ObservableObject {
         return journey.segments.filter { segs.indices.contains($0) }
     }
 
-    var isFakeLocationActive: Bool {
-        currentUser?.role == "admin" && (adminFakeLocation?.isActiveNow == true || adminFakeJourney?.isActiveNow == true)
+    // MARK: - Subscription Entitlement Helpers (Free / Sanka Plus / Sanka Pro)
+
+    var isBillingEnforced: Bool {
+        billingEnabled && (entitlements?.billingEnabled ?? true)
     }
 
-    var isFakeJourneyActive: Bool {
-        currentUser?.role == "admin" && adminFakeJourney?.isActiveNow == true
+    var hasPlusOrHigher: Bool {
+        !isBillingEnforced || (entitlements?.hasPlusOrHigher ?? false)
     }
 
-    /// Location to display for the signed-in user: reflects an active admin fake journey or fake location so
-    /// the admin's own map, Locate Me, ETA, and chat location pin stay consistent with what members see.
+    var hasFamilyPro: Bool {
+        !isBillingEnforced || (entitlements?.hasFamilyPro ?? false)
+    }
+
+    var ownedBubblesCount: Int {
+        guard let me = currentUser?.id else { return bubbles.count }
+        return bubbles.filter { $0.ownerUserId == me }.count
+    }
+
+    var canCreateMoreGroups: Bool {
+        guard isBillingEnforced else { return true }
+        let limit = entitlements?.maxGroups ?? 1
+        return limit == 0 || groups.count < limit
+    }
+
+    var canCreateMoreBubbles: Bool {
+        guard isBillingEnforced else { return true }
+        let limit = entitlements?.maxBubbles ?? 1
+        return limit == 0 || ownedBubblesCount < limit
+    }
+
+    var requiredTierForMoreBubbles: SankaPaidTier {
+        hasPlusOrHigher ? .pro : .plus
+    }
+
+    var canUseBatteryAlerts: Bool {
+        !isBillingEnforced || (entitlements?.effectiveCanBatteryAlerts ?? false)
+    }
+
+    var canUseDrivingReports: Bool {
+        !isBillingEnforced || (entitlements?.effectiveCanDrivingReports ?? false)
+    }
+
+    var canUsePrioritySOS: Bool {
+        !isBillingEnforced || (entitlements?.effectiveCanPrioritySOS ?? false)
+    }
+
+    func canUseCustomIcon(_ preset: SankaAppIconPreset) -> Bool {
+        preset.isFreeIcon || !isBillingEnforced || (entitlements?.effectiveCanCustomIcons ?? false)
+    }
+
+    /// Free users can replay all of their own 2-day journeys, never friends' journeys;
+    /// Sanka Plus & Pro unlock 30-day replay for both own and friends' journeys.
+    func canReplayJourney(isSelf: Bool, startedAtISO: String?) -> Bool {
+        guard isBillingEnforced else { return true }
+        if !isSelf && !(entitlements?.effectiveCanReplayFriends ?? false) {
+            return false
+        }
+        let maxDays = entitlements?.effectiveReplayDays ?? (hasPlusOrHigher ? 30 : 2)
+        if let raw = startedAtISO, let dt = SankaFormatting.parseISO(raw) {
+            return Date().timeIntervalSince(dt) <= Double(maxDays) * 86_400 + 3600
+        }
+        return true
+    }
+
+    func presentPaywall(for feature: String? = nil, preferred: SankaPaidTier = .pro) {
+        paywallFeaturePrompt = feature
+        paywallPreferredPlan = preferred
+        showPaywall = true
+    }
+
+    /// Location to display for the signed-in user.
     var effectiveOwnLocation: LiveLocationDto? {
-        if isFakeJourneyActive, let fj = adminFakeJourney {
-            if let serverLoc = liveMembers.first(where: { $0.userId == currentUser?.id })?.location {
-                return serverLoc
-            }
-            if let lat = fj.currentLatitude, let lng = fj.currentLongitude {
-                return LiveLocationDto(
-                    latitude: lat,
-                    longitude: lng,
-                    accuracyM: 10,
-                    altitudeM: 0,
-                    speedMPS: fj.currentSpeedMPS ?? 0,
-                    headingDeg: fj.currentHeadingDeg ?? 0,
-                    activityType: fj.activityType,
-                    activityConfidence: "high",
-                    recordedAt: ISO8601DateFormatter().string(from: Date()),
-                    place: nil
-                )
-            }
-        }
-        if isFakeLocationActive, let fl = adminFakeLocation {
-            let serverLoc = liveMembers.first(where: { $0.userId == currentUser?.id })?.location
-            let serverNear = serverLoc.map {
-                MemberPresence.distanceMeters(fl.latitude, fl.longitude, $0.latitude, $0.longitude) <= 120
-            } ?? false
-            return LiveLocationDto(
-                latitude: fl.latitude,
-                longitude: fl.longitude,
-                accuracyM: fl.accuracyM > 0 ? fl.accuracyM : 10,
-                altitudeM: fl.altitudeM,
-                speedMPS: 0,
-                headingDeg: 0,
-                activityType: fl.activityType.isEmpty ? "stationary" : fl.activityType,
-                activityConfidence: "high",
-                recordedAt: (serverNear ? serverLoc?.recordedAt : nil) ?? fl.updatedAt ?? ISO8601DateFormatter().string(from: Date()),
-                place: serverNear ? serverLoc?.place : nil
-            )
-        }
-        return ownLocation
+        ownLocation
     }
 
     /// Always merges the signed-in user's latest avatar & live GPS fix so your own PhotoPin is always visible on the map.
@@ -295,7 +323,15 @@ final class SankaViewModel: ObservableObject {
     }
 
     init() {
-        let initialURL = store.serverURL.isEmpty ? Self.defaultCloudURL : store.serverURL
+        let initialURL: String
+        if SankaFeatureFlags.allowSelfHostedServer && !store.serverURL.isEmpty {
+            initialURL = store.serverURL
+        } else {
+            initialURL = Self.defaultCloudURL
+            if !SankaFeatureFlags.allowSelfHostedServer && store.serverURL != initialURL {
+                store.serverURL = initialURL
+            }
+        }
         let savedUser = store.loadUser()
         self.serverURL = initialURL
         self.privacyURL = initialURL + "/privacy"
@@ -379,7 +415,7 @@ final class SankaViewModel: ObservableObject {
                 )
                 self.ownLocation = live
                 self.ownDevice = self.deviceMonitor.collect(deviceID: self.store.deviceID, authStatus: self.locationTracker.authorizationStatus)
-                if !self.isFakeLocationActive && (self.cameraTarget == nil || self.centerOnNextFix) {
+                if self.cameraTarget == nil || self.centerOnNextFix {
                     self.cameraTarget = CameraTarget(latitude: live.latitude, longitude: live.longitude, zoom: self.centerOnNextFix ? 15.8 : 15.2)
                     self.centerOnNextFix = false
                 }
@@ -497,14 +533,12 @@ final class SankaViewModel: ObservableObject {
     func locateMe() {
         if let loc = effectiveOwnLocation ?? displayMembers.first(where: { $0.userId == currentUser?.id })?.location {
             cameraTarget = CameraTarget(latitude: loc.latitude, longitude: loc.longitude, zoom: 15.8)
-        } else if !isFakeLocationActive {
+        } else {
             // Nothing known yet: center as soon as the fix below arrives.
             centerOnNextFix = true
         }
         centeredOnMe = true
-        if !isFakeLocationActive {
-            locationTracker.requestOneShotFix()
-        }
+        locationTracker.requestOneShotFix()
     }
 
     /// Fits everyone in the group who shares a location on the map.
@@ -555,17 +589,19 @@ final class SankaViewModel: ObservableObject {
                 pendingInviteToken = token
             }
         }
-        var serverFromLink: String? = nil
-        if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-           let q = comps.queryItems?.first(where: { $0.name == "server" })?.value,
-           !q.isEmpty {
-            serverFromLink = q
-        } else if (url.scheme == "http" || url.scheme == "https"), let host = url.host {
-            let portPart = url.port.map { ":\($0)" } ?? ""
-            serverFromLink = "\(url.scheme!)://\(host)\(portPart)"
-        }
-        if let serverFromLink, !isAuthenticated {
-            Task { await checkServer(serverFromLink) }
+        if SankaFeatureFlags.allowSelfHostedServer {
+            var serverFromLink: String? = nil
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let q = comps.queryItems?.first(where: { $0.name == "server" })?.value,
+               !q.isEmpty {
+                serverFromLink = q
+            } else if (url.scheme == "http" || url.scheme == "https"), let host = url.host {
+                let portPart = url.port.map { ":\($0)" } ?? ""
+                serverFromLink = "\(url.scheme!)://\(host)\(portPart)"
+            }
+            if let serverFromLink, !isAuthenticated {
+                Task { await checkServer(serverFromLink) }
+            }
         }
     }
 
@@ -603,6 +639,10 @@ final class SankaViewModel: ObservableObject {
             let verb = eventType == "exit" ? "left" : "arrived at"
             let text = "\(subject) \(verb) \(bubbleName)"
             bannerMessage = text
+        case "sos.triggered":
+            let title = ev.payload["title"] as? String ?? "SOS Alert"
+            let body = ev.payload["body"] as? String ?? "A group member triggered SOS"
+            errorMessage = "\(title) — \(body)"
             postLocalBubbleNotification(title: "Sanka • \(bubbleName)", body: text)
             Task { await loadBubbleEvents() }
         case SankaWebSocketClient.connectedEventType:
@@ -634,6 +674,10 @@ final class SankaViewModel: ObservableObject {
     }
 
     func setAppIcon(_ preset: SankaAppIconPreset) {
+        guard canUseCustomIcon(preset) else {
+            presentPaywall(for: "Unlock all 8 custom App Icon colors with Sanka Plus or Pro.", preferred: .plus)
+            return
+        }
         let previous = appIconPreset
         store.appIconPreset = preset
         appIconPreset = preset
@@ -741,6 +785,7 @@ final class SankaViewModel: ObservableObject {
     }
     var historyCache: [String: CachedHistory] = [:]
     var encountersTask: Task<Void, Never>?
+    var drivingSummaryTask: Task<Void, Never>?
     var etaTask: Task<Void, Never>?
     var journeyPlacesTask: Task<Void, Never>?
     let googleOAuth = GoogleOAuthSession()

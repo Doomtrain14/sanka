@@ -25,6 +25,7 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/privacy"
 	"github.com/Doomtrain14/sanka/backend/internal/realtime"
 	"github.com/Doomtrain14/sanka/backend/internal/routing"
+	"github.com/Doomtrain14/sanka/backend/internal/safety"
 	"github.com/Doomtrain14/sanka/backend/internal/version"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -81,22 +82,37 @@ func main() {
 	notifier := notify.NewDispatcher(cfg, devSvc)
 
 	billingSvc := billing.NewService(pool, billing.Config{
-		Enabled:          cfg.BillingEnabled,
-		FreeHistoryDays:  cfg.FreeHistoryDays,
-		ProHistoryDays:   cfg.ProHistoryDays,
-		FreeMaxGroups:    cfg.FreeMaxGroups,
-		FreeMaxBubbles:   cfg.FreeMaxBubbles,
-		CircleMaxMembers: cfg.CircleMaxMembers,
-		AppleBundleID:    cfg.AppleBundleID,
-		AllowSandbox:     cfg.AppleAllowSandbox,
+		Enabled:                      cfg.BillingEnabled,
+		FreeHistoryDays:              cfg.FreeHistoryDays,
+		FreeFriendHistoryDays:        cfg.FreeFriendHistoryDays,
+		PlusHistoryDays:              cfg.PlusHistoryDays,
+		ProHistoryDays:               cfg.ProHistoryDays,
+		FreeMaxGroups:                cfg.FreeMaxGroups,
+		FreeMaxBubbles:               cfg.FreeMaxBubbles,
+		PlusMaxBubbles:               cfg.PlusMaxBubbles,
+		CircleMaxMembers:             cfg.CircleMaxMembers,
+		AppleBundleID:                cfg.AppleBundleID,
+		AllowSandbox:                 cfg.AppleAllowSandbox,
+		GooglePlayPackageName:        cfg.GooglePlayPackageName,
+		GooglePlayServiceAccountFile: cfg.GooglePlayServiceAccountFile,
+		GooglePlayServiceAccountJSON: cfg.GooglePlayServiceAccountJSON,
+		GooglePlayRTDNToken:          cfg.GooglePlayRTDNToken,
 	})
 	if savedSettings, err := authSvc.GetAllServerSettings(ctx); err == nil {
 		billingSvc.ApplySavedSettings(savedSettings)
 	}
 
 	if cfg.BillingEnabled {
-		locSvc.SetHistoryDays(cfg.ProHistoryDays)
-		locSvc.StartTieredRetentionWorker(ctx, cfg.FreeHistoryDays, cfg.ProHistoryDays, cfg.RetentionSweepInterval, billingSvc.ActiveProUserIDs)
+		locSvc.SetHistoryDays(billingSvc.ProHistoryDays())
+		locSvc.StartThreeTierRetentionWorker(
+			ctx,
+			func() (int, int, int) {
+				b := billingSvc.Settings()
+				return b.FreeHistoryDays, b.PlusHistoryDays, b.ProHistoryDays
+			},
+			cfg.RetentionSweepInterval,
+			billingSvc.RetentionUserBuckets,
+		)
 	} else {
 		locSvc.StartRetentionWorker(ctx, cfg.LocationRetentionDays, cfg.RetentionSweepInterval)
 	}
@@ -110,6 +126,8 @@ func main() {
 	})
 	placeSvc.Start(ctx)
 	locSvc.SetPlaceResolver(placeSvc)
+	// DEBUGGING / TESTING ONLY: Heartbeat worker for admin fake location overrides
+	// (retained for debugging/QA and backward compatibility with <= v0.1.71 builds).
 	locSvc.StartFakeHeartbeatWorker(ctx, 5*time.Minute, func(wCtx context.Context, uid uuid.UUID, live *locations.LiveLocation) {
 		if rdb != nil {
 			_ = rdb.Incr(wCtx, "sanka:histver:"+uid.String()).Err()
@@ -132,8 +150,13 @@ func main() {
 	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier, inbox.NewService(pool), chat.NewService(pool))
 	srv.SetPlaces(placeSvc)
 	srv.SetRouting(routing.NewService(cfg.RouterEnabled, cfg.RouterOSRMURL, geocoderUserAgent(cfg.GeocoderUserAgent)))
+	// DEBUGGING / TESTING ONLY: Background worker advancing simulated admin fake journeys
+	// (retained for debugging/QA and backward compatibility with <= v0.1.71 builds).
 	locSvc.StartFakeJourneyWorker(ctx, 10*time.Second, srv.HandleFakeJourneyUpdate)
 	srv.SetBilling(billingSvc)
+	safetySvc := safety.NewService(pool, privSvc, billingSvc, locSvc)
+	srv.SetSafety(safetySvc)
+	safetySvc.StartInactivityWorker(ctx, 15*time.Minute, srv.DispatchSafetyAlerts)
 	srv.SetOAuth(auth.NewOAuthVerifier(auth.OAuthConfig{
 		AppleEnabled:    cfg.AppleOAuthEnabled,
 		AppleClientIDs:  cfg.AppleOAuthClientIDs,

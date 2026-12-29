@@ -218,56 +218,16 @@ fun SankaAppShell(
             }
         }
         AnimatedVisibility(
-            visible = state.fakeLocationDraft.active && state.currentUser?.role == "admin",
+            visible = state.showPaywall,
             enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(200)),
             exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(160))
         ) {
-            BackHandler { vm.updateFakeLocationDraft { it.copy(active = false) } }
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .statusBarsPadding()
-                    .imePadding()
-            ) {
-                CompositionLocalProvider(
-                    LocalBottomBarClearance provides WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp,
-                    LocalContentColor provides MaterialTheme.colorScheme.onBackground
-                ) {
-                    com.sanka.app.ui.admin.FakeLocationPickerScreen(
-                        state = state,
-                        vm = vm,
-                        isTablet = isTablet,
-                        darkTheme = darkTheme
-                    )
-                }
-            }
-        }
-        AnimatedVisibility(
-            visible = state.fakeJourneyDraft.active && state.currentUser?.role == "admin",
-            enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(200)),
-            exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(160))
-        ) {
-            BackHandler { vm.updateFakeJourneyDraft { it.copy(active = false) } }
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .statusBarsPadding()
-                    .imePadding()
-            ) {
-                CompositionLocalProvider(
-                    LocalBottomBarClearance provides WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp,
-                    LocalContentColor provides MaterialTheme.colorScheme.onBackground
-                ) {
-                    com.sanka.app.ui.admin.FakeJourneyPickerScreen(
-                        state = state,
-                        vm = vm,
-                        isTablet = isTablet,
-                        darkTheme = darkTheme
-                    )
-                }
-            }
+            BackHandler { vm.dismissPaywall() }
+            com.sanka.app.ui.billing.PaywallScreen(
+                state = state,
+                vm = vm,
+                onDismiss = { vm.dismissPaywall() }
+            )
         }
         AnimatedVisibility(
             visible = state.showAdminConsole && state.currentUser?.role == "admin",
@@ -415,7 +375,7 @@ fun SankaAppShell(
         // without remounting the active screen or losing scroll position.
         val density = LocalDensity.current
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val barHidden = state.bubbleDraft.active || state.fakeLocationDraft.active || (navState.hidden && state.activeTab == SankaTab.MAP)
+        val barHidden = state.bubbleDraft.active || (navState.hidden && state.activeTab == SankaTab.MAP)
         val shellHaze = remember { HazeState() }
         var m3BarHeightPx by remember { mutableIntStateOf(0) }
         val m3BarHeightDp = if (m3BarHeightPx > 0) with(density) { m3BarHeightPx.toDp() } else 80.dp + navInset

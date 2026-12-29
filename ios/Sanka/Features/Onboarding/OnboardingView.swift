@@ -277,8 +277,9 @@ struct OnboardingView: View {
                             .frame(maxWidth: .infinity)
                     }
 
-                    // Advanced → Self-hosted (hidden from consumer sign-in by default)
-                    VStack(spacing: 10) {
+                    // Advanced → Self-hosted (gated by SankaFeatureFlags.allowSelfHostedServer; flip SANKA_ALLOW_SELF_HOSTED=YES to re-enable)
+                    if SankaFeatureFlags.allowSelfHostedServer {
+                        VStack(spacing: 10) {
                         Button {
                             SankaHaptics.tap()
                             withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
@@ -366,6 +367,7 @@ struct OnboardingView: View {
                         }
                     }
                     .padding(.top, 4)
+                    }
                 }
                 .frame(maxWidth: 460)
                 .padding(.horizontal, 24)
@@ -588,18 +590,20 @@ private struct OnboardingHeroHeader: View {
                     .multilineTextAlignment(.center)
             }
 
-            HStack(spacing: 6) {
-                Image(systemName: isSelfHosted ? "server.rack" : "icloud.fill")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(modeTint)
-                Text(isSelfHosted ? "Self-hosted · \(serverHost)" : "Sanka Cloud")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(SankaColors.ink)
+            if SankaFeatureFlags.allowSelfHostedServer {
+                HStack(spacing: 6) {
+                    Image(systemName: isSelfHosted ? "server.rack" : "icloud.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(modeTint)
+                    Text(isSelfHosted ? "Self-hosted · \(serverHost)" : "Sanka Cloud")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(SankaColors.ink)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(modeTint.opacity(isDark ? 0.18 : 0.12), in: Capsule())
+                .overlay(Capsule().stroke(modeTint.opacity(0.32), lineWidth: 1))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .background(modeTint.opacity(isDark ? 0.18 : 0.12), in: Capsule())
-            .overlay(Capsule().stroke(modeTint.opacity(0.32), lineWidth: 1))
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 4)

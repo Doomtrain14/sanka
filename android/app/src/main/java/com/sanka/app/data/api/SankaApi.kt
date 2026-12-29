@@ -258,34 +258,29 @@ interface SankaApi {
     @POST("api/v1/chats/{threadId}/typing")
     suspend fun sendChatTyping(@Path("threadId") threadId: String, @Body body: ChatTypingRequest): Map<String, Boolean>
 
-    // Admin self-only fake location override
-    @GET("api/v1/admin/my-location")
-    suspend fun adminGetMyLocation(): AdminFakeLocationDto
+    // Subscriptions & Entitlements
+    @GET("api/v1/me/entitlements")
+    suspend fun getEntitlements(): EntitlementsDto
 
-    @PUT("api/v1/admin/my-location")
-    suspend fun adminSetMyLocation(@Body body: SetAdminFakeLocationRequest): AdminFakeLocationDto
+    @POST("api/v1/billing/google/verify")
+    suspend fun verifyGooglePurchase(@Body body: VerifyGooglePurchaseRequest): EntitlementsDto
 
-    @DELETE("api/v1/admin/my-location")
-    suspend fun adminDeleteMyLocation(): AdminFakeLocationDto
+    @PUT("api/v1/billing/circle-pass/group")
+    suspend fun setCircleGroup(@Body body: SetCircleGroupRequest): EntitlementsDto
 
-    // Admin self-only fake journey simulation
-    @GET("api/v1/admin/my-journey")
-    suspend fun adminGetMyJourney(): AdminFakeJourneyDto
+    // Safety Alerts, SOS & Driving Reports
+    @GET("api/v1/me/safety-alerts")
+    suspend fun getSafetyAlertPrefs(): SafetyAlertPrefsDto
 
-    @POST("api/v1/admin/my-journey/preview")
-    suspend fun adminPreviewMyJourney(@Body body: StartAdminFakeJourneyRequest): FakeJourneyPreviewDto
+    @PUT("api/v1/me/safety-alerts")
+    suspend fun updateSafetyAlertPrefs(@Body body: SafetyAlertPrefsDto): SafetyAlertPrefsDto
 
-    @POST("api/v1/admin/my-journey")
-    suspend fun adminStartMyJourney(@Body body: StartAdminFakeJourneyRequest): AdminFakeJourneyDto
+    @POST("api/v1/sos")
+    suspend fun triggerSOS(@Body body: TriggerSOSRequest): SOSEventDto
 
-    @DELETE("api/v1/admin/my-journey")
-    suspend fun adminStopMyJourney(@Query("resume_real_gps") resumeRealGps: Boolean = false): AdminFakeJourneyDto
-
-    @GET("api/v1/places/search")
-    suspend fun searchPlaces(
-        @Query("q") query: String,
-        @Query("lat") lat: Double? = null,
-        @Query("lng") lng: Double? = null,
-        @Query("limit") limit: Int = 6
-    ): PlaceSearchResponse
+    @GET("api/v1/groups/{groupId}/members/{userId}/driving-summary")
+    suspend fun getMemberDrivingSummary(
+        @Path("groupId") groupId: String,
+        @Path("userId") userId: String
+    ): DrivingSummaryDto
 }

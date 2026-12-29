@@ -3,7 +3,9 @@ package com.sanka.app.ui
 import androidx.lifecycle.viewModelScope
 import com.sanka.app.data.model.*
 import com.sanka.app.data.repo.apiMessage
+import com.sanka.app.data.repo.isUpgradeRequired
 import com.sanka.app.data.repo.parseServerInstant
+import com.sanka.app.ui.components.SankaPaidTier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -86,6 +88,11 @@ internal fun SankaViewModel.openMemberHistoryImpl(member: GroupMemberLiveDto) {
     if (member.userId != _state.value.currentUser?.id) {
         loadEncounters(gid, member)
         loadGroupLive(gid, refreshTrigger = "member", refreshMemberId = member.userId)
+    }
+    if (_state.value.canUseDrivingReports) {
+        loadDrivingSummary(gid, member.userId)
+    } else {
+        _state.update { it.copy(drivingSummary = null, drivingSummaryLoading = false) }
     }
     if (cached != null && now - cached.atMs < 30_000L) return
     viewModelScope.launch {
@@ -205,12 +212,23 @@ internal fun SankaViewModel.closeMemberHistoryImpl() {
     placesRefreshJob?.cancel()
     journeyPlacesJob?.cancel()
     encountersJob?.cancel()
+    drivingSummaryJob?.cancel()
     etaJob?.cancel()
     _state.update {
         it.copy(
             historyMember = null, historyResponse = null, historyError = null, selectedJourneyId = null,
-            journeyPlaces = emptyList(), encounters = null
+            journeyPlaces = emptyList(), encounters = null, drivingSummary = null, drivingSummaryLoading = false
         )
+    }
+}
+
+internal fun SankaViewModel.loadDrivingSummary(groupId: String, memberId: String) {
+    drivingSummaryJob?.cancel()
+    _state.update { it.copy(drivingSummary = null, drivingSummaryLoading = true) }
+    drivingSummaryJob = viewModelScope.launch {
+        val summary = runCatching { repo.apiFor().getMemberDrivingSummary(groupId, memberId) }.getOrNull()
+        if (_state.value.historyMember?.userId != memberId) return@launch
+        _state.update { it.copy(drivingSummary = summary, drivingSummaryLoading = false) }
     }
 }
 
@@ -307,8 +325,19 @@ internal fun SankaViewModel.startBubbleStudioImpl(
     scope: String?,
     groupId: String?
 ) {
-    val fallback = _state.value.effectiveOwnLocation
-        ?: _state.value.liveMembers.firstOrNull { it.location != null }?.location
+    val cur = _state.value
+    if (!cur.canCreateMoreBubbles) {
+        val tier = cur.requiredTierForMoreBubbles
+        val msg = if (tier == SankaPaidTier.PRO) {
+            "Sanka Plus includes up to 5 Place Alerts. Upgrade to Sanka Pro for unlimited Place Alerts."
+        } else {
+            "Free plan includes 1 Place Alert. Upgrade to Sanka Plus (5 places) or Sanka Pro (unlimited)."
+        }
+        openPaywall(featurePrompt = msg, preferredPlan = tier)
+        return
+    }
+    val fallback = cur.effectiveOwnLocation
+        ?: cur.liveMembers.firstOrNull { it.location != null }?.location
     val lat = centerLat ?: fallback?.latitude ?: 14.5995
     val lng = centerLng ?: fallback?.longitude ?: 120.9842
     _state.update {
@@ -413,7 +442,12 @@ internal fun SankaViewModel.saveBubbleDraftImpl() {
                 maybePromptNotificationsForPlaceAlert(saved.name)
             }
         }.onFailure { err ->
-            _state.update { it.copy(errorMessage = err.apiMessage("Failed to save place alert")) }
+            if (err.isUpgradeRequired()) {
+                _state.update { it.copy(bubbleDraft = BubbleDraft(active = false)) }
+                openPaywall(err.apiMessage(), _state.value.requiredTierForMoreBubbles)
+            } else {
+                _state.update { it.copy(errorMessage = err.apiMessage("Failed to save place alert")) }
+            }
         }
     }
 }

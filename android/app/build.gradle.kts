@@ -39,8 +39,12 @@ android {
         val cloudUrl = (project.findProperty("SANKA_CLOUD_URL") as? String)
             ?: System.getenv("SANKA_CLOUD_URL")
             ?: "https://api.sanka.app"
+        val allowSelfHosted = ((project.findProperty("SANKA_ALLOW_SELF_HOSTED") as? String)
+            ?: System.getenv("SANKA_ALLOW_SELF_HOSTED")
+            ?: "false").equals("true", ignoreCase = true)
         val cloudHost = runCatching { URI(cloudUrl).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "api.sanka.app"
         buildConfigField("String", "SANKA_CLOUD_URL", "\"$cloudUrl\"")
+        buildConfigField("Boolean", "ALLOW_SELF_HOSTED", allowSelfHosted.toString())
         manifestPlaceholders["sankaCloudHost"] = cloudHost
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -156,6 +160,9 @@ dependencies {
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+
+    // Google Play Billing for Sanka Plus & Sanka Pro subscriptions
+    implementation("com.android.billingclient:billing-ktx:7.1.1")
 
     // Unit testing
     testImplementation("junit:junit:4.13.2")

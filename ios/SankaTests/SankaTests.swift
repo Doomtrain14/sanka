@@ -1415,34 +1415,6 @@ final class SankaTests: XCTestCase {
         XCTAssertTrue(JourneyTimelineView.isJourneyExpanded(entryId: "journey-2026-12-27T08:00:00Z", startedAt: "2026-12-27T08:00:00Z", selectedJourneyId: nil, toggled: ["journey-2026-12-27T08:00:00Z"]))
         XCTAssertTrue(JourneyTimelineView.isJourneyExpanded(entryId: "journey-2026-12-27T08:00:00Z", startedAt: "2026-12-27T08:00:00Z", selectedJourneyId: "2026-12-27T08:00:00Z", toggled: []))
 
-        // Admin fake location DTO active/expiry checks & coordinate parser.
-        let iso = ISO8601DateFormatter()
-        let pastISO = iso.string(from: Date().addingTimeInterval(-600))
-        let futureISO = iso.string(from: Date().addingTimeInterval(3600))
-        let flOff = AdminFakeLocationDto(enabled: false, latitude: 35.6812, longitude: 139.7671, accuracyM: 10, altitudeM: 0, activityType: "stationary", label: nil, startedAt: nil, expiresAt: nil, updatedAt: nil)
-        let flExpired = AdminFakeLocationDto(enabled: true, latitude: 35.6812, longitude: 139.7671, accuracyM: 10, altitudeM: 0, activityType: "stationary", label: nil, startedAt: nil, expiresAt: pastISO, updatedAt: nil)
-        let flActive = AdminFakeLocationDto(enabled: true, latitude: 35.6812, longitude: 139.7671, accuracyM: 10, altitudeM: 0, activityType: "stationary", label: "Home", startedAt: nil, expiresAt: futureISO, updatedAt: nil)
-        XCTAssertFalse(flOff.isActiveNow)
-        XCTAssertTrue(flOff.hasSavedCoordinates)
-        XCTAssertFalse(flExpired.isActiveNow)
-        XCTAssertTrue(flActive.isActiveNow)
-        let parsed = FakeLocationPickerView.parseCoordinates("35.6812, 139.7671")
-        XCTAssertNotNil(parsed)
-        XCTAssertEqual(parsed?.0 ?? 0, 35.6812, accuracy: 0.0001)
-        XCTAssertEqual(parsed?.1 ?? 0, 139.7671, accuracy: 0.0001)
-        XCTAssertNil(FakeLocationPickerView.parseCoordinates("95.0, 139.7"))
-        XCTAssertNil(FakeLocationPickerView.parseCoordinates("not coords"))
-
-        // Press-anchored map popup stays near finger and clamps cleanly inside screen edges.
-        let container = CGSize(width: 390, height: 800)
-        let menu = CGSize(width: 242, height: 108)
-        let midPos = MapHubView.clampedPopupCenter(anchor: CGPoint(x: 195, y: 400), containerSize: container, menuSize: menu)
-        XCTAssertEqual(midPos.x, 195, accuracy: 0.5)
-        XCTAssertLessThan(midPos.y, 400, "Popup should prefer appearing above the press point")
-        let leftEdge = MapHubView.clampedPopupCenter(anchor: CGPoint(x: 20, y: 70), containerSize: container, menuSize: menu)
-        XCTAssertGreaterThanOrEqual(leftEdge.x, menu.width / 2 + 14)
-        XCTAssertGreaterThan(leftEdge.y, 70, "Popup near top edge should flip below the press point")
-
         // Specific "no location" reasons distinguish permission, GPS off, paused, while-using, offline, and never-opened.
         let mkMember: (Bool, DeviceStatus?) -> GroupMemberLiveDto = { visible, dev in
             GroupMemberLiveDto(
@@ -1509,44 +1481,6 @@ final class SankaTests: XCTestCase {
         XCTAssertGreaterThan(ax5Height, defaultHeight * 1.4, "Presence layout should wrap and expand vertically at AX5 instead of clipping to single lines")
     }
 
-    func testAdminFakeJourneyDecodingAndFormatting() throws {
-        XCTAssertEqual(FakeJourneyPickerView.formatDistance(850), "850 m")
-        XCTAssertEqual(FakeJourneyPickerView.formatDistance(4250), "4.25 km")
-        XCTAssertEqual(FakeJourneyPickerView.formatDuration(45), "45s")
-        XCTAssertEqual(FakeJourneyPickerView.formatDuration(720), "12 min")
-        XCTAssertEqual(FakeJourneyPickerView.formatDuration(4500), "1h 15m")
-
-        let json = Data("""
-        {
-          "active": true,
-          "status": "active",
-          "from_latitude": 14.55,
-          "from_longitude": 121.02,
-          "from_label": "Home",
-          "to_latitude": 14.60,
-          "to_longitude": 121.05,
-          "to_label": "Office",
-          "activity_type": "driving",
-          "avg_speed_kmh": 42.5,
-          "distance_m": 6400,
-          "duration_sec": 542,
-          "hold_at_destination": true,
-          "progress": 0.4,
-          "remaining_sec": 325,
-          "current_latitude": 14.57,
-          "current_longitude": 121.03,
-          "current_speed_mps": 11.8,
-          "current_heading_deg": 32.0
-        }
-        """.utf8)
-        let dto = try JSONDecoder().decode(AdminFakeJourneyDto.self, from: json)
-        XCTAssertTrue(dto.isActiveNow)
-        XCTAssertEqual(dto.fromLabel, "Home")
-        XCTAssertEqual(dto.toLabel, "Office")
-        XCTAssertEqual(dto.avgSpeedKMH, 42.5, accuracy: 0.01)
-        XCTAssertEqual(dto.remainingSec, 325)
-    }
-
     func testAppIconPresetDefaultCoralAndAlternateIconRoundTrip() {
         XCTAssertNil(SankaAppIconPreset.coral.iosAlternateIconName)
         XCTAssertEqual(SankaAppIconPreset.from(alternateIconName: nil), .coral)
@@ -1566,5 +1500,65 @@ final class SankaTests: XCTestCase {
         XCTAssertEqual(store.appIconPreset, .coral)
         store.appIconPreset = .green
         XCTAssertEqual(store.appIconPreset, .green)
+    }
+
+    func testSubscriptionTierEntitlementsAndSelfHostedDefaultFlag() throws {
+        // Default build disables self-hosted server switcher cleanly until re-enabled.
+        XCTAssertFalse(SankaFeatureFlags.allowSelfHostedServer)
+        XCTAssertTrue(SankaAppIconPreset.coral.isFreeIcon)
+        XCTAssertTrue(SankaAppIconPreset.green.isFreeIcon)
+        XCTAssertFalse(SankaAppIconPreset.blue.isFreeIcon)
+
+        let freeJson = Data("""
+        {
+          "billing_enabled": true, "tier": "free", "tier_display_name": "Free",
+          "is_pro": false, "is_plus": false, "is_family_pro": false,
+          "history_days": 2, "friend_history_days": 1,
+          "max_groups": 1, "max_bubbles": 1, "circle_max_members": 10,
+          "can_replay_own": true, "can_replay_friends": false, "replay_days": 2,
+          "can_battery_alerts": false, "can_driving_reports": false,
+          "can_priority_sos": false, "can_custom_icons": false
+        }
+        """.utf8)
+        let free = try JSONDecoder().decode(EntitlementsDto.self, from: freeJson)
+        XCTAssertEqual(free.resolvedDisplayName, "Free")
+        XCTAssertFalse(free.hasPlusOrHigher)
+        XCTAssertFalse(free.effectiveCanReplayFriends)
+        XCTAssertEqual(free.effectiveFriendHistoryDays, 1)
+
+        let plusJson = Data("""
+        {
+          "billing_enabled": true, "tier": "pro_individual", "tier_display_name": "Sanka Plus",
+          "is_pro": true, "is_plus": true, "is_family_pro": false,
+          "history_days": 30, "friend_history_days": 30,
+          "max_groups": 0, "max_bubbles": 5, "circle_max_members": 10,
+          "can_replay_own": true, "can_replay_friends": true, "replay_days": 30,
+          "can_battery_alerts": true, "can_driving_reports": false,
+          "can_priority_sos": true, "can_custom_icons": true
+        }
+        """.utf8)
+        let plus = try JSONDecoder().decode(EntitlementsDto.self, from: plusJson)
+        XCTAssertEqual(plus.resolvedDisplayName, "Sanka Plus")
+        XCTAssertTrue(plus.hasPlusOrHigher)
+        XCTAssertFalse(plus.hasFamilyPro)
+        XCTAssertEqual(plus.maxBubbles, 5)
+        XCTAssertFalse(plus.effectiveCanDrivingReports)
+
+        let proJson = Data("""
+        {
+          "billing_enabled": true, "tier": "pro_circle", "tier_display_name": "Sanka Pro",
+          "is_pro": true, "is_plus": true, "is_family_pro": true,
+          "history_days": 90, "friend_history_days": 90,
+          "max_groups": 0, "max_bubbles": 0, "circle_max_members": 10,
+          "can_replay_own": true, "can_replay_friends": true, "replay_days": 30,
+          "can_battery_alerts": true, "can_driving_reports": true,
+          "can_priority_sos": true, "can_custom_icons": true
+        }
+        """.utf8)
+        let pro = try JSONDecoder().decode(EntitlementsDto.self, from: proJson)
+        XCTAssertEqual(pro.resolvedDisplayName, "Sanka Pro")
+        XCTAssertTrue(pro.hasFamilyPro)
+        XCTAssertEqual(pro.circleMaxMembers, 10)
+        XCTAssertTrue(pro.effectiveCanDrivingReports)
     }
 }

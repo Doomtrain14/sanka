@@ -400,11 +400,19 @@
             <h2>Plan limits and retention</h2>
             <div class="config-grid">
               <div class="field">
-                <label for="cfgFreeHistory">Free History Retention (days)</label>
+                <label for="cfgFreeHistory">Free Own History (days)</label>
                 <input class="input" id="cfgFreeHistory" type="number" required min="1" max="365" />
               </div>
               <div class="field">
-                <label for="cfgProHistory">Pro / Circle History Retention (days)</label>
+                <label for="cfgFreeFriendHistory">Free Friends History (days)</label>
+                <input class="input" id="cfgFreeFriendHistory" type="number" required min="1" max="365" />
+              </div>
+              <div class="field">
+                <label for="cfgPlusHistory">Sanka Plus History (days)</label>
+                <input class="input" id="cfgPlusHistory" type="number" required min="1" max="365" />
+              </div>
+              <div class="field">
+                <label for="cfgProHistory">Sanka Pro (Family) History (days)</label>
                 <input class="input" id="cfgProHistory" type="number" required min="1" max="365" />
               </div>
               <div class="field">
@@ -412,11 +420,15 @@
                 <input class="input" id="cfgFreeGroups" type="number" required min="1" max="100" />
               </div>
               <div class="field">
-                <label for="cfgFreeBubbles">Free Plan Max Place Alerts (Bubbles)</label>
+                <label for="cfgFreeBubbles">Free Plan Max Place Alerts</label>
                 <input class="input" id="cfgFreeBubbles" type="number" required min="1" max="100" />
               </div>
               <div class="field">
-                <label for="cfgCircleMembers">Family Plan (Circle Pass) Max Group Members</label>
+                <label for="cfgPlusBubbles">Sanka Plus Max Place Alerts</label>
+                <input class="input" id="cfgPlusBubbles" type="number" required min="1" max="100" />
+              </div>
+              <div class="field">
+                <label for="cfgCircleMembers">Sanka Pro Max Group Members</label>
                 <input class="input" id="cfgCircleMembers" type="number" required min="2" max="50" />
               </div>
               <div class="field">
@@ -429,6 +441,7 @@
               <button class="btn btn-primary" type="submit" id="saveServerConfigBtn">Save settings</button>
             </div>
           </form>
+          <!-- DEBUGGING / TESTING ONLY: Fake location override form kept in Web Admin for debugging, QA testing, and backward compatibility with <= v0.1.71 builds (removed from iOS/Android apps). -->
           <form class="card stack" id="fakeLocationForm">
             <div class="split">
               <div>
@@ -492,6 +505,7 @@
               </div>
             </div>
           </form>
+          <!-- DEBUGGING / TESTING ONLY: Fake journey simulator form kept in Web Admin for debugging, QA testing, and backward compatibility with <= v0.1.71 builds (removed from iOS/Android apps). -->
           <form class="card stack" id="fakeJourneyForm">
             <div class="split">
               <div>

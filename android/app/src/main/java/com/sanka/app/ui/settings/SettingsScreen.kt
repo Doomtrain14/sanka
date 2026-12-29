@@ -69,6 +69,7 @@ fun SettingsScreen(
     var confirmClearOlder by remember { mutableStateOf(false) }
     var confirmRemoveAvatar by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmAppIconPreset by remember { mutableStateOf<SankaAppIconPreset?>(null) }
     var confirmDeletePersonalBubble by remember { mutableStateOf<BubbleDto?>(null) }
     var confirmDeleteAccount by remember { mutableStateOf(false) }
     var deletePassword by remember { mutableStateOf("") }
@@ -274,6 +275,60 @@ fun SettingsScreen(
             }
         }
 
+        // Category: Subscription (when Cloud Billing is enabled)
+        if (state.billingEnabled) {
+            item {
+                val ent = state.entitlements
+                val isPaid = ent?.hasPlusOrHigher == true && ent.tier != "free"
+                val isFamily = ent?.hasFamilyPro == true
+                val title = when {
+                    isFamily -> "Sanka Pro Active"
+                    isPaid -> "Sanka Plus Active"
+                    else -> "Upgrade to Plus or Pro"
+                }
+                val subtitle = when (ent?.tier) {
+                    "pro_circle" -> "Sanka Pro (Family) • ${ent.historyDays}-day history • Tap to choose covered circle"
+                    "circle_member" -> "Covered by your circle's Sanka Pro plan • ${ent.historyDays}-day history"
+                    "pro_individual" -> "Sanka Plus • ${ent.historyDays}-day history • ${ent.maxBubbles} Place Alerts • Upgrade to Pro for Family"
+                    else -> "Free: 1 group, 1 Place Alert, 2d own / 24h friend history — Upgrade to Plus or Pro"
+                }
+                SettingsCategory("Subscription") {
+                    SankaCard(accent = MaterialTheme.colorScheme.primary) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { vm.openPaywall(preferredPlan = SankaPaidTier.PRO) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    if (isFamily) Icons.Rounded.WorkspacePremium else if (isPaid) Icons.Rounded.Verified else Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = Color.White
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    if (isFamily) SankaPaidBadge(SankaPaidTier.PRO, compact = true)
+                                    else if (isPaid) SankaPaidBadge(SankaPaidTier.PLUS, compact = true)
+                                }
+                                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+
         // Category: Appearance
         item {
             SettingsCategory("Appearance") {
@@ -345,13 +400,20 @@ fun SettingsScreen(
                         ) {
                             rowPresets.forEach { preset ->
                                 val selected = state.appIconPreset == preset
+                                val locked = !state.canUseCustomIcon(preset)
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(5.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable { vm.setAppIconPreset(preset) }
+                                        .clickable {
+                                            when {
+                                                selected -> Unit
+                                                locked -> vm.setAppIconPreset(preset)
+                                                else -> confirmAppIconPreset = preset
+                                            }
+                                        }
                                         .padding(vertical = 3.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.TopEnd) {
@@ -389,6 +451,8 @@ fun SettingsScreen(
                                                     modifier = Modifier.size(12.dp)
                                                 )
                                             }
+                                        } else if (locked) {
+                                            SankaPaidBadge(SankaPaidTier.PLUS, compact = true)
                                         }
                                     }
                                     Text(
@@ -716,6 +780,163 @@ fun SettingsScreen(
             }
         }
 
+        // Category: Safety & Alerts (Low-Battery, Inactivity, High-Speed Driving)
+        item {
+            val prefs = state.safetyAlertPrefs
+            val canBatt = state.canUseBatteryAlerts
+            val canDrive = state.canUseDrivingReports
+            SettingsCategory("Safety & Alerts") {
+                SankaCard(accent = MaterialTheme.colorScheme.primary) {
+                    SankaSectionHeader(
+                        title = "Safety & Driving Alerts",
+                        icon = Icons.Rounded.NotificationsActive,
+                        subtitle = "Automatic alerts for low battery, phone inactivity, and high-speed driving."
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    // Low-Battery Alerts (Plus+)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Low-battery alerts", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                if (!canBatt) SankaPaidBadge(SankaPaidTier.PLUS, compact = true)
+                            }
+                            Text(
+                                "Notify me when a group member's phone drops below ${prefs.lowBatteryThreshold}%.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = canBatt && prefs.lowBatteryEnabled,
+                            onCheckedChange = { checked ->
+                                if (!canBatt) {
+                                    vm.openPaywall("Low-Battery alerts require Sanka Plus or Pro.", SankaPaidTier.PLUS)
+                                } else {
+                                    vm.updateSafetyAlertPrefs(prefs.copy(lowBatteryEnabled = checked))
+                                }
+                            }
+                        )
+                    }
+                    if (canBatt && prefs.lowBatteryEnabled) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(10, 15, 20, 25).forEach { pct ->
+                                val sel = prefs.lowBatteryThreshold == pct
+                                Surface(
+                                    onClick = { vm.updateSafetyAlertPrefs(prefs.copy(lowBatteryThreshold = pct)) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                        Text("$pct%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(10.dp))
+
+                    // Inactivity Alerts (Plus+)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Inactivity alerts", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                if (!canBatt) SankaPaidBadge(SankaPaidTier.PLUS, compact = true)
+                            }
+                            Text(
+                                "Notify me if a member's phone hasn't checked in for ${prefs.inactivityHours} hours.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = canBatt && prefs.inactivityEnabled,
+                            onCheckedChange = { checked ->
+                                if (!canBatt) {
+                                    vm.openPaywall("Inactivity alerts require Sanka Plus or Pro.", SankaPaidTier.PLUS)
+                                } else {
+                                    vm.updateSafetyAlertPrefs(prefs.copy(inactivityEnabled = checked))
+                                }
+                            }
+                        )
+                    }
+                    if (canBatt && prefs.inactivityEnabled) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(6, 12, 24, 48).forEach { hrs ->
+                                val sel = prefs.inactivityHours == hrs
+                                Surface(
+                                    onClick = { vm.updateSafetyAlertPrefs(prefs.copy(inactivityHours = hrs)) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                        Text("${hrs}h", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(10.dp))
+
+                    // High-Speed Driving Alerts (Pro)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("High-speed driving alerts", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                if (!canDrive) SankaPaidBadge(SankaPaidTier.PRO, compact = true)
+                            }
+                            Text(
+                                "Alert me when a group member drives over ${prefs.highSpeedKmh} km/h.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = canDrive && prefs.highSpeedEnabled,
+                            onCheckedChange = { checked ->
+                                if (!canDrive) {
+                                    vm.openPaywall("High-Speed Driving alerts and Driving Reports require Sanka Pro.", SankaPaidTier.PRO)
+                                } else {
+                                    vm.updateSafetyAlertPrefs(prefs.copy(highSpeedEnabled = checked))
+                                }
+                            }
+                        )
+                    }
+                    if (canDrive && prefs.highSpeedEnabled) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(100, 110, 120, 130).forEach { kmh ->
+                                val sel = prefs.highSpeedKmh == kmh
+                                Surface(
+                                    onClick = { vm.updateSafetyAlertPrefs(prefs.copy(highSpeedKmh = kmh)) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                        Text("$kmh", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Category: Places & History (Personal Place Alerts + Location History)
         item {
             val personal = state.bubbles.filter { it.scope == "personal" }
@@ -736,6 +957,10 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Add")
+                        if (!state.canCreateMoreBubbles) {
+                            Spacer(Modifier.width(5.dp))
+                            SankaPaidBadge(state.requiredTierForMoreBubbles, compact = true)
+                        }
                     }
                 }
                 if (personal.isEmpty()) {
@@ -904,27 +1129,29 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = modeTint.copy(alpha = 0.10f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                if (SankaFeatureFlags.allowSelfHostedServer) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = modeTint.copy(alpha = 0.10f)
                     ) {
-                        Icon(
-                            imageVector = if (isSelfHosted) Icons.Rounded.Dns else Icons.Rounded.Cloud,
-                            contentDescription = null,
-                            tint = modeTint,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (isSelfHosted) "Self-hosted · $serverHostLabel" else "Sanka Cloud",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = modeTint
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isSelfHosted) Icons.Rounded.Dns else Icons.Rounded.Cloud,
+                                contentDescription = null,
+                                tint = modeTint,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (isSelfHosted) "Self-hosted · $serverHostLabel" else "Sanka Cloud",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = modeTint
+                            )
+                        }
                     }
                 }
                 if (baseLegalUrl.startsWith("http://") || baseLegalUrl.startsWith("https://")) {
@@ -954,6 +1181,30 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    confirmAppIconPreset?.let { preset ->
+        AlertDialog(
+            onDismissRequest = { confirmAppIconPreset = null },
+            icon = { Icon(Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("Change App Icon?") },
+            text = {
+                Text("Switch the app icon to ${preset.displayName}? Changing the app icon will close Sanka so your home screen can update.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmAppIconPreset = null
+                    vm.setAppIconPreset(preset)
+                }) {
+                    Text("Change Icon")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmAppIconPreset = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     SettingsConfirmationDialogs(

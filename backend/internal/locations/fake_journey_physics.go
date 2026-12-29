@@ -11,6 +11,9 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/routing"
 )
 
+// DEBUGGING / TESTING ONLY: Physics and speed-profile modeling for server-side
+// fake journey simulation, retained for debugging, QA testing, and backward
+// compatibility with earlier debug app builds (<= v0.1.71).
 const (
 	minFakeJourneyDistanceM   = 50.0
 	maxFakeJourneyDistanceM   = 2_000_000.0

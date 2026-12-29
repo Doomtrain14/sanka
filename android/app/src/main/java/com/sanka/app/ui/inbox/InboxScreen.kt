@@ -756,7 +756,16 @@ private fun AlertsList(state: SankaUiState, inbox: InboxState, vm: SankaViewMode
                                 vm.inbox.markNotificationRead(n.id)
                                 when (n.type) {
                                     "member_joined", "removed_from_group" -> vm.selectTab(SankaTab.GROUPS)
-                                    "bubble_alert" -> if (onMapAction != null) onMapAction() else vm.selectTab(SankaTab.MAP)
+                                    "bubble_alert", "sos_alert", "speed_alert", "battery_alert", "inactivity_alert" -> {
+                                        if (onMapAction != null) onMapAction()
+                                        else {
+                                            val loc = alertLocation(n)
+                                            if (loc != null) {
+                                                vm.focusOnCoordinate(loc.first, loc.second, 15.8)
+                                                vm.selectTab(SankaTab.MAP)
+                                            } else vm.selectTab(SankaTab.MAP)
+                                        }
+                                    }
                                 }
                             },
                             onAccept = { n.data["invite_id"]?.let { vm.respondInviteFromInbox(it, accept = true) } },
@@ -831,6 +840,10 @@ private fun alertVisual(n: NotificationDto): AlertVisual = when (n.type) {
         if (n.data["event_type"] == "exit") Icons.AutoMirrored.Rounded.Logout else Icons.Rounded.Radar,
         SankaColors.parseHex(n.data["bubble_color"] ?: "", SankaColors.ActivityDriving)
     )
+    "sos_alert" -> AlertVisual(Icons.Rounded.Sos, Color(0xFFEA4335))
+    "battery_alert" -> AlertVisual(Icons.Rounded.BatteryAlert, SankaColors.BatteryMedium)
+    "inactivity_alert" -> AlertVisual(Icons.Rounded.Bedtime, SankaColors.GhostViolet)
+    "speed_alert" -> AlertVisual(Icons.Rounded.Speed, Color(0xFFEA580C))
     else -> AlertVisual(Icons.Rounded.Notifications, MaterialTheme.colorScheme.primary)
 }
 
@@ -845,6 +858,10 @@ private fun alertTypeLabel(n: NotificationDto): String = when (n.type) {
     "member_joined" -> "New member"
     "removed_from_group" -> "Removed from group"
     "bubble_alert" -> if (n.data["event_type"] == "exit") "Left a place" else "Arrived at a place"
+    "sos_alert" -> if (n.data["priority"] == "true") "Priority SOS" else "Emergency SOS"
+    "battery_alert" -> "Low battery"
+    "inactivity_alert" -> "Inactivity alert"
+    "speed_alert" -> "High speed alert"
     else -> "Alert"
 }
 

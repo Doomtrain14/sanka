@@ -765,107 +765,122 @@ data class ChatThreadDto(
 }
 
 @Serializable
-data class AdminFakeLocationDto(
-    val enabled: Boolean = false,
-    val latitude: Double = 0.0,
-    val longitude: Double = 0.0,
-    @SerialName("accuracy_m") val accuracyM: Double = 10.0,
-    @SerialName("altitude_m") val altitudeM: Double = 0.0,
-    @SerialName("activity_type") val activityType: String = "stationary",
-    val label: String = "",
-    @SerialName("started_at") val startedAt: String? = null,
+data class EntitlementsDto(
+    @SerialName("billing_enabled") val billingEnabled: Boolean = false,
+    val tier: String = "free",
+    @SerialName("tier_display_name") val tierDisplayName: String = "",
+    @SerialName("is_pro") val isPro: Boolean = false,
+    @SerialName("is_plus") val isPlus: Boolean? = null,
+    @SerialName("is_family_pro") val isFamilyPro: Boolean? = null,
+    @SerialName("product_id") val productId: String? = null,
+    val status: String? = null,
+    @SerialName("auto_renew") val autoRenew: Boolean = false,
     @SerialName("expires_at") val expiresAt: String? = null,
-    @SerialName("updated_at") val updatedAt: String? = null
+    @SerialName("circle_group_id") val circleGroupId: String? = null,
+    @SerialName("history_days") val historyDays: Int = 2,
+    @SerialName("friend_history_days") val friendHistoryDays: Int? = null,
+    @SerialName("max_groups") val maxGroups: Int = 1,
+    @SerialName("max_bubbles") val maxBubbles: Int = 1,
+    @SerialName("circle_max_members") val circleMaxMembers: Int = 10,
+    @SerialName("can_replay_own") val canReplayOwn: Boolean? = null,
+    @SerialName("can_replay_friends") val canReplayFriends: Boolean? = null,
+    @SerialName("replay_days") val replayDays: Int? = null,
+    @SerialName("can_battery_alerts") val canBatteryAlerts: Boolean? = null,
+    @SerialName("can_driving_reports") val canDrivingReports: Boolean? = null,
+    @SerialName("can_priority_sos") val canPrioritySos: Boolean? = null,
+    @SerialName("can_custom_icons") val canCustomIcons: Boolean? = null
 ) {
-    val hasSavedCoordinates: Boolean get() = latitude != 0.0 || longitude != 0.0
+    val resolvedDisplayName: String
+        get() = tierDisplayName.ifBlank {
+            when (tier) {
+                "pro_circle" -> "Sanka Pro"
+                "circle_member" -> "Sanka Pro (Family)"
+                "pro_individual" -> "Sanka Plus"
+                "unlimited" -> "Unlimited"
+                else -> "Free"
+            }
+        }
 
-    fun isActiveNow(nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (!enabled) return false
-        val exp = expiresAt?.takeIf { it.isNotBlank() } ?: return true
-        val parsed = runCatching { java.time.Instant.parse(exp).toEpochMilli() }.getOrNull() ?: return true
-        return parsed > nowMs
-    }
+    val hasPlusOrHigher: Boolean get() = !billingEnabled || (isPlus ?: isPro)
+    val hasFamilyPro: Boolean get() = !billingEnabled || (isFamilyPro ?: (tier == "pro_circle" || tier == "circle_member" || tier == "unlimited"))
+    val effectiveFriendHistoryDays: Int get() = friendHistoryDays ?: if (hasPlusOrHigher) historyDays else 1
+    val effectiveReplayDays: Int get() = replayDays ?: if (hasPlusOrHigher) 30 else historyDays
+    val effectiveCanReplayFriends: Boolean get() = !billingEnabled || (canReplayFriends ?: hasPlusOrHigher)
+    val effectiveCanBatteryAlerts: Boolean get() = !billingEnabled || (canBatteryAlerts ?: hasPlusOrHigher)
+    val effectiveCanDrivingReports: Boolean get() = !billingEnabled || (canDrivingReports ?: hasFamilyPro)
+    val effectiveCanPrioritySos: Boolean get() = !billingEnabled || (canPrioritySos ?: hasPlusOrHigher)
+    val effectiveCanCustomIcons: Boolean get() = !billingEnabled || (canCustomIcons ?: hasPlusOrHigher)
 }
 
 @Serializable
-data class SetAdminFakeLocationRequest(
-    val enabled: Boolean = true,
-    val latitude: Double,
-    val longitude: Double,
-    @SerialName("activity_type") val activityType: String = "stationary",
-    val label: String = "",
-    @SerialName("duration_minutes") val durationMinutes: Int? = null
+data class VerifyGooglePurchaseRequest(
+    @SerialName("product_id") val productId: String,
+    @SerialName("purchase_token") val purchaseToken: String
 )
 
 @Serializable
-data class JourneyRoutePointDto(
-    val latitude: Double,
-    val longitude: Double
+data class SetCircleGroupRequest(
+    @SerialName("group_id") val groupId: String
 )
 
 @Serializable
-data class StartAdminFakeJourneyRequest(
-    @SerialName("from_latitude") val fromLatitude: Double,
-    @SerialName("from_longitude") val fromLongitude: Double,
-    @SerialName("from_label") val fromLabel: String = "",
-    @SerialName("to_latitude") val toLatitude: Double,
-    @SerialName("to_longitude") val toLongitude: Double,
-    @SerialName("to_label") val toLabel: String = "",
-    @SerialName("activity_type") val activityType: String = "driving",
-    @SerialName("avg_speed_kmh") val avgSpeedKmh: Double = 40.0,
-    @SerialName("hold_at_destination") val holdAtDestination: Boolean = true
+data class SafetyAlertPrefsDto(
+    @SerialName("low_battery_enabled") val lowBatteryEnabled: Boolean = true,
+    @SerialName("low_battery_threshold") val lowBatteryThreshold: Int = 15,
+    @SerialName("inactivity_enabled") val inactivityEnabled: Boolean = true,
+    @SerialName("inactivity_hours") val inactivityHours: Int = 12,
+    @SerialName("high_speed_enabled") val highSpeedEnabled: Boolean = true,
+    @SerialName("high_speed_kmh") val highSpeedKmh: Int = 120
 )
 
 @Serializable
-data class FakeJourneyPreviewDto(
+data class TriggerSOSRequest(
+    @SerialName("group_id") val groupId: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val message: String = ""
+)
+
+@Serializable
+data class SOSEventDto(
+    val id: String,
+    @SerialName("user_id") val userId: String,
+    @SerialName("group_id") val groupId: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val message: String = "",
+    val priority: Boolean = false,
+    @SerialName("notified_count") val notifiedCount: Int = 0,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
+data class DrivingTripSummaryDto(
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String,
+    @SerialName("duration_sec") val durationSec: Long = 0,
     @SerialName("distance_m") val distanceM: Double = 0.0,
-    @SerialName("duration_sec") val durationSec: Int = 0,
-    @SerialName("avg_speed_kmh") val avgSpeedKmh: Double = 40.0,
-    @SerialName("activity_type") val activityType: String = "driving",
-    @SerialName("route_source") val routeSource: String = "osrm",
-    val points: List<JourneyRoutePointDto> = emptyList()
+    @SerialName("avg_speed_kmh") val avgSpeedKmh: Double = 0.0,
+    @SerialName("top_speed_kmh") val topSpeedKmh: Double = 0.0,
+    @SerialName("high_speed_hit") val highSpeedHit: Boolean = false,
+    @SerialName("hard_brakes") val hardBrakes: Int = 0,
+    @SerialName("hard_accels") val hardAccels: Int = 0
 )
 
 @Serializable
-data class AdminFakeJourneyDto(
-    val active: Boolean = false,
-    val status: String = "none",
-    @SerialName("from_latitude") val fromLatitude: Double = 0.0,
-    @SerialName("from_longitude") val fromLongitude: Double = 0.0,
-    @SerialName("from_label") val fromLabel: String = "",
-    @SerialName("to_latitude") val toLatitude: Double = 0.0,
-    @SerialName("to_longitude") val toLongitude: Double = 0.0,
-    @SerialName("to_label") val toLabel: String = "",
-    @SerialName("activity_type") val activityType: String = "driving",
-    @SerialName("avg_speed_kmh") val avgSpeedKmh: Double = 40.0,
-    @SerialName("distance_m") val distanceM: Double = 0.0,
-    @SerialName("duration_sec") val durationSec: Int = 0,
-    @SerialName("hold_at_destination") val holdAtDestination: Boolean = true,
-    @SerialName("started_at") val startedAt: String? = null,
-    @SerialName("eta_at") val etaAt: String? = null,
-    @SerialName("completed_at") val completedAt: String? = null,
-    val progress: Double = 0.0,
-    @SerialName("remaining_sec") val remainingSec: Int = 0,
-    @SerialName("current_latitude") val currentLatitude: Double? = null,
-    @SerialName("current_longitude") val currentLongitude: Double? = null,
-    @SerialName("current_speed_mps") val currentSpeedMps: Double? = null,
-    @SerialName("current_heading_deg") val currentHeadingDeg: Double? = null,
-    @SerialName("route_preview") val routePreview: List<JourneyRoutePointDto> = emptyList()
-) {
-    val isActiveNow: Boolean get() = active && status == "active"
-}
-
-@Serializable
-data class PlaceSearchResultDto(
-    val name: String,
-    val subtitle: String = "",
-    val latitude: Double,
-    val longitude: Double
-)
-
-@Serializable
-data class PlaceSearchResponse(
-    val results: List<PlaceSearchResultDto> = emptyList()
+data class DrivingSummaryDto(
+    val days: Int = 90,
+    @SerialName("speed_limit_kmh") val speedLimitKmh: Int = 120,
+    @SerialName("trip_count") val tripCount: Int = 0,
+    @SerialName("total_distance_m") val totalDistanceM: Double = 0.0,
+    @SerialName("total_duration_sec") val totalDurationSec: Long = 0,
+    @SerialName("avg_speed_kmh") val avgSpeedKmh: Double = 0.0,
+    @SerialName("top_speed_kmh") val topSpeedKmh: Double = 0.0,
+    @SerialName("high_speed_events") val highSpeedEvents: Int = 0,
+    @SerialName("hard_brake_events") val hardBrakeEvents: Int = 0,
+    @SerialName("hard_accel_events") val hardAccelEvents: Int = 0,
+    val score: Int = 100,
+    @SerialName("recent_trips") val recentTrips: List<DrivingTripSummaryDto> = emptyList()
 )
 
 @Serializable
