@@ -639,12 +639,13 @@ final class SankaViewModel: ObservableObject {
             let verb = eventType == "exit" ? "left" : "arrived at"
             let text = "\(subject) \(verb) \(bubbleName)"
             bannerMessage = text
+            postLocalBubbleNotification(title: "Sanka • \(bubbleName)", body: text)
+            Task { await loadBubbleEvents() }
         case "sos.triggered":
             let title = ev.payload["title"] as? String ?? "SOS Alert"
             let body = ev.payload["body"] as? String ?? "A group member triggered SOS"
             errorMessage = "\(title) — \(body)"
-            postLocalBubbleNotification(title: "Sanka • \(bubbleName)", body: text)
-            Task { await loadBubbleEvents() }
+            postLocalBubbleNotification(title: title, body: body)
         case SankaWebSocketClient.connectedEventType:
             inbox.handle(ev)
             Task { await refreshLiveNow() }
