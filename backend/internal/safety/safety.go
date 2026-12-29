@@ -553,20 +553,30 @@ func ComputeDrivingSummary(points []locations.PointInput, speedLimitKMH int, day
 		topMPS := seg.MaxSpeedMPS
 		hardBrakes := 0
 		hardAccels := 0
-		for i := 1; i < len(seg.Points); i++ {
-			p0, p1 := seg.Points[i-1], seg.Points[i]
-			if p1.SpeedMPS > topMPS {
-				topMPS = p1.SpeedMPS
+		var prev *locations.PointInput
+		for i := range points {
+			pt := &points[i]
+			if pt.RecordedAt.Before(seg.StartedAt) {
+				continue
 			}
-			dt := p1.RecordedAt.Sub(p0.RecordedAt).Seconds()
-			if dt >= 1.0 && dt <= 15.0 {
-				accel := (p1.SpeedMPS - p0.SpeedMPS) / dt
-				if accel <= -4.0 {
-					hardBrakes++
-				} else if accel >= 3.5 {
-					hardAccels++
+			if pt.RecordedAt.After(seg.EndedAt) {
+				break
+			}
+			if pt.SpeedMPS > topMPS {
+				topMPS = pt.SpeedMPS
+			}
+			if prev != nil {
+				dt := pt.RecordedAt.Sub(prev.RecordedAt).Seconds()
+				if dt >= 1.0 && dt <= 15.0 {
+					accel := (pt.SpeedMPS - prev.SpeedMPS) / dt
+					if accel <= -4.0 {
+						hardBrakes++
+					} else if accel >= 3.5 {
+						hardAccels++
+					}
 				}
 			}
+			prev = pt
 		}
 
 		highSpeedHit := topMPS >= limitMPS
