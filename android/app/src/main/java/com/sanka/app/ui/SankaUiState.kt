@@ -91,6 +91,7 @@ data class SankaUiState(
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val accentColorHex: String = "#448AFF",
     val appIconPreset: SankaAppIconPreset = SankaAppIconPreset.CORAL,
+    val appIconAppearance: com.sanka.app.ui.theme.SankaAppIconAppearance = com.sanka.app.ui.theme.SankaAppIconAppearance.AUTO,
     val textSizePreference: TextSizePreference = TextSizePreference.SYSTEM,
     val liquidGlassEnabled: Boolean = true,
     val showSetupWizard: Boolean = false,

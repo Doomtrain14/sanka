@@ -1483,23 +1483,50 @@ final class SankaTests: XCTestCase {
 
     func testAppIconPresetDefaultCoralAndAlternateIconRoundTrip() {
         XCTAssertNil(SankaAppIconPreset.coral.iosAlternateIconName)
+        XCTAssertEqual(SankaAppIconPreset.coral.iosAlternateIconName(for: .light), "AppIconCoralLight")
+        XCTAssertEqual(SankaAppIconPreset.coral.iosAlternateIconName(for: .dark), "AppIconCoralDark")
         XCTAssertEqual(SankaAppIconPreset.from(alternateIconName: nil), .coral)
         XCTAssertEqual(SankaAppIconPreset.from(alternateIconName: "UnknownIcon"), .coral)
         for preset in SankaAppIconPreset.allCases {
-            XCTAssertEqual(SankaAppIconPreset.from(alternateIconName: preset.iosAlternateIconName), preset)
+            for mode in SankaAppIconAppearance.allCases {
+                let alt = preset.iosAlternateIconName(for: mode)
+                XCTAssertEqual(SankaAppIconPreset.from(alternateIconName: alt), preset)
+                XCTAssertEqual(SankaAppIconAppearance.from(alternateIconName: alt), mode)
+            }
         }
 
         let defaults = UserDefaults.standard
         let saved = defaults.object(forKey: "sanka_app_icon_preset")
+        let savedMode = defaults.object(forKey: "sanka_app_icon_appearance")
+        let savedUsers = defaults.object(forKey: "sanka_setup_wizard_users")
+        let savedWiz = defaults.object(forKey: "sanka_setup_wizard_completed")
         defer {
             if let saved { defaults.set(saved, forKey: "sanka_app_icon_preset") }
             else { defaults.removeObject(forKey: "sanka_app_icon_preset") }
+            if let savedMode { defaults.set(savedMode, forKey: "sanka_app_icon_appearance") }
+            else { defaults.removeObject(forKey: "sanka_app_icon_appearance") }
+            if let savedUsers { defaults.set(savedUsers, forKey: "sanka_setup_wizard_users") }
+            else { defaults.removeObject(forKey: "sanka_setup_wizard_users") }
+            if let savedWiz { defaults.set(savedWiz, forKey: "sanka_setup_wizard_completed") }
+            else { defaults.removeObject(forKey: "sanka_setup_wizard_completed") }
         }
         defaults.removeObject(forKey: "sanka_app_icon_preset")
+        defaults.removeObject(forKey: "sanka_app_icon_appearance")
+        defaults.removeObject(forKey: "sanka_setup_wizard_users")
+        defaults.removeObject(forKey: "sanka_setup_wizard_completed")
         let store = SessionStore(keychainService: "com.sanka.tests.icon.\(UUID().uuidString)")
         XCTAssertEqual(store.appIconPreset, .coral)
+        XCTAssertEqual(store.appIconAppearance, .auto)
         store.appIconPreset = .green
+        store.appIconAppearance = .dark
         XCTAssertEqual(store.appIconPreset, .green)
+        XCTAssertEqual(store.appIconAppearance, .dark)
+
+        // Per-account Quick Tour tracking shows tour for each new account (Google/Apple/password)
+        XCTAssertFalse(store.hasCompletedSetupWizard(for: "google-user-1"))
+        store.markSetupWizardCompleted(for: "google-user-1")
+        XCTAssertTrue(store.hasCompletedSetupWizard(for: "google-user-1"))
+        XCTAssertFalse(store.hasCompletedSetupWizard(for: "google-user-2"))
     }
 
     func testSubscriptionTierEntitlementsAndSelfHostedDefaultFlag() throws {

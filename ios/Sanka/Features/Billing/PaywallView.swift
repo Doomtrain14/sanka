@@ -83,6 +83,7 @@ struct PaywallView: View {
                             fallbackPrice: yearly ? "$34.99" : "$3.99",
                             fallbackMonthlyEquivalent: "$2.92 / mo"
                         )
+                        freeTierCard
                     }
 
                     includedBenefitsCard
@@ -132,38 +133,105 @@ struct PaywallView: View {
     // MARK: - Sections
 
     private var heroHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.caption.weight(.bold))
-                Text("SANKA PLUS & PRO")
-                    .font(.sanka(.caption2, weight: .bold))
-                    .tracking(0.8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(.white.opacity(0.20), in: Capsule())
-
-            Text("Private family location sharing — always ad-free")
-                .font(.sanka(.title2, weight: .bold))
+        HStack(spacing: 12) {
+            Image(systemName: "sparkles")
+                .font(.subheadline.weight(.bold))
                 .foregroundStyle(.white)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("Choose Sanka Plus for yourself or Sanka Pro to cover your whole circle (up to \(circleMaxMembers) people on iOS & Android) with 7 days free.")
-                .font(.sanka(.subheadline))
-                .foregroundStyle(.white.opacity(0.90))
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 34, height: 34)
+                .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Sanka Plans — Always Ad-Free")
+                    .font(.sanka(.subheadline, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("7-day free trial on Plus (1 user) & Pro (up to \(circleMaxMembers) members).")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.90))
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
         }
-        .padding(18)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { SankaRadarHeroBackdrop(centerYFraction: 0.34) }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background { SankaRadarHeroBackdrop(centerYFraction: 0.45) }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(.white.opacity(0.22), lineWidth: 1)
         )
-        .shadow(color: SankaColors.brandPrimary.opacity(0.28), radius: 12, y: 4)
+        .shadow(color: SankaColors.brandPrimary.opacity(0.22), radius: 8, y: 3)
+    }
+
+    private var freeTierCard: some View {
+        let isCurrentFree = !(vm.entitlements?.hasPlusOrHigher ?? false)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(SankaColors.activityWalking)
+                    .frame(width: 34, height: 34)
+                    .background(SankaColors.activityWalking.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Free")
+                            .font(.sanka(.headline, weight: .bold))
+                            .foregroundStyle(SankaColors.ink)
+                        if isCurrentFree {
+                            Text("Current Plan")
+                                .font(.sanka(.caption2, weight: .bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(SankaColors.activityWalking.opacity(0.15), in: Capsule())
+                                .foregroundStyle(SankaColors.activityWalking)
+                        }
+                    }
+                    Text("Core ad-free live location sharing")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 4)
+
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text("$0")
+                        .font(.sanka(.title3, weight: .bold))
+                        .foregroundStyle(SankaColors.ink)
+                    Text("forever")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Divider().opacity(0.45)
+
+            VStack(alignment: .leading, spacing: 4) {
+                freeBullet("1 private group • 1 Place Alert")
+                freeBullet("2-day own history • 24-hour friend history")
+                freeBullet("Own 2-day Route Replay (friend replay requires Plus)")
+                freeBullet("Basic Emergency SOS • Coral & Green App Icons • No ads")
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SankaColors.bgSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(isCurrentFree ? SankaColors.activityWalking.opacity(0.45) : SankaColors.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    private func freeBullet(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "checkmark")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(SankaColors.activityWalking)
+                .padding(.top, 2)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func activeSubscriptionCard(_ ent: EntitlementsDto) -> some View {

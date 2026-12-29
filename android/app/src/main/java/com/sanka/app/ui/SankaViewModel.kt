@@ -70,6 +70,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             themeMode = repo.store.themeMode,
             accentColorHex = repo.store.accentColorHex,
             appIconPreset = repo.store.appIconPreset,
+            appIconAppearance = repo.store.appIconAppearance,
             textSizePreference = repo.store.textSizePreference,
             liquidGlassEnabled = repo.store.liquidGlassEnabled,
             showSetupWizard = false,
@@ -545,7 +546,10 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(accentColorHex = hex) }
     }
 
-    fun setAppIconPreset(preset: SankaAppIconPreset) {
+    fun setAppIconPreset(
+        preset: SankaAppIconPreset,
+        appearance: com.sanka.app.ui.theme.SankaAppIconAppearance = _state.value.appIconAppearance
+    ) {
         if (!_state.value.canUseCustomIcon(preset)) {
             openPaywall(
                 featurePrompt = "Unlock all 8 custom App Icon colors with Sanka Plus or Pro.",
@@ -553,10 +557,11 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
-        if (_state.value.appIconPreset == preset) return
+        if (_state.value.appIconPreset == preset && _state.value.appIconAppearance == appearance) return
         repo.store.appIconPreset = preset
-        _state.update { it.copy(appIconPreset = preset) }
-        SankaAppIconManager.applyLauncherIcon(app, preset)
+        repo.store.appIconAppearance = appearance
+        _state.update { it.copy(appIconPreset = preset, appIconAppearance = appearance) }
+        SankaAppIconManager.applyLauncherIcon(app, preset, appearance)
     }
 
     fun openPaywall(featurePrompt: String? = null, preferredPlan: SankaPaidTier = SankaPaidTier.PRO) {
@@ -683,7 +688,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun completeSetupWizard() {
-        repo.store.setupWizardCompleted = true
+        repo.store.markSetupWizardCompleted(_state.value.currentUser?.id)
         _state.update { it.copy(showSetupWizard = false, setupWizardInitialStep = 0) }
     }
 
@@ -822,7 +827,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isAuthenticated = true,
                         currentUser = pair.user,
                         serverInitialized = true,
-                        showSetupWizard = false,
+                        showSetupWizard = !repo.store.hasCompletedSetupWizard(pair.user.id),
                         setupWizardInitialStep = 0
                     )
                 }
@@ -866,7 +871,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isAuthenticated = true,
                         currentUser = pair.user,
                         pendingInviteToken = "",
-                        showSetupWizard = false,
+                        showSetupWizard = !repo.store.hasCompletedSetupWizard(pair.user.id),
                         setupWizardInitialStep = 0
                     )
                 }
@@ -891,7 +896,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         isAuthenticated = true,
                         currentUser = pair.user,
-                        showSetupWizard = false,
+                        showSetupWizard = !repo.store.hasCompletedSetupWizard(pair.user.id),
                         setupWizardInitialStep = 0
                     )
                 }
@@ -943,6 +948,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         serverChecked = false,
                         themeMode = repo.store.themeMode,
                         accentColorHex = repo.store.accentColorHex,
+                        appIconPreset = repo.store.appIconPreset,
+                        appIconAppearance = repo.store.appIconAppearance,
                         textSizePreference = repo.store.textSizePreference,
                         liquidGlassEnabled = repo.store.liquidGlassEnabled,
                         bannerMessage = "Your account and all data have been permanently deleted."
@@ -971,7 +978,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isAuthenticated = true,
                         currentUser = pair.user,
                         pendingInviteToken = "",
-                        showSetupWizard = false,
+                        showSetupWizard = !repo.store.hasCompletedSetupWizard(pair.user.id),
                         setupWizardInitialStep = 0
                     )
                 }
@@ -996,7 +1003,7 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         isAuthenticated = true,
                         currentUser = pair.user,
-                        showSetupWizard = false,
+                        showSetupWizard = !repo.store.hasCompletedSetupWizard(pair.user.id),
                         setupWizardInitialStep = 0
                     )
                 }
@@ -1022,6 +1029,8 @@ class SankaViewModel(application: Application) : AndroidViewModel(application) {
                     serverChecked = false,
                     themeMode = repo.store.themeMode,
                     accentColorHex = repo.store.accentColorHex,
+                    appIconPreset = repo.store.appIconPreset,
+                    appIconAppearance = repo.store.appIconAppearance,
                     textSizePreference = repo.store.textSizePreference,
                     liquidGlassEnabled = repo.store.liquidGlassEnabled
                 )

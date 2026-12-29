@@ -1,5 +1,46 @@
 import SwiftUI
 
+/// Controls whether the app icon adapts automatically to system appearance or forces Light/Dark.
+enum SankaAppIconAppearance: String, CaseIterable, Identifiable {
+    case auto
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: return "Auto"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    /// Optional explicit dark-mode override for `SankaAppIconBadge(forceDark:)`.
+    var forceDarkOverride: Bool? {
+        switch self {
+        case .auto: return nil
+        case .light: return false
+        case .dark: return true
+        }
+    }
+
+    func resolvedDark(systemDark: Bool) -> Bool {
+        switch self {
+        case .auto: return systemDark
+        case .light: return false
+        case .dark: return true
+        }
+    }
+
+    static func from(alternateIconName: String?) -> SankaAppIconAppearance {
+        guard let name = alternateIconName, !name.isEmpty else { return .auto }
+        if name.hasSuffix("Light") { return .light }
+        if name.hasSuffix("Dark") { return .dark }
+        return .auto
+    }
+}
+
 /// Selectable Sanka app icon background themes. Default is Coral.
 /// Each preset renders the Two-Toned + Framed Pin Ring mark in pure white on light mode
 /// and deep obsidian (#0F172A) on dark mode (including iOS 18+ Home Screen Dark Icons).
@@ -28,17 +69,32 @@ enum SankaAppIconPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Alternate icon name registered in Assets.xcassets (`nil` selects the default Coral `AppIcon`).
+    /// Alternate icon name registered in Assets.xcassets (`nil` selects the default Coral Auto `AppIcon`).
     var iosAlternateIconName: String? {
-        switch self {
-        case .coral: return nil
-        case .green: return "AppIconGreen"
-        case .emerald: return "AppIconEmerald"
-        case .teal: return "AppIconTeal"
-        case .purple: return "AppIconPurple"
-        case .blue: return "AppIconBlue"
-        case .amber: return "AppIconAmber"
-        case .slate: return "AppIconSlate"
+        iosAlternateIconName(for: .auto)
+    }
+
+    /// Alternate icon asset name for the given appearance (`Auto`, forced `Light`, or forced `Dark`).
+    func iosAlternateIconName(for appearance: SankaAppIconAppearance) -> String? {
+        let base: String = {
+            switch self {
+            case .coral: return "AppIconCoral"
+            case .green: return "AppIconGreen"
+            case .emerald: return "AppIconEmerald"
+            case .teal: return "AppIconTeal"
+            case .purple: return "AppIconPurple"
+            case .blue: return "AppIconBlue"
+            case .amber: return "AppIconAmber"
+            case .slate: return "AppIconSlate"
+            }
+        }()
+        switch appearance {
+        case .auto:
+            return self == .coral ? nil : base
+        case .light:
+            return "\(base)Light"
+        case .dark:
+            return "\(base)Dark"
         }
     }
 
@@ -84,7 +140,14 @@ enum SankaAppIconPreset: String, CaseIterable, Identifiable {
 
     static func from(alternateIconName: String?) -> SankaAppIconPreset {
         guard let name = alternateIconName, !name.isEmpty else { return .coral }
-        return Self.allCases.first(where: { $0.iosAlternateIconName == name }) ?? .coral
+        for preset in Self.allCases {
+            for mode in SankaAppIconAppearance.allCases {
+                if preset.iosAlternateIconName(for: mode) == name {
+                    return preset
+                }
+            }
+        }
+        return .coral
     }
 }
 

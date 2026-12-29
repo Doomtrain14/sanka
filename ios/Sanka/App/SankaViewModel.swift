@@ -47,6 +47,7 @@ final class SankaViewModel: ObservableObject {
     @Published var themeMode: SankaThemeMode
     @Published var accentColorHex: String
     @Published var appIconPreset: SankaAppIconPreset
+    @Published var appIconAppearance: SankaAppIconAppearance
     @Published var textSizePreference: SankaTextSizePreference
     @Published var showSetupWizard: Bool
     @Published var setupWizardInitialStep: Int = 0
@@ -346,6 +347,7 @@ final class SankaViewModel: ObservableObject {
         self.themeMode = store.themeMode
         self.accentColorHex = store.accentColorHex
         self.appIconPreset = store.appIconPreset
+        self.appIconAppearance = store.appIconAppearance
         self.textSizePreference = store.textSizePreference
         // Users land directly on the Map first; Theme & Quick Tour remain available in Settings.
         self.showSetupWizard = false
@@ -674,23 +676,29 @@ final class SankaViewModel: ObservableObject {
         SankaColors.activeAccentHex = hex
     }
 
-    func setAppIcon(_ preset: SankaAppIconPreset) {
+    func setAppIcon(_ preset: SankaAppIconPreset, appearance: SankaAppIconAppearance? = nil) {
         guard canUseCustomIcon(preset) else {
             presentPaywall(for: "Unlock all 8 custom App Icon colors with Sanka Plus or Pro.", preferred: .plus)
             return
         }
-        let previous = appIconPreset
+        let targetAppearance = appearance ?? appIconAppearance
+        let previousPreset = appIconPreset
+        let previousAppearance = appIconAppearance
         store.appIconPreset = preset
+        store.appIconAppearance = targetAppearance
         appIconPreset = preset
+        appIconAppearance = targetAppearance
         guard UIApplication.shared.supportsAlternateIcons else { return }
-        let targetName = preset.iosAlternateIconName
+        let targetName = preset.iosAlternateIconName(for: targetAppearance)
         guard UIApplication.shared.alternateIconName != targetName else { return }
         Task { @MainActor in
             do {
                 try await UIApplication.shared.setAlternateIconName(targetName)
             } catch {
-                self.store.appIconPreset = previous
-                self.appIconPreset = previous
+                self.store.appIconPreset = previousPreset
+                self.store.appIconAppearance = previousAppearance
+                self.appIconPreset = previousPreset
+                self.appIconAppearance = previousAppearance
                 self.errorMessage = "Couldn't change app icon: \(error.localizedDescription)"
             }
         }
@@ -707,7 +715,7 @@ final class SankaViewModel: ObservableObject {
     }
 
     func completeSetupWizard() {
-        store.setupWizardCompleted = true
+        store.markSetupWizardCompleted(for: currentUser?.id)
         showSetupWizard = false
         setupWizardInitialStep = 0
         syncLocationAuthState()

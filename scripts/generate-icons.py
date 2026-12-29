@@ -130,13 +130,48 @@ def write_ios_appiconset(set_dir: Path, name: str, light_img: Image.Image, dark_
     dark_file = f"{name}-Dark.png"
     tinted_file = f"{name}-Tinted.png"
 
-    resize(light_img, 1024).convert("RGB").save(set_dir / light_file)
-    resize(dark_img, 1024).convert("RGB").save(set_dir / dark_file)
-    resize(tinted_img, 1024).save(set_dir / tinted_file)
+    resize(light_img, 1024).convert("RGB").save(set_dir / light_file, optimize=True, compress_level=9)
+    resize(dark_img, 1024).convert("RGB").save(set_dir / dark_file, optimize=True, compress_level=9)
+    resize(tinted_img, 1024).save(set_dir / tinted_file, optimize=True, compress_level=9)
 
     contents = {
         "images": [
             {"filename": light_file, "idiom": "universal", "platform": "ios", "size": "1024x1024"},
+            {
+                "appearances": [{"appearance": "luminosity", "value": "dark"}],
+                "filename": dark_file,
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024",
+            },
+            {
+                "appearances": [{"appearance": "luminosity", "value": "tinted"}],
+                "filename": tinted_file,
+                "idiom": "universal",
+                "platform": "ios",
+                "size": "1024x1024",
+            },
+        ],
+        "info": {"author": "xcode", "version": 1},
+    }
+    (set_dir / "Contents.json").write_text(json.dumps(contents, indent=2) + "\n", encoding="utf-8")
+
+
+def write_ios_forced_appiconset(set_dir: Path, name: str, img: Image.Image, tinted_img: Image.Image) -> None:
+    """Writes an iOS appiconset whose Light and Dark luminosity slots both render the same forced image."""
+    set_dir.mkdir(parents=True, exist_ok=True)
+    base_file = f"{name}.png"
+    dark_file = f"{name}-Dark.png"
+    tinted_file = f"{name}-Tinted.png"
+
+    rgb = resize(img, 1024).convert("RGB")
+    rgb.save(set_dir / base_file, optimize=True, compress_level=9)
+    rgb.save(set_dir / dark_file, optimize=True, compress_level=9)
+    resize(tinted_img, 1024).save(set_dir / tinted_file, optimize=True, compress_level=9)
+
+    contents = {
+        "images": [
+            {"filename": base_file, "idiom": "universal", "platform": "ios", "size": "1024x1024"},
             {
                 "appearances": [{"appearance": "luminosity", "value": "dark"}],
                 "filename": dark_file,
@@ -190,13 +225,13 @@ def write_android_bg_xml(path: Path, start_hex: str, end_hex: str) -> None:
     path.write_text(xml, encoding="utf-8")
 
 
-def write_android_adaptive_xml(path: Path, bg_drawable: str) -> None:
+def write_android_adaptive_xml(path: Path, bg_drawable: str, fg_drawable: str = "ic_launcher_foreground") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     xml = (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
         f'    <background android:drawable="@drawable/{bg_drawable}" />\n'
-        '    <foreground android:drawable="@drawable/ic_launcher_foreground" />\n'
+        f'    <foreground android:drawable="@drawable/{fg_drawable}" />\n'
         '    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />\n'
         "</adaptive-icon>\n"
     )
@@ -240,7 +275,7 @@ def main() -> None:
             plate_icon_svg(default.light_start, default.light_end, LIGHT_INK, rx=60, shadow=True),
         )
 
-        # Render all 8 iOS AppIcon sets (opaque square 1024x1024 Light + Dark + Tinted)
+        # Render all 8 iOS AppIcon sets: Auto (Light+Dark), Forced Light, and Forced Dark
         coral_square_light: Image.Image | None = None
         for preset in PRESETS:
             sq_light = render_svg(
@@ -257,6 +292,19 @@ def main() -> None:
                 IOS / f"{preset.ios_set_name}.appiconset",
                 preset.ios_set_name,
                 sq_light,
+                sq_dark,
+                tinted_plate,
+            )
+            forced_base = "AppIconCoral" if preset.key == "coral" else preset.ios_set_name
+            write_ios_forced_appiconset(
+                IOS / f"{forced_base}Light.appiconset",
+                f"{forced_base}Light",
+                sq_light,
+                tinted_plate,
+            )
+            write_ios_forced_appiconset(
+                IOS / f"{forced_base}Dark.appiconset",
+                f"{forced_base}Dark",
                 sq_dark,
                 tinted_plate,
             )
@@ -305,11 +353,13 @@ def main() -> None:
         '    android:inset="22%" />\n'
     )
     (ANDROID / "drawable" / "ic_launcher_foreground.xml").write_text(fg_light_xml, encoding="utf-8")
+    (ANDROID / "drawable" / "ic_launcher_fg_light.xml").write_text(fg_light_xml, encoding="utf-8")
+    (ANDROID / "drawable" / "ic_launcher_fg_dark.xml").write_text(fg_dark_xml, encoding="utf-8")
     (ANDROID / "drawable-night").mkdir(parents=True, exist_ok=True)
     (ANDROID / "drawable-night" / "ic_launcher_foreground.xml").write_text(fg_dark_xml, encoding="utf-8")
     (ANDROID / "drawable" / "ic_launcher_monochrome.xml").write_text(mono_xml, encoding="utf-8")
 
-    # Android gradient backgrounds & adaptive icon XMLs for all 8 presets + default alias
+    # Android gradient backgrounds & adaptive icon XMLs for all 8 presets (Auto, Forced Light, Forced Dark)
     write_android_bg_xml(ANDROID / "drawable" / "ic_launcher_background.xml", default.light_start, default.light_end)
     write_android_bg_xml(ANDROID / "drawable-night" / "ic_launcher_background.xml", default.dark_start, default.dark_end)
     write_android_adaptive_xml(ANDROID / "mipmap-anydpi-v26" / "ic_launcher.xml", "ic_launcher_background")
@@ -321,6 +371,30 @@ def main() -> None:
         write_android_bg_xml(ANDROID / "drawable-night" / f"{bg_name}.xml", preset.dark_start, preset.dark_end)
         write_android_adaptive_xml(ANDROID / "mipmap-anydpi-v26" / f"ic_launcher_{preset.key}.xml", bg_name)
         write_android_adaptive_xml(ANDROID / "mipmap-anydpi-v26" / f"ic_launcher_{preset.key}_round.xml", bg_name)
+
+        # Explicit forced-Light and forced-Dark adaptive icons (never flip on system night mode)
+        write_android_bg_xml(ANDROID / "drawable" / f"{bg_name}_light.xml", preset.light_start, preset.light_end)
+        write_android_bg_xml(ANDROID / "drawable" / f"{bg_name}_dark.xml", preset.dark_start, preset.dark_end)
+        write_android_adaptive_xml(
+            ANDROID / "mipmap-anydpi-v26" / f"ic_launcher_{preset.key}_light.xml",
+            f"{bg_name}_light",
+            "ic_launcher_fg_light",
+        )
+        write_android_adaptive_xml(
+            ANDROID / "mipmap-anydpi-v26" / f"ic_launcher_{preset.key}_light_round.xml",
+            f"{bg_name}_light",
+            "ic_launcher_fg_light",
+        )
+        write_android_adaptive_xml(
+            ANDROID / "mipmap-anydpi-v26" / f"ic_launcher_{preset.key}_dark.xml",
+            f"{bg_name}_dark",
+            "ic_launcher_fg_dark",
+        )
+        write_android_adaptive_xml(
+            ANDROID / "mipmap-anydpi-v26" / f"ic_launcher_{preset.key}_dark_round.xml",
+            f"{bg_name}_dark",
+            "ic_launcher_fg_dark",
+        )
 
     # Android legacy density mipmaps (Coral default)
     for density, size in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)):

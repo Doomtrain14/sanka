@@ -103,44 +103,45 @@ fun PaywallScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Hero Header
+            // Compact Hero Banner
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(
                             Brush.linearGradient(
                                 listOf(primary, primary.copy(alpha = 0.78f), Color(0xFF4F46E5))
                             )
                         )
-                        .padding(18.dp)
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.20f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                Text("SANKA PLUS & PRO", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         }
-                        Text(
-                            "Private family location sharing — always ad-free",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Text(
-                            "Choose Sanka Plus for yourself or Sanka Pro to cover your whole circle (up to $circleMaxMembers people on iOS & Android) with 7 days free.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.92f)
-                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Sanka Plans — Always Ad-Free",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                "7-day free trial on Plus (1 user) & Pro (up to $circleMaxMembers members).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.92f)
+                            )
+                        }
                     }
                 }
             }
@@ -241,6 +242,7 @@ fun PaywallScreen(
                         fallbackMonthlyEquiv = "$2.92 / mo",
                         onClick = { selectedTier = SankaPaidTier.PLUS }
                     )
+                    FreePlanCard(isCurrentFree = !(state.entitlements?.hasPlusOrHigher ?: false))
                 }
             }
 
@@ -393,6 +395,83 @@ fun PaywallScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FreePlanCard(isCurrentFree: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (isCurrentFree) SankaColors.ActivityWalking.copy(alpha = 0.48f) else MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SankaColors.ActivityWalking.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = SankaColors.ActivityWalking, modifier = Modifier.size(18.dp))
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Free", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        if (isCurrentFree) {
+                            Surface(shape = CircleShape, color = SankaColors.ActivityWalking.copy(alpha = 0.15f)) {
+                                Text(
+                                    "Current Plan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SankaColors.ActivityWalking,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "Core ad-free live location sharing",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("$0", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("forever", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(
+                    "1 private group • 1 Place Alert",
+                    "2-day own history • 24-hour friend history",
+                    "Own 2-day Route Replay (friend replay requires Plus)",
+                    "Basic Emergency SOS • Coral & Green App Icons • No ads"
+                ).forEach { line ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = SankaColors.ActivityWalking,
+                            modifier = Modifier.size(14.dp).padding(top = 2.dp)
+                        )
+                        Text(line, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }

@@ -23,6 +23,30 @@ import androidx.compose.ui.unit.dp
 import com.sanka.app.R
 
 /**
+ * Controls whether the app icon follows system light/dark mode or forces Light / Dark styling.
+ */
+enum class SankaAppIconAppearance(
+    val id: String,
+    val displayName: String,
+    val aliasSuffix: String
+) {
+    AUTO("auto", "Auto", ""),
+    LIGHT("light", "Light", "Light"),
+    DARK("dark", "Dark", "Dark");
+
+    fun resolvedDark(systemDark: Boolean): Boolean = when (this) {
+        AUTO -> systemDark
+        LIGHT -> false
+        DARK -> true
+    }
+
+    companion object {
+        fun fromId(raw: String?): SankaAppIconAppearance =
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: AUTO
+    }
+}
+
+/**
  * Selectable Sanka app icon background themes. Default is [CORAL].
  * Each preset renders the Two-Toned + Framed Pin Ring mark in pure white on light mode
  * and deep obsidian (#0F172A) on dark mode (including Android night adaptive icons).
@@ -45,6 +69,8 @@ enum class SankaAppIconPreset(
     AMBER("amber", "Amber", "LauncherAmber", "#F59E0B", "#EA580C", "#FBBF24", "#F59E0B"),
     SLATE("slate", "Obsidian", "LauncherSlate", "#334155", "#0F172A", "#CBD5E1", "#94A3B8");
 
+    fun aliasNameFor(appearance: SankaAppIconAppearance): String = "$aliasSimpleName${appearance.aliasSuffix}"
+
     fun startColor(darkTheme: Boolean): Color = SankaColors.parseHex(if (darkTheme) darkStartHex else lightStartHex)
     fun endColor(darkTheme: Boolean): Color = SankaColors.parseHex(if (darkTheme) darkEndHex else lightEndHex)
 
@@ -61,23 +87,31 @@ object SankaAppIconManager {
      * Switches the active Android launcher `<activity-alias>` without disabling `MainActivity`.
      * Enables the target alias first so the home screen always has an active entry.
      */
-    fun applyLauncherIcon(context: Context, preset: SankaAppIconPreset): Boolean = runCatching {
+    fun applyLauncherIcon(
+        context: Context,
+        preset: SankaAppIconPreset,
+        appearance: SankaAppIconAppearance = SankaAppIconAppearance.AUTO
+    ): Boolean = runCatching {
         val pm = context.packageManager
         val pkg = context.packageName
-        val target = ComponentName(pkg, "$MANIFEST_NAMESPACE.${preset.aliasSimpleName}")
+        val targetAlias = preset.aliasNameFor(appearance)
+        val target = ComponentName(pkg, "$MANIFEST_NAMESPACE.$targetAlias")
         pm.setComponentEnabledSetting(
             target,
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             PackageManager.DONT_KILL_APP
         )
-        for (other in SankaAppIconPreset.entries) {
-            if (other == preset) continue
-            val comp = ComponentName(pkg, "$MANIFEST_NAMESPACE.${other.aliasSimpleName}")
-            pm.setComponentEnabledSetting(
-                comp,
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.DONT_KILL_APP
-            )
+        for (p in SankaAppIconPreset.entries) {
+            for (mode in SankaAppIconAppearance.entries) {
+                val alias = p.aliasNameFor(mode)
+                if (alias == targetAlias) continue
+                val comp = ComponentName(pkg, "$MANIFEST_NAMESPACE.$alias")
+                pm.setComponentEnabledSetting(
+                    comp,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
         }
         true
     }.getOrDefault(false)

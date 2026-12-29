@@ -831,9 +831,15 @@ class SankaLogicTest {
         assertEquals(com.sanka.app.ui.theme.SankaAppIconPreset.CORAL, com.sanka.app.ui.theme.SankaAppIconPreset.fromId("unknown"))
 
         val ids = com.sanka.app.ui.theme.SankaAppIconPreset.entries.map { it.id }.toSet()
-        val aliases = com.sanka.app.ui.theme.SankaAppIconPreset.entries.map { it.aliasSimpleName }.toSet()
+        val aliases = com.sanka.app.ui.theme.SankaAppIconPreset.entries.flatMap { preset ->
+            com.sanka.app.ui.theme.SankaAppIconAppearance.entries.map { mode -> preset.aliasNameFor(mode) }
+        }.toSet()
         assertEquals(8, ids.size)
-        assertEquals(8, aliases.size)
+        assertEquals(24, aliases.size)
+        assertEquals(com.sanka.app.ui.theme.SankaAppIconAppearance.AUTO, defaultState.appIconAppearance)
+        assertTrue(com.sanka.app.ui.theme.SankaAppIconAppearance.DARK.resolvedDark(systemDark = false))
+        assertFalse(com.sanka.app.ui.theme.SankaAppIconAppearance.LIGHT.resolvedDark(systemDark = true))
+        assertTrue(com.sanka.app.ui.theme.SankaAppIconAppearance.AUTO.resolvedDark(systemDark = true))
         com.sanka.app.ui.theme.SankaAppIconPreset.entries.forEach { preset ->
             assertEquals(preset, com.sanka.app.ui.theme.SankaAppIconPreset.fromId(preset.id))
             assertTrue(preset.aliasSimpleName.startsWith("Launcher"))

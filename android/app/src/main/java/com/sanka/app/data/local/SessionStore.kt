@@ -61,6 +61,22 @@ class SessionStore(context: Context) {
         get() = prefs.getBoolean("setup_wizard_completed", false)
         set(value) = prefs.edit().putBoolean("setup_wizard_completed", value).apply()
 
+    fun hasCompletedSetupWizard(userId: String): Boolean {
+        val ids = prefs.getStringSet("setup_wizard_users", emptySet()).orEmpty()
+        if (userId in ids) return true
+        return ids.isEmpty() && setupWizardCompleted
+    }
+
+    fun markSetupWizardCompleted(userId: String?) {
+        val editor = prefs.edit().putBoolean("setup_wizard_completed", true)
+        if (!userId.isNullOrBlank()) {
+            val next = prefs.getStringSet("setup_wizard_users", emptySet()).orEmpty().toMutableSet()
+            next.add(userId)
+            editor.putStringSet("setup_wizard_users", next)
+        }
+        editor.apply()
+    }
+
     var askedMapForegroundLocation: Boolean
         get() = prefs.getBoolean("asked_map_foreground_location", false)
         set(value) = prefs.edit().putBoolean("asked_map_foreground_location", value).apply()
@@ -76,6 +92,10 @@ class SessionStore(context: Context) {
     var appIconPreset: SankaAppIconPreset
         get() = SankaAppIconPreset.fromId(prefs.getString("app_icon_preset", null))
         set(value) = prefs.edit().putString("app_icon_preset", value.id).apply()
+
+    var appIconAppearance: com.sanka.app.ui.theme.SankaAppIconAppearance
+        get() = com.sanka.app.ui.theme.SankaAppIconAppearance.fromId(prefs.getString("app_icon_appearance", null))
+        set(value) = prefs.edit().putString("app_icon_appearance", value.id).apply()
 
     /** When true, uses frosted iOS-style Liquid Glass floating bar & controls; when false, pure Android Material 3. */
     var liquidGlassEnabled: Boolean

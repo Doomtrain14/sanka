@@ -65,6 +65,22 @@ final class SessionStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: "sanka_setup_wizard_completed") }
     }
 
+    func hasCompletedSetupWizard(for userId: String) -> Bool {
+        let ids = defaults.stringArray(forKey: "sanka_setup_wizard_users") ?? []
+        if ids.contains(userId) { return true }
+        return ids.isEmpty && setupWizardCompleted
+    }
+
+    func markSetupWizardCompleted(for userId: String?) {
+        setupWizardCompleted = true
+        guard let userId, !userId.isEmpty else { return }
+        var ids = defaults.stringArray(forKey: "sanka_setup_wizard_users") ?? []
+        if !ids.contains(userId) {
+            ids.append(userId)
+            defaults.set(ids, forKey: "sanka_setup_wizard_users")
+        }
+    }
+
     var askedMapWhenInUse: Bool {
         get { defaults.bool(forKey: "sanka_asked_map_when_in_use") }
         set { defaults.set(newValue, forKey: "sanka_asked_map_when_in_use") }
@@ -83,6 +99,11 @@ final class SessionStore: @unchecked Sendable {
     var appIconPreset: SankaAppIconPreset {
         get { SankaAppIconPreset(rawValue: defaults.string(forKey: "sanka_app_icon_preset") ?? "") ?? .coral }
         set { defaults.set(newValue.rawValue, forKey: "sanka_app_icon_preset") }
+    }
+
+    var appIconAppearance: SankaAppIconAppearance {
+        get { SankaAppIconAppearance(rawValue: defaults.string(forKey: "sanka_app_icon_appearance") ?? "") ?? .auto }
+        set { defaults.set(newValue.rawValue, forKey: "sanka_app_icon_appearance") }
     }
 
     /// Legacy boolean flag kept in sync with `textSizePreference`.

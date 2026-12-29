@@ -8,7 +8,10 @@ struct SettingsView: View {
     @State private var confirmClearOlder = false
     @State private var confirmRemoveAvatar = false
     @State private var confirmSignOut = false
-    @State private var confirmAppIconPreset: SankaAppIconPreset?
+    @State private var showAppIconPicker = false
+    @State private var draftIconPreset: SankaAppIconPreset = .coral
+    @State private var draftIconAppearance: SankaAppIconAppearance = .auto
+    @State private var confirmApplyAppIcon = false
     @State private var confirmDeletePersonalBubble: BubbleDto?
     @State private var showDeleteAccount = false
     @State private var deletePassword = ""
@@ -158,23 +161,10 @@ struct SettingsView: View {
             showDeleteAccount: $showDeleteAccount,
             deletePassword: $deletePassword
         ))
-        .alert(
-            "Change App Icon?",
-            isPresented: Binding(
-                get: { confirmAppIconPreset != nil },
-                set: { if !$0 { confirmAppIconPreset = nil } }
-            ),
-            presenting: confirmAppIconPreset
-        ) { preset in
-            Button("Cancel", role: .cancel) {
-                confirmAppIconPreset = nil
-            }
-            Button("Change Icon") {
-                confirmAppIconPreset = nil
-                vm.setAppIcon(preset)
-            }
-        } message: { preset in
-            Text("Switch the app icon to \(preset.displayName)? Changing the app icon will close the app so your home screen can update.")
+        .sheet(isPresented: $showAppIconPicker) {
+            appIconPickerSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -418,61 +408,44 @@ struct SettingsView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("App Icon").font(.sanka(.footnote, weight: .semibold)).foregroundStyle(SankaColors.muted)
-                    Spacer()
-                    Text(vm.appIconPreset.displayName)
-                        .font(.sanka(.caption, weight: .semibold))
-                        .foregroundStyle(SankaColors.brandPrimary)
-                }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
-                    ForEach(SankaAppIconPreset.allCases) { preset in
-                        let selected = vm.appIconPreset == preset
-                        let locked = !vm.canUseCustomIcon(preset)
-                        Button {
-                            if selected { return }
-                            SankaHaptics.tick()
-                            if locked {
-                                vm.setAppIcon(preset)
-                            } else {
-                                confirmAppIconPreset = preset
-                            }
-                        } label: {
-                            VStack(spacing: 5) {
-                                ZStack(alignment: .topTrailing) {
-                                    SankaAppIconBadge(preset: preset, size: 52)
-                                        .opacity(locked ? 0.82 : 1.0)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 52 * 0.225, style: .continuous)
-                                                .stroke(SankaColors.ink, lineWidth: selected ? 2.5 : 0)
-                                                .padding(-3)
-                                        )
-                                    if selected {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.caption.weight(.bold))
-                                            .foregroundStyle(.white, SankaColors.brandPrimary)
-                                            .offset(x: 4, y: -4)
-                                    } else if locked {
-                                        SankaPaidBadge(tier: .plus, compact: true)
-                                            .offset(x: 6, y: -5)
-                                    }
-                                }
-                                Text(preset.displayName)
-                                    .font(.sanka(.caption2, weight: selected ? .bold : .medium))
-                                    .foregroundStyle(selected ? SankaColors.ink : SankaColors.muted)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 2)
+                Text("App Icon").font(.sanka(.footnote, weight: .semibold)).foregroundStyle(SankaColors.muted)
+                Button {
+                    SankaHaptics.tap()
+                    draftIconPreset = vm.appIconPreset
+                    draftIconAppearance = vm.appIconAppearance
+                    showAppIconPicker = true
+                } label: {
+                    HStack(spacing: 12) {
+                        SankaAppIconBadge(
+                            preset: vm.appIconPreset,
+                            size: 46,
+                            forceDark: vm.appIconAppearance.forceDarkOverride
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(vm.appIconPreset.displayName)
+                                .font(.sanka(.subheadline, weight: .bold))
+                                .foregroundStyle(SankaColors.ink)
+                            Text("Icon Theme: \(vm.appIconAppearance.displayName)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(preset.displayName) app icon\(selected ? ", selected" : (locked ? ", Sanka Plus feature" : ""))")
+                        Spacer(minLength: 4)
+                        Text("Change")
+                            .font(.sanka(.caption, weight: .semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(SankaColors.muted)
                     }
+                    .padding(10)
+                    .background(SankaColors.bgElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(SankaColors.borderSubtle, lineWidth: 1)
+                    )
                 }
-                Text("Changes your Home Screen and in-app icon. Dark mode automatically uses the dark logo.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .buttonStyle(.plain)
+                .accessibilityLabel("App Icon, \(vm.appIconPreset.displayName), \(vm.appIconAppearance.displayName). Tap to change.")
             }
 
             Divider()
@@ -676,10 +649,137 @@ struct SettingsView: View {
         }
     }
 
+    private var appIconPickerSheet: some View {
+        let hasChanges = draftIconPreset != vm.appIconPreset || draftIconAppearance != vm.appIconAppearance
+        return NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    VStack(spacing: 6) {
+                        SankaAppIconBadge(
+                            preset: draftIconPreset,
+                            size: 68,
+                            forceDark: draftIconAppearance.forceDarkOverride
+                        )
+                        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+                        Text("\(draftIconPreset.displayName) · \(draftIconAppearance.displayName)")
+                            .font(.sanka(.subheadline, weight: .bold))
+                            .foregroundStyle(SankaColors.ink)
+                    }
+                    .padding(.top, 4)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Icon Theme")
+                            .font(.sanka(.footnote, weight: .semibold))
+                            .foregroundStyle(SankaColors.muted)
+                        Picker("Icon Theme", selection: $draftIconAppearance) {
+                            ForEach(SankaAppIconAppearance.allCases) { mode in
+                                Text(mode.displayName).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        Text("Auto matches your device theme; Light or Dark forces that icon style on your Home Screen.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Icon Color")
+                            .font(.sanka(.footnote, weight: .semibold))
+                            .foregroundStyle(SankaColors.muted)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
+                            ForEach(SankaAppIconPreset.allCases) { preset in
+                                let selected = draftIconPreset == preset
+                                let locked = !vm.canUseCustomIcon(preset)
+                                Button {
+                                    SankaHaptics.tick()
+                                    if locked {
+                                        showAppIconPicker = false
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                            vm.presentPaywall(
+                                                for: "Unlock all 8 custom App Icon colors with Sanka Plus or Pro.",
+                                                preferred: .plus
+                                            )
+                                        }
+                                    } else {
+                                        draftIconPreset = preset
+                                    }
+                                } label: {
+                                    VStack(spacing: 5) {
+                                        ZStack(alignment: .topTrailing) {
+                                            SankaAppIconBadge(
+                                                preset: preset,
+                                                size: 54,
+                                                forceDark: draftIconAppearance.forceDarkOverride
+                                            )
+                                            .opacity(locked ? 0.82 : 1.0)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 54 * 0.225, style: .continuous)
+                                                    .stroke(SankaColors.ink, lineWidth: selected ? 2.5 : 0)
+                                                    .padding(-3)
+                                            )
+                                            if selected {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.caption.weight(.bold))
+                                                    .foregroundStyle(.white, SankaColors.brandPrimary)
+                                                    .offset(x: 4, y: -4)
+                                            } else if locked {
+                                                SankaPaidBadge(tier: .plus, compact: true)
+                                                    .offset(x: 6, y: -5)
+                                            }
+                                        }
+                                        Text(preset.displayName)
+                                            .font(.sanka(.caption2, weight: selected ? .bold : .medium))
+                                            .foregroundStyle(selected ? SankaColors.ink : SankaColors.muted)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(preset.displayName) app icon\(selected ? ", selected" : (locked ? ", Sanka Plus feature" : ""))")
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        Button("Cancel") {
+                            showAppIconPicker = false
+                        }
+                        .buttonStyle(SankaSecondaryButtonStyle())
+
+                        Button("Apply Icon") {
+                            SankaHaptics.tap()
+                            confirmApplyAppIcon = true
+                        }
+                        .buttonStyle(SankaPrimaryButtonStyle())
+                        .disabled(!hasChanges)
+                        .opacity(hasChanges ? 1.0 : 0.45)
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(16)
+            }
+            .background { SankaScreenBackground() }
+            .navigationTitle("App Icon")
+            .navigationBarTitleDisplayMode(.inline)
+            .alert("Change App Icon?", isPresented: $confirmApplyAppIcon) {
+                Button("Cancel", role: .cancel) {}
+                Button("Change Icon") {
+                    let chosenPreset = draftIconPreset
+                    let chosenMode = draftIconAppearance
+                    showAppIconPicker = false
+                    vm.setAppIcon(chosenPreset, appearance: chosenMode)
+                }
+            } message: {
+                Text("Switch the app icon to \(draftIconPreset.displayName) (\(draftIconAppearance.displayName))? Changing the app icon will close the app so your home screen can update.")
+            }
+        }
+    }
+
     private var aboutFooter: some View {
         let modeTint = isSelfHostedServer ? SankaColors.ghostViolet : SankaColors.activityWalking
         return VStack(spacing: 8) {
-            SankaAppIconBadge(preset: vm.appIconPreset, size: 58)
+            SankaAppIconBadge(preset: vm.appIconPreset, size: 58, forceDark: vm.appIconAppearance.forceDarkOverride)
                 .shadow(color: .black.opacity(0.14), radius: 7, y: 3)
                 .accessibilityLabel("Sanka App Icon")
 

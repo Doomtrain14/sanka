@@ -176,8 +176,8 @@ extension SankaViewModel {
         ownDevice = deviceMonitor.collect(deviceID: store.deviceID, authStatus: locationTracker.authorizationStatus)
         serverInitialized = true
         setupWizardInitialStep = 0
-        // Get users to the map first; ask for permissions contextually when they use features.
-        showSetupWizard = false
+        // Show the non-blocking 4-slide Quick Tour on first sign-in for this account (all login methods).
+        showSetupWizard = !store.hasCompletedSetupWizard(for: pair.user.id)
         ws.connect(baseURL: store.serverURL)
         SankaNotificationManager.shared.registerIfAuthorized()
         UIApplication.shared.registerForRemoteNotifications()

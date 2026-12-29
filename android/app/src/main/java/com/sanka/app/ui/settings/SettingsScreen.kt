@@ -48,6 +48,7 @@ import com.sanka.app.ui.SankaUiState
 import com.sanka.app.ui.SankaViewModel
 import com.sanka.app.ui.components.*
 import com.sanka.app.ui.theme.SANKA_ACCENT_PRESETS
+import com.sanka.app.ui.theme.SankaAppIconAppearance
 import com.sanka.app.ui.theme.SankaAppIconBadge
 import com.sanka.app.ui.theme.SankaAppIconPreset
 import com.sanka.app.ui.theme.SankaColors
@@ -69,7 +70,10 @@ fun SettingsScreen(
     var confirmClearOlder by remember { mutableStateOf(false) }
     var confirmRemoveAvatar by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
-    var confirmAppIconPreset by remember { mutableStateOf<SankaAppIconPreset?>(null) }
+    var showAppIconDialog by remember { mutableStateOf(false) }
+    var draftIconPreset by remember { mutableStateOf(state.appIconPreset) }
+    var draftIconAppearance by remember { mutableStateOf(state.appIconAppearance) }
+    var confirmAppIconChange by remember { mutableStateOf<Pair<SankaAppIconPreset, SankaAppIconAppearance>?>(null) }
     var confirmDeletePersonalBubble by remember { mutableStateOf<BubbleDto?>(null) }
     var confirmDeleteAccount by remember { mutableStateOf(false) }
     var deletePassword by remember { mutableStateOf("") }
@@ -378,101 +382,55 @@ fun SettingsScreen(
                     ThemeMode.LIGHT -> false
                     ThemeMode.DARK -> true
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("App Icon", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        state.appIconPreset.displayName,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                Text("App Icon", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SankaAppIconPreset.entries.chunked(4).forEach { rowPresets ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            rowPresets.forEach { preset ->
-                                val selected = state.appIconPreset == preset
-                                val locked = !state.canUseCustomIcon(preset)
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            when {
-                                                selected -> Unit
-                                                locked -> vm.setAppIconPreset(preset)
-                                                else -> confirmAppIconPreset = preset
-                                            }
-                                        }
-                                        .padding(vertical = 3.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.TopEnd) {
-                                        Box(
-                                            modifier = Modifier
-                                                .then(
-                                                    if (selected) {
-                                                        Modifier
-                                                            .border(2.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(14.dp))
-                                                            .padding(3.dp)
-                                                    } else {
-                                                        Modifier.padding(3.dp)
-                                                    }
-                                                )
-                                        ) {
-                                            SankaAppIconBadge(
-                                                preset = preset,
-                                                darkTheme = resolvedDarkTheme,
-                                                size = 48.dp
-                                            )
-                                        }
-                                        if (selected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(18.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary)
-                                                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.Check,
-                                                    contentDescription = "${preset.displayName} selected",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                            }
-                                        } else if (locked) {
-                                            SankaPaidBadge(SankaPaidTier.PLUS, compact = true)
-                                        }
-                                    }
-                                    Text(
-                                        preset.displayName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                Surface(
+                    onClick = {
+                        draftIconPreset = state.appIconPreset
+                        draftIconAppearance = state.appIconAppearance
+                        showAppIconDialog = true
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SankaAppIconBadge(
+                            preset = state.appIconPreset,
+                            darkTheme = state.appIconAppearance.resolvedDark(resolvedDarkTheme),
+                            size = 46.dp
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                state.appIconPreset.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Icon Theme: ${state.appIconAppearance.displayName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+                        Text(
+                            "Change",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = "Change app icon",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Changes your home screen and in-app icon. Dark mode automatically uses the dark logo.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(10.dp))
@@ -1118,7 +1076,7 @@ fun SettingsScreen(
             ) {
                 SankaAppIconBadge(
                     preset = state.appIconPreset,
-                    darkTheme = resolvedDarkTheme,
+                    darkTheme = state.appIconAppearance.resolvedDark(resolvedDarkTheme),
                     size = 58.dp
                 )
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1183,24 +1141,180 @@ fun SettingsScreen(
         }
     }
 
-    confirmAppIconPreset?.let { preset ->
+    if (showAppIconDialog) {
+        val sysDark = when (state.themeMode) {
+            ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK -> true
+        }
+        val previewDark = draftIconAppearance.resolvedDark(sysDark)
+        val hasChanges = draftIconPreset != state.appIconPreset || draftIconAppearance != state.appIconAppearance
         AlertDialog(
-            onDismissRequest = { confirmAppIconPreset = null },
+            onDismissRequest = { showAppIconDialog = false },
+            title = { Text("App Icon") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        SankaAppIconBadge(
+                            preset = draftIconPreset,
+                            darkTheme = previewDark,
+                            size = 64.dp
+                        )
+                        Text(
+                            "${draftIconPreset.displayName} · ${draftIconAppearance.displayName}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Icon Theme", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SankaAppIconAppearance.entries.forEach { mode ->
+                                val active = draftIconAppearance == mode
+                                Surface(
+                                    onClick = { draftIconAppearance = mode },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            mode.displayName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            "Auto matches your device theme; Light or Dark forces that icon style on your home screen.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SankaAppIconPreset.entries.chunked(4).forEach { rowPresets ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowPresets.forEach { preset ->
+                                    val selected = draftIconPreset == preset
+                                    val locked = !state.canUseCustomIcon(preset)
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                if (locked) {
+                                                    showAppIconDialog = false
+                                                    vm.openPaywall(
+                                                        featurePrompt = "Unlock all 8 custom App Icon colors with Sanka Plus or Pro.",
+                                                        preferredPlan = SankaPaidTier.PLUS
+                                                    )
+                                                } else {
+                                                    draftIconPreset = preset
+                                                }
+                                            }
+                                            .padding(vertical = 2.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.TopEnd) {
+                                            Box(
+                                                modifier = Modifier.then(
+                                                    if (selected) {
+                                                        Modifier
+                                                            .border(2.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(13.dp))
+                                                            .padding(2.dp)
+                                                    } else {
+                                                        Modifier.padding(2.dp)
+                                                    }
+                                                )
+                                            ) {
+                                                SankaAppIconBadge(
+                                                    preset = preset,
+                                                    darkTheme = previewDark,
+                                                    size = 46.dp
+                                                )
+                                            }
+                                            if (selected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(17.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary)
+                                                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Check,
+                                                        contentDescription = "${preset.displayName} selected",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(11.dp)
+                                                    )
+                                                }
+                                            } else if (locked) {
+                                                SankaPaidBadge(SankaPaidTier.PLUS, compact = true)
+                                            }
+                                        }
+                                        Text(
+                                            preset.displayName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = hasChanges,
+                    onClick = {
+                        showAppIconDialog = false
+                        confirmAppIconChange = draftIconPreset to draftIconAppearance
+                    }
+                ) {
+                    Text("Apply Icon")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAppIconDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    confirmAppIconChange?.let { (preset, appearance) ->
+        AlertDialog(
+            onDismissRequest = { confirmAppIconChange = null },
             icon = { Icon(Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             title = { Text("Change App Icon?") },
             text = {
-                Text("Switch the app icon to ${preset.displayName}? Changing the app icon will close Sanka so your home screen can update.")
+                Text("Switch the app icon to ${preset.displayName} (${appearance.displayName})? Changing the app icon will close Sanka so your home screen can update.")
             },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmAppIconPreset = null
-                    vm.setAppIconPreset(preset)
+                    confirmAppIconChange = null
+                    vm.setAppIconPreset(preset, appearance)
                 }) {
                     Text("Change Icon")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmAppIconPreset = null }) {
+                TextButton(onClick = { confirmAppIconChange = null }) {
                     Text("Cancel")
                 }
             }
