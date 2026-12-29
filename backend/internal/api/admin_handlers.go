@@ -13,6 +13,7 @@ import (
 	"github.com/Doomtrain14/sanka/backend/internal/billing"
 	"github.com/Doomtrain14/sanka/backend/internal/devices"
 	"github.com/Doomtrain14/sanka/backend/internal/locations"
+	"github.com/Doomtrain14/sanka/backend/internal/notify"
 	"github.com/Doomtrain14/sanka/backend/internal/version"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -580,5 +581,114 @@ func (s *Server) handleAdminDeleteMyLocation(w http.ResponseWriter, r *http.Requ
 	}
 	s.bumpHistoryCacheVersion(r.Context(), claims.UserID)
 	writeJSON(w, http.StatusOK, fl)
+}
+
+// HandleFakeJourneyUpdate broadcasts a simulated journey's latest road position and evaluates
+// normal Place Alerts (enter/exit) so the journey behaves identically to a real trip.
+func (s *Server) HandleFakeJourneyUpdate(ctx context.Context, subjectID uuid.UUID, live *locations.LiveLocation) {
+	if live == nil {
+		return
+	}
+	s.bumpHistoryCacheVersion(ctx, subjectID)
+	s.publishLiveLocation(ctx, subjectID, live, nil)
+	if s.bubbles == nil {
+		return
+	}
+	alerts, err := s.bubbles.EvaluateLocationUpdate(ctx, subjectID, live.Latitude, live.Longitude, live.AccuracyM, live.RecordedAt)
+	if err != nil || len(alerts) == 0 {
+		return
+	}
+	for _, al := range alerts {
+		if s.hub != nil {
+			s.hub.Publish(ctx, al.RecipientIDs, "bubble.triggered", al)
+		}
+		verb := "arrived at"
+		if al.EventType == "exit" {
+			verb = "left"
+		}
+		s.recordBubbleAlert(ctx, al, verb)
+		if s.notifier != nil {
+			s.notifier.SendToUsers(ctx, al.RecipientIDs, notify.PushMessage{
+				Title: fmt.Sprintf("Sanka • %s", al.BubbleName),
+				Body:  fmt.Sprintf("%s %s %s", al.SubjectName, verb, al.BubbleName),
+				Data: map[string]string{
+					"type":            "bubble.triggered",
+					"bubble_id":       al.BubbleID.String(),
+					"subject_user_id": al.SubjectUserID.String(),
+					"event_type":      al.EventType,
+				},
+			})
+		}
+	}
+}
+
+func (s *Server) handleAdminGetMyJourney(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	st, err := s.locations.GetFakeJourney(r.Context(), claims.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load fake journey")
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleAdminPreviewMyJourney(w http.ResponseWriter, r *http.Request) {
+	var body locations.StartFakeJourneyInput
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid fake journey payload")
+		return
+	}
+	prev, err := s.locations.PreviewFakeJourney(r.Context(), body)
+	if err != nil {
+		if errors.Is(err, locations.ErrInvalid) {
+			writeErr(w, http.StatusBadRequest, "choose two distinct places (50 m to 2,000 km) and a valid average speed (1–180 km/h, max 24h trip)")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to preview fake journey")
+		return
+	}
+	writeJSON(w, http.StatusOK, prev)
+}
+
+func (s *Server) handleAdminStartMyJourney(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body locations.StartFakeJourneyInput
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid fake journey payload")
+		return
+	}
+	st, live, jumped, err := s.locations.StartFakeJourney(r.Context(), claims.UserID, body)
+	if err != nil {
+		if errors.Is(err, locations.ErrInvalid) {
+			writeErr(w, http.StatusBadRequest, "choose two distinct places (50 m to 2,000 km) and a valid average speed (1–180 km/h, max 24h trip)")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to start fake journey")
+		return
+	}
+	s.bumpHistoryCacheVersion(r.Context(), claims.UserID)
+	if live != nil {
+		if jumped && s.bubbles != nil {
+			_ = s.bubbles.SyncStatesSilent(r.Context(), claims.UserID, live.Latitude, live.Longitude)
+		}
+		s.publishLiveLocation(r.Context(), claims.UserID, live, nil)
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleAdminStopMyJourney(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	resumeReal := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("resume_real_gps")), "true") ||
+		strings.TrimSpace(r.URL.Query().Get("resume_real_gps")) == "1"
+	st, live, err := s.locations.CancelFakeJourney(r.Context(), claims.UserID, resumeReal)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to stop fake journey")
+		return
+	}
+	s.bumpHistoryCacheVersion(r.Context(), claims.UserID)
+	if live != nil {
+		s.publishLiveLocation(r.Context(), claims.UserID, live, nil)
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 

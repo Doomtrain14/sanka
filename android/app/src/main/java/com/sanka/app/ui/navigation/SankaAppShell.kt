@@ -244,6 +244,32 @@ fun SankaAppShell(
             }
         }
         AnimatedVisibility(
+            visible = state.fakeJourneyDraft.active && state.currentUser?.role == "admin",
+            enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(200)),
+            exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(160))
+        ) {
+            BackHandler { vm.updateFakeJourneyDraft { it.copy(active = false) } }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+                    .imePadding()
+            ) {
+                CompositionLocalProvider(
+                    LocalBottomBarClearance provides WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp,
+                    LocalContentColor provides MaterialTheme.colorScheme.onBackground
+                ) {
+                    com.sanka.app.ui.admin.FakeJourneyPickerScreen(
+                        state = state,
+                        vm = vm,
+                        isTablet = isTablet,
+                        darkTheme = darkTheme
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(
             visible = state.showAdminConsole && state.currentUser?.role == "admin",
             enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
             exit = slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180))

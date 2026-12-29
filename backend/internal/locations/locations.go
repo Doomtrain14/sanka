@@ -113,6 +113,7 @@ type Service struct {
 	pool        *pgxpool.Pool
 	privacy     *privacy.Service
 	places      PlaceResolver
+	router      RouteProvider
 	historyDays int
 
 	encMu    sync.Mutex
@@ -582,7 +583,8 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 			l.latitude, l.longitude, l.accuracy_m, l.altitude_m, l.speed_mps, l.heading_deg, l.activity_type, l.activity_confidence, l.recorded_at,
 			d.device_id, d.device_model, d.os_name, d.os_version, d.app_version, d.battery_level, d.is_charging, d.low_power_mode, d.network_type, d.location_permission, d.updated_at,
 			l.activity_recorded_at, d.battery_recorded_at,
-			fl.enabled, fl.latitude, fl.longitude, fl.accuracy_m, fl.altitude_m, fl.activity_type
+			fl.enabled, fl.latitude, fl.longitude, fl.accuracy_m, fl.altitude_m, fl.activity_type,
+			(fj.user_id IS NOT NULL) AS has_active_journey
 		FROM group_members gm
 		JOIN users u ON u.id = gm.user_id
 		LEFT JOIN user_latest_locations l ON l.user_id = u.id
@@ -591,6 +593,9 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 			AND u.role = 'admin'
 			AND fl.enabled = TRUE
 			AND (fl.expires_at IS NULL OR fl.expires_at > NOW())
+		LEFT JOIN user_fake_journeys fj ON fj.user_id = u.id
+			AND u.role = 'admin'
+			AND fj.status = 'active'
 		WHERE gm.group_id = $2 AND u.is_active = TRUE
 		ORDER BY u.display_name ASC
 	`, viewerID, groupID)
@@ -623,6 +628,7 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 		var flEnabled *bool
 		var flLat, flLng, flAcc, flAlt *float64
 		var flAct *string
+		var hasActiveJourney bool
 
 		if err := rows.Scan(
 			&m.UserID, &m.Username, &m.DisplayName, &m.AvatarColor, &avatarUpdatedAt, &m.Role, &m.SharingVisible,
@@ -630,6 +636,7 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 			&devID, &devModel, &osName, &osVer, &appVer, &batt, &charging, &lowPow, &netType, &locPerm, &devUpdated,
 			&activityAt, &batteryAt,
 			&flEnabled, &flLat, &flLng, &flAcc, &flAlt, &flAct,
+			&hasActiveJourney,
 		); err != nil {
 			return nil, err
 		}
@@ -656,7 +663,11 @@ func (s *Service) GetGroupLive(ctx context.Context, viewerID, groupID uuid.UUID)
 					m.Location.ActivityType = "unknown"
 				}
 			}
-			if flEnabled != nil && *flEnabled && flLat != nil && flLng != nil {
+			if hasActiveJourney {
+				if m.Location == nil || now.Sub(m.Location.RecordedAt) > 12*time.Second {
+					staleFakes = append(staleFakes, pendingFakeRefresh{idx: len(members), uid: m.UserID, fl: FakeLocation{Enabled: true}})
+				}
+			} else if flEnabled != nil && *flEnabled && flLat != nil && flLng != nil {
 				fl := FakeLocation{
 					Enabled:      true,
 					Latitude:     *flLat,

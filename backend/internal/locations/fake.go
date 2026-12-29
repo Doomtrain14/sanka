@@ -322,7 +322,8 @@ func (s *Service) SetFakeLocation(ctx context.Context, userID uuid.UUID, in SetF
 		return nil, nil, err
 	}
 
-	// Cancel any in-flight live-refresh request so the admin's real GPS cannot race this update.
+	// Cancel any active fake journey and in-flight live-refresh request so nothing races this spot.
+	_, _ = tx.Exec(ctx, `UPDATE user_fake_journeys SET status = 'cancelled', completed_at = $2, updated_at = $2 WHERE user_id = $1 AND status = 'active'`, userID, now)
 	_, _ = tx.Exec(ctx, `UPDATE location_refresh_devices SET request_id = NULL, viewer_id = NULL, group_id = NULL WHERE user_id = $1`, userID)
 
 	if err := tx.Commit(ctx); err != nil {
@@ -335,8 +336,13 @@ func (s *Service) SetFakeLocation(ctx context.Context, userID uuid.UUID, in SetF
 }
 
 // DisableFakeLocation turns off the admin's fake location override while keeping the saved
-// coordinates so they can quickly reuse them later.
+// coordinates so they can quickly reuse them later. Also cancels any active fake journey.
 func (s *Service) DisableFakeLocation(ctx context.Context, userID uuid.UUID) (*FakeLocation, error) {
+	_, _ = s.pool.Exec(ctx, `
+		UPDATE user_fake_journeys
+		SET status = 'cancelled', completed_at = NOW(), updated_at = NOW()
+		WHERE user_id = $1 AND status = 'active'
+	`, userID)
 	_, err := s.pool.Exec(ctx, `
 		UPDATE user_fake_locations
 		SET enabled = FALSE, expires_at = NULL, updated_at = NOW()
@@ -349,9 +355,13 @@ func (s *Service) DisableFakeLocation(ctx context.Context, userID uuid.UUID) (*F
 	return s.GetFakeLocation(ctx, userID)
 }
 
-// RefreshFakeLocation emits a fresh synthetic check-in for an active fake location and optionally
-// appends a throttled heartbeat point to location_points so 30-day history stays continuous.
+// RefreshFakeLocation emits a fresh synthetic check-in for an active fake location (or advances
+// an active fake journey if one is currently running) and optionally appends a throttled heartbeat
+// point to location_points so 30-day history stays continuous.
 func (s *Service) RefreshFakeLocation(ctx context.Context, userID uuid.UUID, fl *FakeLocation, writeHistoryIfDue bool) (*LiveLocation, bool, error) {
+	if live, histWrote, found, err := s.AdvanceFakeJourney(ctx, userID); err == nil && found {
+		return live, histWrote, nil
+	}
 	if fl == nil {
 		return nil, false, nil
 	}
@@ -420,6 +430,7 @@ func (s *Service) RefreshStaleFakeLocations(ctx context.Context, maxAge time.Dur
 		  AND u.is_active = TRUE
 		  AND fl.enabled = TRUE
 		  AND (fl.expires_at IS NULL OR fl.expires_at > NOW())
+		  AND NOT EXISTS (SELECT 1 FROM user_fake_journeys fj WHERE fj.user_id = fl.user_id AND fj.status = 'active')
 		  AND (l.recorded_at IS NULL OR l.recorded_at <= NOW() - $1::interval)
 	`, maxAge)
 	if err != nil {

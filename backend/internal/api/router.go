@@ -70,9 +70,12 @@ func (s *Server) SetOAuth(v *auth.OAuthVerifier) {
 	s.oauth = v
 }
 
-// SetRouting enables travel times (optional).
+// SetRouting enables travel times and road-following routes (optional).
 func (s *Server) SetRouting(r *routing.Service) {
 	s.routing = r
+	if r != nil && s.locations != nil {
+		s.locations.SetRouteProvider(r)
+	}
 }
 
 // SetPlaces enables forward place/address search (optional).
@@ -281,6 +284,10 @@ func (s *Server) Router() http.Handler {
 				r.Get("/my-location", s.handleAdminGetMyLocation)
 				r.Put("/my-location", s.handleAdminSetMyLocation)
 				r.Delete("/my-location", s.handleAdminDeleteMyLocation)
+				r.Get("/my-journey", s.handleAdminGetMyJourney)
+				r.Post("/my-journey/preview", s.handleAdminPreviewMyJourney)
+				r.Post("/my-journey", s.handleAdminStartMyJourney)
+				r.Delete("/my-journey", s.handleAdminStopMyJourney)
 			})
 		})
 	})

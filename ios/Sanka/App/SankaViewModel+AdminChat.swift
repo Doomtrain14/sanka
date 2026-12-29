@@ -13,12 +13,14 @@ extension SankaViewModel {
         async let usrReq: AdminUsersListResponse? = try? api.request("GET", path: "/api/v1/admin/users")
         async let logReq: AdminLogsResponse? = try? api.request("GET", path: "/api/v1/admin/logs?limit=60")
         async let fakeReq: AdminFakeLocationDto? = try? api.request("GET", path: "/api/v1/admin/my-location")
-        let (ov, inv, usr, log, fake) = await (ovReq, invReq, usrReq, logReq, fakeReq)
+        async let journeyReq: AdminFakeJourneyDto? = try? api.request("GET", path: "/api/v1/admin/my-journey")
+        let (ov, inv, usr, log, fake, journey) = await (ovReq, invReq, usrReq, logReq, fakeReq, journeyReq)
         if let ov { adminOverview = ov }
         if let inv { adminInvites = inv.invites }
         if let usr { adminUsers = usr.users }
         if let log { adminLogs = log.logs }
         if let fake { adminFakeLocation = fake }
+        if let journey { adminFakeJourney = journey }
     }
 
     func startFakeLocationPicker(lat: Double? = nil, lng: Double? = nil) {
@@ -72,6 +74,9 @@ extension SankaViewModel {
                 )
             )
             adminFakeLocation = saved
+            if adminFakeJourney?.isActiveNow == true {
+                adminFakeJourney = try? await api.request("GET", path: "/api/v1/admin/my-journey")
+            }
             fakeLocationDraft.active = false
             cameraTarget = CameraTarget(latitude: saved.latitude, longitude: saved.longitude, zoom: 15.4)
             bannerMessage = "Fake location active"
@@ -102,9 +107,150 @@ extension SankaViewModel {
         do {
             let res: AdminFakeLocationDto = try await api.request("DELETE", path: "/api/v1/admin/my-location")
             adminFakeLocation = res
+            if adminFakeJourney?.isActiveNow == true {
+                adminFakeJourney = try? await api.request("GET", path: "/api/v1/admin/my-journey")
+            }
             fakeLocationDraft.active = false
             bannerMessage = "Fake location turned off"
             locationTracker.requestOneShotFix()
+            await refreshLiveNow()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func startFakeJourneyPicker() {
+        guard currentUser?.role == "admin" else { return }
+        let cur = effectiveOwnLocation ?? liveMembers.compactMap { $0.location }.first
+        let prev = adminFakeJourney
+        let fromLat = cur?.latitude ?? (prev?.fromLatitude != 0 ? prev?.fromLatitude : nil) ?? 14.5995
+        let fromLng = cur?.longitude ?? (prev?.fromLongitude != 0 ? prev?.fromLongitude : nil) ?? 120.9842
+        let hasPrevTo = prev != nil && (prev!.toLatitude != 0 || prev!.toLongitude != 0)
+        let toLat = hasPrevTo ? prev!.toLatitude : fromLat + 0.018
+        let toLng = hasPrevTo ? prev!.toLongitude : fromLng + 0.018
+        let act = (prev?.activityType.isEmpty == false ? prev?.activityType : nil) ?? "driving"
+        let speed = (prev?.avgSpeedKMH ?? 0) >= 1.0 ? prev!.avgSpeedKMH : 40.0
+        let draft = FakeJourneyDraft(
+            active: true,
+            fromLatitude: fromLat,
+            fromLongitude: fromLng,
+            fromLabel: cur != nil ? (adminFakeLocation?.isActiveNow == true ? (adminFakeLocation?.label ?? "") : "Current spot") : (prev?.fromLabel ?? ""),
+            toLatitude: toLat,
+            toLongitude: toLng,
+            toLabel: hasPrevTo ? (prev?.toLabel ?? "") : "",
+            toPicked: hasPrevTo,
+            activityType: act,
+            avgSpeedKMH: speed,
+            holdAtDestination: prev?.holdAtDestination ?? true
+        )
+        if showAdminConsole {
+            showAdminConsole = false
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 280_000_000)
+                self.fakeJourneyDraft = draft
+            }
+        } else {
+            fakeJourneyDraft = draft
+        }
+    }
+
+    func refreshFakeJourneyStatus() async {
+        guard currentUser?.role == "admin" else { return }
+        if let st: AdminFakeJourneyDto = try? await api.request("GET", path: "/api/v1/admin/my-journey") {
+            let wasActive = adminFakeJourney?.isActiveNow == true
+            adminFakeJourney = st
+            if wasActive && !st.isActiveNow {
+                if let fl: AdminFakeLocationDto = try? await api.request("GET", path: "/api/v1/admin/my-location") {
+                    adminFakeLocation = fl
+                }
+            }
+        }
+    }
+
+    func previewFakeJourney(draft: FakeJourneyDraft) async -> Result<FakeJourneyPreviewDto, Error> {
+        struct Req: Encodable {
+            let from_latitude: Double
+            let from_longitude: Double
+            let to_latitude: Double
+            let to_longitude: Double
+            let activity_type: String
+            let avg_speed_kmh: Double
+        }
+        do {
+            let prev: FakeJourneyPreviewDto = try await api.request(
+                "POST",
+                path: "/api/v1/admin/my-journey/preview",
+                body: Req(
+                    from_latitude: draft.fromLatitude,
+                    from_longitude: draft.fromLongitude,
+                    to_latitude: draft.toLatitude,
+                    to_longitude: draft.toLongitude,
+                    activity_type: draft.activityType,
+                    avg_speed_kmh: draft.avgSpeedKMH
+                )
+            )
+            return .success(prev)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func startFakeJourney() async {
+        guard currentUser?.role == "admin" else { return }
+        struct Req: Encodable {
+            let from_latitude: Double
+            let from_longitude: Double
+            let from_label: String
+            let to_latitude: Double
+            let to_longitude: Double
+            let to_label: String
+            let activity_type: String
+            let avg_speed_kmh: Double
+            let hold_at_destination: Bool
+        }
+        let d = fakeJourneyDraft
+        do {
+            let st: AdminFakeJourneyDto = try await api.request(
+                "POST",
+                path: "/api/v1/admin/my-journey",
+                body: Req(
+                    from_latitude: d.fromLatitude,
+                    from_longitude: d.fromLongitude,
+                    from_label: d.fromLabel.trimmingCharacters(in: .whitespacesAndNewlines),
+                    to_latitude: d.toLatitude,
+                    to_longitude: d.toLongitude,
+                    to_label: d.toLabel.trimmingCharacters(in: .whitespacesAndNewlines),
+                    activity_type: d.activityType,
+                    avg_speed_kmh: d.avgSpeedKMH,
+                    hold_at_destination: d.holdAtDestination
+                )
+            )
+            adminFakeJourney = st
+            if let fl: AdminFakeLocationDto = try? await api.request("GET", path: "/api/v1/admin/my-location") {
+                adminFakeLocation = fl
+            }
+            fakeJourneyDraft.active = false
+            cameraTarget = CameraTarget(latitude: st.fromLatitude, longitude: st.fromLongitude, zoom: 14.8)
+            bannerMessage = "Fake journey started"
+            await refreshLiveNow()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func stopFakeJourney(resumeRealGPS: Bool) async {
+        guard currentUser?.role == "admin" else { return }
+        let path = resumeRealGPS ? "/api/v1/admin/my-journey?resume_real_gps=true" : "/api/v1/admin/my-journey"
+        do {
+            let st: AdminFakeJourneyDto = try await api.request("DELETE", path: path)
+            adminFakeJourney = st
+            if let fl: AdminFakeLocationDto = try? await api.request("GET", path: "/api/v1/admin/my-location") {
+                adminFakeLocation = fl
+            }
+            bannerMessage = resumeRealGPS ? "Journey stopped — real GPS resumed" : "Journey stopped — holding at current spot"
+            if resumeRealGPS {
+                locationTracker.requestOneShotFix()
+            }
             await refreshLiveNow()
         } catch {
             errorMessage = error.localizedDescription

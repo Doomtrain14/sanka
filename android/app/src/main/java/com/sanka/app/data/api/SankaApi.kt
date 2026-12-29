@@ -268,6 +268,19 @@ interface SankaApi {
     @DELETE("api/v1/admin/my-location")
     suspend fun adminDeleteMyLocation(): AdminFakeLocationDto
 
+    // Admin self-only fake journey simulation
+    @GET("api/v1/admin/my-journey")
+    suspend fun adminGetMyJourney(): AdminFakeJourneyDto
+
+    @POST("api/v1/admin/my-journey/preview")
+    suspend fun adminPreviewMyJourney(@Body body: StartAdminFakeJourneyRequest): FakeJourneyPreviewDto
+
+    @POST("api/v1/admin/my-journey")
+    suspend fun adminStartMyJourney(@Body body: StartAdminFakeJourneyRequest): AdminFakeJourneyDto
+
+    @DELETE("api/v1/admin/my-journey")
+    suspend fun adminStopMyJourney(@Query("resume_real_gps") resumeRealGps: Boolean = false): AdminFakeJourneyDto
+
     @GET("api/v1/places/search")
     suspend fun searchPlaces(
         @Query("q") query: String,

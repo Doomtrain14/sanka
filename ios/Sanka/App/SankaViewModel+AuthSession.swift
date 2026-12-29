@@ -419,6 +419,8 @@ extension SankaViewModel {
         showAdminConsole = false
         adminFakeLocation = nil
         fakeLocationDraft = FakeLocationDraft()
+        adminFakeJourney = nil
+        fakeJourneyDraft = FakeJourneyDraft()
         store.clearSession()
         serverChecked = false
         isAuthenticated = false

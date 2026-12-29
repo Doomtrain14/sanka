@@ -174,3 +174,83 @@ func TestFakeLocationIsActiveAt(t *testing.T) {
 		t.Fatal("unexpired fake location should be active")
 	}
 }
+
+func TestFakeJourneyScheduleMatchesAvgSpeedAndFormsNormalTimeline(t *testing.T) {
+	// L-shaped city route (~2.2 km with a 90-degree intersection turn).
+	raw := []JourneyRoutePoint{
+		{Latitude: 14.5500, Longitude: 121.0200},
+		{Latitude: 14.5600, Longitude: 121.0200}, // ~1.11 km North
+		{Latitude: 14.5600, Longitude: 121.0300}, // ~1.08 km East (90° right turn)
+	}
+	const targetKMH = 36.0 // 10 m/s
+	start := time.Date(2024, 6, 15, 8, 0, 0, 0, time.UTC)
+	seed := fakeJourneySeed(raw[0].Latitude, raw[0].Longitude, raw[2].Latitude, raw[2].Longitude, start)
+
+	waypoints, distM, durSec, err := BuildFakeJourneySchedule(raw, "driving", targetKMH, seed)
+	if err != nil {
+		t.Fatalf("BuildFakeJourneySchedule err = %v", err)
+	}
+	if distM < 2000 || distM > 2400 {
+		t.Fatalf("unexpected route distance: %.1f m", distM)
+	}
+	gotAvgKMH := (distM / float64(durSec)) * 3.6
+	if gotAvgKMH < targetKMH-1.5 || gotAvgKMH > targetKMH+1.5 {
+		t.Fatalf("average speed = %.2f km/h, want ~%.1f km/h", gotAvgKMH, targetKMH)
+	}
+
+	// Simulate real breadcrumbs along the journey + arrival stay and feed them through the normal
+	// FilterLocationBatch -> BuildActivitySegmentsAt -> BuildTimeline pipeline.
+	var pts []PointInput
+	// Prior stay at origin (15 min)
+	pts = append(pts,
+		PointInput{Latitude: raw[0].Latitude, Longitude: raw[0].Longitude, AccuracyM: 10, ActivityType: "stationary", ActivityConfidence: "high", RecordedAt: start.Add(-15 * time.Minute)},
+		PointInput{Latitude: raw[0].Latitude, Longitude: raw[0].Longitude, AccuracyM: 10, ActivityType: "stationary", ActivityConfidence: "high", RecordedAt: start.Add(-1 * time.Minute)},
+	)
+	step := fakeJourneyBreadcrumbStepSec(durSec)
+	var minSpd, maxSpd float64 = 999, 0
+	for elapsed := 0.0; elapsed <= float64(durSec); elapsed += step {
+		p := SampleFakeJourneyAt(waypoints, "driving", start, elapsed, seed)
+		if elapsed > 15 && elapsed < float64(durSec)-15 {
+			if p.SpeedMPS < minSpd {
+				minSpd = p.SpeedMPS
+			}
+			if p.SpeedMPS > maxSpd {
+				maxSpd = p.SpeedMPS
+			}
+		}
+		pts = append(pts, p)
+	}
+	endAt := start.Add(time.Duration(durSec) * time.Second)
+	pts = append(pts,
+		PointInput{Latitude: raw[2].Latitude, Longitude: raw[2].Longitude, AccuracyM: 9, ActivityType: "stationary", ActivityConfidence: "high", RecordedAt: endAt.Add(3 * time.Second)},
+		PointInput{Latitude: raw[2].Latitude, Longitude: raw[2].Longitude, AccuracyM: 9, ActivityType: "stationary", ActivityConfidence: "high", RecordedAt: endAt.Add(15 * time.Minute)},
+	)
+
+	if maxSpd <= minSpd+1.0 {
+		t.Fatalf("expected organic speed variation across turns/straightaways, got min=%.2f max=%.2f m/s", minSpd, maxSpd)
+	}
+
+	cleaned := FilterLocationBatch(pts)
+	if len(cleaned) != len(pts) {
+		t.Fatalf("FilterLocationBatch dropped synthetic points: got %d, want %d", len(cleaned), len(pts))
+	}
+	segs, _ := BuildActivitySegmentsAt(cleaned, endAt.Add(16*time.Minute))
+	timeline := BuildTimeline(segs, endAt.Add(16*time.Minute))
+
+	var journeys []TimelineEntry
+	for _, e := range timeline {
+		if e.Kind == TimelineJourney {
+			journeys = append(journeys, e)
+		}
+	}
+	if len(journeys) != 1 {
+		t.Fatalf("expected exactly 1 normal journey in timeline, got %d: %+v", len(journeys), timeline)
+	}
+	j := journeys[0]
+	if j.PrimaryActivity != "driving" {
+		t.Fatalf("journey activity = %q, want driving", j.PrimaryActivity)
+	}
+	if j.DistanceM < distM*0.92 || j.DistanceM > distM*1.08 {
+		t.Fatalf("journey distance = %.1f m, want ~%.1f m", j.DistanceM, distM)
+	}
+}

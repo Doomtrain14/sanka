@@ -270,6 +270,9 @@ struct SankaRootShell: View {
         .fullScreenCover(isPresented: $vm.fakeLocationDraft.active) {
             FakeLocationPickerView(vm: vm, isTablet: horizontalSizeClass == .regular)
         }
+        .fullScreenCover(isPresented: $vm.fakeJourneyDraft.active) {
+            FakeJourneyPickerView(vm: vm, isTablet: horizontalSizeClass == .regular)
+        }
         .sheet(isPresented: Binding(
             get: { vm.showAdminConsole && vm.currentUser?.role == "admin" },
             set: { vm.showAdminConsole = $0 }

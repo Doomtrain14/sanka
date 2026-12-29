@@ -35,9 +35,28 @@ type ETA struct {
 	Source      string  `json:"source"`
 }
 
+// RouteCoord is one geographic vertex along a routed road/path polyline.
+type RouteCoord struct {
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+
+// RoutePath is a full routed path between two points including geometry.
+type RoutePath struct {
+	DistanceM   float64      `json:"distance_m"`
+	DurationSec float64      `json:"duration_sec"`
+	Source      string       `json:"source"`
+	Points      []RouteCoord `json:"points"`
+}
+
 type cached struct {
 	at  time.Time
 	eta ETA
+}
+
+type cachedRoute struct {
+	at    time.Time
+	route RoutePath
 }
 
 type Service struct {
@@ -48,8 +67,9 @@ type Service struct {
 	gate     sync.Mutex
 	lastCall time.Time
 
-	mu    sync.Mutex
-	cache map[string]cached
+	mu         sync.Mutex
+	cache      map[string]cached
+	routeCache map[string]cachedRoute
 }
 
 // NewService returns nil when routing is off or no server is set.
@@ -59,10 +79,11 @@ func NewService(enabled bool, osrmURL, userAgent string) *Service {
 		return nil
 	}
 	return &Service{
-		base:   base,
-		agent:  userAgent,
-		client: &http.Client{Timeout: 5 * time.Second},
-		cache:  map[string]cached{},
+		base:       base,
+		agent:      userAgent,
+		client:     &http.Client{Timeout: 8 * time.Second},
+		cache:      map[string]cached{},
+		routeCache: map[string]cachedRoute{},
 	}
 }
 
@@ -163,4 +184,139 @@ func ParseOSRM(body []byte) (*ETA, error) {
 		return nil, ErrNoRoute
 	}
 	return &ETA{DistanceM: r.Routes[0].Distance, DurationSec: r.Routes[0].Duration, Source: "osrm"}, nil
+}
+
+// Route asks OSRM for a full road/path geometry between two points.
+// Activity "walking" / "running" tries the OSRM "foot" profile first and falls back to "driving"
+// if the configured router only serves car routing.
+func (s *Service) Route(ctx context.Context, activity string, fromLat, fromLng, toLat, toLng float64) (*RoutePath, error) {
+	if s == nil {
+		return nil, ErrDisabled
+	}
+	profiles := []string{"driving"}
+	switch strings.ToLower(strings.TrimSpace(activity)) {
+	case "walking", "running", "foot":
+		profiles = []string{"foot", "driving"}
+	}
+
+	var lastErr error
+	for _, prof := range profiles {
+		rp, err := s.fetchRouteProfile(ctx, prof, fromLat, fromLng, toLat, toLng)
+		if err == nil && rp != nil && len(rp.Points) >= 2 {
+			return rp, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = ErrNoRoute
+	}
+	return nil, lastErr
+}
+
+func (s *Service) fetchRouteProfile(ctx context.Context, profile string, fromLat, fromLng, toLat, toLng float64) (*RoutePath, error) {
+	key := profile + ":" + cacheKey(fromLat, fromLng, toLat, toLng)
+	now := time.Now()
+	s.mu.Lock()
+	if c, ok := s.routeCache[key]; ok && now.Sub(c.at) < cacheTTL {
+		s.mu.Unlock()
+		pts := make([]RouteCoord, len(c.route.Points))
+		copy(pts, c.route.Points)
+		out := c.route
+		out.Points = pts
+		return &out, nil
+	}
+	s.mu.Unlock()
+
+	if err := s.waitTurn(ctx); err != nil {
+		return nil, err
+	}
+	url := fmt.Sprintf("%s/route/v1/%s/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson&alternatives=false&steps=false",
+		s.base, profile, fromLng, fromLat, toLng, toLat)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	if s.agent != "" {
+		req.Header.Set("User-Agent", s.agent)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	rp, err := ParseOSRMRoute(body)
+	if err != nil {
+		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+			return nil, fmt.Errorf("router answered %d", resp.StatusCode)
+		}
+		return nil, err
+	}
+
+	s.mu.Lock()
+	if len(s.routeCache) >= 256 {
+		for k, c := range s.routeCache {
+			if now.Sub(c.at) >= cacheTTL {
+				delete(s.routeCache, k)
+			}
+		}
+		if len(s.routeCache) >= 256 {
+			s.routeCache = map[string]cachedRoute{}
+		}
+	}
+	stored := make([]RouteCoord, len(rp.Points))
+	copy(stored, rp.Points)
+	s.routeCache[key] = cachedRoute{at: now, route: RoutePath{
+		DistanceM:   rp.DistanceM,
+		DurationSec: rp.DurationSec,
+		Source:      rp.Source,
+		Points:      stored,
+	}}
+	s.mu.Unlock()
+	return rp, nil
+}
+
+// ParseOSRMRoute reads an OSRM /route answer with geometries=geojson.
+func ParseOSRMRoute(body []byte) (*RoutePath, error) {
+	var r struct {
+		Code   string `json:"code"`
+		Routes []struct {
+			Distance float64 `json:"distance"`
+			Duration float64 `json:"duration"`
+			Geometry struct {
+				Type        string      `json:"type"`
+				Coordinates [][]float64 `json:"coordinates"`
+			} `json:"geometry"`
+		} `json:"routes"`
+	}
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, fmt.Errorf("unreadable router answer: %w", err)
+	}
+	if r.Code != "Ok" || len(r.Routes) == 0 {
+		return nil, ErrNoRoute
+	}
+	rawCoords := r.Routes[0].Geometry.Coordinates
+	pts := make([]RouteCoord, 0, len(rawCoords))
+	for _, pair := range rawCoords {
+		if len(pair) < 2 {
+			continue
+		}
+		lng, lat := pair[0], pair[1]
+		if math.IsNaN(lat) || math.IsNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+			continue
+		}
+		pts = append(pts, RouteCoord{Latitude: lat, Longitude: lng})
+	}
+	if len(pts) < 2 {
+		return nil, ErrNoRoute
+	}
+	return &RoutePath{
+		DistanceM:   r.Routes[0].Distance,
+		DurationSec: r.Routes[0].Duration,
+		Source:      "osrm",
+		Points:      pts,
+	}, nil
 }

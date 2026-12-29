@@ -76,6 +76,20 @@ data class FakeLocationDraft(
     val durationMinutes: Int = 0
 )
 
+data class FakeJourneyDraft(
+    val active: Boolean = false,
+    val fromLatitude: Double = 14.5995,
+    val fromLongitude: Double = 120.9842,
+    val fromLabel: String = "",
+    val toLatitude: Double = 14.5547,
+    val toLongitude: Double = 121.0244,
+    val toLabel: String = "",
+    val toPicked: Boolean = false,
+    val activityType: String = "driving",
+    val avgSpeedKmh: Double = 40.0,
+    val holdAtDestination: Boolean = true
+)
+
 data class SankaUiState(
     val serverUrl: String = "",
     val serverChecked: Boolean = false,
@@ -155,6 +169,8 @@ data class SankaUiState(
     val adminLogs: List<AdminAuditLogDto> = emptyList(),
     val adminFakeLocation: AdminFakeLocationDto? = null,
     val fakeLocationDraft: FakeLocationDraft = FakeLocationDraft(),
+    val adminFakeJourney: AdminFakeJourneyDto? = null,
+    val fakeJourneyDraft: FakeJourneyDraft = FakeJourneyDraft(),
     val latestGroupJoinCode: String? = null,
 
     // Inbox & chat navigation (data lives in SankaInbox)
@@ -191,14 +207,36 @@ data class SankaUiState(
         }
 
     val isFakeLocationActive: Boolean
-        get() = currentUser?.role == "admin" && adminFakeLocation?.isActiveNow() == true
+        get() = currentUser?.role == "admin" && (adminFakeLocation?.isActiveNow() == true || adminFakeJourney?.isActiveNow == true)
+
+    val isFakeJourneyActive: Boolean
+        get() = currentUser?.role == "admin" && adminFakeJourney?.isActiveNow == true
 
     /**
-     * Effective location for the signed-in user: reflects an active admin fake location so
+     * Effective location for the signed-in user: reflects an active admin fake journey or fake location so
      * Map, Locate Me, ETA, and Chat location sharing stay consistent with what members see.
      */
     val effectiveOwnLocation: LiveLocationDto?
         get() {
+            if (isFakeJourneyActive) {
+                val serverLoc = liveMembers.firstOrNull { it.userId == currentUser?.id }?.location
+                if (serverLoc != null) return serverLoc
+                val fj = adminFakeJourney
+                if (fj?.currentLatitude != null && fj.currentLongitude != null) {
+                    return LiveLocationDto(
+                        latitude = fj.currentLatitude,
+                        longitude = fj.currentLongitude,
+                        accuracyM = 10.0,
+                        altitudeM = 0.0,
+                        speedMps = fj.currentSpeedMps ?: 0.0,
+                        headingDeg = fj.currentHeadingDeg ?: 0.0,
+                        activityType = fj.activityType.ifBlank { "driving" },
+                        activityConfidence = "high",
+                        recordedAt = Instant.now().toString(),
+                        place = null
+                    )
+                }
+            }
             if (isFakeLocationActive) {
                 val fl = adminFakeLocation
                 if (fl != null) {

@@ -45,3 +45,39 @@ func TestDriveAsksOnceForNearbyEnds(t *testing.T) {
 		t.Fatal("routing should be off when disabled")
 	}
 }
+
+func TestParseOSRMRouteAndFallbackProfile(t *testing.T) {
+	body := []byte(`{"code":"Ok","routes":[{"distance":1250.5,"duration":180.0,"geometry":{"type":"LineString","coordinates":[[121.023,14.556],[121.030,14.552],[121.038,14.549]]}}]}`)
+	rp, err := ParseOSRMRoute(body)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if rp.DistanceM != 1250.5 || len(rp.Points) != 3 {
+		t.Fatalf("rp = %+v", rp)
+	}
+	if rp.Points[0].Latitude != 14.556 || rp.Points[0].Longitude != 121.023 {
+		t.Fatalf("GeoJSON [lng,lat] flipped incorrectly: %+v", rp.Points[0])
+	}
+
+	var footTried, driveTried atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/foot/") {
+			footTried.Add(1)
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":"InvalidUrl"}`))
+			return
+		}
+		driveTried.Add(1)
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	s := NewService(true, srv.URL, "test")
+	got, err := s.Route(context.Background(), "walking", 14.556, 121.023, 14.549, 121.038)
+	if err != nil || len(got.Points) != 3 {
+		t.Fatalf("got = %+v, err = %v", got, err)
+	}
+	if footTried.Load() != 1 || driveTried.Load() != 1 {
+		t.Fatalf("expected foot fallback to driving, foot=%d drive=%d", footTried.Load(), driveTried.Load())
+	}
+}

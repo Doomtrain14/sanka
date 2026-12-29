@@ -798,6 +798,64 @@ data class SetAdminFakeLocationRequest(
 )
 
 @Serializable
+data class JourneyRoutePointDto(
+    val latitude: Double,
+    val longitude: Double
+)
+
+@Serializable
+data class StartAdminFakeJourneyRequest(
+    @SerialName("from_latitude") val fromLatitude: Double,
+    @SerialName("from_longitude") val fromLongitude: Double,
+    @SerialName("from_label") val fromLabel: String = "",
+    @SerialName("to_latitude") val toLatitude: Double,
+    @SerialName("to_longitude") val toLongitude: Double,
+    @SerialName("to_label") val toLabel: String = "",
+    @SerialName("activity_type") val activityType: String = "driving",
+    @SerialName("avg_speed_kmh") val avgSpeedKmh: Double = 40.0,
+    @SerialName("hold_at_destination") val holdAtDestination: Boolean = true
+)
+
+@Serializable
+data class FakeJourneyPreviewDto(
+    @SerialName("distance_m") val distanceM: Double = 0.0,
+    @SerialName("duration_sec") val durationSec: Int = 0,
+    @SerialName("avg_speed_kmh") val avgSpeedKmh: Double = 40.0,
+    @SerialName("activity_type") val activityType: String = "driving",
+    @SerialName("route_source") val routeSource: String = "osrm",
+    val points: List<JourneyRoutePointDto> = emptyList()
+)
+
+@Serializable
+data class AdminFakeJourneyDto(
+    val active: Boolean = false,
+    val status: String = "none",
+    @SerialName("from_latitude") val fromLatitude: Double = 0.0,
+    @SerialName("from_longitude") val fromLongitude: Double = 0.0,
+    @SerialName("from_label") val fromLabel: String = "",
+    @SerialName("to_latitude") val toLatitude: Double = 0.0,
+    @SerialName("to_longitude") val toLongitude: Double = 0.0,
+    @SerialName("to_label") val toLabel: String = "",
+    @SerialName("activity_type") val activityType: String = "driving",
+    @SerialName("avg_speed_kmh") val avgSpeedKmh: Double = 40.0,
+    @SerialName("distance_m") val distanceM: Double = 0.0,
+    @SerialName("duration_sec") val durationSec: Int = 0,
+    @SerialName("hold_at_destination") val holdAtDestination: Boolean = true,
+    @SerialName("started_at") val startedAt: String? = null,
+    @SerialName("eta_at") val etaAt: String? = null,
+    @SerialName("completed_at") val completedAt: String? = null,
+    val progress: Double = 0.0,
+    @SerialName("remaining_sec") val remainingSec: Int = 0,
+    @SerialName("current_latitude") val currentLatitude: Double? = null,
+    @SerialName("current_longitude") val currentLongitude: Double? = null,
+    @SerialName("current_speed_mps") val currentSpeedMps: Double? = null,
+    @SerialName("current_heading_deg") val currentHeadingDeg: Double? = null,
+    @SerialName("route_preview") val routePreview: List<JourneyRoutePointDto> = emptyList()
+) {
+    val isActiveNow: Boolean get() = active && status == "active"
+}
+
+@Serializable
 data class PlaceSearchResultDto(
     val name: String,
     val subtitle: String = "",

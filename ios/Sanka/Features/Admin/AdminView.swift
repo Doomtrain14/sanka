@@ -119,6 +119,7 @@ struct AdminView: View {
     @ViewBuilder
     private var overviewSection: some View {
         myFakeLocationCard
+        myFakeJourneyCard
 
         let stats = vm.adminOverview?.stats
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -211,6 +212,89 @@ struct AdminView: View {
                     }
                     .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var myFakeJourneyCard: some View {
+        let fj = vm.adminFakeJourney
+        let active = vm.isFakeJourneyActive
+        let routeLabel: String = {
+            guard let fj, fj.status != "none" else { return "Simulate a natural road-following trip" }
+            let from = (fj.fromLabel?.isEmpty == false ? fj.fromLabel! : "Start")
+            let to = (fj.toLabel?.isEmpty == false ? fj.toLabel! : "Destination")
+            return "\(from) → \(to)"
+        }()
+
+        SankaCard(accent: active ? SankaColors.brandPrimary : nil) {
+            HStack(spacing: 10) {
+                SankaSectionHeader(
+                    title: "My Fake Journey",
+                    symbol: "point.topleft.down.to.point.bottomright.curvepath.fill",
+                    tint: active ? SankaColors.brandPrimary : SankaColors.muted,
+                    subtitle: active
+                        ? "\(routeLabel) • \(Int((fj?.avgSpeedKMH ?? 0).rounded())) km/h"
+                        : (fj?.status == "completed" ? "Arrived: \(routeLabel)" : "Simulate a natural road-following trip")
+                )
+                badgeChip(
+                    active ? "\(Int(((fj?.progress ?? 0) * 100).rounded()))%" : (fj?.status == "completed" ? "Arrived" : "Off"),
+                    color: active || fj?.status == "completed" ? SankaColors.brandPrimary : SankaColors.muted
+                )
+            }
+
+            if active, let fj {
+                ProgressView(value: min(max(fj.progress, 0), 1))
+                    .tint(SankaColors.brandPrimary)
+                HStack(spacing: 8) {
+                    Text("\(FakeJourneyPickerView.formatDistance(fj.distanceM)) • \(FakeJourneyPickerView.formatDuration(fj.remainingSec)) left")
+                        .font(.caption)
+                        .foregroundStyle(SankaColors.muted)
+                    Spacer()
+                    if let curSpd = fj.currentSpeedMPS {
+                        Text(String(format: "%.0f km/h now", curSpd * 3.6))
+                            .font(.sanka(.caption, weight: .semibold))
+                            .foregroundStyle(SankaColors.brandPrimary)
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    SankaHaptics.tap()
+                    vm.startFakeJourneyPicker()
+                } label: {
+                    Label(active ? "New Route" : "Plan Journey", systemImage: "map.fill")
+                }
+                .buttonStyle(SankaPrimaryButtonStyle())
+
+                if active {
+                    Button {
+                        SankaHaptics.tap()
+                        Task { await vm.stopFakeJourney(resumeRealGPS: false) }
+                    } label: {
+                        Label("Stop & Stay", systemImage: "pause.circle.fill")
+                    }
+                    .buttonStyle(SankaSecondaryButtonStyle(tint: SankaColors.brandPrimary))
+                }
+            }
+
+            if active {
+                Button {
+                    SankaHaptics.tap()
+                    Task { await vm.stopFakeJourney(resumeRealGPS: true) }
+                } label: {
+                    Label("Stop & Resume Real GPS", systemImage: "location.slash.fill")
+                }
+                .buttonStyle(SankaSecondaryButtonStyle(tint: .red))
+            }
+        }
+        .task(id: active) {
+            guard active else { return }
+            while !Task.isCancelled && vm.isFakeJourneyActive {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { break }
+                await vm.refreshFakeJourneyStatus()
             }
         }
     }

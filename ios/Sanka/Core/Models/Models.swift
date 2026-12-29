@@ -846,6 +846,83 @@ struct AdminFakeLocationDto: Codable, Equatable {
     }
 }
 
+struct JourneyRoutePointDto: Codable, Equatable {
+    let latitude: Double
+    let longitude: Double
+}
+
+struct FakeJourneyPreviewDto: Codable, Equatable {
+    let distanceM: Double
+    let durationSec: Int
+    let avgSpeedKMH: Double
+    let activityType: String
+    let routeSource: String
+    let points: [JourneyRoutePointDto]
+
+    enum CodingKeys: String, CodingKey {
+        case points
+        case distanceM = "distance_m"
+        case durationSec = "duration_sec"
+        case avgSpeedKMH = "avg_speed_kmh"
+        case activityType = "activity_type"
+        case routeSource = "route_source"
+    }
+}
+
+struct AdminFakeJourneyDto: Codable, Equatable {
+    let active: Bool
+    let status: String
+    let fromLatitude: Double
+    let fromLongitude: Double
+    let fromLabel: String?
+    let toLatitude: Double
+    let toLongitude: Double
+    let toLabel: String?
+    let activityType: String
+    let avgSpeedKMH: Double
+    let distanceM: Double
+    let durationSec: Int
+    let holdAtDestination: Bool
+    let startedAt: String?
+    let etaAt: String?
+    let completedAt: String?
+    let progress: Double
+    let remainingSec: Int
+    let currentLatitude: Double?
+    let currentLongitude: Double?
+    let currentSpeedMPS: Double?
+    let currentHeadingDeg: Double?
+    let routePreview: [JourneyRoutePointDto]?
+
+    enum CodingKeys: String, CodingKey {
+        case active, status, progress
+        case fromLatitude = "from_latitude"
+        case fromLongitude = "from_longitude"
+        case fromLabel = "from_label"
+        case toLatitude = "to_latitude"
+        case toLongitude = "to_longitude"
+        case toLabel = "to_label"
+        case activityType = "activity_type"
+        case avgSpeedKMH = "avg_speed_kmh"
+        case distanceM = "distance_m"
+        case durationSec = "duration_sec"
+        case holdAtDestination = "hold_at_destination"
+        case startedAt = "started_at"
+        case etaAt = "eta_at"
+        case completedAt = "completed_at"
+        case remainingSec = "remaining_sec"
+        case currentLatitude = "current_latitude"
+        case currentLongitude = "current_longitude"
+        case currentSpeedMPS = "current_speed_mps"
+        case currentHeadingDeg = "current_heading_deg"
+        case routePreview = "route_preview"
+    }
+
+    var isActiveNow: Bool {
+        active && status == "active"
+    }
+}
+
 struct PlaceSearchResultDto: Codable, Identifiable, Equatable {
     var id: String { "\(name)|\(latitude)|\(longitude)" }
     let name: String

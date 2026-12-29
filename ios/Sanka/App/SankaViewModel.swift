@@ -149,6 +149,8 @@ final class SankaViewModel: ObservableObject {
     @Published var adminLogs: [AdminAuditLogDto] = []
     @Published var adminFakeLocation: AdminFakeLocationDto?
     @Published var fakeLocationDraft: FakeLocationDraft = FakeLocationDraft()
+    @Published var adminFakeJourney: AdminFakeJourneyDto?
+    @Published var fakeJourneyDraft: FakeJourneyDraft = FakeJourneyDraft()
     @Published var latestGroupJoinCode: String?
     @Published var showAdminConsole = false
 
@@ -183,12 +185,35 @@ final class SankaViewModel: ObservableObject {
     }
 
     var isFakeLocationActive: Bool {
-        currentUser?.role == "admin" && adminFakeLocation?.isActiveNow == true
+        currentUser?.role == "admin" && (adminFakeLocation?.isActiveNow == true || adminFakeJourney?.isActiveNow == true)
     }
 
-    /// Location to display for the signed-in user: reflects an active admin fake location so
+    var isFakeJourneyActive: Bool {
+        currentUser?.role == "admin" && adminFakeJourney?.isActiveNow == true
+    }
+
+    /// Location to display for the signed-in user: reflects an active admin fake journey or fake location so
     /// the admin's own map, Locate Me, ETA, and chat location pin stay consistent with what members see.
     var effectiveOwnLocation: LiveLocationDto? {
+        if isFakeJourneyActive, let fj = adminFakeJourney {
+            if let serverLoc = liveMembers.first(where: { $0.userId == currentUser?.id })?.location {
+                return serverLoc
+            }
+            if let lat = fj.currentLatitude, let lng = fj.currentLongitude {
+                return LiveLocationDto(
+                    latitude: lat,
+                    longitude: lng,
+                    accuracyM: 10,
+                    altitudeM: 0,
+                    speedMPS: fj.currentSpeedMPS ?? 0,
+                    headingDeg: fj.currentHeadingDeg ?? 0,
+                    activityType: fj.activityType,
+                    activityConfidence: "high",
+                    recordedAt: ISO8601DateFormatter().string(from: Date()),
+                    place: nil
+                )
+            }
+        }
         if isFakeLocationActive, let fl = adminFakeLocation {
             let serverLoc = liveMembers.first(where: { $0.userId == currentUser?.id })?.location
             let serverNear = serverLoc.map {

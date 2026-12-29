@@ -16,6 +16,7 @@ internal fun SankaViewModel.loadAdminDataImpl() {
         launch { runCatching { repo.apiFor().adminListUsers().users }.onSuccess { list -> _state.update { it.copy(adminUsers = list) } } }
         launch { runCatching { repo.apiFor().adminListLogs(60).logs }.onSuccess { list -> _state.update { it.copy(adminLogs = list) } } }
         launch { runCatching { repo.apiFor().adminGetMyLocation() }.onSuccess { fl -> _state.update { it.copy(adminFakeLocation = fl) } } }
+        launch { runCatching { repo.apiFor().adminGetMyJourney() }.onSuccess { fj -> _state.update { it.copy(adminFakeJourney = fj) } } }
     }
 }
 
@@ -71,6 +72,9 @@ internal fun SankaViewModel.saveFakeLocationImpl() {
                     bannerMessage = "Fake location active"
                 )
             }
+            if (_state.value.isFakeJourneyActive) {
+                runCatching { repo.apiFor().adminGetMyJourney() }.onSuccess { fj -> _state.update { it.copy(adminFakeJourney = fj) } }
+            }
             refreshLiveNow()
         }.onFailure { err ->
             _state.update { it.copy(errorMessage = err.apiMessage()) }
@@ -111,7 +115,144 @@ internal fun SankaViewModel.disableFakeLocationImpl() {
                         bannerMessage = "Fake location turned off"
                     )
                 }
+                if (_state.value.isFakeJourneyActive) {
+                    runCatching { repo.apiFor().adminGetMyJourney() }.onSuccess { fj -> _state.update { it.copy(adminFakeJourney = fj) } }
+                }
                 fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
+                refreshLiveNow()
+            }
+            .onFailure { err ->
+                _state.update { it.copy(errorMessage = err.apiMessage()) }
+            }
+    }
+}
+
+internal fun SankaViewModel.startFakeJourneyPickerImpl() {
+    val cur = _state.value
+    if (cur.currentUser?.role != "admin") return
+    val spot = cur.effectiveOwnLocation ?: cur.liveMembers.firstOrNull { it.location != null }?.location
+    val prev = cur.adminFakeJourney
+    val fromLat = spot?.latitude ?: prev?.fromLatitude?.takeIf { it != 0.0 } ?: 14.5995
+    val fromLng = spot?.longitude ?: prev?.fromLongitude?.takeIf { it != 0.0 } ?: 120.9842
+    val hasPrevTo = prev != null && (prev.toLatitude != 0.0 || prev.toLongitude != 0.0)
+    val toLat = if (hasPrevTo) prev!!.toLatitude else fromLat + 0.018
+    val toLng = if (hasPrevTo) prev!!.toLongitude else fromLng + 0.018
+    val fromLbl = when {
+        spot != null && cur.adminFakeLocation?.isActiveNow() == true -> cur.adminFakeLocation.label.ifBlank { "Current spot" }
+        spot != null -> "Current spot"
+        else -> prev?.fromLabel.orEmpty()
+    }
+    _state.update {
+        it.copy(
+            showAdminConsole = false,
+            fakeJourneyDraft = FakeJourneyDraft(
+                active = true,
+                fromLatitude = fromLat,
+                fromLongitude = fromLng,
+                fromLabel = fromLbl,
+                toLatitude = toLat,
+                toLongitude = toLng,
+                toLabel = if (hasPrevTo) prev!!.toLabel else "",
+                toPicked = hasPrevTo,
+                activityType = prev?.activityType?.takeIf { a -> a.isNotBlank() } ?: "driving",
+                avgSpeedKmh = prev?.avgSpeedKmh?.takeIf { s -> s >= 1.0 } ?: 40.0,
+                holdAtDestination = prev?.holdAtDestination ?: true
+            )
+        )
+    }
+}
+
+internal fun SankaViewModel.updateFakeJourneyDraftImpl(transform: (FakeJourneyDraft) -> FakeJourneyDraft) {
+    _state.update { it.copy(fakeJourneyDraft = transform(it.fakeJourneyDraft)) }
+}
+
+internal fun SankaViewModel.refreshFakeJourneyStatusImpl() {
+    if (_state.value.currentUser?.role != "admin") return
+    viewModelScope.launch {
+        val wasActive = _state.value.isFakeJourneyActive
+        runCatching { repo.apiFor().adminGetMyJourney() }
+            .onSuccess { fj ->
+                _state.update { it.copy(adminFakeJourney = fj) }
+                if (wasActive && !fj.isActiveNow) {
+                    runCatching { repo.apiFor().adminGetMyLocation() }.onSuccess { fl ->
+                        _state.update { it.copy(adminFakeLocation = fl) }
+                    }
+                }
+            }
+    }
+}
+
+internal suspend fun SankaViewModel.previewFakeJourneyImpl(draft: FakeJourneyDraft): Result<FakeJourneyPreviewDto> {
+    return runCatching {
+        repo.apiFor().adminPreviewMyJourney(
+            StartAdminFakeJourneyRequest(
+                fromLatitude = draft.fromLatitude,
+                fromLongitude = draft.fromLongitude,
+                fromLabel = draft.fromLabel.trim(),
+                toLatitude = draft.toLatitude,
+                toLongitude = draft.toLongitude,
+                toLabel = draft.toLabel.trim(),
+                activityType = draft.activityType,
+                avgSpeedKmh = draft.avgSpeedKmh,
+                holdAtDestination = draft.holdAtDestination
+            )
+        )
+    }
+}
+
+internal fun SankaViewModel.startFakeJourneyImpl() {
+    val cur = _state.value
+    if (cur.currentUser?.role != "admin") return
+    val d = cur.fakeJourneyDraft
+    viewModelScope.launch {
+        runCatching {
+            repo.apiFor().adminStartMyJourney(
+                StartAdminFakeJourneyRequest(
+                    fromLatitude = d.fromLatitude,
+                    fromLongitude = d.fromLongitude,
+                    fromLabel = d.fromLabel.trim(),
+                    toLatitude = d.toLatitude,
+                    toLongitude = d.toLongitude,
+                    toLabel = d.toLabel.trim(),
+                    activityType = d.activityType,
+                    avgSpeedKmh = d.avgSpeedKmh,
+                    holdAtDestination = d.holdAtDestination
+                )
+            )
+        }.onSuccess { fj ->
+            val fl = runCatching { repo.apiFor().adminGetMyLocation() }.getOrNull()
+            _state.update {
+                it.copy(
+                    adminFakeJourney = fj,
+                    adminFakeLocation = fl ?: it.adminFakeLocation,
+                    fakeJourneyDraft = it.fakeJourneyDraft.copy(active = false),
+                    cameraTarget = CameraTarget(fj.fromLatitude, fj.fromLongitude, 14.8),
+                    bannerMessage = "Fake journey started"
+                )
+            }
+            refreshLiveNow()
+        }.onFailure { err ->
+            _state.update { it.copy(errorMessage = err.apiMessage()) }
+        }
+    }
+}
+
+internal fun SankaViewModel.stopFakeJourneyImpl(resumeRealGps: Boolean) {
+    if (_state.value.currentUser?.role != "admin") return
+    viewModelScope.launch {
+        runCatching { repo.apiFor().adminStopMyJourney(resumeRealGps) }
+            .onSuccess { fj ->
+                val fl = runCatching { repo.apiFor().adminGetMyLocation() }.getOrNull()
+                _state.update {
+                    it.copy(
+                        adminFakeJourney = fj,
+                        adminFakeLocation = fl ?: it.adminFakeLocation,
+                        bannerMessage = if (resumeRealGps) "Journey stopped — real GPS resumed" else "Journey stopped — holding at current spot"
+                    )
+                }
+                if (resumeRealGps) {
+                    fetchOwnLocationOnce(centerCamera = false, uploadToServer = true)
+                }
                 refreshLiveNow()
             }
             .onFailure { err ->

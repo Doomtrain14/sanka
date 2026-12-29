@@ -834,4 +834,39 @@ class SankaLogicTest {
         assertEquals("Ana's phone is offline", com.sanka.app.ui.maphub.noLocationReason(mkMember(true, mkDev("always", "offline"))))
         assertEquals("Waiting for GPS from Ana's phone", com.sanka.app.ui.maphub.noLocationReason(mkMember(true, mkDev("always", "wifi"))))
     }
+
+    @Test
+    fun adminFakeJourneyDtoFormattingAndUiStateEffectiveLocation() {
+        assertEquals("850 m", com.sanka.app.ui.admin.formatFakeJourneyDistance(850.0))
+        assertEquals("4.25 km", com.sanka.app.ui.admin.formatFakeJourneyDistance(4250.0))
+        assertEquals("45s", com.sanka.app.ui.admin.formatFakeJourneyDuration(45))
+        assertEquals("12 min", com.sanka.app.ui.admin.formatFakeJourneyDuration(720))
+        assertEquals("1h 15m", com.sanka.app.ui.admin.formatFakeJourneyDuration(4500))
+
+        val admin = UserDto(id = "a1", username = "admin", displayName = "Admin", role = "admin")
+        val member = UserDto(id = "m1", username = "member", displayName = "Member", role = "member")
+        val activeJourney = AdminFakeJourneyDto(
+            active = true,
+            status = "active",
+            fromLatitude = 14.55,
+            fromLongitude = 121.02,
+            toLatitude = 14.60,
+            toLongitude = 121.05,
+            activityType = "driving",
+            avgSpeedKmh = 45.0,
+            currentLatitude = 14.575,
+            currentLongitude = 121.035,
+            currentSpeedMps = 12.5,
+            currentHeadingDeg = 35.0
+        )
+        val adminState = com.sanka.app.ui.SankaUiState(currentUser = admin, adminFakeJourney = activeJourney)
+        assertTrue(adminState.isFakeJourneyActive)
+        assertTrue(adminState.isFakeLocationActive)
+        assertEquals(14.575, adminState.effectiveOwnLocation?.latitude ?: 0.0, 1e-6)
+        assertEquals(12.5, adminState.effectiveOwnLocation?.speedMps ?: 0.0, 1e-6)
+
+        // Non-admin never reports fake journey active.
+        val memberState = com.sanka.app.ui.SankaUiState(currentUser = member, adminFakeJourney = activeJourney)
+        assertFalse(memberState.isFakeJourneyActive)
+    }
 }

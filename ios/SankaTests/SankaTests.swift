@@ -1508,4 +1508,42 @@ final class SankaTests: XCTestCase {
         XCTAssertGreaterThan(defaultHeight, 40)
         XCTAssertGreaterThan(ax5Height, defaultHeight * 1.4, "Presence layout should wrap and expand vertically at AX5 instead of clipping to single lines")
     }
+
+    func testAdminFakeJourneyDecodingAndFormatting() throws {
+        XCTAssertEqual(FakeJourneyPickerView.formatDistance(850), "850 m")
+        XCTAssertEqual(FakeJourneyPickerView.formatDistance(4250), "4.25 km")
+        XCTAssertEqual(FakeJourneyPickerView.formatDuration(45), "45s")
+        XCTAssertEqual(FakeJourneyPickerView.formatDuration(720), "12 min")
+        XCTAssertEqual(FakeJourneyPickerView.formatDuration(4500), "1h 15m")
+
+        let json = Data("""
+        {
+          "active": true,
+          "status": "active",
+          "from_latitude": 14.55,
+          "from_longitude": 121.02,
+          "from_label": "Home",
+          "to_latitude": 14.60,
+          "to_longitude": 121.05,
+          "to_label": "Office",
+          "activity_type": "driving",
+          "avg_speed_kmh": 42.5,
+          "distance_m": 6400,
+          "duration_sec": 542,
+          "hold_at_destination": true,
+          "progress": 0.4,
+          "remaining_sec": 325,
+          "current_latitude": 14.57,
+          "current_longitude": 121.03,
+          "current_speed_mps": 11.8,
+          "current_heading_deg": 32.0
+        }
+        """.utf8)
+        let dto = try JSONDecoder().decode(AdminFakeJourneyDto.self, from: json)
+        XCTAssertTrue(dto.isActiveNow)
+        XCTAssertEqual(dto.fromLabel, "Home")
+        XCTAssertEqual(dto.toLabel, "Office")
+        XCTAssertEqual(dto.avgSpeedKMH, 42.5, accuracy: 0.01)
+        XCTAssertEqual(dto.remainingSec, 325)
+    }
 }

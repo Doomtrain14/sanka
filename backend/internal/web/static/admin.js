@@ -301,12 +301,13 @@ async function refreshAll() {
     const logPath = state.logFilter
       ? `/api/v1/admin/logs?limit=150&action=${encodeURIComponent(state.logFilter)}`
       : "/api/v1/admin/logs?limit=150";
-    const [ov, usersRes, invRes, logsRes, fakeLocRes] = await Promise.all([
+    const [ov, usersRes, invRes, logsRes, fakeLocRes, fakeJourneyRes] = await Promise.all([
       api("GET", "/api/v1/admin/overview"),
       api("GET", "/api/v1/admin/users"),
       api("GET", "/api/v1/admin/invites"),
       api("GET", logPath),
-      api("GET", "/api/v1/admin/my-location").catch(() => ({ enabled: false, activity_type: "stationary" }))
+      api("GET", "/api/v1/admin/my-location").catch(() => ({ enabled: false, activity_type: "stationary" })),
+      api("GET", "/api/v1/admin/my-journey").catch(() => ({ active: false, status: "none" }))
     ]);
     if (id !== refreshId) return;
     state.overview = ov;
@@ -314,6 +315,7 @@ async function refreshAll() {
     state.invites = invRes.invites || [];
     state.logs = logsRes.logs || [];
     state.fakeLocation = fakeLocRes || { enabled: false, activity_type: "stationary" };
+    state.fakeJourney = fakeJourneyRes || { active: false, status: "none" };
     state.retentionDays = logsRes.audit_log_retention_days ?? ov.audit_log_retention_days ?? 30;
     const s = ov.stats || {};
     const mode = ov.registration_mode === "open" ? "Sanka Cloud" : "Self-hosted";
@@ -1208,6 +1210,7 @@ function renderSystem() {
   }
   if (!state.retentionDirty) $("cfgAuditRetention").value = state.retentionDays;
   renderFakeLocation();
+  renderFakeJourney();
 
   const origin = window.location.origin;
   const rows = [
@@ -1359,8 +1362,10 @@ $("fakeLocationForm").addEventListener("submit", async (e) => {
     };
     if (dur > 0) payload.duration_minutes = dur;
     state.fakeLocation = await api("PUT", "/api/v1/admin/my-location", payload);
+    state.fakeJourney = await api("GET", "/api/v1/admin/my-journey").catch(() => ({ active: false, status: "none" }));
     state.fakeLocDirty = false;
     renderFakeLocation();
+    renderFakeJourney();
     showToast("Fake location active");
   } catch (err) {
     showToast(err.message, true);
@@ -1372,8 +1377,10 @@ $("disableFakeLocBtn").addEventListener("click", async () => {
   $("disableFakeLocBtn").disabled = true;
   try {
     state.fakeLocation = await api("DELETE", "/api/v1/admin/my-location");
+    state.fakeJourney = await api("GET", "/api/v1/admin/my-journey").catch(() => ({ active: false, status: "none" }));
     state.fakeLocDirty = false;
     renderFakeLocation();
+    renderFakeJourney();
     showToast("Fake location turned off — real GPS resumed");
   } catch (err) {
     showToast(err.message, true);
@@ -1381,6 +1388,338 @@ $("disableFakeLocBtn").addEventListener("click", async () => {
     $("disableFakeLocBtn").disabled = false;
   }
 });
+
+let fjPollTimer = null;
+let fjPreviewTimer = null;
+
+function fmtJourneyDur(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  if (sec < 60) return `${sec}s`;
+  const h = Math.floor(sec / 3600);
+  const m = Math.ceil((sec % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m` : `${m} min`;
+}
+
+function fmtJourneyDist(m) {
+  if (!m || m <= 0) return "0 m";
+  return m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`;
+}
+
+function renderFakeJourney() {
+  const fj = state.fakeJourney || { active: false, status: "none" };
+  const badge = $("fjBadge");
+  const status = $("fjStatus");
+  const progWrap = $("fjProgressWrap");
+  const progBar = $("fjProgressBar");
+  const progText = $("fjProgressText");
+  const stopHoldBtn = $("fjStopHoldBtn");
+  const stopRealBtn = $("fjStopRealBtn");
+  const startBtn = $("fjStartBtn");
+  if (!badge || !status) return;
+
+  if (fj.active) {
+    const pct = Math.round((fj.progress || 0) * 100);
+    badge.textContent = `Moving · ${pct}%`;
+    badge.className = "pill pill-teal";
+    const routeTitle = `${fj.from_label || "Start"} → ${fj.to_label || "Destination"}`;
+    status.textContent = `${routeTitle} · ${fj.activity_type} at avg ${Number(fj.avg_speed_kmh || 0).toFixed(1)} km/h`;
+    progWrap.hidden = false;
+    progBar.style.width = `${pct}%`;
+    const curKmh = ((fj.current_speed_mps || 0) * 3.6).toFixed(1);
+    progText.textContent = `${fmtJourneyDist(fj.distance_m)} total · ${fmtJourneyDur(fj.remaining_sec)} left · now ${curKmh} km/h` +
+      (fj.eta_at ? ` · ETA ${fmtDateTime(fj.eta_at)}` : "");
+    stopHoldBtn.hidden = false;
+    stopRealBtn.hidden = false;
+    startBtn.textContent = "Restart with new route";
+    if (!fjPollTimer) {
+      fjPollTimer = setInterval(async () => {
+        try {
+          const fresh = await api("GET", "/api/v1/admin/my-journey");
+          state.fakeJourney = fresh;
+          if (!fresh.active) {
+            clearInterval(fjPollTimer);
+            fjPollTimer = null;
+            state.fakeLocation = await api("GET", "/api/v1/admin/my-location").catch(() => state.fakeLocation);
+            renderFakeLocation();
+          }
+          renderFakeJourney();
+        } catch {
+          // ignore transient poll errors
+        }
+      }, 8000);
+    }
+  } else {
+    if (fjPollTimer) {
+      clearInterval(fjPollTimer);
+      fjPollTimer = null;
+    }
+    progWrap.hidden = true;
+    stopHoldBtn.hidden = true;
+    stopRealBtn.hidden = true;
+    startBtn.textContent = "Start fake journey";
+    if (fj.status === "completed") {
+      badge.textContent = "Arrived";
+      badge.className = "pill pill-teal";
+      const routeTitle = `${fj.from_label || "Start"} → ${fj.to_label || "Destination"}`;
+      status.textContent = `Completed ${routeTitle} (${fmtJourneyDist(fj.distance_m)} at ${Number(fj.avg_speed_kmh || 0).toFixed(1)} km/h).`;
+    } else if (fj.status === "cancelled") {
+      badge.textContent = "Stopped";
+      badge.className = "pill pill-muted";
+      status.textContent = "Last fake journey stopped early.";
+    } else {
+      badge.textContent = "Off";
+      badge.className = "pill pill-muted";
+      status.textContent = "Off — simulate a natural road-following trip between two places.";
+    }
+  }
+
+  if (!state.fjDirty && (fj.from_latitude || fj.from_longitude || fj.to_latitude || fj.to_longitude)) {
+    $("fjFromLat").value = fj.from_latitude;
+    $("fjFromLng").value = fj.from_longitude;
+    $("fjToLat").value = fj.to_latitude;
+    $("fjToLng").value = fj.to_longitude;
+    $("fjFromQuery").value = fj.from_label || "";
+    $("fjToQuery").value = fj.to_label || "";
+    $("fjFromPicked").textContent = `${fj.from_label ? `${fj.from_label} · ` : ""}${Number(fj.from_latitude).toFixed(5)}, ${Number(fj.from_longitude).toFixed(5)}`;
+    $("fjToPicked").textContent = `${fj.to_label ? `${fj.to_label} · ` : ""}${Number(fj.to_latitude).toFixed(5)}, ${Number(fj.to_longitude).toFixed(5)}`;
+    if (fj.activity_type) $("fjActivity").value = fj.activity_type;
+    if (fj.avg_speed_kmh) $("fjAvgSpeed").value = fj.avg_speed_kmh;
+    $("fjHoldAtDest").checked = fj.hold_at_destination !== false;
+  }
+}
+
+function scheduleFakeJourneyPreview() {
+  clearTimeout(fjPreviewTimer);
+  const fLat = parseFloat($("fjFromLat").value);
+  const fLng = parseFloat($("fjFromLng").value);
+  const tLat = parseFloat($("fjToLat").value);
+  const tLng = parseFloat($("fjToLng").value);
+  const spd = parseFloat($("fjAvgSpeed").value);
+  const summary = $("fjPreviewSummary");
+  if ([fLat, fLng, tLat, tLng, spd].some(isNaN)) {
+    summary.textContent = "Pick a start and destination to preview road distance and travel time.";
+    return;
+  }
+  summary.textContent = "Calculating road route…";
+  fjPreviewTimer = setTimeout(async () => {
+    try {
+      const prev = await api("POST", "/api/v1/admin/my-journey/preview", {
+        from_latitude: fLat,
+        from_longitude: fLng,
+        to_latitude: tLat,
+        to_longitude: tLng,
+        activity_type: $("fjActivity").value || "driving",
+        avg_speed_kmh: spd
+      });
+      const via = prev.route_source === "osrm" ? "Road route" : "Direct route";
+      summary.textContent = `${via} · ${fmtJourneyDist(prev.distance_m)} · ~${fmtJourneyDur(prev.duration_sec)} at avg ${Number(prev.avg_speed_kmh).toFixed(1)} km/h`;
+    } catch (err) {
+      summary.textContent = err.message || "Could not preview route.";
+    }
+  }, 320);
+}
+
+function bindJourneyPlaceSearch(queryId, resultsId, latId, lngId, pickedId) {
+  let timer = null;
+  $(queryId).addEventListener("input", () => {
+    clearTimeout(timer);
+    state.fjDirty = true;
+    const q = $(queryId).value.trim();
+    const box = $(resultsId);
+    if (q.length < 2) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    timer = setTimeout(async () => {
+      try {
+        const bLat = parseFloat($(latId).value);
+        const bLng = parseFloat($(lngId).value);
+        const bias = (!isNaN(bLat) && !isNaN(bLng)) ? `&lat=${encodeURIComponent(bLat)}&lng=${encodeURIComponent(bLng)}` : "";
+        const data = await api("GET", `/api/v1/places/search?q=${encodeURIComponent(q)}&limit=6${bias}`);
+        const results = data.results || [];
+        if ($(queryId).value.trim() !== q) return;
+        if (!results.length) {
+          box.innerHTML = `<p class="muted" style="font-size:12px">No places found for "${esc(q)}".</p>`;
+          box.hidden = false;
+          return;
+        }
+        box.innerHTML = results.map((r, i) => `
+          <button type="button" class="btn btn-secondary" data-fj-pick="${i}" style="justify-content:flex-start;text-align:left;width:100%;height:auto;padding:8px 12px">
+            <span><strong>${esc(r.name)}</strong>${r.subtitle ? `<br><span class="muted" style="font-size:12px;font-weight:400">${esc(r.subtitle)}</span>` : ""}</span>
+          </button>
+        `).join("");
+        box._results = results;
+        box.hidden = false;
+      } catch {
+        box.hidden = true;
+      }
+    }, 320);
+  });
+
+  $(resultsId).addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-fj-pick]");
+    if (!btn) return;
+    const box = $(resultsId);
+    const r = (box._results || [])[parseInt(btn.dataset.fjPick, 10)];
+    if (!r) return;
+    $(latId).value = r.latitude;
+    $(lngId).value = r.longitude;
+    $(queryId).value = r.name;
+    $(pickedId).textContent = `${r.name}${r.subtitle ? ` (${r.subtitle})` : ""} · ${Number(r.latitude).toFixed(5)}, ${Number(r.longitude).toFixed(5)}`;
+    state.fjDirty = true;
+    box.hidden = true;
+    box.innerHTML = "";
+    scheduleFakeJourneyPreview();
+  });
+}
+
+bindJourneyPlaceSearch("fjFromQuery", "fjFromResults", "fjFromLat", "fjFromLng", "fjFromPicked");
+bindJourneyPlaceSearch("fjToQuery", "fjToResults", "fjToLat", "fjToLng", "fjToPicked");
+
+$("fjFromUseHereBtn").addEventListener("click", () => {
+  const fl = state.fakeLocation;
+  if (fl && (fl.latitude || fl.longitude) && fl.enabled) {
+    $("fjFromLat").value = fl.latitude;
+    $("fjFromLng").value = fl.longitude;
+    $("fjFromQuery").value = fl.label || "Current fake spot";
+    $("fjFromPicked").textContent = `${fl.label || "Current fake spot"} · ${Number(fl.latitude).toFixed(5)}, ${Number(fl.longitude).toFixed(5)}`;
+    state.fjDirty = true;
+    scheduleFakeJourneyPreview();
+    return;
+  }
+  if (!navigator.geolocation) {
+    showToast("Browser location unavailable", true);
+    return;
+  }
+  $("fjFromUseHereBtn").disabled = true;
+  navigator.geolocation.getCurrentPosition((pos) => {
+    $("fjFromUseHereBtn").disabled = false;
+    $("fjFromLat").value = pos.coords.latitude.toFixed(6);
+    $("fjFromLng").value = pos.coords.longitude.toFixed(6);
+    $("fjFromQuery").value = "Current location";
+    $("fjFromPicked").textContent = `Current location · ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
+    state.fjDirty = true;
+    scheduleFakeJourneyPreview();
+  }, () => {
+    $("fjFromUseHereBtn").disabled = false;
+    showToast("Could not get browser location", true);
+  }, { enableHighAccuracy: true, timeout: 10000 });
+});
+
+$("fjSwapBtn").addEventListener("click", () => {
+  const pairs = [
+    ["fjFromLat", "fjToLat"],
+    ["fjFromLng", "fjToLng"],
+    ["fjFromQuery", "fjToQuery"],
+    ["fjFromPicked", "fjToPicked"]
+  ];
+  for (const [a, b] of pairs) {
+    if (a.endsWith("Picked")) {
+      const tmp = $(a).textContent;
+      $(a).textContent = $(b).textContent;
+      $(b).textContent = tmp;
+    } else {
+      const tmp = $(a).value;
+      $(a).value = $(b).value;
+      $(b).value = tmp;
+    }
+  }
+  state.fjDirty = true;
+  scheduleFakeJourneyPreview();
+});
+
+$("fjActivity").addEventListener("change", () => {
+  const defaults = { walking: 5, running: 10, driving: 40 };
+  const act = $("fjActivity").value;
+  if (defaults[act]) $("fjAvgSpeed").value = defaults[act];
+  state.fjDirty = true;
+  scheduleFakeJourneyPreview();
+});
+
+document.querySelectorAll("[data-fj-speed]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    $("fjAvgSpeed").value = btn.dataset.fjSpeed;
+    state.fjDirty = true;
+    scheduleFakeJourneyPreview();
+  });
+});
+
+["fjAvgSpeed", "fjFromLat", "fjFromLng", "fjToLat", "fjToLng"].forEach((id) => {
+  $(id).addEventListener("input", () => {
+    state.fjDirty = true;
+    scheduleFakeJourneyPreview();
+  });
+});
+
+$("fakeJourneyForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fLat = parseFloat($("fjFromLat").value);
+  const fLng = parseFloat($("fjFromLng").value);
+  const tLat = parseFloat($("fjToLat").value);
+  const tLng = parseFloat($("fjToLng").value);
+  const spd = parseFloat($("fjAvgSpeed").value);
+  if ([fLat, fLng].some(isNaN)) {
+    showToast("Pick a start place first", true);
+    $("fjFromQuery").focus();
+    return;
+  }
+  if ([tLat, tLng].some(isNaN)) {
+    showToast("Pick a destination first", true);
+    $("fjToQuery").focus();
+    return;
+  }
+  if (isNaN(spd) || spd < 1 || spd > 180) {
+    showToast("Enter an average speed between 1 and 180 km/h", true);
+    $("fjAvgSpeed").focus();
+    return;
+  }
+  $("fjStartBtn").disabled = true;
+  try {
+    state.fakeJourney = await api("POST", "/api/v1/admin/my-journey", {
+      from_latitude: fLat,
+      from_longitude: fLng,
+      from_label: $("fjFromQuery").value.trim().slice(0, 80),
+      to_latitude: tLat,
+      to_longitude: tLng,
+      to_label: $("fjToQuery").value.trim().slice(0, 80),
+      activity_type: $("fjActivity").value || "driving",
+      avg_speed_kmh: spd,
+      hold_at_destination: $("fjHoldAtDest").checked
+    });
+    state.fakeLocation = await api("GET", "/api/v1/admin/my-location").catch(() => state.fakeLocation);
+    state.fjDirty = false;
+    renderFakeLocation();
+    renderFakeJourney();
+    showToast("Fake journey started");
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    $("fjStartBtn").disabled = false;
+  }
+});
+
+async function stopFakeJourney(resumeReal) {
+  $("fjStopHoldBtn").disabled = true;
+  $("fjStopRealBtn").disabled = true;
+  try {
+    const q = resumeReal ? "?resume_real_gps=true" : "";
+    state.fakeJourney = await api("DELETE", `/api/v1/admin/my-journey${q}`);
+    state.fakeLocation = await api("GET", "/api/v1/admin/my-location").catch(() => state.fakeLocation);
+    state.fjDirty = false;
+    renderFakeLocation();
+    renderFakeJourney();
+    showToast(resumeReal ? "Journey stopped — real GPS resumed" : "Journey stopped — holding at current spot");
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    $("fjStopHoldBtn").disabled = false;
+    $("fjStopRealBtn").disabled = false;
+  }
+}
+
+$("fjStopHoldBtn").addEventListener("click", () => stopFakeJourney(false));
+$("fjStopRealBtn").addEventListener("click", () => stopFakeJourney(true));
 
 $("endpointsTable").addEventListener("click", event => {
   const btn = event.target.closest("[data-copy]");

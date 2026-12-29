@@ -272,7 +272,9 @@ func (s *Service) AnswerRefresh(ctx context.Context, hash string, report Refresh
 		}
 	}
 	if p := report.Point; p != nil {
-		if fake, fErr := queryActiveFakeLocation(ctx, tx, subject); fErr == nil && fake != nil {
+		if _, _, found, jErr := advanceFakeJourneyTx(ctx, tx, subject, time.Now().UTC()); jErr == nil && found {
+			event = "member.location"
+		} else if fake, fErr := queryActiveFakeLocation(ctx, tx, subject); fErr == nil && fake != nil {
 			fakePt := SynthesizeFakePoint(*fake, time.Now().UTC())
 			if err := upsertLatestForce(ctx, tx, subject, fakePt); err != nil {
 				return uuid.Nil, "", err

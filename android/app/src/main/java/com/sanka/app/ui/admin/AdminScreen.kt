@@ -202,6 +202,117 @@ fun AdminScreen(
                         }
                     }
                 }
+                item {
+                    val fj = state.adminFakeJourney
+                    val fjActive = state.isFakeJourneyActive
+                    LaunchedEffect(fjActive) {
+                        if (!fjActive) return@LaunchedEffect
+                        while (true) {
+                            kotlinx.coroutines.delay(10_000L)
+                            vm.refreshFakeJourneyStatus()
+                        }
+                    }
+                    val routeTitle = if (fj != null && fj.status != "none") {
+                        "${fj.fromLabel.ifBlank { "Start" }} → ${fj.toLabel.ifBlank { "Destination" }}"
+                    } else {
+                        "Simulate a natural road-following trip"
+                    }
+                    SankaCard(accent = if (fjActive) MaterialTheme.colorScheme.primary else null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                SankaSectionHeader(
+                                    title = "My Fake Journey",
+                                    icon = Icons.Rounded.Route,
+                                    tint = if (fjActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    subtitle = when {
+                                        fjActive -> "$routeTitle • ${fj?.avgSpeedKmh?.toInt() ?: 40} km/h"
+                                        fj?.status == "completed" -> "Arrived: $routeTitle"
+                                        else -> "Simulate a natural road-following trip"
+                                    }
+                                )
+                            }
+                            val badgeColor = if (fjActive || fj?.status == "completed") {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = badgeColor.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    when {
+                                        fjActive -> "${((fj?.progress ?: 0.0) * 100).toInt()}%"
+                                        fj?.status == "completed" -> "Arrived"
+                                        else -> "Off"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = badgeColor,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (fjActive && fj != null) {
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = { fj.progress.toFloat().coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "${formatFakeJourneyDistance(fj.distanceM)} • ${formatFakeJourneyDuration(fj.remainingSec)} left",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                fj.currentSpeedMps?.let { curSpd ->
+                                    Text(
+                                        String.format(java.util.Locale.US, "%.0f km/h now", curSpd * 3.6),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SankaPrimaryButton(
+                                text = if (fjActive) "New Route" else "Plan Journey",
+                                icon = Icons.Rounded.Map,
+                                onClick = { vm.startFakeJourneyPicker() },
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (fjActive) {
+                                SankaSecondaryButton(
+                                    text = "Stop & Stay",
+                                    icon = Icons.Rounded.PauseCircle,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    onClick = { vm.stopFakeJourney(resumeRealGps = false) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        if (fjActive) {
+                            Spacer(Modifier.height(8.dp))
+                            SankaSecondaryButton(
+                                text = "Stop & Resume Real GPS",
+                                icon = Icons.Rounded.LocationOff,
+                                tint = MaterialTheme.colorScheme.error,
+                                onClick = { vm.stopFakeJourney(resumeRealGps = true) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
                 val ov = state.adminOverview
                 val stats = ov?.stats
                 item {

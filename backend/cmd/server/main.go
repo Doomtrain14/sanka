@@ -132,6 +132,7 @@ func main() {
 	srv := api.NewServer(authSvc, privSvc, grpSvc, locSvc, bubSvc, devSvc, hub, notifier, inbox.NewService(pool), chat.NewService(pool))
 	srv.SetPlaces(placeSvc)
 	srv.SetRouting(routing.NewService(cfg.RouterEnabled, cfg.RouterOSRMURL, geocoderUserAgent(cfg.GeocoderUserAgent)))
+	locSvc.StartFakeJourneyWorker(ctx, 10*time.Second, srv.HandleFakeJourneyUpdate)
 	srv.SetBilling(billingSvc)
 	srv.SetOAuth(auth.NewOAuthVerifier(auth.OAuthConfig{
 		AppleEnabled:    cfg.AppleOAuthEnabled,
